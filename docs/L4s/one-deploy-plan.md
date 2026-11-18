@@ -37,9 +37,9 @@ once, and limits lowered are changed by `POST /deployments/{slug}/settings`
 version to version (`deploy.rs:537`, `Grant::lowered`, `permissions.rs:942`). Grants taken back or
 given back go through `ChangeRequest` (`permissions.rs:970`).
 
-**Some needs are already inferred from the code.** A call's host is written first, in quotes ("it
-is the permission the deployment asks for", `holon-author/src/lang/lower.rs`, the `http` case),
-kept as a frozen param, and named exactly: `HttpRequest("api.example.com")`
+**Some needs are already inferred from the code.** A host a flow calls is imported by name,
+`import api from "host:api.example.com"` (`holon-author/src/lang/ts.rs`, the import sources),
+each call kept with its host as a frozen param, and named exactly: `HttpRequest("api.example.com")`
 (`holon-core/src/kind.rs:417`, `http_host` at `:545`). A flow calls another by name:
 `RunsAction("billing/charge")` (`kind.rs:424`). The code never says `http` or `https`: the server
 sends HTTPS unless the deployment was granted plain HTTP to that host (`outbound.rs` `wire_url`), so
@@ -108,10 +108,11 @@ what is asked").
 ### 3.1 Needs, inferred
 
 - **Hosts, flows called, secrets, state:** inferred today; unchanged.
-- **Plain HTTP:** the host text may carry its scheme, `http.get("http://192.168.1.20:8080", …)`.
-  Written `http://`, the call is plain and the flow needs `PlainHttp("192.168.1.20:8080")`; written
-  bare or `https://`, it is HTTPS. Lowered as a frozen `scheme` param on the call, written only for
-  `http`, so a call without one hashes as before.
+- **Plain HTTP:** the host import may carry its scheme, `import meter from
+  "host:http://192.168.1.20:8080"`. Written `http://`, its calls are plain and the flow needs
+  `PlainHttp("192.168.1.20:8080")`; written bare or `https://`, they are HTTPS. Lowered as a frozen
+  `scheme` param on each call to it, written only for `http`, so a call without one hashes as
+  before.
 - **Private addresses:** a host written as `localhost` or a private or loopback IP needs
   `PrivateAddresses`, from the code. A name (`db.internal`) is private on one network and public on
   another: the deploy's preview looks it up on the host deploying it and says so ("db.internal is
