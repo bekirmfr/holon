@@ -714,7 +714,7 @@ export function replay(
   // goes first, then canvas order.
   const wiredOut = (n: ReplayNode, port: string) => wires.some((w) => w.source === n.id && w.sourceHandle === port);
   const tiedCall = (n: ReplayNode) =>
-    n.data.body.kind === "Primitive" && wires.some((w) => w.target === n.id && w.targetHandle === "trigger") && madeWhenTied(n.data.name);
+    n.data.body.kind === "Primitive" && wires.some((w) => w.target === n.id && w.targetHandle === "trigger") && madeWhenTied(n.data.name, (frozen(n.data.params, "fn") ?? "") !== "");
   const isRoot = (n: ReplayNode) =>
     tiedCall(n) ||
     (entry.kind === "request"

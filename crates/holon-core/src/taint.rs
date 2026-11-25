@@ -761,7 +761,9 @@ impl<R: Resolver> Walk<'_, R> {
                         // The token's payload comes out, nothing of the key: a shared secret's
                         // taint stops here, as at hmac_sha256; the token's goes on, decoded. A key
                         // or a clock computed from a secret is a part of it, as above.
-                        "jwt_verify" if inputs.first().is_some_and(|t| *t > Taint::Clean) || most == Taint::Derived => Taint::Derived,
+                        // Its reach (its trigger, S2) decides whether it runs at all: one decided by
+                        // a secret says so by whether a payload or a failure comes out.
+                        "jwt_verify" if inputs.first().is_some_and(|t| *t > Taint::Clean) || most == Taint::Derived || (crate::takes_trigger(unit) && inputs.last().is_some_and(|t| *t > Taint::Clean)) => Taint::Derived,
                         "jwt_verify" => Taint::Clean,
                         n if PASSES_LITERALLY.contains(&n) => passed(),
                         _ if most == Taint::Clean => Taint::Clean,

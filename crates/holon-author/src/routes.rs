@@ -584,7 +584,7 @@ fn is_call(group: &[&Node], child: u32, port: u32, store: &impl Resolver) -> boo
             .is_some_and(|u| u.outputs.get(port as usize).is_some_and(|p| call_outputs(u, store).contains(&p.name))),
         // A list method whose function does something takes its trigger, and is made as a call is
         // (core's `default_spec`).
-        _ => CALLS.contains(&n.data.name.as_str()) || (port == 0 && PASSES_EXTRA.contains(&n.data.name.as_str()) && n.data.inputs.iter().any(|p| p.name == TRIGGER)),
+        _ => CALLS.contains(&n.data.name.as_str()) || (port == 0 && PASSES_EXTRA.contains(&n.data.name.as_str()) && (holon_core::given_nothing(&n.data.name).is_none() || crate::wire::frozen_value(&n.data.params, "fn").is_some_and(|f| !f.is_empty())) && n.data.inputs.iter().any(|p| p.name == TRIGGER)),
     }
 }
 

@@ -2830,6 +2830,25 @@ impl Observer for Asserting {
         self.timer.failed(path, reason)
     }
     fn asserted(&mut self, path: &[u32], unit: &holon_core::Unit, inputs: &[Option<&Value>]) -> Option<Vec<Option<Value>>> {
+        // A pure leaf that can fail takes its reach last (core's `given_nothing`, S2): only
+        // whether it arrived is read, never its value (with no reviver, which is handed it). So
+        // what it carries (the request record, a secret's mark in it) isn't what the step was
+        // fed: it is held as `true`, which computes the same.
+        let reached = Value::Boolean(true);
+        let standing: Vec<Option<&Value>>;
+        let inputs = match &unit.body {
+            holon_core::UnitBody::Primitive { name }
+                if holon_core::given_nothing(name).is_some()
+                    && !holon_core::tied_as_a_call(name, &unit.params)
+                    && unit.inputs.last().is_some_and(|p| p.name == holon_core::TRIGGER)
+                    && inputs.len() == unit.inputs.len()
+                    && inputs.last().is_some_and(Option::is_some) =>
+            {
+                standing = inputs[..inputs.len() - 1].iter().copied().chain([Some(&reached)]).collect();
+                &standing[..]
+            }
+            _ => inputs,
+        };
         if matches!(unit.body, holon_core::UnitBody::Composite { .. }) || !inputs.iter().flatten().any(|v| self.marks.carried(v)) {
             return None;
         }

@@ -202,7 +202,18 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
     // A higher-order leaf whose function does something takes that function's trigger last, and
     // hands out what it made at a second output (eval.rs `Did`).
     let (mut inputs, mut outputs) = (&unit.inputs[..], &unit.outputs[..]);
+    let mut want_inputs = &entry.inputs[..];
     if crate::PASSES_EXTRA.contains(&name) {
+        // One that takes its reach as a trigger anyway (a `json_parse`, which can fail) takes it
+        // last too, after its extras: one trigger, its reach and its function's alike.
+        if let Some((last, rest)) = want_inputs.split_last()
+            && last.name == crate::TRIGGER
+        {
+            if inputs.last().is_none_or(|p| p.name != crate::TRIGGER) {
+                errors.push(mistake("takes no trigger, where it takes its reach last".to_string()));
+            }
+            want_inputs = rest;
+        }
         if let Some((last, rest)) = inputs.split_last()
             && last.name == crate::TRIGGER
         {
@@ -220,7 +231,7 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
             outputs = rest;
         }
     }
-    for (which, have, want) in [("input", inputs, &entry.inputs[..]), ("output", outputs, &entry.outputs[..])] {
+    for (which, have, want) in [("input", inputs, want_inputs), ("output", outputs, &entry.outputs[..])] {
         let grows = which == "input" && crate::VARIADIC.contains(&name);
         if have.len() < want.len() || (have.len() > want.len() && !grows) {
             errors.push(mistake(format!("has {} {which}s, where the catalog gives it {}", have.len(), want.len())));
@@ -593,25 +604,33 @@ mod tests {
             check(&with(&|u| u.outputs.push(port("out2", &out))), false, format!("{name} with one output more"));
             // One input more: taken where the leaf is variadic and it is named and typed as the
             // compiler's or the editor's "+" makes it, refused anywhere else.
-            let next = next_name(&honest.inputs);
-            let own: Vec<&Type> = honest.inputs.iter().map(|p| &p.ty).collect();
+            // A trigger kept last (a `json_parse`'s reach) stays last: what grows goes before it,
+            // named as if it weren't there.
+            let kept = usize::from(VARIADIC.contains(name) && honest.inputs.last().is_some_and(|p| p.name == crate::TRIGGER));
+            let bare = &honest.inputs[..honest.inputs.len() - kept];
+            let grow = |u: &mut Unit, p: Port| {
+                let at = u.inputs.len() - kept;
+                u.inputs.insert(at, p);
+            };
+            let next = next_name(bare);
+            let own: Vec<&Type> = bare.iter().map(|p| &p.ty).collect();
             let variadic = VARIADIC.contains(name);
             let first = own.first().copied().cloned().unwrap_or(Type::Any);
             let last = own.last().copied().cloned().unwrap_or(Type::Any);
             for ty in [first, last] {
-                check(&with(&|u| u.inputs.push(port(&next, &ty))), variadic, format!("{name} with one more input, {next}: {ty:?}"));
+                check(&with(&|u| grow(u, port(&next, &ty))), variadic, format!("{name} with one more input, {next}: {ty:?}"));
             }
-            check(&with(&|u| u.inputs.push(port(&next, &Type::Any))), variadic && (PASSES_EXTRA.contains(name) || own.contains(&&Type::Any)), format!("{name} with one more input, {next}: Any"));
-            check(&with(&|u| u.inputs.push(port("zz", &own.first().copied().cloned().unwrap_or(Type::Any)))), false, format!("{name} with one more input, misnamed"));
-            check(&with(&|u| u.inputs.push(port(&next, &unlike(&own)))), false, format!("{name} with one more input, of a type it has none of"));
+            check(&with(&|u| grow(u, port(&next, &Type::Any))), variadic && (PASSES_EXTRA.contains(name) || own.contains(&&Type::Any)), format!("{name} with one more input, {next}: Any"));
+            check(&with(&|u| grow(u, port("zz", &own.first().copied().cloned().unwrap_or(Type::Any)))), false, format!("{name} with one more input, misnamed"));
+            check(&with(&|u| grow(u, port(&next, &unlike(&own)))), false, format!("{name} with one more input, of a type it has none of"));
             if variadic {
                 seen += 1;
                 // Three more, as the "+" names them, each as the first is typed.
                 let grown = with(&|u| {
                     for _ in 0..3 {
-                        let n = next_name(&u.inputs);
+                        let n = next_name(&u.inputs[..u.inputs.len() - kept]);
                         let ty = u.inputs[0].ty.clone();
-                        u.inputs.push(port(&n, &ty));
+                        grow(u, port(&n, &ty));
                     }
                 });
                 check(&grown, true, format!("{name} grown by three"));

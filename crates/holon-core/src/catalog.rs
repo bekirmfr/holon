@@ -786,6 +786,31 @@ pub fn can_fail(name: &str) -> Option<(&'static str, &'static str)> {
     CAN_FAIL.iter().find(|(leaf, _, _)| *leaf == name).map(|&(_, error, message)| (error, message))
 }
 
+/// The pure steps that can fail ([`CAN_FAIL`] but the [`CALLS`]), each with the message it fails
+/// with where it is reached and handed nothing (decision 2 of the text-means-JavaScript design:
+/// "once reached, such a step gives a value or a failure, never neither; not reached: nothing,
+/// and no failure"). Its error's name is the leaf's own ([`can_fail`]). Each takes a
+/// [`TRIGGER`] last, its reach: not reached, it gives nothing and no failure.
+pub const FAILS_WHEN_REACHED: &[(&str, &str)] = &[
+    ("json_parse", "JSON.parse: nothing to read"),
+    ("csv_parse", "csv_parse: nothing to read"),
+    ("xml_parse", "xml_parse: nothing to read"),
+    ("uri_decode", "uri_decode: nothing to read"),
+    ("base64", "base64: nothing to read"),
+    ("gunzip", "gunzip: nothing to read"),
+    ("unzip", "unzip: nothing to read"),
+    ("jwt_decode", "jwt_decode: nothing to read"),
+    ("jwt_verify", "jwt_verify: nothing to read"),
+    ("pgp_verify", "pgp_verify: nothing to read"),
+    ("pgp_key", "pgp_key: nothing to read"),
+];
+
+/// The message pure step `name` fails with where it is reached and handed nothing, if it is one
+/// ([`FAILS_WHEN_REACHED`]).
+pub fn given_nothing(name: &str) -> Option<&'static str> {
+    FAILS_WHEN_REACHED.iter().find(|(leaf, _)| *leaf == name).map(|&(_, message)| message)
+}
+
 /// The kinds of an outbound request's `{status: 0, error}` answer (outbound.rs `failure`) that
 /// are failures: the request gives its failure, not that answer. None yet: which ones is the
 /// owner's to decide (the text-means-JavaScript design, §8.1, "a request that cannot
@@ -877,9 +902,11 @@ pub const TRIGGERED: &[&str] = &[
 /// where it is reached; not connected, never.
 pub const WAITS: &[&str] = &["await", "approval"];
 
-/// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]) or a wait ([`WAITS`]).
+/// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), or a
+/// pure step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a
+/// failure) from "nobody asked" (nothing).
 pub fn takes_a_trigger(name: &str) -> bool {
-    TRIGGERED.contains(&name) || WAITS.contains(&name)
+    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some()
 }
 
 /// The sinks that answer: each asks the far side to do something and gives back what it said.
@@ -893,6 +920,13 @@ pub const CALLS: &[&str] = &["http_request", "http_upload", "http_stream", "flow
 /// and the editor's replay starts from it as the run does.
 pub fn made_when_tied(name: &str) -> bool {
     CALLS.contains(&name) || PASSES_EXTRA.contains(&name)
+}
+
+/// [`made_when_tied`] for a placed leaf `name` with `params`: a pure step that can fail is tied to
+/// its reach whatever it does ([`FAILS_WHEN_REACHED`]), so a `json_parse` is made as a call only
+/// with a function (`fn`, its reviver); without one it is a value, computed where it is read.
+pub fn tied_as_a_call(name: &str, params: &[crate::Param]) -> bool {
+    made_when_tied(name) && (given_nothing(name).is_none() || params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty())))
 }
 
 /// The leaves whose value the host supplies as the run starts (`Resolver::sourced`): the clock, the

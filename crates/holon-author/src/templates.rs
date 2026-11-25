@@ -364,6 +364,7 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 e(B, 0, 2, 0),
                 e(B, 0, 3, 0),
                 e(3, 0, 4, 0),
+                e(B, 0, 4, 1), // the parse is reached where the request is
                 e(B, 0, B, 0), // request: the record itself
                 e(0, 0, B, 1),
                 e(1, 0, B, 2),
@@ -384,7 +385,7 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 leaf("field", vec![frozen("name", "text")])?,
                 leaf("json_parse", vec![])?,
             ];
-            let edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2), e(3, 0, B, 3)];
+            let edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, 3, 1), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2), e(3, 0, B, 3)];
             Ok(composite(children, edges, inputs, outputs))
         }
 
@@ -511,6 +512,7 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 e(3, 0, 25, 1),
                 e(25, 0, 12, 0),
                 e(6, 0, 13, 0),
+                e(B, 0, 13, 1),
                 e(B, 2, 14, 0),
                 e(13, 0, 14, 1),
                 e(14, 0, 16, 0),
@@ -518,6 +520,7 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 e(12, 0, 17, 0),
                 e(16, 0, 17, 1),
                 e(8, 0, 18, 0),
+                e(B, 0, 18, 1),
                 e(17, 0, 19, 0),
                 e(18, 0, 19, 1),
                 e(19, 0, B, 0),

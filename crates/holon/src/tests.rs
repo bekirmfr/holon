@@ -5130,7 +5130,12 @@ fn leaf(name: &str, params: Vec<Param>, inputs: Vec<(&str, Type)>, out: Type) ->
     Unit {
         body: UnitBody::Primitive { name: name.into() },
         params,
-        inputs: inputs.into_iter().map(|(n, ty)| Port { name: n.into(), ty }).collect(),
+        inputs: inputs
+            .into_iter()
+            .map(|(n, ty)| Port { name: n.into(), ty })
+            // A pure step that can fail takes its reach last (S2 step 2), tied by `endpoint`.
+            .chain(holon_core::given_nothing(name).map(|_| Port { name: holon_core::TRIGGER.into(), ty: Type::Any }))
+            .collect(),
         // A step that can fail gives its failure on a second output (core's `CAN_FAIL`).
         outputs: std::iter::once(Port { name: "out".into(), ty: out })
             .chain(holon_core::can_fail(name).map(|_| Port { name: holon_core::FAILED.into(), ty: Type::Record }))

@@ -536,7 +536,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         // A function's own trigger, for any call; a handler's, or what a wait gave past it, for
         // a leaf's call (a start, a request), which the text writes in its branch. A function
         // placed in a handler's branch keeps its tie, written as the `if` it is made in (`ifs`).
-        let call = n.data.body == PlacedBody::Primitive && CALLS.contains(&n.data.name.as_str());
+        let call = n.data.body == PlacedBody::Primitive && (CALLS.contains(&n.data.name.as_str()) || holon_core::given_nothing(&n.data.name).is_some());
         if !leaf(g, "guard") || feeds(g) != 1 || !into(g, "value").is_some_and(|v| own_trigger(v) || (call && (tie(v, TRIGGER) || waits(v)))) {
             continue;
         }
@@ -2491,7 +2491,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     /// needs it: it keeps its binding, a statement of its own.
     fn made_before_a_branch(&self, node: &Node) -> bool {
         // A list method whose function does something is made as a call is.
-        (CALLS.contains(&node.data.name.as_str()) || PASSES_EXTRA.contains(&node.data.name.as_str())) && self.g.block_tied.contains(&node.id) && self.lands_in_a_branch(node)
+        (CALLS.contains(&node.data.name.as_str()) || holon_core::given_nothing(&node.data.name).is_some() || PASSES_EXTRA.contains(&node.data.name.as_str())) && self.g.block_tied.contains(&node.id) && self.lands_in_a_branch(node)
     }
 
     /// Whether `node`'s one use, followed through the nodes that print inline, is a branch of a
@@ -2501,6 +2501,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         let next = self.g.node(to);
         match (next.data.name.as_str(), input.as_str()) {
             ("guard", "value") | ("coalesce", "b") => true,
+            // `&&` and `||` read an operand after the first only while those before it decide
+            // nothing: the lowering ties a step there to them (lower.rs's `binary`).
+            ("and" | "or", input) if input != "a" => true,
             _ => self.inline(next) && self.lands_in_a_branch(next),
         }
     }

@@ -332,10 +332,12 @@ pub fn passes_extra_primitives() -> Vec<String> {
 }
 
 /// Whether leaf `name`, tied to a trigger, is made when the trigger arrives whatever reads its
-/// answer (core's `made_when_tied`): a replay starts from it, as the run does.
+/// answer (core's `tied_as_a_call`, `reviver` whether its `fn` is set): a replay starts from it,
+/// as the run does.
 #[wasm_bindgen]
-pub fn made_when_tied(name: &str) -> bool {
-    holon_core::made_when_tied(name)
+pub fn made_when_tied(name: &str, reviver: bool) -> bool {
+    let params = if reviver { vec![holon_core::Param::frozen("fn", "set")] } else { vec![] };
+    holon_core::tied_as_a_call(name, &params)
 }
 
 /// Whether a step is held back, so core doesn't run it (core's `held`, the one rule): `leaf` is

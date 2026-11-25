@@ -66,7 +66,7 @@ $ holon check hook.holon.ts
 stripe-to-slack: 18 nodes, 19 wires
 a server on :8103
   POST /stripe
-unit 948d655e959b6666…
+unit 98bdd7cb1e542c77…
 it may:
   read the clock
   call https://hooks.slack.com

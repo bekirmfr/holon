@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use holon_core::{encode_preimage, interface_of, parse_hash, validate, Hash, MapResolver, Resolver, Unit, UnitBody, BOUNDARY, CALLS, DID, PASSES_EXTRA, TRIGGER, VARIADIC};
+use holon_core::{encode_preimage, interface_of, parse_hash, validate, Hash, MapResolver, Resolver, Unit, UnitBody, BOUNDARY, DID, PASSES_EXTRA, TRIGGER, VARIADIC};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -176,7 +176,7 @@ pub fn call_outputs(unit: &Unit, store: &impl Resolver) -> Vec<String> {
             // A list method whose function does something is made as a call is (core's
             // `default_spec`): its answer, and what it hands out.
             UnitBody::Primitive { name } => {
-                (CALLS.contains(&name.as_str()) || PASSES_EXTRA.contains(&name.as_str())) && edges.iter().any(|t| t.to_child == e.from_child && child.inputs.get(t.to_port as usize).is_some_and(|p| p.name == TRIGGER))
+                holon_core::tied_as_a_call(name, &child.params) && edges.iter().any(|t| t.to_child == e.from_child && child.inputs.get(t.to_port as usize).is_some_and(|p| p.name == TRIGGER))
             }
             UnitBody::Composite { .. } => {
                 let theirs = placed.entry(e.from_child).or_insert_with(|| call_outputs(child, store));
@@ -411,11 +411,15 @@ impl FlowBuilder {
         if inputs < n.data.min_inputs {
             return Err(format!("{} takes at least {} inputs", n.data.name, n.data.min_inputs));
         }
+        // A trigger stays last (a `json_parse`'s reach): the inputs grow before it, named as if
+        // it weren't there, as core's `validate` reads them.
+        let trigger = n.data.inputs.last().is_some_and(|p| p.name == TRIGGER);
         while n.data.inputs.len() < inputs {
-            let name = next_port_name(&n.data.inputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
+            let own = n.data.inputs.len() - usize::from(trigger);
+            let name = next_port_name(&n.data.inputs[..own].iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
             // map's and fold's extra inputs are whatever their function takes after the item.
             let ty = if PASSES_EXTRA.contains(&n.data.name.as_str()) { WType::Any } else { n.data.inputs.first().map(|p| p.ty.clone()).unwrap_or(WType::Any) };
-            n.data.inputs.push(WPort { name, ty });
+            n.data.inputs.insert(own, WPort { name, ty });
         }
         Ok(())
     }
@@ -428,7 +432,8 @@ impl FlowBuilder {
         if !PASSES_EXTRA.contains(&n.data.name.as_str()) {
             return Err(format!("{} takes no function", n.data.name));
         }
-        if trigger {
+        // One that takes its reach anyway (a `json_parse`) has its trigger already: one serves both.
+        if trigger && n.data.inputs.last().is_none_or(|p| p.name != TRIGGER) {
             n.data.inputs.push(WPort { name: TRIGGER.into(), ty: WType::Any });
         }
         if did {

@@ -857,7 +857,7 @@ declare module "holon" {
   export function uri_encode(...args: any[]): any
 
   /**
-   * `uri_decode(text: Text) -> out: Text, failed: Record  {set: component}`
+   * `uri_decode(text: Text, trigger: Any) -> out: Text, failed: Record  {set: component}`
    *
    * A text with its %XX escapes read back as UTF-8: decodeURIComponent, decodeURI (uri, which leaves ;/?:@&=+$,# escaped). Nothing for an escape that isn't valid.
    */
@@ -1207,7 +1207,7 @@ declare module "holon" {
   export function type_of(...args: any[]): any
 
   /**
-   * `json_parse(text: Text) -> out: Any, failed: Record  {fn}`
+   * `json_parse(text: Text, trigger: Any) -> out: Any, failed: Record  {fn}`
    *
    * Reads JSON text into a value (records, lists, numbers, text…); nothing when it isn't valid JSON. With fn, a function of each key and value, applied from the inside out, its answer standing in for the value (JSON.parse(t, reviver)); one it answers nothing for is left out.
    */
@@ -1305,7 +1305,7 @@ declare module "holon" {
   export function hex(...args: any[]): any
 
   /**
-   * `base64(text: Text) -> out: Text, failed: Record  {mode: encode, alphabet: standard, bytes: utf8}`
+   * `base64(text: Text, trigger: Any) -> out: Text, failed: Record  {mode: encode, alphabet: standard, bytes: utf8}`
    *
    * Encodes text as base64, or decodes it back; standard or URL-safe alphabet. Its bytes are the text's UTF-8, or with latin1 each character one byte: btoa(s), atob(s).
    */
@@ -1410,7 +1410,7 @@ declare module "holon" {
   export function decimal_compare(...args: any[]): any
 
   /**
-   * `csv_parse(text: Text) -> out: List<Any>, failed: Record  {header: first_row, separator: ,}`
+   * `csv_parse(text: Text, trigger: Any) -> out: List<Any>, failed: Record  {header: first_row, separator: ,}`
    *
    * Reads CSV (RFC 4180): with header first_row (the default), a list of records keyed by the first row's names; with none, a list of lists. Every field is a text. Nothing for a malformed file: a quote that never closes, a row with more or fewer fields than the header, a column named twice.
    */
@@ -1424,7 +1424,7 @@ declare module "holon" {
   export function csv_format(...args: any[]): any
 
   /**
-   * `xml_parse(text: Text) -> out: List<Any>, failed: Record`
+   * `xml_parse(text: Text, trigger: Any) -> out: List<Any>, failed: Record`
    *
    * Reads XML 1.0 into its root element, a list as JsonML writes one: the name, then a record of its attributes when it has any, then its children in order, each an element or a text. Names are kept as written, a prefix too; comments, instructions and the white space between elements are dropped. Nothing for text that isn't well-formed, or that has a DOCTYPE: no entity is ever defined or fetched.
    */
@@ -1466,7 +1466,7 @@ declare module "holon" {
   export function gzip(...args: any[]): any
 
   /**
-   * `gunzip(bytes: Bytes) -> out: Bytes, failed: Record`
+   * `gunzip(bytes: Bytes, trigger: Any) -> out: Bytes, failed: Record`
    *
    * The bytes inside a gzip, each member's joined. Nothing for a header, checksum or length that is wrong, bytes after the last member that aren't another, or past 64 MiB inflated.
    */
@@ -1480,21 +1480,21 @@ declare module "holon" {
   export function zip(...args: any[]): any
 
   /**
-   * `unzip(bytes: Bytes) -> out: Record, failed: Record`
+   * `unzip(bytes: Bytes, trigger: Any) -> out: Record, failed: Record`
    *
    * A zip's files, a record of name to bytes, its directories left out. Nothing for what isn't a zip, an entry encrypted or compressed other than stored or deflated, a checksum or size that doesn't match, two entries of one name, the 64-bit form, more than 10,000 files or past 64 MiB inflated.
    */
   export function unzip(...args: any[]): any
 
   /**
-   * `jwt_verify(token: Text, key: Any, now: Number) -> out: Record, failed: Record  {issuer, audience, leeway: 0}`
+   * `jwt_verify(token: Text, key: Any, now: Number, trigger: Any) -> out: Record, failed: Record  {issuer, audience, leeway: 0}`
    *
    * A JWT's claims, its payload as a record, when its signature verifies with key and they hold at now (seconds, as exp is): exp required and after now, nbf not after it, each widened by leeway; iss equal to issuer and aud holding audience, each when given. The key decides the algorithm, never the token: a shared secret (a text or bytes that isn't a public key, at least the hash's length) allows HS256, HS384 and HS512; an RSA key (2,048 to 4,096 bits) RS256 to PS512; a P-256 key ES256; an Ed25519 key EdDSA. A public key is a PEM (a text or bytes), a DER key (bytes) or a JWK (a record or its JSON), whatever whitespace or byte-order mark comes first, and never a secret; a JWKS gives the key the token's kid names. Nothing for a token that doesn't verify, alg none, or crit.
    */
   export function jwt_verify(...args: any[]): any
 
   /**
-   * `jwt_decode(token: Text) -> out: Record, failed: Record`
+   * `jwt_decode(token: Text, trigger: Any) -> out: Record, failed: Record`
    *
    * A JWT's header and payload, {header, payload}, verifying nothing: what it says before it is trusted, to pick the key that checks it. Nothing for what isn't three base64url parts whose header and payload are JSON objects.
    */
@@ -1508,14 +1508,14 @@ declare module "holon" {
   export function pgp_encrypt(...args: any[]): any
 
   /**
-   * `pgp_verify(data: Any, signature: Any, keys: Any, now: Number) -> out: Record, failed: Record`
+   * `pgp_verify(data: Any, signature: Any, keys: Any, now: Number, trigger: Any) -> out: Record, failed: Record`
    *
    * {signer, key, created} when one of signature's signatures (detached, armored or bytes) over data verifies with one of keys: the primary key's fingerprint, the signing key's, and when it signed. The key must be able to sign and be valid when it signed (not expired, not revoked; a subkey bound by its primary and its own back-signature), the signature made no later than now and not expired at it, over SHA-224 to SHA-512. A text signature is over the data with CR LF line endings. Nothing otherwise, SHA-1 signatures included.
    */
   export function pgp_verify(...args: any[]): any
 
   /**
-   * `pgp_key(key: Any) -> out: Record, failed: Record`
+   * `pgp_key(key: Any, trigger: Any) -> out: Record, failed: Record`
    *
    * What one public key says, as its own signatures bear out: {fingerprint, user_ids, created, expires, revoked}, its fingerprint as GnuPG writes it (40 hex digits, upper case), expires absent when it never does. What a person compares before trusting a key. Nothing for several keys at once, a secret key, or a key no self-signature holds for.
    */

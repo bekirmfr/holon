@@ -487,13 +487,37 @@ struct Fails {
     at: usize,
     name: &'static str,
     message: &'static str,
+    /// What a pure one fails with where it is reached and handed nothing
+    /// ([`crate::FAILS_WHEN_REACHED`]); a call is held instead (`holds_back`).
+    nothing: Option<&'static str>,
+}
+
+/// Whether a pure step that can fail failed, and how.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Failed {
+    No,
+    /// Reached and handed nothing ([`crate::FAILS_WHEN_REACHED`]).
+    Nothing,
+    /// Given every input and giving nothing: what JavaScript throws there.
+    Bad,
 }
 
 impl Fails {
     fn of(unit: &Unit) -> Option<Fails> {
         let UnitBody::Primitive { name } = &unit.body else { return None };
         let (error, message) = crate::catalog::can_fail(name)?;
-        crate::catalog::failed_output(unit).map(|at| Fails { at, name: error, message })
+        crate::catalog::failed_output(unit).map(|at| Fails { at, name: error, message, nothing: crate::given_nothing(name) })
+    }
+
+    /// Its outputs for its value `value` and how it `failed`: reached and handed nothing, that
+    /// failure; giving nothing on what it was handed, its own.
+    fn of_failed(self, unit: &Unit, value: Slot, failed: Failed) -> Slots {
+        let failure = match failed {
+            Failed::No => None,
+            Failed::Nothing => self.nothing.map(|m| crate::catalog::failure(self.name, m)),
+            Failed::Bad => Some(self.failure()),
+        };
+        self.slots(unit, value, failure)
     }
 
     /// The outputs of a leaf whose value is `value`: its failure where it `failed`, nothing on
@@ -752,7 +776,8 @@ fn eval_as(
 ) -> Slots {
     // A sink's trigger only has to be there (the composite holds it back while a wired one is
     // absent): it is dropped here, so the leaf computes on its own inputs as it always did.
-    let inputs = if kind.takes_trigger && inputs.len() == unit.inputs.len() { &inputs[..inputs.len() - 1] } else { inputs };
+    // A `json_parse` with a reviver keeps it, for a function that does something (`eval_json`).
+    let inputs = if kind.takes_trigger && inputs.len() == unit.inputs.len() && !matches!(kind.body, Body::Json(_)) { &inputs[..inputs.len() - 1] } else { inputs };
     match (kind.body, &unit.body) {
         (Body::Map, _) => handed_out(unit, |fx| eval_map(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         // `fold` is the one iteration primitive (the universal list donor). It threads an
@@ -761,7 +786,7 @@ fn eval_as(
         (Body::Test(test), _) => handed_out(unit, |fx| eval_test(test, &mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::SortBy, _) => handed_out(unit, |fx| eval_sort_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
-        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut lent(inputs), &unit.params, resolver, observer, path, fx, failed)),
+        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut lent(inputs), unit, resolver, observer, path, fx, failed)),
         (Body::Ask(request), _) => {
             let outs = ask(request.build(inputs, &unit.params), observer, path);
             match (kind.fails, &unit.body) {
@@ -814,6 +839,12 @@ fn eval_as(
             // therefore fires only when every declared input is present, exactly as a
             // fixed-arity leaf already does.
             let nothing = || smallvec![Slot::Absent; unit.outputs.len().max(1)];
+            // Reached and handed nothing, a pure step that can fail fails (decision 2).
+            if let Some(fails) = kind.fails.filter(|f| f.nothing.is_some())
+                && inputs.iter().any(Option::is_none)
+            {
+                return fails.of_failed(unit, Slot::Absent, Failed::Nothing);
+            }
             if variadic && inputs.iter().any(Option::is_none) {
                 return nothing();
             }
@@ -863,14 +894,14 @@ fn eval_as(
 #[inline(never)]
 fn eval_given<'r>(unit: &'r Unit, kind: &NodeKind, args: &mut Args<'_>, resolver: &'r impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>) -> Slots {
     // A sink's trigger only has to be there, as `eval_as` reads it.
-    let n = if kind.takes_trigger && args.len() == unit.inputs.len() { args.len() - 1 } else { args.len() };
+    let n = if kind.takes_trigger && args.len() == unit.inputs.len() && !matches!(kind.body, Body::Json(_)) { args.len() - 1 } else { args.len() };
     match (kind.body, &unit.body) {
         (Body::Map, _) => handed_out(unit, |fx| eval_map(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::Fold, _) => handed_out(unit, |fx| eval_fold(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::Test(test), _) => handed_out(unit, |fx| eval_test(test, &mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::SortBy, _) => handed_out(unit, |fx| eval_sort_by(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut args[..n], &unit.params, resolver, observer, path, fx)),
-        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut args[..n], &unit.params, resolver, observer, path, fx, failed)),
+        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut args[..n], unit, resolver, observer, path, fx, failed)),
         (_, UnitBody::Composite { children, edges }) => eval_composite(unit, children, edges, &mut args[..n], resolver, observer, path),
         // A leaf that can fail is computed lent, where its failure is told apart.
         (Body::Leaf { variadic, op: Some(op) }, UnitBody::Primitive { name }) if kind.fails.is_none() && args.iter().any(|a| matches!(a, Some(Cow::Owned(v)) if heavy(v))) => {
@@ -2531,7 +2562,7 @@ fn has_cycle(n: usize, edges: &[Edge]) -> bool {
 /// that does something (it takes a trigger) and one with optional ports (an `http_request`'s
 /// headers and body), whose wired port left absent means it doesn't fire.
 pub fn holds_back(name: &str) -> bool {
-    primitives::has_optional_ports(name) || crate::takes_a_trigger(name)
+    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && crate::given_nothing(name).is_none())
 }
 
 /// Whether a step is held back: core doesn't run it, and every output is absent. Its trigger is
@@ -2545,7 +2576,7 @@ pub fn holds_back(name: &str) -> bool {
 /// reader of a run (explain, `holon runs --run N`, the editor's view mode through the wasm) says
 /// a step it holds wasn't run, though the run's record, which notes the step, is left as it is.
 pub fn held<'a>(holds_back: bool, ports: impl IntoIterator<Item = &'a str>, wired: impl Fn(usize) -> bool, arrived: impl Fn(usize) -> bool) -> bool {
-    ports.into_iter().enumerate().any(|(p, name)| if wired(p) { holds_back && !arrived(p) } else { name == crate::TRIGGER })
+    ports.into_iter().enumerate().any(|(p, name)| if wired(p) { (holds_back || name == crate::TRIGGER) && !arrived(p) } else { name == crate::TRIGGER })
 }
 
 /// Kahn's algorithm over in-range child→child edges, emitting a deterministic order
@@ -2891,7 +2922,24 @@ fn eval_group_by(inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolv
 /// replacer's decides which members are visited). The `k`th application asks at the node's path
 /// then `k`, in the walk's order.
 #[allow(clippy::too_many_arguments)]
-fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolver: &impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>, fx: Option<&mut Did>, failed: &mut bool) -> Slot {
+fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], leaf: &Unit, resolver: &impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>, fx: Option<&mut Did>, failed: &mut Failed) -> Slot {
+    let params = &leaf.params[..];
+    // A parse is reached by its trigger, last (the composite held it where that didn't arrive):
+    // handed nothing there, it fails (decision 2). Its function is handed the trigger only where
+    // it does something and so takes one.
+    let reached = json == Json::Parse && leaf.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) && inputs.len() == leaf.inputs.len();
+    let inputs = match reached {
+        true => {
+            let k = inputs.len() - 1;
+            if inputs[..k].iter().any(Option::is_none) {
+                *failed = Failed::Nothing;
+                return Slot::Absent;
+            }
+            let takes = function(params, resolver).is_some_and(|f| f.inputs.last().is_some_and(|p| p.name == crate::TRIGGER));
+            if takes { inputs } else { &mut inputs[..k] }
+        }
+        false => inputs,
+    };
     if !matches!(inputs.first(), Some(Some(_))) || !present(&inputs[1..]) {
         return Slot::Absent;
     }
@@ -2929,7 +2977,7 @@ fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param]
             let Value::Text(text) = first else { return Slot::Absent };
             let Some(parsed) = crate::json::parse(text) else {
                 // A text that isn't JSON: the parse failed, whatever its function would do.
-                *failed = true;
+                *failed = Failed::Bad;
                 return Slot::Absent;
             };
             // Each answer stands where its value was, as deep as 64: what it built nests within
@@ -3113,14 +3161,14 @@ impl Did {
 /// A JSON leaf with its function ([`eval_json`]): its answer, its failure on its `failed` output
 /// where it is a `json_parse` given a text that isn't JSON, and what its function made on its
 /// `did` one when it has one, each at its own output.
-fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mut bool) -> Slot) -> Slots {
+fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mut Failed) -> Slot) -> Slots {
     let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
     let mut did = Did::default();
-    let mut failed = false;
+    let mut failed = Failed::No;
     let answer = run(did_at.map(|_| &mut did), &mut failed);
     let pending = answer == Slot::Pending;
     let mut outs: Slots = match kind.fails {
-        Some(fails) => fails.slots(unit, answer, failed.then(|| fails.failure())),
+        Some(fails) => fails.of_failed(unit, answer, failed),
         None => {
             let mut outs: Slots = smallvec![answer];
             outs.resize(unit.outputs.len().max(1), Slot::Absent);
@@ -3387,10 +3435,11 @@ mod tests {
         }
     }
 
-    /// Every step that can fail (catalog's `CAN_FAIL`, S2 step 1), on two inputs it fails on, one
-    /// it doesn't where one is easy to write, and with its first input missing: reached with every
-    /// input, it gives its value or its failure, never both and never neither; given nothing, it
-    /// gives nothing and no failure (decision 2's "not reached: nothing, and no failure"). Its
+    /// Every pure step that can fail (catalog's `CAN_FAIL`, S2 steps 1 and 2), on two inputs it
+    /// fails on, one it doesn't where one is easy to write, and with its first input missing:
+    /// reached, it gives its value or its failure, never both and never neither, a failure of its
+    /// own where it was handed nothing (`FAILS_WHEN_REACHED`); not reached, nothing and no failure
+    /// (decision 2). Its
     /// failure is `{name, message}`, the same fixed words whatever it was given, so two runs that
     /// differ only in what a secret made its input can't differ in it (taint.rs's
     /// `a_failure_is_the_secrets_where_its_value_is` checks the rest). Alone, under a composite
@@ -3442,17 +3491,32 @@ mod tests {
                 assert_eq!(alone, eager, "{name} on {inputs:?}: lazily and eagerly");
                 alone
             };
+            // Reached: its trigger, last, arrived.
+            let reached = |inputs: &[Value]| inputs.iter().cloned().map(Some).chain([Some(Value::Boolean(true))]).collect::<Vec<_>>();
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
             for inputs in &failing {
-                let outs = ways(&inputs.iter().cloned().map(Some).collect::<Vec<_>>());
+                let outs = ways(&reached(inputs));
                 assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(failure.clone())), "{name} on {inputs:?}: its failure, and no value");
             }
-            if let Some(inputs) = passing {
-                let outs = ways(&inputs.iter().cloned().map(Some).collect::<Vec<_>>());
+            if let Some(inputs) = &passing {
+                let outs = ways(&reached(inputs));
                 assert!(outs[0].is_some() && outs[failed].is_none(), "{name} on {inputs:?}: its value, and no failure: {outs:?}");
             }
-            let mut missing: Vec<Option<Value>> = failing[0].iter().cloned().map(Some).collect();
+            // Reached and handed nothing: its failure for that, in its own fixed words.
+            let nothing = crate::failure(error, crate::given_nothing(name).expect("a pure one"));
+            let mut missing = reached(&failing[0]);
             missing[0] = None;
-            assert!(ways(&missing).iter().all(Option::is_none), "{name}, its first input missing: nothing, and no failure");
+            let outs = ways(&missing);
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(nothing)), "{name}, reached and its first input missing: its failure");
+            // Not reached (its trigger wired and not arrived), as a flow runs it: nothing, and no
+            // failure, whatever it was handed.
+            for inputs in failing.iter().chain(&passing) {
+                let mut held = reached(inputs);
+                *held.last_mut().unwrap() = None;
+                let under = eval(&root, &held, &r).into_vec();
+                assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} not reached: lazily and eagerly");
+                assert!(under.iter().all(Option::is_none), "{name} not reached: nothing, and no failure: {under:?}");
+            }
         }
     }
 
@@ -4916,6 +4980,10 @@ mod tests {
         let first = if name == "json_parse" { "text" } else { "value" };
         let mut inputs = vec![Port { name: first.into(), ty: Type::Any }];
         inputs.extend((0..extras).map(|i| Port { name: format!("extra{i}"), ty: Type::Any }));
+        // A parse takes its reach last (S2 step 2), handed to the reviver only where it takes one.
+        if name == "json_parse" {
+            inputs.push(Port { name: crate::TRIGGER.into(), ty: Type::Any });
+        }
         let mut params = vec![Param::frozen("fn", hex(fn_hash))];
         params.extend(more.iter().map(|&(k, v)| Param::frozen(k, v)));
         Unit { body: UnitBody::Primitive { name: name.into() }, params, inputs, outputs: vec![Port { name: "out".into(), ty: Type::Any }] }
@@ -4962,7 +5030,10 @@ mod tests {
             (json_leaf("json_stringify", &tens, 1, &[]), vec![crate::json::parse("[4]"), Some(num(10.0))], None),
             (json_leaf("json_stringify", &value_of, 0, &[("keys", r#"["a"]"#)]), vec![crate::json::parse(r#"{"a": 1}"#)], None),
         ];
-        for (unit, inputs, want) in cases {
+        for (unit, mut inputs, want) in cases {
+            if unit.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) {
+                inputs.push(Some(Value::Boolean(true)));
+            }
             assert_eq!(eval(&unit, &inputs, &r).into_vec(), vec![want.clone()], "{unit:?} on {inputs:?}");
             assert_eq!(eval_eager(&unit, &inputs, &r), vec![want], "{unit:?} on {inputs:?}, eagerly");
         }

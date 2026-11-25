@@ -725,7 +725,8 @@ impl<'a> Lowerer<'a> {
         // A call in a branch is made where JavaScript evaluates it: where the run reaches its
         // statement and every branch around it is taken, read or not. Its trigger says so, as a
         // function's placed there (`branch_ties`), and its answer is kept as a call's.
-        if self.cur().branches > 0 && CALLS.contains(&leaf) {
+        // So is a pure step that can fail (a parse): reached there, handed nothing, it fails.
+        if self.cur().branches > 0 && (CALLS.contains(&leaf) || holon_core::given_nothing(leaf).is_some()) {
             self.frame().in_branches.insert(id.clone());
             self.frame().branch_fns.push(id.clone());
         }
@@ -1926,7 +1927,7 @@ impl<'a> Lowerer<'a> {
                 let Some(d) = self.b.data(id) else { continue };
                 let answers: Vec<String> = match &d.body {
                     // A list method whose function does something is made as a call is.
-                    PlacedBody::Primitive if CALLS.contains(&d.name.as_str()) || PASSES_EXTRA.contains(&d.name.as_str()) => {
+                    PlacedBody::Primitive if CALLS.contains(&d.name.as_str()) || (PASSES_EXTRA.contains(&d.name.as_str()) && (holon_core::given_nothing(&d.name).is_none() || crate::wire::frozen_value(&d.params, "fn").is_some_and(|f| !f.is_empty()))) => {
                         let tied = self.b.is_wired(id, TRIGGER) || wiring_in.iter().any(|(_, node, input)| node == id && input == TRIGGER);
                         // Not its failure (`failed`): reached only through a catch; the reader wires none yet (S2 step 1).
                         if tied { d.outputs.iter().filter(|o| o.name != FAILED).map(|o| o.name.clone()).collect() } else { vec![] }
@@ -3283,12 +3284,13 @@ impl<'a> Lowerer<'a> {
             }
         }
         let grown = inputs.len() + extra.len() + captured.len();
-        let names = Self::variadic_ports(inputs, grown);
+        // The extras are named as the "+" names them, before a trigger kept last (a parse's reach).
+        let names = Self::variadic_ports(&inputs[..fillable], fillable + extra.len() + captured.len());
         for (i, e) in extra.iter().enumerate() {
-            vals.push((names[inputs.len() + i].clone(), self.expr(e)?));
+            vals.push((names[fillable + i].clone(), self.expr(e)?));
         }
         for (i, c) in captured.into_iter().enumerate() {
-            vals.push((names[inputs.len() + extra.len() + i].clone(), c));
+            vals.push((names[fillable + extra.len() + i].clone(), c));
         }
         let v = self.node(leaf, &params, span)?;
         let Val::Out { id, .. } = &v else { unreachable!() };
@@ -6265,28 +6267,31 @@ route.get("/x", () => {
             });
             let (_, unit) = crate::composites::resolve(&store, &hash.expect("f is placed")).unwrap();
             assert!(store.units().any(|u| matches!(&u.body, holon_core::UnitBody::Primitive { name } if name == leaf)), "{body} uses {leaf}");
+            // A function with a step that can fail (a parse) takes its reach, last: it is called.
+            let reached = unit.inputs.last().is_some_and(|p| p.name == TRIGGER);
+            let given = |n: usize| -> Vec<Option<Value>> { std::iter::once(Some(given(n))).chain(reached.then_some(Some(Value::Boolean(true)))).collect() };
             let steps = |n: usize| {
                 let mut b = Budgeted::new(u64::MAX);
-                eval_observed(unit, &[Some(given(n))], &store, &mut b);
+                eval_observed(unit, &given(n), &store, &mut b);
                 u64::MAX - b.left
             };
             let (few, many) = (steps(20), steps(40));
             let mut one_by_one = OneByOne(0);
-            eval_observed(unit, &[Some(given(40))], &store, &mut one_by_one);
+            eval_observed(unit, &given(40), &store, &mut one_by_one);
             assert_eq!(one_by_one.0, many, "{body}: the budget, taken a batch at a time, counts other steps than one at a time");
             assert!(many - few >= 20, "{body}: {few} steps over 20 items, {many} over 40: an application isn't a step");
             per_item.push((many - few) / 20);
             // Exactly its steps: what plain eval gives. One fewer: it runs out.
-            let plain = holon_core::eval(unit, &[Some(given(40))], &store).into_vec();
+            let plain = holon_core::eval(unit, &given(40), &store).into_vec();
             let mut enough = Budgeted::new(many);
-            assert_eq!(eval_observed(unit, &[Some(given(40))], &store, &mut enough).into_vec(), plain, "{body}");
+            assert_eq!(eval_observed(unit, &given(40), &store, &mut enough).into_vec(), plain, "{body}");
             assert!(!enough.exhausted && enough.left == 0, "{body}");
             let mut short = Budgeted::new(many - 1);
-            let gave = eval_observed(unit, &[Some(given(40))], &store, &mut short).into_vec();
+            let gave = eval_observed(unit, &given(40), &store, &mut short).into_vec();
             assert!(short.exhausted, "{body}: one step short of its {many} and it didn't run out");
             // And none at all: its first node, outside any function, refused.
             let mut none = Budgeted::new(0);
-            eval_observed(unit, &[Some(given(40))], &store, &mut none);
+            eval_observed(unit, &given(40), &store, &mut none);
             assert!(none.exhausted, "{body}: no steps and it didn't run out");
             // Where an application that gives nothing makes the leaf give nothing, one step short
             // gives nothing: it stopped there, not went on. (`group_by`, `json_parse` and

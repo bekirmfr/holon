@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 /// Every output of `unit` on `inputs`, evaluating every node.
 pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> Vec<Option<Value>> {
-    let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() { &inputs[..inputs.len() - 1] } else { inputs };
+    // A `json_parse` with a reviver keeps it, for a function that does something (`json`).
+    let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() && !reviver(unit) { &inputs[..inputs.len() - 1] } else { inputs };
     match &unit.body {
         // A higher-order leaf placed with an output `did`: what its function's applications made
         // at their Effect outputs, in order, up to and with the first that gives nothing (eval.rs's
@@ -41,17 +42,26 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
 fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
     let mut outs = vec![None; unit.outputs.len().max(1)];
     if let (Some(at), Some((error, message))) = (crate::catalog::failed_output(unit), crate::catalog::can_fail(name)) {
-        let reviver = name == "json_parse" && unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty()));
-        let failed = match reviver {
-            true => inputs.iter().all(Option::is_some) && matches!(inputs.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
-            false => answer.is_none() && inputs.iter().all(Option::is_some) && !crate::CALLS.contains(&name),
+        // A reviver's parse is handed its trigger too, last; reached, as here (held otherwise).
+        let given = if reviver(unit) && inputs.len() == unit.inputs.len() && crate::takes_trigger(unit) { &inputs[..inputs.len() - 1] } else { inputs };
+        let nothing = crate::given_nothing(name).filter(|_| given.iter().any(Option::is_none));
+        let failed = match reviver(unit) {
+            true => given.iter().all(Option::is_some) && matches!(given.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
+            false => answer.is_none() && given.iter().all(Option::is_some) && !crate::CALLS.contains(&name),
         };
-        if failed {
+        if let Some(nothing) = nothing {
+            outs[at] = Some(crate::catalog::failure(error, nothing));
+        } else if failed {
             outs[at] = Some(crate::catalog::failure(error, message));
         }
     }
     outs[0] = answer;
     outs
+}
+
+/// Whether `unit` is a `json_parse` with a reviver.
+fn reviver(unit: &Unit) -> bool {
+    matches!(&unit.body, UnitBody::Primitive { name } if name == "json_parse") && unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty()))
 }
 
 fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {
@@ -61,7 +71,7 @@ fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl 
         "any" | "all" | "filter" | "find" | "find_index" | "find_last" | "find_last_index" => test(name, inputs, &unit.params, resolver),
         "sort_by" => sort_by(inputs, &unit.params, resolver),
         "group_by" => group_by(inputs, &unit.params, resolver),
-        "json_parse" | "json_stringify" if unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty())) => json(name, inputs, &unit.params, resolver),
+        "json_parse" | "json_stringify" if unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty())) => json(name, inputs, unit, resolver),
         // The leaves that ask the host: nobody answers here.
         _ if crate::ASKS_HOST.contains(&name) => None,
         _ if crate::SOURCED.contains(&name) => crate::sourced_value(unit, resolver.sourced(unit)),
@@ -282,14 +292,18 @@ fn group_by(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver
 
 /// `json_parse` with a reviver, `json_stringify` with a replacer: the same walks, each application
 /// the function of the key and the value.
-fn json(name: &str, inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver) -> Option<Value> {
+fn json(name: &str, inputs: &[Option<Value>], leaf: &Unit, resolver: &impl Resolver) -> Option<Value> {
+    let params = &leaf.params[..];
     let Some(Some(first)) = inputs.first() else { return None };
-    let extra = &inputs[1..];
+    let unit = function(params, resolver)?;
+    // A parse's trigger, its reach last, is handed on only to a function that takes one.
+    let reached = name == "json_parse" && leaf.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) && inputs.len() == leaf.inputs.len();
+    let reach = reached && unit.inputs.last().is_none_or(|p| p.name != crate::TRIGGER);
+    let extra = if reach { &inputs[1..inputs.len() - 1] } else { &inputs[1..] };
     if extra.iter().any(Option::is_none) {
         return None;
     }
     let param = |k: &str| params.iter().find(|p| p.name() == k).and_then(|p| p.value()).unwrap_or("");
-    let unit = function(params, resolver)?;
     let mut answer = |key: &str, value: &Value| Ok::<_, ()>(apply(unit, &[&[Some(Value::Text(key.to_string())), Some(value.clone())][..], extra].concat(), resolver));
     if name == "json_parse" {
         let Value::Text(text) = first else { return None };
