@@ -2928,7 +2928,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                             }
                         }
                     }
-                    Some(Src::Node { id, .. }) if !self.is_request(id) && !self.is_tick(id) && self.g.node(id).data.outputs.len() == 1 => {
+                    Some(Src::Node { id, .. }) if !self.is_request(id) && !self.is_tick(id) && value_outputs(&self.g.node(id).data) == 1 => {
                         let ts = ts_name(port);
                         if local_name(&ts) != *port || self.forced.get(id).is_some_and(|t| *t != ts) {
                             return Err(format!("{}: the value its function uses as \"{port}\" has no name TypeScript gives it", n.data.name));
@@ -3030,7 +3030,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         }
         let statementable = |b: &Block, id: &str| {
             let n = b.g.node(id);
-            n.data.outputs.len() == 1 && (n.data.outputs[0].ty == WType::Effect || CALLS.contains(&n.data.name.as_str())) && b.g.consumed_total(n) == 1 && n.data.body == PlacedBody::Primitive
+            value_outputs(&n.data) == 1 && (n.data.outputs[0].ty == WType::Effect || CALLS.contains(&n.data.name.as_str())) && b.g.consumed_total(n) == 1 && n.data.body == PlacedBody::Primitive
         };
         let mut split = outs.len();
         if self.kind == Kind::Function {
@@ -3059,7 +3059,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             let Src::Node { id, .. } = src else { continue };
             let n = self.g.node(id);
             let ts = ts_name(port);
-            let alone = n.data.outputs.len() == 1 && self.g.consumed_total(n) == 1 && !self.is_request(id) && !self.is_tick(id);
+            let alone = value_outputs(&n.data) == 1 && self.g.consumed_total(n) == 1 && !self.is_request(id) && !self.is_tick(id);
             let nameable = port != "out" && is_identifier(&ts) && local_name(&ts) == *port && !self.forced.contains_key(id);
             if self.kind == Kind::Function && nameable && (alone || self.matches.contains_key(id)) && self.ok(&ts) {
                 self.force(id, &ts)?;
@@ -3744,12 +3744,13 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     /// Whether node `n` gives one value, its first output: it has one, or it is a function whose
     /// others answer the calls it makes.
     fn one_value(&self, n: &Node) -> bool {
-        let outs = n.data.outputs.len();
+        let outs = value_outputs(&n.data);
         outs == 1 || outs > 1 && {
             // An output both answers a call and is handed out (an Effect a function placed in a
-            // branch makes) is counted once.
+            // branch makes) is counted once. A failure (`failed`) is no value: not counted, and
+            // the outputs past it are found by place all the same.
             let mut calls: BTreeSet<usize> = self.answers(n).into_iter().collect();
-            calls.extend((1..outs).filter(|&k| self.handed(n, k)));
+            calls.extend((1..n.data.outputs.len()).filter(|&k| !is_failure(&n.data, k) && self.handed(n, k)));
             outs.checked_sub(calls.len()) == Some(1) && !calls.contains(&0)
         }
     }
@@ -4379,7 +4380,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             return false;
         }
         let src = self.g.node(id);
-        let port = src.data.outputs.iter().find(|p| p.name == *output).or_else(|| if src.data.outputs.len() == 1 { src.data.outputs.first() } else { None });
+        let port = src.data.outputs.iter().find(|p| p.name == *output).or_else(|| if value_outputs(&src.data) == 1 { src.data.outputs.first() } else { None });
         self.pass_through(src).is_none() && port.is_some_and(|p| is(&p.ty))
     }
 
@@ -5188,6 +5189,18 @@ fn object(items: &[String]) -> String {
 /// A route's request's parts, each an output of its node: a field of the request record of one of
 /// these names is read through `req.request`.
 const REQUEST_PARTS: &[&str] = &["request", "params", "query", "headers", "body", "json"];
+
+/// How many outputs node `d` has as a value: all of them, but the `failed` output of a leaf that
+/// can fail (core's `CAN_FAIL`), which carries its failure and is no value of it. The reader
+/// wires nothing to it yet (S2 step 1), so a leaf that has one is written as it was before.
+fn value_outputs(d: &crate::canvas::NodeData) -> usize {
+    (0..d.outputs.len()).filter(|&k| !is_failure(d, k)).count()
+}
+
+/// Whether output `k` of node `d` is its failure: the `failed` output of a leaf that can fail.
+fn is_failure(d: &crate::canvas::NodeData, k: usize) -> bool {
+    d.body == PlacedBody::Primitive && holon_core::can_fail(&d.name).is_some() && d.outputs.get(k).is_some_and(|o| o.name == holon_core::FAILED)
+}
 
 #[cfg(test)]
 mod tests {

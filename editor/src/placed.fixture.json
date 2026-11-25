@@ -380,10 +380,10 @@
   ],
   "trace": {
     "GET /hit": [
-      "request-0",
       "respond-9",
       "store_write-5",
       "default-2",
+      "request-0",
       "const-3",
       "as_text-7",
       "add-4",
@@ -392,14 +392,14 @@
       "store_read-1"
     ],
     "WebSocket /ws message": [
+      "websocket-10",
       "respond-17",
       "default-12",
       "const-13",
       "store_write-15",
       "add-14",
       "field-16",
-      "store_read-11",
-      "websocket-10"
+      "store_read-11"
     ],
     "action bump": [
       "respond-24",

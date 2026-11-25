@@ -232,7 +232,9 @@ pub(crate) fn born(timeline: &[crate::recorder::NodeTiming], fed: &crate::taint:
             continue;
         };
         for (port, output) in outputs.iter().enumerate() {
-            if !fed.output(&node.path, port).is_derived() {
+            // A step's failure (core's `SecretFed::is_failure`) is fixed words, there exactly
+            // where its value isn't: the value's port says whether the run is whole.
+            if !fed.output(&node.path, port).is_derived() || fed.is_failure(&node.path, port) {
                 continue;
             }
             let Some(SValue::Text(text)) = output else {

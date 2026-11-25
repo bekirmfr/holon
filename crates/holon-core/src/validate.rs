@@ -211,11 +211,13 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
             }
             inputs = rest;
         }
-        if let [answer, did] = outputs {
+        // Last, after its answer and its failure when it can fail (`json_parse`'s).
+        if outputs.len() > entry.outputs.len() {
+            let (did, rest) = outputs.split_last().expect("longer than the catalog's");
             if did.name != DID || did.ty != Type::Effect {
-                errors.push(mistake(format!("has output 1 {:?}: {:?}, where one more is {DID:?}: Effect", did.name, did.ty)));
+                errors.push(mistake(format!("has output {} {:?}: {:?}, where one more is {DID:?}: Effect", rest.len(), did.name, did.ty)));
             }
-            outputs = std::slice::from_ref(answer);
+            outputs = rest;
         }
     }
     for (which, have, want) in [("input", inputs, &entry.inputs[..]), ("output", outputs, &entry.outputs[..])] {

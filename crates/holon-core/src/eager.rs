@@ -13,26 +13,45 @@ use std::collections::BTreeMap;
 pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> Vec<Option<Value>> {
     let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() { &inputs[..inputs.len() - 1] } else { inputs };
     match &unit.body {
-        // A higher-order leaf placed with a second output, `did`: what its function's
-        // applications made at their Effect outputs, in order, up to and with the first that gives
-        // nothing (eval.rs's `Did`). Each such leaf keeps its own, so a list inside a function
-        // keeps what its own function makes.
+        // A higher-order leaf placed with an output `did`: what its function's applications made
+        // at their Effect outputs, in order, up to and with the first that gives nothing (eval.rs's
+        // `Did`). Each such leaf keeps its own, so a list inside a function keeps what its own
+        // function makes.
         UnitBody::Primitive { name } if crate::PASSES_EXTRA.contains(&name.as_str()) => {
-            let handing = unit.outputs.len() >= 2;
-            MADE.with(|m| m.borrow_mut().push(handing.then(Made::default)));
+            let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
+            MADE.with(|m| m.borrow_mut().push(did_at.map(|_| Made::default())));
             let answer = primitive(name, unit, inputs, resolver);
             let made = MADE.with(|m| m.borrow_mut().pop()).flatten();
-            let mut outs = vec![answer];
-            if let Some(made) = made {
-                outs.push((!made.items.is_empty()).then_some(Value::List(made.items)));
-                outs.resize(unit.outputs.len(), None);
+            let mut outs = failing(name, unit, inputs, answer);
+            if let (Some(at), Some(made)) = (did_at, made) {
+                outs[at] = (!made.items.is_empty()).then_some(Value::List(made.items));
             }
             outs
         }
-        UnitBody::Primitive { name } => vec![primitive(name, unit, inputs, resolver)],
+        UnitBody::Primitive { name } => failing(name, unit, inputs, primitive(name, unit, inputs, resolver)),
         UnitBody::Composite { children, edges } => composite(children, edges, unit.outputs.len(), inputs, resolver),
         UnitBody::Module { bytes } => crate::eval::run_module_outputs(bytes, unit, inputs, resolver, &mut crate::NoObserver).0,
     }
+}
+
+/// A leaf's outputs for its value `answer`: one for each it declares, and for a leaf that can fail
+/// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it.
+/// A pure one fails where it was given every input and gave nothing; a `json_parse` with a reviver
+/// where its text isn't JSON. A call is answered by nobody here, so it never fails.
+fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
+    let mut outs = vec![None; unit.outputs.len().max(1)];
+    if let (Some(at), Some((error, message))) = (crate::catalog::failed_output(unit), crate::catalog::can_fail(name)) {
+        let reviver = name == "json_parse" && unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty()));
+        let failed = match reviver {
+            true => inputs.iter().all(Option::is_some) && matches!(inputs.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
+            false => answer.is_none() && inputs.iter().all(Option::is_some) && !crate::CALLS.contains(&name),
+        };
+        if failed {
+            outs[at] = Some(crate::catalog::failure(error, message));
+        }
+    }
+    outs[0] = answer;
+    outs
 }
 
 fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {

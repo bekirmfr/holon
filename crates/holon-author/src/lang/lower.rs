@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
-use holon_core::{interface_of, CALLS, PASSES_EXTRA, TRIGGER, VARIADIC};
+use holon_core::{interface_of, CALLS, FAILED, PASSES_EXTRA, TRIGGER, VARIADIC};
 use serde_json::json;
 
 use super::ast::*;
@@ -1928,7 +1928,8 @@ impl<'a> Lowerer<'a> {
                     // A list method whose function does something is made as a call is.
                     PlacedBody::Primitive if CALLS.contains(&d.name.as_str()) || PASSES_EXTRA.contains(&d.name.as_str()) => {
                         let tied = self.b.is_wired(id, TRIGGER) || wiring_in.iter().any(|(_, node, input)| node == id && input == TRIGGER);
-                        if tied { d.outputs.iter().map(|o| o.name.clone()).collect() } else { vec![] }
+                        // Not its failure (`failed`): reached only through a catch; the reader wires none yet (S2 step 1).
+                        if tied { d.outputs.iter().filter(|o| o.name != FAILED).map(|o| o.name.clone()).collect() } else { vec![] }
                     }
                     PlacedBody::Composite { hash } => self.b.call_outputs_of(hash),
                     _ => vec![],

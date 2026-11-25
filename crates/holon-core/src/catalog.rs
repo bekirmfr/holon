@@ -741,7 +741,96 @@ pub fn interface_of(name: &str) -> Option<Unit> {
     if takes_a_trigger(name) {
         unit.inputs.push(port(TRIGGER, Any));
     }
+    // A step that can fail says so on a second output, after its value: its failure, `{name,
+    // message}`, where it failed (the text-means-JavaScript design of 2026-11-24, decision 1).
+    if can_fail(name).is_some() {
+        unit.outputs.push(port(FAILED, Type::Record));
+    }
     Some(unit)
+}
+
+/// The output a step that can fail ([`CAN_FAIL`]) gives its failure on, after its value:
+/// `{name, message}` where it failed, nothing where it gave a value, wasn't given its inputs or
+/// wasn't reached. A step gives one or the other once it runs, never both.
+pub const FAILED: &str = "failed";
+
+/// The steps that can fail, each with the failure it gives, as `catch (e)` would see it: `name`
+/// as JavaScript names the error, `message` in fixed words. Nothing of what the step was given is
+/// in either, so a failure says the same whatever a secret made its input.
+///
+/// A pure step fails where it was given every input and gave nothing (a text that isn't JSON, a
+/// token that doesn't verify): what JavaScript throws there. A call fails where the host's answer
+/// says one of the kinds its table lists ([`REQUEST_FAILS`], [`CALL_FAILS`]); every other answer
+/// is a value, as today.
+pub const CAN_FAIL: &[(&str, &str, &str)] = &[
+    ("json_parse", "SyntaxError", "JSON.parse: the text is not valid JSON"),
+    ("csv_parse", "Error", "csv_parse: the text is not valid CSV"),
+    ("xml_parse", "Error", "xml_parse: the text is not valid XML"),
+    ("uri_decode", "URIError", "URI malformed"),
+    ("base64", "InvalidCharacterError", "base64: the text is not valid base64"),
+    ("gunzip", "Error", "gunzip: the bytes are not gzip data"),
+    ("unzip", "Error", "unzip: the bytes are not a zip archive"),
+    ("jwt_decode", "Error", "jwt_decode: the text is not a JWT"),
+    ("jwt_verify", "Error", "jwt_verify: the token did not verify"),
+    ("pgp_verify", "Error", "pgp_verify: the signature did not verify"),
+    ("pgp_key", "Error", "pgp_key: the text is not a PGP public key"),
+    ("http_request", "TypeError", "fetch failed"),
+    ("http_upload", "TypeError", "fetch failed"),
+    ("http_stream", "TypeError", "fetch failed"),
+    ("flow_call", "Error", "the call failed"),
+    ("flow_start", "Error", "the start failed"),
+];
+
+/// The failure leaf `name` gives, if it can fail ([`CAN_FAIL`]): its error's name and message.
+pub fn can_fail(name: &str) -> Option<(&'static str, &'static str)> {
+    CAN_FAIL.iter().find(|(leaf, _, _)| *leaf == name).map(|&(_, error, message)| (error, message))
+}
+
+/// The kinds of an outbound request's `{status: 0, error}` answer (outbound.rs `failure`) that
+/// are failures: the request gives its failure, not that answer. None yet: which ones is the
+/// owner's to decide (the text-means-JavaScript design, §8.1, "a request that cannot
+/// connect"), each one an entry here. Every other answer is a value, as today.
+pub const REQUEST_FAILS: &[&str] = &[];
+
+/// The kinds of a call's or a start's `{error, message}` answer (holon's calls.rs `failure`) that
+/// are failures. None yet: which ones (and whether `waiting` is among them) is the owner's to
+/// decide, each one an entry here. Every other answer is a value, as today.
+pub const CALL_FAILS: &[&str] = &[];
+
+/// The kinds of a call's failure decided by what the call was given rather than by the far side
+/// (a header the request can't carry, a body past the limit): where one is listed, a call fed a
+/// secret gives a failure that is the secret's (taint.rs), so its failing or not decides nothing
+/// the host lets out. None yet: the owner's to decide, each one an entry here.
+pub const DECIDED_BY_CONTENT: &[&str] = &[];
+
+/// The failure a call (`leaf`, one of [`CALLS`]) gives for the host's `answer`, if the answer is
+/// one its table lists (`fails`, [`REQUEST_FAILS`] or [`CALL_FAILS`]): `{name, message}`, the
+/// answer's kind in the message, which is one of the table's fixed words.
+pub fn call_failure(leaf: &str, answer: &crate::Value, fails: &[&str]) -> Option<crate::Value> {
+    use crate::Value;
+    let (error, message) = can_fail(leaf)?;
+    let Value::Record(r) = answer else { return None };
+    let http = matches!(leaf, "http_request" | "http_upload" | "http_stream");
+    if http && r.get("status") != Some(&Value::Number(0.0)) {
+        return None;
+    }
+    let Some(Value::Text(kind)) = r.get("error") else { return None };
+    let kind = fails.iter().find(|k| **k == kind.as_str())?;
+    Some(failure(error, &format!("{message} ({kind})")))
+}
+
+/// A failure as `catch (e)` sees it: `{name, message}`.
+pub fn failure(name: &str, message: &str) -> crate::Value {
+    use crate::Value;
+    Value::Record(std::collections::BTreeMap::from([("name".to_string(), Value::Text(name.into())), ("message".to_string(), Value::Text(message.into()))]))
+}
+
+/// Which of `unit`'s outputs is its [`FAILED`] one, for a leaf that can fail.
+pub fn failed_output(unit: &Unit) -> Option<usize> {
+    match &unit.body {
+        UnitBody::Primitive { name } if can_fail(name).is_some() => unit.outputs.iter().position(|p| p.name == FAILED),
+        _ => None,
+    }
 }
 
 /// The input every sink takes last: the value that starts it (a route's request, a holon's own

@@ -136,11 +136,15 @@ fn every_samples_runs_go_to_the_editor() {
             continue;
         }
         let slug = plan.name.clone();
-        let (routes, actions) = {
+        // Routes sorted (method, path) and actions by name, as the server golden sends them: the
+        // stored order follows the children's hashes, and would move the runs with them.
+        let (mut routes, mut actions) = {
             let table = state.deployments.lock().unwrap();
             let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
             (server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(), server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>())
         };
+        routes.sort();
+        actions.sort();
         for (method, path) in &routes {
             let url: String = path.split('/').map(|seg| if seg.starts_with(':') || seg.starts_with('*') { "tea" } else { seg }).collect::<Vec<_>>().join("/");
             let url = if url.is_empty() { "/".to_string() } else { url };

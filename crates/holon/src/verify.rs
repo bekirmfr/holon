@@ -143,7 +143,7 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
     };
     // What a leaf's declared output says it gives, where that is no text.
     let gives = |unit: &holon_core::Unit, path: &[u32]| {
-        unit.outputs.iter().enumerate().filter(|(port, _)| fed.output(path, *port).is_derived()).find_map(|(_, port)| match &port.ty {
+        unit.outputs.iter().enumerate().filter(|(port, _)| fed.output(path, *port).is_derived() && !fed.is_failure(path, *port)).find_map(|(_, port)| match &port.ty {
             holon_core::Type::Number => Some("a number"),
             holon_core::Type::Boolean => Some("a true or false"),
             holon_core::Type::List(_) | holon_core::Type::Product(_) => Some("a list"),
@@ -2887,10 +2887,16 @@ impl Observer for Asserting {
             let read = holon_core::eval(unit, &fed, &holon_core::MapResolver::new()).into_vec();
             let belies = match self.at(path) {
                 Ok(Some(recorded)) => {
+                    // Read here, it gave its value (and so no failure, core's `failed`, which is
+                    // nothing on both sides where they agree).
                     read.len() == recorded.len()
-                        && read.iter().all(Option::is_some)
+                        && read.first().is_some_and(Option::is_some)
                         && !read.iter().flatten().chain(recorded.iter().flatten()).any(|v| self.marks.in_a_key(v))
-                        && !read.iter().zip(recorded).all(|(r, l)| matches!((r, l), (Some(r), Some(l)) if self.marks.alike(r, l)))
+                        && !read.iter().zip(recorded).all(|(r, l)| match (r, l) {
+                            (Some(r), Some(l)) => self.marks.alike(r, l),
+                            (None, None) => true,
+                            _ => false,
+                        })
                 }
                 _ => false,
             };

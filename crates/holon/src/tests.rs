@@ -5131,7 +5131,10 @@ fn leaf(name: &str, params: Vec<Param>, inputs: Vec<(&str, Type)>, out: Type) ->
         body: UnitBody::Primitive { name: name.into() },
         params,
         inputs: inputs.into_iter().map(|(n, ty)| Port { name: n.into(), ty }).collect(),
-        outputs: vec![Port { name: "out".into(), ty: out }],
+        // A step that can fail gives its failure on a second output (core's `CAN_FAIL`).
+        outputs: std::iter::once(Port { name: "out".into(), ty: out })
+            .chain(holon_core::can_fail(name).map(|_| Port { name: holon_core::FAILED.into(), ty: Type::Record }))
+            .collect(),
     }
 }
 
@@ -20638,6 +20641,12 @@ fn the_server_records_what_its_golden_record_holds() {
             let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
             (server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(), server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>())
         };
+        // Sent in a fixed order, by method and path, then by name: the unit stores its routes in
+        // the order of its children's hashes, which any change to a leaf's shape moves, and a
+        // record of runs on shared state sent in another order answers otherwise.
+        let (mut routes, mut actions) = (routes, actions);
+        routes.sort();
+        actions.sort();
         let log = Arc::clone(&state.deployments.lock().unwrap()[&slug].log);
         let mut seen = log.next_seq();
         let mut wrote = |out: &mut String, what: String| {

@@ -109,7 +109,7 @@ $ holon check hello-api.holon.ts
 hello-api: 6 nodes, 6 wires
 a server on :8101
   GET /hello/:name
-unit 7714237e7d00edfc…
+unit 44ac3f2c96986f3e…
 it may:
   receive requests
 ```

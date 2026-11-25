@@ -368,7 +368,7 @@ fn past_nothing(w: &Watched, site: &Site, ctx: &Context, run: &Run, store: &impl
             at.push(k as u32);
             leaf.is_some_and(|l| THROWS_IN_JAVASCRIPT.contains(&l))
                 && w.lowered.spans.get(id).is_some_and(|sp| within(*sp, *stmt))
-                && run.produced.get(&at).is_some_and(|outs| outs.iter().all(|o| !matches!(o, Slot::Value(_))))
+                && run.produced.get(&at).is_some_and(|outs| !matches!(outs.first(), Some(Slot::Value(_))))
                 && (run.entered.contains(&at) || run.asked.contains(&at) || leaf == Some("json_parse"))
         })
     })

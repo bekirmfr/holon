@@ -258,9 +258,15 @@ pub fn default_spec(
             && inner_edges.iter().any(|e| e.to_child as usize == ci && child.inputs.get(e.to_port as usize).is_some_and(|p| p.name == crate::TRIGGER))
     };
 
+    // A step's failure (`FAILED`) that nothing inside reads isn't proposed as an output: it is
+    // what a `catch` reads, and the group has none for it (S2 step 1: nothing reads one yet).
+    let unread_failure = |ci: usize, p: usize| crate::failed_output(resolved[ci]) == Some(p) && !consumed.contains(&(ci as u32, p as u32));
     let mut expose = Vec::new();
     for (ci, child) in resolved.iter().enumerate().take(k) {
         for (p, port) in child.outputs.iter().enumerate() {
+            if unread_failure(ci, p) {
+                continue;
+            }
             if !consumed.contains(&(ci as u32, p as u32)) || tied_call(ci) {
                 expose.push(Expose {
                     child: ci as u32,

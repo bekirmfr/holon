@@ -323,6 +323,8 @@ pub struct SecretFed {
     /// The nodes that read the flow's own data (a collection's items, a folder's files) by what
     /// a secret reaches, and a node not followed that could ([`SecretFed::reads_by_a_secret`]).
     own_reads: BTreeSet<Vec<u32>>,
+    /// Each step's failure output, by the node's path and the port ([`SecretFed::is_failure`]).
+    failures: BTreeSet<(Vec<u32>, usize)>,
 }
 
 /// What a walk follows in place of the secret itself, from the nodes where it begins.
@@ -438,6 +440,7 @@ impl SecretFed {
         self.chosen.extend(other.chosen);
         self.deciders.extend(other.deciders);
         self.own_reads.extend(other.own_reads);
+        self.failures.extend(other.failures);
         self
     }
 
@@ -589,6 +592,15 @@ impl SecretFed {
         (self.fed(path) > Taint::Clean || self.chosen(path)).then_some(Reach::Decided)
     }
 
+    /// Whether output `port` of the node at `path` is a step's failure (`failed`, core's
+    /// [`CAN_FAIL`](crate::CAN_FAIL)): fixed words, given exactly where the step's value isn't.
+    /// Where it is derived, what is secret's in it is only that it is there, which the value's
+    /// absence already says: a record marks no text for it, as its value's mark (or the value's
+    /// absence) stands for both.
+    pub fn is_failure(&self, path: &[u32], port: usize) -> bool {
+        self.failures.contains(&(path.to_vec(), port))
+    }
+
     /// How much of a secret output `port` of the node at `path` may carry.
     pub fn output(&self, path: &[u32], port: usize) -> Taint {
         if self.under_opaque(path) || self.opaque.iter().any(|o| o == path) {
@@ -729,10 +741,7 @@ impl<R: Resolver> Walk<'_, R> {
                     let held = inputs.iter().zip(&unit.inputs).filter(|(_, port)| !selects(name, port)).map(|(t, _)| *t).max().unwrap_or_default();
                     if chose > Taint::Clean || (ORDERS.contains(&name.as_str()) && held > Taint::Clean) { Taint::Derived } else { held }
                 };
-                let outputs: Vec<Taint> = unit
-                    .outputs
-                    .iter()
-                    .map(|_| match name.as_str() {
+                let value = || match name.as_str() {
                         "secret" if reads => Taint::Literal,
                         n if ANSWERED.contains(&n) && answering => Taint::Literal,
                         n if ANSWERED.contains(&n) => Taint::Clean,
@@ -757,8 +766,25 @@ impl<R: Resolver> Walk<'_, R> {
                         n if PASSES_LITERALLY.contains(&n) => passed(),
                         _ if most == Taint::Clean => Taint::Clean,
                         _ => Taint::Derived,
-                    })
-                    .collect();
+                    };
+                // A failure (`failed`, core's `CAN_FAIL`) holds nothing of what the step was
+                // given: fixed words. Whether it is there is decided as the value is: computed
+                // from a secret where the value is (a text from one that isn't JSON), clean where
+                // the value is (a token checked with a shared secret, as a signature that matches
+                // is what a signature is for). A call's is the far side's or the host's, clean as
+                // its answer is, unless a kind of failure the step's own content decides is listed
+                // (`DECIDED_BY_CONTENT`) and it was fed a secret.
+                let failure = || match crate::CALLS.contains(&name.as_str()) {
+                    true if !crate::DECIDED_BY_CONTENT.is_empty() && most > Taint::Clean => Taint::Derived,
+                    true => Taint::Clean,
+                    false if value() > Taint::Clean => Taint::Derived,
+                    false => Taint::Clean,
+                };
+                let fails = crate::can_fail(name).is_some();
+                let outputs: Vec<Taint> = unit.outputs.iter().map(|port| if fails && port.name == crate::FAILED { failure() } else { value() }).collect();
+                if let Some(at) = unit.outputs.iter().position(|port| fails && port.name == crate::FAILED) {
+                    fed.failures.insert((path.clone(), at));
+                }
                 // A function applied inside (`map`, `fold`) isn't followed: one that reads a
                 // secret, or is handed one, may compute anything with it.
                 let applies_secret = self.from.is_none() && child_refs(unit).iter().any(|r| self.holds(r));
@@ -1950,8 +1976,73 @@ mod tests {
         assert_eq!(destination_of(&Capability::DbWrite("shop/orders".into())), None, "a write isn't where a secret goes: the host refuses it");
     }
 
+    /// The outputs of `unit` that are values: all but the `failed` one of a leaf that can fail,
+    /// which holds fixed words and is checked on its own
+    /// ([`a_failure_is_the_secrets_where_its_value_is`]).
+    fn values(unit: &Unit) -> impl Iterator<Item = usize> + '_ {
+        let failed = crate::failed_output(unit);
+        (0..unit.outputs.len()).filter(move |o| Some(*o) != failed)
+    }
+
+    /// The pair-of-runs rule for a step that can fail (S2 step 1), every one of them, fed the
+    /// secret whole or a part of it at each input, or fed nothing of it: whatever its `failed`
+    /// output adds to a run's record reads the same for two runs that differ only in what a
+    /// secret computed. Its failure is fixed words (eval.rs's test of every such leaf), so only
+    /// whether it is there can differ; that is decided as the value is, and the host withholds a
+    /// step's outputs together where the step is computed from a secret (holon's
+    /// `without_secret_derived`). So the failure must be the secret's exactly where the value is:
+    /// a text from a secret that isn't JSON fails as the secret's, a token checked with a shared
+    /// secret fails clean (a signature that matches or not is what a signature is for, as
+    /// `secure_equals` says). A call's failure is the far side's or the host's, clean as its
+    /// answer is, while no kind of failure its own content decides is listed
+    /// (`DECIDED_BY_CONTENT`, the owner's to fill).
+    /// If it fails: a leaf's failure says something of a secret its value doesn't, or the other
+    /// way round: give the `failed` output the value's taint (`unit`, `failure`).
+    #[test]
+    fn a_failure_is_the_secrets_where_its_value_is() {
+        assert!(crate::DECIDED_BY_CONTENT.is_empty(), "a listed kind makes a call's failure the secret's where it is fed one: change the call rows below");
+        let all = |unit: &Unit, fed: &SecretFed, at: &[u32]| (0..unit.outputs.len()).map(|o| fed.output(at, o)).collect::<Vec<_>>();
+        for &(name, _, _) in crate::CAN_FAIL {
+            let unit = interface_of(name).unwrap();
+            let failed = crate::failed_output(&unit).unwrap_or_else(|| panic!("{name} can fail, and has no failed output"));
+            assert_eq!(failed, 1, "{name}: its failure comes right after its value");
+            let call = crate::CALLS.contains(&name);
+            for port in (0..unit.inputs.len()).filter(|&p| unit.inputs[p].name != crate::TRIGGER) {
+                for (how, fed, at) in [("the secret whole", "", [1u32]), ("a part of it", "trim", [2u32])] {
+                    let mut r = MapResolver::new();
+                    let secret = leaf(&mut r, "secret", vec![Param::frozen("name", "k")]);
+                    let node = r.insert(unit.clone()).unwrap();
+                    let (children, from) = match fed {
+                        "" => (vec![secret, node], 0),
+                        through => (vec![secret, r.insert(interface_of(through).unwrap()).unwrap(), node], 1),
+                    };
+                    let at_node = (children.len() - 1) as u32;
+                    let mut edges: Vec<Edge> = if from == 1 { vec![e(0, 0, 1, 0)] } else { vec![] };
+                    edges.extend((0..unit.inputs.len() as u32).map(|i| if i as usize == port { e(from, 0, at_node, i) } else { e(BOUNDARY, i, at_node, i) }));
+                    edges.extend((0..unit.outputs.len() as u32).map(|o| e(at_node, o, BOUNDARY, o)));
+                    let root = Unit { body: UnitBody::Composite { children, edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+                    let taints = all(&unit, &SecretFed::of(&root, &r), &at);
+                    let (value, failure) = (taints[0], taints[failed]);
+                    let at = format!("{name}.{}, fed {how}", unit.inputs[port].name);
+                    match call {
+                        true => assert_eq!(failure, Taint::Clean, "{at}: a call's failure is the far side's"),
+                        false => assert_eq!(failure > Taint::Clean, value > Taint::Clean, "{at}: its failure is the secret's where its value is ({value:?}, {failure:?})"),
+                    }
+                    assert_ne!(failure, Taint::Literal, "{at}: a failure never holds the secret itself");
+                }
+            }
+            // Fed nothing of a secret: clean, both.
+            let mut r = MapResolver::new();
+            let node = r.insert(unit.clone()).unwrap();
+            let mut edges: Vec<Edge> = (0..unit.inputs.len() as u32).map(|i| e(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| e(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            assert!(all(&unit, &SecretFed::of(&root, &r), &[0]).iter().all(|t| *t == Taint::Clean), "{name}, fed nothing of a secret");
+        }
+    }
+
     /// `unit` alone under a root, a secret feeding its input `port` and the root's inputs the
-    /// rest, its outputs the root's: what each of its outputs carries of the secret.
+    /// rest, its outputs the root's: what each of its value outputs carries of the secret.
     fn fed_on(unit: &Unit, port: usize) -> Vec<Taint> {
         let mut r = MapResolver::new();
         let secret = leaf(&mut r, "secret", vec![Param::frozen("name", "k")]);
@@ -1960,7 +2051,7 @@ mod tests {
         edges.extend((0..unit.outputs.len() as u32).map(|o| e(1, o, BOUNDARY, o)));
         let root = Unit { body: UnitBody::Composite { children: vec![secret, node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
         let fed = SecretFed::of(&root, &r);
-        (0..unit.outputs.len()).map(|o| fed.output(&[1], o)).collect()
+        values(unit).map(|o| fed.output(&[1], o)).collect()
     }
 
     /// Guards: whatever a leaf is fed of a secret, on any of its inputs, comes out of it as
@@ -2023,7 +2114,7 @@ mod tests {
         edges.extend((0..unit.outputs.len() as u32).map(|o| e(2, o, BOUNDARY, o)));
         let root = Unit { body: UnitBody::Composite { children: vec![secret, part, node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
         let fed = SecretFed::of(&root, &r);
-        (0..unit.outputs.len()).map(|o| fed.output(&[2], o)).collect()
+        values(unit).map(|o| fed.output(&[2], o)).collect()
     }
 
     /// Guards: whatever a leaf is fed of something computed from a secret (a slice of it, a
@@ -2189,7 +2280,7 @@ mod tests {
         edges.extend((0..unit.outputs.len() as u32).map(|o| e(1, o, BOUNDARY, o)));
         let root = Unit { body: UnitBody::Composite { children: vec![secret, node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
         let (made, answers) = (SecretFed::made_of(&root, &r, "k"), SecretFed::answers_of(&root, &r, "k"));
-        (0..unit.outputs.len()).map(|o| made.output(&[1], o) > Taint::Clean || answers.output(&[1], o) > Taint::Clean).collect()
+        values(unit).map(|o| made.output(&[1], o) > Taint::Clean || answers.output(&[1], o) > Taint::Clean).collect()
     }
 
     /// A root in which the secret `k` feeds input 0 of the leaf `through` (a hash, a request),

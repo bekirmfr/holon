@@ -1770,7 +1770,8 @@ fn check_signature_parity() {
     let mac = txt("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
     assert_eq!(run("hmac_sha256", &[txt("Jefe"), txt("what do ya want for nothing?")]), vec![Some(mac.clone())]);
     assert_eq!(run("sha256", &[txt("abc")]), vec![Some(txt("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))]);
-    assert_eq!(run("base64", &[txt("foobar")]), vec![Some(txt("Zm9vYmFy"))]);
+    // Its failure (core's `failed`) beside it: none, as it encoded.
+    assert_eq!(run("base64", &[txt("foobar")]), vec![Some(txt("Zm9vYmFy")), None]);
     assert_eq!(run("hex", &[txt("foobar")]), vec![Some(txt("666f6f626172"))]);
     assert_eq!(run("secure_equals", &[mac.clone(), mac]), vec![Some(Value::Boolean(true))]);
     // And split, which takes a signature header apart.
