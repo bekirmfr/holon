@@ -537,6 +537,8 @@ struct Reader<'s, 't> {
     kind_seen: bool,
     /// Each doing site read so far, with what reaches it ([`super::reached`]): recorded only.
     sites: Vec<Site>,
+    /// Where each `try` block with a catch is written ([`File::tries`]).
+    tries: Vec<Span>,
 }
 
 impl<'s, 't> Reader<'s, 't> {
@@ -557,6 +559,7 @@ impl<'s, 't> Reader<'s, 't> {
             taken: BTreeSet::new(),
             kind_seen: false,
             sites: Vec::new(),
+            tries: Vec::new(),
         }
     }
 
@@ -615,7 +618,7 @@ impl<'s, 't> Reader<'s, 't> {
         let mut headers = self.headers;
         let at = headers.first().map(|h| h.span).unwrap_or_default();
         headers.extend(self.state_keys.iter().map(|k| Header { kind: HeaderKind::State(k.clone()), span: at }));
-        Ok((File { headers, items }, self.sites))
+        Ok((File { headers, items, tries: self.tries }, self.sites))
     }
 
     fn import(&mut self, i: &js::ImportDeclaration) -> R<()> {
@@ -2052,8 +2055,11 @@ impl<'s, 't> Reader<'s, 't> {
 
     /// A binding of a call that does something, made under a condition: tied to it if nothing
     /// reads the binding ([`Self::settle`]).
+    /// So is a step that can fail (a parse, S2) in a route, where one outside a `try` ends the
+    /// handler (lower.rs `chain_past`): under an `if` not taken, JavaScript doesn't run it, so it
+    /// doesn't fail there. (Other handlers and functions come with S2 step 2b.)
     fn note_call(&mut self, name: &str, value: &Expr, span: Span) {
-        if (self.contains_sink(value) || self.calls_function(value))
+        if (self.contains_sink(value) || self.calls_function(value) || (self.frame.route && can_fail(value)))
             && let Some(trigger) = self.trigger(span)
         {
             self.frame.guarded_calls.push((name.to_string(), trigger));
@@ -2850,6 +2856,7 @@ impl<'s, 't> Reader<'s, 't> {
                 if let Some(p) = &h.param {
                     return fail(self.span(p.span), "write catch { … }; the reason is in the run's log");
                 }
+                self.tries.push(self.span(t.block.span));
                 self.caught(&t.block.body, &h.body.body, block, stmts, start, at)?
             }
             None => {
@@ -2948,10 +2955,12 @@ impl<'s, 't> Reader<'s, 't> {
         };
         // Bound where the try is, and kept bound where it is read once (by the catch alone): the
         // try's own row, which the editor draws its outcome on.
+        let mut ok_name = None;
         let ok = match ok.kind {
             ExprKind::Name(_) => ok,
             _ => {
                 let name = self.hidden_name("ok");
+                ok_name = Some(name.clone());
                 self.note_call(&name, &ok, at);
                 stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.clone(), span: at }, value: ok }, span: at, after: None });
                 Expr { kind: ExprKind::Name(name), span: at }
@@ -2983,6 +2992,17 @@ impl<'s, 't> Reader<'s, 't> {
         // catch left as the block did holds that value, whichever ran.
         let sure_ok = if sure(&ok) { ok } else { binary(BinOp::Coalesce, ok, Expr { kind: ExprKind::Bool(false), span: at }) };
         self.join(&Choice::If(sure_ok), vec![a], b, stmts, start, at)?;
+        // `try { p = JSON.parse(t) } catch {}` tests nothing: what failed is left out, as
+        // JavaScript's is, and `ok` read by nothing isn't made. It is how the printer writes a
+        // step that can fail whose failure nothing answers (print.rs `caught`, S2).
+        if catch.is_empty()
+            && self.frame.exits.len() == exits
+            && let Some(name) = ok_name
+            && uses(stmts, &name) == 0
+            && let Some(i) = stmts[from..].iter().position(|s| matches!(&s.kind, StmtKind::Bind { name: n, .. } if n.text == name))
+        {
+            stmts.remove(from + i);
+        }
         Ok(ret)
     }
 
@@ -6271,6 +6291,21 @@ fn leaf(leaf: &str, params: &[(&str, &str)], args: Vec<Expr>, span: Span) -> Exp
 }
 
 /// The same, with arguments that may be named: a higher-order leaf's `fn`.
+/// Whether `e` holds a step that can fail (a parse): handed nothing, it fails, so where it isn't
+/// reached it must not be made.
+fn can_fail(e: &Expr) -> bool {
+    let mut found = false;
+    walk(&mut e.clone(), &mut |x| {
+        found |= match &x.kind {
+            ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
+            ExprKind::Call { callee, .. } => holon_core::given_nothing(super::lower::alias(&callee.text)).is_some(),
+            _ => false,
+        };
+        true
+    });
+    found
+}
+
 fn leaf_with(leaf: &str, params: &[(&str, &str)], args: Vec<Arg>, span: Span) -> Expr {
     let params = params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     Expr { kind: ExprKind::Leaf { leaf: Name { text: leaf.into(), span }, params, args, number: false }, span }
@@ -7595,7 +7630,10 @@ import notes from "collection:notes"
 flow("t", { port: 8000 })
 
 route.post("/n", (req) => {
-  const note = JSON.parse(req.body)
+  let note
+  try {
+    note = JSON.parse(req.body)
+  } catch {}
   const tried_1 = note.id
   notes[tried_1] = has_value(note) ? note : undefined
   const ok_1 = has_value(note) && has_value(tried_1)

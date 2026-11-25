@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **In a route, a line that fails ends the route, as a throw does in JavaScript.** In
+  `const order = JSON.parse(req.body); ++state.orders; return "kept"`, a body that isn't JSON used
+  to count the order anyway and answer "kept". Now nothing below the failing line runs, and the route
+  answers 500 with the step's own words: `{"error": "JSON.parse: the text is not valid JSON"}`.
+  The same holds for every step that can fail (`csv_parse`, `xml_parse`, `base64`, `uri_decode`,
+  `gunzip`, `unzip`, the JWT and PGP steps). Writes above the failing line are kept. A step in an
+  `if` that isn't entered doesn't fail, and a `try { … } catch { … }` around it catches the failure
+  as before. When the step is handed a secret, whether it fails is the secret's to decide: a write
+  below it isn't kept, as one under an `if` on the secret isn't, and `holon check` says so, naming
+  the step; the answer then asks its own approval at deploy, and the log withholds it. Put the step
+  in a `try` of its own (`let b; try { b = base64(k) } catch {}`) and the lines after the `try`
+  run either way. The `payment-batch` sample's `POST /status` now reads its XML in a `try`, so a
+  body that isn't XML still answers its 400; `basic-auth` builds its header in one, so its runs
+  stay marked and checked by `holon verify`. `idempotent` reads the processor's answer inside the
+  `if` that called it, and `statement-archive` reads an archived statement in a `try`, so a replay
+  and a delivery not archived answer as before.
+  Who notices: a route with a step that can fail outside a `try`, and lines below it that write,
+  send or answer; for a body the step can't read, they no longer run and the caller gets 500, not
+  the route's answer. So does a route that reads a call's answer the run didn't get (its secret
+  not set yet, so the call is held): it answers 500 `JSON.parse: nothing to read` where it
+  answered 404. Functions, actions and handlers other than routes are unchanged for now. Routes
+  with such a step get a new fingerprint.
+
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you
   moved boxes on the canvas by hand, where each one is goes with it, compressed. The server

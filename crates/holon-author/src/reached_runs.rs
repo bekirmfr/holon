@@ -87,6 +87,9 @@ struct Context {
     parent: Option<(Box<Context>, u32)>,
     /// The function whose body it is.
     function: Option<String>,
+    /// Whether it is a route's own body, whose lines a step that can fail outside a `try` ends
+    /// (S2, 2a; a function's body comes with 2b).
+    route: bool,
 }
 
 impl Context {
@@ -281,9 +284,11 @@ fn path_on(w: &Watched, site: &Site, ctx: &Context, run: &Run) -> Reached {
     for (i, atom) in site.path.iter().enumerate() {
         let ok = match atom {
             Atom::Entry => Some(true),
-            // As today: outside a try a statement before always counts as completed (a run past
-            // one that gave nothing is labelled by `PAST_NOTHING`).
-            Atom::Completed(_) => Some(true),
+            // Outside a try, a statement before completed but where a step of it that can fail,
+            // in a route's own lines, failed: that ends the route, as JavaScript's throw does (S2,
+            // 2a). Elsewhere it always counts as completed (a run past one that gave nothing is
+            // labelled by `PAST_NOTHING`).
+            Atom::Completed(stmt) => Some(!ended(w, ctx, run, *stmt)),
             Atom::Entered(_) => match &ctx.parent {
                 // The call this body was entered by: reached where its own site is.
                 Some((parent, k)) => {
@@ -351,9 +356,27 @@ fn contexts(w: &Watched, store: &impl Resolver, unit: &Unit, ctx: Context, run: 
         }
         let Some(child) = store.resolve(h) else { continue };
         let name = ids.first().and_then(|id| id.split('.').next()).map(str::to_string);
-        let inner = Context { path, children: in_run_order(child, ids), parent: Some((Box::new(ctx.clone()), k as u32)), function: name.clone() };
+        let inner = Context { path, children: in_run_order(child, ids), parent: Some((Box::new(ctx.clone()), k as u32)), function: name.clone(), route: false };
         contexts(w, store, child, inner, run, out, name);
     }
+}
+
+/// Whether statement `stmt` ended the route in context `ctx` on `run`: a step of it that can fail
+/// ([`holon_core::FAILS_WHEN_REACHED`]), outside every `try` with a catch, in a route's own lines,
+/// failed (lower.rs `uncaught_step`, `chain_past`).
+fn ended(w: &Watched, ctx: &Context, run: &Run, stmt: Span) -> bool {
+    ctx.route
+        && ctx.children.iter().enumerate().any(|(k, id)| {
+            let Some(at) = w.lowered.spans.get(id) else { return false };
+            let Some(data) = w.lowered.doc.nodes.iter().find(|n| n.id == *id).map(|n| &n.data) else { return false };
+            let mut path = ctx.path.clone();
+            path.push(k as u32);
+            data.body == crate::canvas::PlacedBody::Primitive
+                && holon_core::given_nothing(&data.name).is_some()
+                && within(*at, stmt)
+                && !w.lowered.tries.iter().any(|t| within(*at, *t))
+                && data.outputs.iter().position(|p| p.name == holon_core::FAILED).is_some_and(|f| run.produced.get(&path).is_some_and(|outs| matches!(outs.get(f), Some(Slot::Value(_)))))
+        })
 }
 
 /// Whether a statement before `site`, outside a try, gave nothing at a step that throws in
@@ -437,7 +460,7 @@ pub fn site_runs(w: &Watched, given: &dyn Fn(&Handler, &Unit) -> Vec<Given>, ans
             let mut run = Run { answer: Some(answer), ..Run::default() };
             eval_observed(&unit, &input, &Sourcing { store: &store, sourced: &sourced }, &mut run);
             let mut ctxs = Vec::new();
-            contexts(w, &store, &handler, Context { path: vec![0], children: in_run_order(&handler, &h.children), parent: None, function: None }, &run, &mut ctxs, None);
+            contexts(w, &store, &handler, Context { path: vec![0], children: in_run_order(&handler, &h.children), parent: None, function: None, route: h.kind == "route" }, &run, &mut ctxs, None);
             for (ctx, function) in &ctxs {
                 let ctx_unit = resolve_at(&store, &unit, &ctx.path);
                 for (n, site) in w.lowered.sites.iter().enumerate() {

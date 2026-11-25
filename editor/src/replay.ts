@@ -817,6 +817,12 @@ export function replay(
     }
     // An action's: what was sent, as the log keeps it.
     if (name === "action" && node.data.body.kind === "Template") return { inputs: [entry.request], outputs: [entry.request ?? null] };
+    // A step core holds back (its tie didn't arrive, or an input it needs) isn't run, so it gives
+    // nothing: a step that can fail, not reached, gives no failure either (S2: a route's lines
+    // past it read that failure, and would be held where the run went on).
+    const ports = node.data.inputs.map((p) => p.name);
+    const wired = ports.map((p) => wires.some((w) => w.target === id && w.targetHandle === p));
+    if (heldStep(primitive ? name : "", ports, wired, inputs.map((v) => v !== null))) return { inputs, outputs: node.data.outputs.map(() => null) };
     if (inputs.some(hasPlaceholder) || readsOutside(node)) {
       // Fed a secret or token the log doesn't hold, or reading from outside within itself: what
       // the run recorded, if it did.

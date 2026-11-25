@@ -272,6 +272,9 @@ pub fn interface(name: &str, params: &[WParam]) -> Option<Interface> {
             if frozen_value(params, "status_input") == Some("true") {
                 inputs.push(WPort::new("status", Number));
             }
+            if frozen_value(params, "failed") == Some("true") {
+                inputs.push(WPort::new("failed", Record));
+            }
             Interface { inputs, outputs: vec![WPort::new("response", Record)], hidden_inputs: false }
         }
         _ => return None,
@@ -283,7 +286,7 @@ pub fn defaults(name: &str) -> Option<Vec<WParam>> {
     let f = WParam::frozen;
     Some(match name {
         "request" => vec![f("method", "GET"), f("path", "/"), f("resume", ""), f("log", "")],
-        "respond" => vec![f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false")],
+        "respond" => vec![f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false"), f("failed", "false")],
         "websocket" => vec![f("path", "/chat"), f("on", "message"), f("log", "")],
         "stripe_verify" => vec![f("tolerance", "300")],
         "every" => vec![f("seconds", "10"), f("log", "")],
@@ -629,6 +632,37 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 edges.extend([e(last, 0, k, 0)]);
                 last = k;
             }
+            // `failed: true`: the handler's uncaught failure (S2), its last input. Where it arrived
+            // the answer is 500 with its message, `{"error": message}` as the server's own errors
+            // are; the lines below the failure didn't run, so nothing else is answered.
+            if let Some(port) = inputs.iter().position(|p| p.name == "failed").map(|i| i as u32) {
+                let first = children.len() as u32;
+                for (prim, p) in [
+                    ("field", vec![frozen("name", "message")]),
+                    ("record", vec![]),
+                    ("with_field", vec![frozen("name", "error")]),
+                    ("record", vec![]),
+                    ("const", vec![frozen("value", "500"), frozen("type", "Number")]),
+                    ("with_field", vec![frozen("name", "status")]),
+                    ("with_field", vec![frozen("name", "body")]),
+                    ("coalesce", vec![]),
+                ] {
+                    children.push(leaf(prim, p)?);
+                }
+                let [message, rec, error, env, code, status, body, either]: [u32; 8] = std::array::from_fn(|i| first + i as u32);
+                edges.extend([
+                    e(B, port, message, 0),
+                    e(rec, 0, error, 0),
+                    e(message, 0, error, 1),
+                    e(env, 0, status, 0),
+                    e(code, 0, status, 1),
+                    e(status, 0, body, 0),
+                    e(error, 0, body, 1),
+                    e(body, 0, either, 0),
+                    e(last, 0, either, 1),
+                ]);
+                last = either;
+            }
             edges.push(e(last, 0, B, 0));
             Ok(composite(children, edges, inputs, outputs))
         }
@@ -716,7 +750,7 @@ mod tests {
             let u = build("respond", &params, &mut store).unwrap();
             assert!(parts(&u).0.iter().all(|c| prim_name(&store, c) != "default"));
         }
-        assert_eq!(defaults("respond").unwrap(), [f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false")]);
+        assert_eq!(defaults("respond").unwrap(), [f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false"), f("failed", "false")]);
     }
 
     #[test]

@@ -196,6 +196,14 @@ pub fn describe_secret_sink(secret: &str, sink: &holon_core::Capability, reach: 
     }
 }
 
+/// What a sink the host refuses a secret to says where it sits below `step`, a step the secret
+/// can make fail (S2): it runs only where the step didn't fail, so whether it runs is the secret's
+/// to decide, and the host doesn't keep it. Written above the step, it would be kept.
+pub fn describe_secret_sink_past(secret: &str, sink: &holon_core::Capability, step: &str) -> String {
+    let what = describe_item(&holon_core::consent_name(sink));
+    format!("would {what} only where {step} above it didn't fail, which the secret \"{secret}\" decides: the host refuses it (written above {step}, it is kept)")
+}
+
 /// What a route says of answering its caller with what is answered to the secret `secret`, as
 /// the canvas marks it. No approval of its own: the secret's read says where it goes.
 pub fn describe_answer_answered(secret: &str) -> String {

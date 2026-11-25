@@ -82,18 +82,15 @@ pub(super) const A_READ_IS_ASKED_PAST_A_RETURN: Debt = Debt {
     name: "a read is asked where its statement isn't reached",
     says: "a collection read in a send's content is asked below a return that answered, though the send is held; so is a folder's file read for an upload under an if that doesn't hold (C1's site runs, 2026-11-23)",
 };
-/// B: a line after a failure outside a try still runs. The owner's question, rule or debt: a debt
-/// until it is decided.
-pub(super) const A_LINE_AFTER_A_FAILURE_RUNS: Debt = Debt {
-    name: "a line after a failure outside a try still runs",
-    says: "a write on the line after a JSON.parse that fails, with no try around them, is made, where JavaScript throws first",
-};
+// B, "a line after a failure outside a try still runs", struck by S2 (2a, 2026-11-25): in a route,
+// a step that can fail outside a `try` ends the route where it fails, as JavaScript's throw does,
+// and the route answers 500 (row 11 does as JavaScript does; the grids' 15 site runs and 30 runs
+// owed under it before are none). A function's body, an action's and other handlers' come with 2b.
 
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
     &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
     &A_READ_IS_ASKED_PAST_A_RETURN,
-    &A_LINE_AFTER_A_FAILURE_RUNS,
     &AN_UNUSED_READ_IS_NOT_ASKED,
     &A_LISTS_FUNCTION_GOES_PAST_A_FAILURE,
     &A_REVIVERS_NOTHING_IS_NULL,
@@ -265,11 +262,11 @@ fn rows() -> Vec<Row> {
             name: "a write on the line after one that fails, with no try",
             text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11\", { port: 19611 })\n\nroute.post(\"/go\", (req) => {\n  const parsed = JSON.parse(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
-            // JavaScript throws here; what the route should answer is the owner's open decision,
-            // so only what it does is compared.
+            // JavaScript throws here, and nothing below runs. Since S2 (2a, 2026-11-25) the route
+            // does the same, and answers the failure's 500; only what it does is compared.
             answer: false,
             javascript: "does nothing",
-            today: Today::Differs(&A_LINE_AFTER_A_FAILURE_RUNS, "writes n = 1"),
+            today: Today::AsJavascript,
             long: Some((
                 "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11-long\", { port: 19631 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
                 "answers \"failed\"",
@@ -749,6 +746,43 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A canvas's shape the text can't write yet, owed by name (S2 step 2a, 2026-11-25): past a step
+/// that can fail outside a `try`, the lines below are reached only where it didn't fail, and the
+/// text says that by line order alone. A doing step the canvas ties to the handler's start beside
+/// such a step (made whether or not it fails) has no line to go on: JavaScript writes it as a
+/// piece of `await Promise.allSettled([…])`, the piece rule of S2 step 7.
+pub(super) const INDEPENDENT_PIECES_WAIT: &str = "independent pieces wait for the piece rule (S2 step 7, Promise.allSettled)";
+
+/// **Guards:** the debt [`INDEPENDENT_PIECES_WAIT`]: a send the canvas wires to the request beside
+/// a `JSON.parse` whose failure answers the route is refused by the printer, naming the debt, and
+/// the text it came from, with the send on the line below the parse, still writes back.
+///
+/// **Why:** written below the parse, the send would read back tied past it, a flow other than the
+/// canvas's; refused in plain words, the editor says why instead of showing another flow.
+///
+/// **If it fails:** the printer writes such a graph now: if it reads back as itself, strike the
+/// debt (S2 step 7); if it reads back as another flow, the refusal went.
+#[test]
+fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
+    use holon_author::lang::{print, ts};
+    let text = "import { flow, route } from \"holon\"\nimport audit from \"channel:audit\"\n\nflow(\"pieces\", { port: 19644 })\n\nroute.post(\"/go\", (req) => {\n  const p = JSON.parse(req.json.text)\n  audit.send({ after: 1 })\n  return \"end\"\n})\n";
+    assert!(holon_author::lang::compile(text).is_ok(), "the text's own graph writes back");
+    let l = ts::compile(text).expect("read");
+    let into = |to: &str, input: &str| l.doc.edges.iter().find(|w| w.target == to && w.input() == input).map(|w| (w.source.clone(), w.source_handle.clone())).expect("wired");
+    let parse = l.doc.nodes.iter().find(|n| n.data.name == "json_parse").expect("the parse");
+    let send = l.doc.nodes.iter().find(|n| n.data.name == "channel_send").expect("the send");
+    // The send tied where the parse is, the request: made whether or not the parse fails.
+    let (from, handle) = into(&parse.id, "trigger");
+    let mut canvas = l.doc.clone();
+    for w in canvas.edges.iter_mut().filter(|w| w.target == send.id && w.input() == "trigger") {
+        w.source = from.clone();
+        w.source_handle = handle.clone();
+    }
+    let refused = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).expect_err("refused");
+    println!("{refused}");
+    assert!(refused.contains(INDEPENDENT_PIECES_WAIT), "{refused}");
+}
+
 /// **Guards:** a loop is refused, in plain words, as the language says (docs/LANGUAGE.md: until
 /// the L4's slice 6 a loop is refused): the reached rule has no loop to reach into.
 #[test]
@@ -778,7 +812,6 @@ enum Column {
 const COLUMNS: &[(&str, Column)] = &[
     (A_CHOICES_TEST_IS_READ_PAST_A_RETURN.name, Column::Reached),
     (A_READ_IS_ASKED_PAST_A_RETURN.name, Column::Reached),
-    (A_LINE_AFTER_A_FAILURE_RUNS.name, Column::Reached),
     (AN_UNUSED_READ_IS_NOT_ASKED.name, Column::Reached),
     (A_LISTS_FUNCTION_GOES_PAST_A_FAILURE.name, Column::ListOrder),
     (A_REVIVERS_NOTHING_IS_NULL.name, Column::ListOrder),
@@ -849,7 +882,7 @@ fn every_site_is_reached_as_its_row_says() {
             }
         }
     }
-    println!("samples: {past_nothing} site runs past a line that gave nothing (\"{}\")", A_LINE_AFTER_A_FAILURE_RUNS.name);
+    println!("samples: {past_nothing} site runs past a line that gave nothing (`PAST_NOTHING`)");
     // Every row of the table, on its request.
     let names: Vec<&str> = rows().iter().map(|r| r.name).collect();
     for (name, _) in NOT_READ_YET {

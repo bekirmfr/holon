@@ -204,6 +204,7 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     };
     let effectful = |leaf: &str| leaf.starts_with("http") || leaf.starts_with("db_") || leaf == "await" || leaf == "approval" || leaf == "respond";
     let holds = lower::wait_holds(doc, &lowered.names);
+    let chain = lower::chain_steps(doc);
 
     let mut bands = vec![];
     for (b, block) in all.iter().enumerate() {
@@ -295,8 +296,9 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
                 continue;
             }
             // Its outermost nodes: those feeding nothing else of the statement, a wait's hold
-            // left out (`wait_holds`: it is what follows the wait, not what the wait does).
-            let shown: Vec<&str> = ids.iter().copied().filter(|id| !holds.contains(id)).collect();
+            // left out (`wait_holds`: it is what follows the wait, not what the wait does), and a
+            // route's chain past a step that can fail (`chain_steps`: what follows the step).
+            let shown: Vec<&str> = ids.iter().copied().filter(|id| !holds.contains(id) && !chain.contains(id)).collect();
             let roots: Vec<&str> = shown.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && shown.contains(&w.target.as_str()))).collect();
             for id in &ids {
                 row_of.insert(id, rows.len());

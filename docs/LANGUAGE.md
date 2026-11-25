@@ -2958,6 +2958,38 @@ or what its `?? status(…)` says; a function or an action gives nothing, which 
 `try` reads; a clock's or a file's run ends there. `fail(m)` may be called as a leaf too, in an
 expression.
 
+**A step a secret can make fail.** Outside a try, a route's line that can fail ends the handler
+where it fails, as JavaScript's throw does: the route answers 500 with the step's fixed words
+(`{"error": "JSON.parse: the text is not valid JSON"}`), and each line below it runs only where it
+didn't fail. When the step is handed a secret, or what was computed from one, whether it failed is
+the secret's to decide, as an `if` on the secret is: a state, collection or channel write below it
+is refused, as one under such an `if` is, and `holon check` says so, naming the step above it
+("would write its state "e" only where base64 above it didn't fail, which the secret "blob"
+decides: the host refuses it (written above base64, it is kept)"). The run's answer is then the
+secret's to choose too: the deploy asks to approve sending it, and the record withholds it rather
+than marking it, so `holon verify` doesn't run it again. A write above the step is kept. Put the
+step in a `try` of its own and the lines after the `try` run either way, so their writes are kept;
+the try block's own lines below the step stay the secret's to decide:
+
+```ts
+route.get("/encoded", () => {
+  ++state.calls // kept: above the step
+  let basic
+  try {
+    basic = base64(`user:${password}`)
+    ++state.encoded // refused: the secret decides whether this line runs
+  } catch {}
+  ++state.after // kept: runs either way
+  return { basic }
+})
+```
+
+JavaScript runs it the same way: `btoa` throws on a character past Latin-1, the lines after it in
+the `try` don't run, and those after the `try` do, with `basic` left `undefined`. Holon refuses the
+two writes the secret decides only because keeping them would keep, in the state, whether the
+secret has such a character (a test runs this with two secrets and finds the same state after
+each). The `basic-auth` sample writes its header this way, so its runs stay marked and checked.
+
 Where this differs from JavaScript, Holon's meaning holds, and each follows from a failure being an
 absence:
 

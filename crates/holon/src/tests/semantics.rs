@@ -38,7 +38,7 @@
 //! `CONDITIONS`, a new request a line of `REQUESTS`. None needs its answer written.
 
 use super::reached::{
-    Debt, AN_UNUSED_READ_IS_NOT_ASKED, A_CHOICES_TEST_IS_READ_PAST_A_RETURN, A_LINE_AFTER_A_FAILURE_RUNS, A_READ_IS_ASKED_PAST_A_RETURN,
+    Debt, AN_UNUSED_READ_IS_NOT_ASKED, A_CHOICES_TEST_IS_READ_PAST_A_RETURN, A_READ_IS_ASKED_PAST_A_RETURN,
 };
 use super::*;
 
@@ -844,7 +844,6 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
 /// flow each). (S and the started half, what a failed try's functions and starts kept against its
 /// promise, were struck by C7: a try keeps what it did, as JavaScript's does.)
 const DEBTS: &[&Debt] = &[
-    &A_LINE_AFTER_A_FAILURE_RUNS,
     &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
     &A_READ_IS_ASKED_PAST_A_RETURN,
     &AN_UNUSED_READ_IS_NOT_ASKED,
@@ -888,7 +887,7 @@ const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
 /// The debt a run that differs is owed under, by its case and request and the difference, mark by
 /// mark: what the flow made that it reads as not making (`made`), and what it didn't make that it
 /// reads as making (`missed`). Each debt names one difference; any other fails.
-fn debt(case: &Case, request: &str, made: &str, missed: &str) -> Option<Vec<&'static Debt>> {
+fn debt(case: &Case, _request: &str, made: &str, missed: &str) -> Option<Vec<&'static Debt>> {
     let (mut made, mut missed) = (made.to_string(), missed.to_string());
     let mut owed: Vec<&'static Debt> = Vec::new();
     // Each debt that applies to the cell explains the marks of its kinds the flow made or missed.
@@ -904,7 +903,6 @@ fn debt(case: &Case, request: &str, made: &str, missed: &str) -> Option<Vec<&'st
         }
     };
     let (shape, mark) = (case.shape, case.mark);
-    explain(shape == "after a failure, no try" && request == "not json", &A_LINE_AFTER_A_FAILURE_RUNS, "wofpcdgrslqmnhbuktx", "");
     let reads_in_test = case.condition.starts_with("notes[");
     explain(reads_in_test && shape.contains("?:"), &A_CHOICES_TEST_IS_READ_PAST_A_RETURN, "n", "");
     explain(matches!(mark, "rd" | "pk"), &A_READ_IS_ASKED_PAST_A_RETURN, "n", "");

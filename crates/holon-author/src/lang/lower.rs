@@ -49,6 +49,9 @@ pub struct Lowered {
     /// Each doing site of the text, and what reaches it ([`super::reached`]): recorded beside the
     /// document, which doesn't depend on it.
     pub sites: Vec<super::reached::Site>,
+    /// Where each `try` block with a catch is written: a step that can fail outside every one, in
+    /// a route's own lines, ends the route where it fails (S2), which reached reads too.
+    pub tries: Vec<Span>,
 }
 
 /// The steps of an action's hold: ts.rs `waited_on` binds `waited_N = when(input, has_value(w))`
@@ -84,6 +87,37 @@ pub(crate) fn wait_holds<'d>(doc: &'d FlowDocument, names: &BTreeMap<String, Str
         holds.extend(into(test, "value").filter(|l| leaf(l, "list")));
     }
     holds
+}
+
+/// The steps of a route's chain past its steps that can fail (S2, `chain_past`): each link,
+/// `guard(!has_value(step.failed), reach)`, its `not` and its `has_value`; and the `coalesce`s that
+/// hand the respond the first failure. The text writes them by the order of its lines alone, so
+/// what a line gave is never one of them: on a step's line a link would stand for what the step
+/// gave (explain), and it isn't what the statement does (the graph's row).
+pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
+    let into = |id: &str, input: &str| doc.edges.iter().find(|w| w.target == id && w.input() == input);
+    let node = |id: &str| doc.nodes.iter().find(|n| n.id == id && n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str());
+    let feeds = |id: &str| doc.edges.iter().filter(|w| w.source == id).count();
+    let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && node(&w.source).is_some_and(|n| holon_core::given_nothing(n).is_some()));
+    let mut steps = HashSet::new();
+    for g in doc.nodes.iter().filter(|n| node(&n.id) == Some("guard")) {
+        let Some(not) = into(&g.id, "cond").map(|w| w.source.as_str()).filter(|n| node(n) == Some("not") && feeds(n) == 1) else { continue };
+        let Some(has) = into(not, "v").map(|w| w.source.as_str()).filter(|n| node(n) == Some("has_value") && feeds(n) == 1) else { continue };
+        if failed_out(into(has, "value")) {
+            steps.extend([g.id.as_str(), not, has]);
+        }
+    }
+    let mut failures: HashSet<&str> = HashSet::new();
+    loop {
+        let part = |w: Option<&crate::canvas::Wire>, failures: &HashSet<&str>| failed_out(w) || w.is_some_and(|w| failures.contains(w.source.as_str()));
+        let found: Vec<&str> = doc.nodes.iter().filter(|n| node(&n.id) == Some("coalesce") && !failures.contains(n.id.as_str()) && part(into(&n.id, "a"), &failures) && part(into(&n.id, "b"), &failures)).map(|n| n.id.as_str()).collect();
+        if found.is_empty() {
+            break;
+        }
+        failures.extend(found);
+    }
+    steps.extend(failures);
+    steps
 }
 
 /// The source a `js` node's engine compiles: `(inputs) => { body }`, the declared names and the
@@ -124,6 +158,12 @@ pub struct Found {
 
 fn span_key(s: Span) -> (u32, u32, u32, u32) {
     (s.start.line, s.start.col, s.end.line, s.end.col)
+}
+
+/// Whether `at` lies within `outer`.
+fn within(at: &Span, outer: &Span) -> bool {
+    let (s, e) = ((at.start.line, at.start.col), (at.end.line, at.end.col));
+    (outer.start.line, outer.start.col) <= s && e <= (outer.end.line, outer.end.col)
 }
 
 /// The expressions a caller of [`lower_watching`] asked for, and what each was lowered to.
@@ -351,6 +391,17 @@ struct Frame {
     /// is reached, nothing where it isn't. Placed once, on the first statement it holds
     /// ([`Lowerer::entered`]).
     entered: Option<Val>,
+    /// S2: past a step that can fail outside a `try`, what the lines below it are reached by:
+    /// `guard(!has_value(failed), reach)`, the reach of the lines above it where the step didn't
+    /// fail (not reached, it doesn't). None before the first such step.
+    chain: Option<Val>,
+    /// The chain each node was placed under, for those tied when the block ends (`tie_block`).
+    chained: HashMap<String, Val>,
+    /// The `failed` outputs of the steps that can fail outside a `try`, in order: the handler's
+    /// answer is the first that arrived (respond's `failed`).
+    uncaught: Vec<Val>,
+    /// What the block's lines are reached by before any such step: its trigger's value.
+    reach: Option<Val>,
 }
 
 impl Frame {
@@ -369,6 +420,10 @@ impl Frame {
             branch_ties: HashMap::new(),
             types: HashMap::new(),
             entered: None,
+            chain: None,
+            chained: HashMap::new(),
+            uncaught: vec![],
+            reach: None,
         }
     }
 }
@@ -437,6 +492,9 @@ struct Lowerer<'a> {
     waits: BTreeMap<String, Option<String>>,
     /// What a caller asked to see lowered ([`lower_watching`]): empty but there.
     watch: Watch,
+    /// Where each `try` block with a catch is written (ast's `File::tries`): a step that can fail
+    /// there is caught, one elsewhere ends its handler (`chain`).
+    tries: Vec<Span>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -503,6 +561,7 @@ impl<'a> Lowerer<'a> {
             never_keeps: file.headers.iter().find_map(|h| if let HeaderKind::NeverKeep(k) = &h.kind { k.first().cloned() } else { None }),
             waits: BTreeMap::new(),
             watch: Watch::default(),
+            tries: file.tries.clone(),
         }
     }
 
@@ -644,7 +703,7 @@ impl<'a> Lowerer<'a> {
                 return err(span, format!("this isn't wired to {what}, so it isn't part of the handler (a handler is everything wired to its trigger): write something with it, or use {use_} in it"));
             }
         }
-        Ok((Lowered { name, doc, names: self.names, spans: self.spans, sites: Vec::new() }, Found { nodes: self.watch.found, holons, inputs: BTreeMap::new() }))
+        Ok((Lowered { name, doc, names: self.names, spans: self.spans, sites: Vec::new(), tries: self.tries }, Found { nodes: self.watch.found, holons, inputs: BTreeMap::new() }))
     }
 
     fn settings(&self, file: &File) -> R<Settings> {
@@ -1005,7 +1064,79 @@ impl<'a> Lowerer<'a> {
 
     /// A statement, its sinks tied to what `after` names when it has one; the rest are tied to the
     /// block's trigger when the block ends (`route`, `holon`).
+    ///
+    /// S2: past a step that can fail outside a `try`, a line is reached only where that step
+    /// didn't fail, as JavaScript's lines below a throw aren't run: what ties it is the block's
+    /// chain (`chain`), the lines above's reach held to no failure.
     fn stmt(&mut self, s: &'a Stmt) -> R<()> {
+        let chain = self.cur().chain.clone();
+        let before = self.cur().created.len();
+        self.stmt_tied(s, chain.as_ref())?;
+        let placed: Vec<String> = self.cur().created[before..].to_vec();
+        if let Some(c) = &chain {
+            for id in &placed {
+                self.frame().chained.entry(id.clone()).or_insert_with(|| c.clone());
+            }
+        }
+        self.chain_past(&placed, s.span)
+    }
+
+    /// Whether `id` is a step that can fail placed outside every `try` with a catch: its failure
+    /// is the handler's (S2). Only in a block whose lines have a reach of their own (`reach`).
+    fn uncaught_step(&self, id: &str) -> bool {
+        self.cur().reach.is_some()
+            && self.b.data(id).is_some_and(|d| d.body == crate::canvas::PlacedBody::Primitive && holon_core::given_nothing(&d.name).is_some())
+            && self.spans.get(id).is_some_and(|at| !self.tries.iter().any(|t| within(at, t)))
+    }
+
+    /// The `failed` output of node `id`.
+    fn failed_of(&self, id: &str) -> Val {
+        let outputs = self.b.data(id).map(|d| d.outputs.clone()).unwrap_or_default();
+        let port = outputs.iter().position(|p| p.name == FAILED).unwrap_or(0);
+        Val::Out { id: id.into(), outputs, port, explicit: true }
+    }
+
+    /// After a statement that placed steps that can fail outside a `try`: the lines below are
+    /// reached where none of them failed, `guard(!has_value(failed), reach)` for each in turn (a
+    /// step not reached gives no failure, so the lines below go on), and each failure is one the
+    /// handler answers with (`uncaught`).
+    fn chain_past(&mut self, placed: &[String], at: Span) -> R<()> {
+        for id in placed {
+            if !self.uncaught_step(id) || self.cur().uncaught.iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
+                continue;
+            }
+            let failed = self.failed_of(id);
+            // On the statement, not the step: a cursor on the step picks the step alone.
+            let span = at;
+            self.frame().uncaught.push(failed.clone());
+            let reach = self.cur().chain.clone().or_else(|| self.cur().reach.clone()).expect("a block with a reach");
+            let has = self.node_with("has_value", &[], &[("value", failed)], span)?;
+            let not = self.node_with("not", &[], &[("v", has)], span)?;
+            let link = self.node_with("guard", &[], &[("cond", not), ("value", reach)], span)?;
+            self.frame().chain = Some(link);
+        }
+        Ok(())
+    }
+
+    /// The handler's uncaught failure, for its respond's `failed`: the first of them that arrived
+    /// (only one can, but for several on one line), none where there is none.
+    fn uncaught_failure(&mut self, span: Span) -> R<Option<Val>> {
+        let placed: Vec<String> = self.cur().created.clone();
+        let mut all: Vec<Val> = self.cur().uncaught.clone();
+        for id in placed.iter().filter(|id| self.uncaught_step(id)) {
+            if !all.iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
+                all.push(self.failed_of(id));
+            }
+        }
+        let mut it = all.into_iter().rev();
+        let Some(mut acc) = it.next() else { return Ok(None) };
+        for f in it {
+            acc = self.node_with("coalesce", &[], &[("a", f), ("b", acc)], span)?;
+        }
+        Ok(Some(acc))
+    }
+
+    fn stmt_tied(&mut self, s: &'a Stmt, chain: Option<&Val>) -> R<()> {
         let Some(after) = &s.after else { return self.stmt_kind(s) };
         let (before, functions) = (self.cur().created.len(), self.placed);
         self.stmt_kind(s)?;
@@ -1026,9 +1157,19 @@ impl<'a> Lowerer<'a> {
             }
             return err(after.span, "`after` ties a write or a call to what it names: this statement makes none");
         }
-        let v = self.expr(after)?;
+        // Past a step that can fail, the `if`'s conditions hold the chain, not `true`:
+        // `when(chain, c)`, reached where both are (`chain`).
+        let conditions = matches!(&after.kind, ExprKind::Binary { op: BinOp::When, lhs, .. } if matches!(lhs.kind, ExprKind::Bool(true)));
+        let (v, chained) = match (chain, &after.kind) {
+            (Some(c), ExprKind::Binary { rhs, .. }) if conditions => (self.expr(rhs)?, Some(c.clone())),
+            _ => (self.expr(after)?, None),
+        };
         if !sinks.is_empty() {
-            let reached = self.entered(v.clone(), after.span)?;
+            let tie = match chained {
+                Some(c) => self.node_with("guard", &[], &[("cond", v.clone()), ("value", c)], after.span)?,
+                None => v.clone(),
+            };
+            let reached = self.entered(tie, after.span)?;
             for id in &sinks {
                 self.tie(&reached, id, after.span)?;
             }
@@ -1106,7 +1247,9 @@ impl<'a> Lowerer<'a> {
     fn tie_block(&mut self, v: &Val, span: Span) -> R<bool> {
         let untied: Vec<String> = self.cur().created.iter().filter(|id| self.untied(id)).cloned().collect();
         for id in &untied {
-            self.tie(v, id, span)?;
+            // Past a step that can fail outside a `try`, to the chain its line was read under.
+            let v = self.cur().chained.get(id).cloned().unwrap_or_else(|| v.clone());
+            self.tie(&v, id, span)?;
         }
         Ok(!untied.is_empty())
     }
@@ -1353,10 +1496,18 @@ impl<'a> Lowerer<'a> {
         if status_val.is_some() {
             params.push(("status_input".to_string(), "true".to_string()));
         }
+        // S2: the route's uncaught failure, answered 500 with its message.
+        let failed = self.uncaught_failure(span)?;
+        if failed.is_some() {
+            params.push(("failed".to_string(), "true".to_string()));
+        }
         let node = self.node("respond", &params, span)?;
         let Val::Out { id, .. } = &node else { unreachable!() };
         let id = id.clone();
         self.b.wire(&request, "request", &id, "request").or_else(|e| err(span, e))?;
+        if let Some(f) = failed {
+            self.connect(&f, &id, "failed", span)?;
+        }
         if let Some((v, at)) = body_val {
             self.connect(&v, &id, "body", at)?;
         }
@@ -1481,6 +1632,10 @@ impl<'a> Lowerer<'a> {
         let id = id.clone();
         self.names.insert(id.clone(), r.request.text.clone());
         let mut frame = Frame::new(FrameKind::Route { request: id.clone(), responded: None });
+        if let Val::Out { outputs, .. } = &request {
+            let port = outputs.iter().position(|p| p.name == "request").unwrap_or(0);
+            frame.reach = Some(Val::Out { id: id.clone(), outputs: outputs.clone(), port, explicit: true });
+        }
         frame.created.push(id);
         self.check_name_free(&r.request)?;
         frame.env.insert(r.request.text.clone(), request);

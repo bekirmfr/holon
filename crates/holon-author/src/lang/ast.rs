@@ -36,6 +36,9 @@ pub struct Name {
 pub struct File {
     pub headers: Vec<Header>,
     pub items: Vec<Item>,
+    /// Where each `try` block with a catch is written: a step that can fail there is caught, and
+    /// one outside every one is not (S2: an uncaught failure ends its handler).
+    pub tries: Vec<Span>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

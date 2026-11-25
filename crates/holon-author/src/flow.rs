@@ -569,7 +569,17 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
             for (path, sink) in fed.sinks() {
                 if let Some(&child) = path.first() {
                     let reach = fed.reach(path).unwrap_or(holon_core::taint::Reach::Given);
-                    mark(label, trace, child, crate::describe::describe_secret_sink(&name, sink, reach));
+                    // Below a step the secret can make fail (S2: a line past it runs only where
+                    // it didn't), the step is named: the write isn't kept because of it.
+                    let past = match (reach, path.len()) {
+                        (holon_core::taint::Reach::Decided, 1) => failable_above(handler, &*store, child),
+                        _ => None,
+                    };
+                    let line = match past {
+                        Some(step) if holon_core::taint::refuses_a_secret(sink) => crate::describe::describe_secret_sink_past(&name, sink, &step),
+                        _ => crate::describe::describe_secret_sink(&name, sink, reach),
+                    };
+                    mark(label, trace, child, line);
                 }
             }
             // What is answered to it: the token a token exchange answers, an API's echo.
@@ -603,6 +613,40 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
         }
     }
     lines
+}
+
+/// The step that can fail whose not failing reaches child `child` of `handler` (S2, lower.rs
+/// `chain_past`): its trigger fed, through the guards of `if`s, by a link
+/// `guard(!has_value(step.failed), reach)`. Named as the text writes it, by its failure's message
+/// (core's `CAN_FAIL`: "JSON.parse", "base64").
+fn failable_above(handler: &Unit, store: &MapResolver, child: u32) -> Option<String> {
+    use holon_core::Resolver as _;
+    let UnitBody::Composite { children, edges } = &handler.body else { return None };
+    let unit = |i: u32| children.get(i as usize).and_then(|h| store.resolve(h));
+    let leaf = |i: u32| unit(i).and_then(|u| match &u.body {
+        UnitBody::Primitive { name } => Some(name.clone()),
+        _ => None,
+    });
+    let into = |to: u32, port: u32| edges.iter().find(|e| e.to_child == to && e.to_port == port && e.from_child != holon_core::BOUNDARY);
+    let trigger = unit(child)?.inputs.iter().rposition(|p| p.name == holon_core::TRIGGER)? as u32;
+    let mut at = into(child, trigger)?.from_child;
+    for _ in 0..64 {
+        if leaf(at).as_deref() != Some("guard") {
+            return None;
+        }
+        if let Some(not) = into(at, 0).filter(|e| leaf(e.from_child).as_deref() == Some("not"))
+            && let Some(has) = into(not.from_child, 0).filter(|e| leaf(e.from_child).as_deref() == Some("has_value"))
+            && let Some(step) = into(has.from_child, 0)
+            && let Some(name) = leaf(step.from_child)
+            && holon_core::given_nothing(&name).is_some()
+            && unit(step.from_child).and_then(holon_core::failed_output) == Some(step.from_port as usize)
+        {
+            let (_, message) = holon_core::can_fail(&name)?;
+            return Some(message.split(':').next().unwrap_or(&name).to_string());
+        }
+        at = into(at, 1)?.from_child;
+    }
+    None
 }
 
 /// Which canvas node each child of `unit` is, as it is held here: `trace` names them in core's

@@ -628,6 +628,7 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
     for w in doc.edges.iter().filter(|w| w.input() != holon_core::TRIGGER) {
         feeds.entry(w.target.as_str()).or_default().push(w.source.as_str());
     }
+    let chain = crate::lang::lower::chain_steps(&doc);
     let mut on_line: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
     for (id, line) in &lines {
         on_line.entry(*line).or_default().push(id.as_str());
@@ -711,8 +712,9 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
     for (i, _) in text.lines().enumerate() {
         let n = (i + 1) as u32;
         let Some(ids) = on_line.get(&n) else { continue };
-        let here: HashSet<&str> = ids.iter().copied().collect();
-        let mut roots: Vec<&str> = ids.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && here.contains(w.target.as_str()))).collect();
+        // A route's chain past its steps that can fail is no line's value (`chain_steps`).
+        let here: HashSet<&str> = ids.iter().copied().filter(|id| !chain.contains(id)).collect();
+        let mut roots: Vec<&str> = here.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && here.contains(w.target.as_str()))).collect();
         roots.sort_by_key(|id| doc.nodes.iter().position(|n| n.id == *id));
         let here = notes.entry(n).or_default();
         for id in &roots {

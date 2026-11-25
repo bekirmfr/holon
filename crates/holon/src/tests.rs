@@ -10051,6 +10051,8 @@ fn what_is_read_from_a_reply_that_sent_the_secret_back_is_the_secrets() {
         enum Says {
             Differs,
             Matched,
+            /// Not run again, for the reason given: what the check can't tell.
+            Skipped(&'static str),
         }
         if side == "echoes" {
             let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -10079,7 +10081,11 @@ fn what_is_read_from_a_reply_that_sent_the_secret_back_is_the_secrets() {
                 ("a refused answer's status changed", at("slice"), Box::new(|v| v["status"] = 200.into()), Says::Differs),
                 ("what a refused caller was told changed", at("slice"), Box::new(|v| v["response_body"] = "{}".into()), Says::Differs),
                 ("the reply, holding the secret whole, taken out of its line", at("written"), Box::new(move |v| v["timeline"][whole]["outputs"] = serde_json::Value::Null), Says::Differs),
-                ("a step that read the reply taken out of its line", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::Value::Null), Says::Matched),
+                // Since S2 (2a, 2026-11-25) the write is on the line below the parse that read the
+                // reply, so it is made only where the parse didn't fail: with the parse's outputs
+                // gone the check can't tell the write was reached, and doesn't run the line again.
+                // Still no forgery found (the stated limit), now said as not checked.
+                ("a step that read the reply taken out of its line", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::Value::Null), Says::Skipped("past a step whose outputs its line doesn't keep")),
                 ("a name in the reply as read changed", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::from_str(&v["timeline"][read]["outputs"].to_string().replace("Alice Example", "Bob Example")).unwrap()), Says::Differs),
             ];
             for (what, line, change, says) in changes {
@@ -10099,13 +10105,14 @@ fn what_is_read_from_a_reply_that_sent_the_secret_back_is_the_secrets() {
                 let report = verify::check(&forged, None, &BTreeMap::new());
                 let seq = values[line]["seq"].as_u64().unwrap();
                 let said = report.reruns.iter().find(|(s, _)| *s == seq).map(|(_, r)| r);
-                let as_said = match said {
-                    Some(verify::Rerun::Differs(_)) => Some(Says::Differs),
-                    Some(verify::Rerun::Matched) => Some(Says::Matched),
+                let as_said = match (said, &says) {
+                    (Some(verify::Rerun::Differs(_)), _) => Some(Says::Differs),
+                    (Some(verify::Rerun::Matched), _) => Some(Says::Matched),
+                    (Some(verify::Rerun::Skipped(why)), Says::Skipped(expected)) if why.contains(expected) => Some(Says::Skipped(expected)),
                     _ => None,
                 };
                 if as_said.as_ref() != Some(&says) {
-                    let stated = if says == Says::Matched { " (the stated limit's row: if stage B closed it, make this row say Differs)" } else { "" };
+                    let stated = if matches!(says, Says::Matched | Says::Skipped(_)) { " (the stated limit's row: if stage B closed it, make this row say Differs)" } else { "" };
                     wrong.push(format!("{side}: {what}, and holon verify says {said:?}, not {says:?}{stated}:\n{}", verify::describe(&report, None)));
                 }
             }
@@ -11545,6 +11552,13 @@ fn the_preview_says_where_each_secret_is_sent() {
 /// caller gets it (the deploy approved `SecretAnswer`), is in the log with the computed value as
 /// its mark, its output and its response body alike. Verify skips such a run rather than calling
 /// it changed: run again, it would make the writes the server refused.
+///
+/// S2 (2026-11-25, the owner's strict way): `base64` can fail, so a line below it runs only where
+/// it didn't, which the secret decides. /go computes it in a `try` of its own, as an author
+/// keeping such a value writes it, and the lines after the try run either way: the class above.
+/// /past doesn't: a clean write below the step isn't kept either (`below`), as one under an `if`
+/// the secret decides isn't, while one above it is (`above`); and its answer, whether it is the
+/// route's or the failure's 500 being the secret's to decide, is withheld whole, not marked.
 #[test]
 fn what_is_computed_from_a_secret_is_neither_kept_nor_logged() {
     let state = claims_state("");
@@ -11557,12 +11571,22 @@ import news from "channel:news"
 flow("derived", { port: 18144 })
 
 route.post("/go", (req) => {
-  const token = `${req.body}:${base64(api_key)}`
+  let token
+  try {
+    token = `${req.body}:${base64(api_key)}`
+  } catch {}
   state.token = token
   kept["k"] = token
   news.send({ t: token })
   state.plain = req.body
   return { echoed: token }
+})
+
+route.post("/past", (req) => {
+  state.above = req.body
+  const t = base64(api_key)
+  state.below = req.body
+  return "done"
 })
 "#;
     let slug = deploy_text(&state, text, "x");
@@ -11575,7 +11599,7 @@ route.post("/go", (req) => {
 
     let current = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/state"), vec![])));
     assert!(current["state"].get("token").is_none(), "the derived write was refused: {current}");
-    assert!(current["state"].get("plain").is_some(), "the clean one went through: {current}");
+    assert_eq!(current["state"]["plain"]["value"], "hello", "the clean one after the try is kept: {current}");
     let items = route(&state, &req("GET", &format!("/deployments/{slug}/collections/kept"), vec![]));
     assert!(items.status_code == 404 || body_json(items)["items"].as_array().unwrap().is_empty(), "nothing put in the collection");
 
@@ -11590,10 +11614,26 @@ route.post("/go", (req) => {
     assert!(!log.contains("c2tfbGl2ZV9kZXJp"), "base64 of the key: {log}");
     assert!(!log.contains("‹withheld"), "every value it computed has a mark: {log}");
 
+    let (status, body, _) = data_call(&state, &slug, "POST", "/past", "hello");
+    assert_eq!((status, body.as_str()), (200, "done"), "the caller gets its answer");
+    let current = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/state"), vec![])));
+    assert_eq!(current["state"]["above"]["value"], "hello", "the clean write above the step is kept: {current}");
+    assert!(current["state"].get("below").is_none(), "the clean one below it isn't: {current}");
+    let entries = log_entries(&state, &slug);
+    let past = entries.last().unwrap();
+    let performed: Vec<&str> = past["performed"].as_array().unwrap().iter().map(|p| p["capability"].as_str().unwrap()).collect();
+    assert_eq!(performed, [r#"StateWrite("above")"#], "{past}");
+    assert_eq!(past["response_body"], "‹withheld: computed from a secret›", "{past}");
+    let log = String::from_utf8(body_bytes(route(&state, &req("GET", &format!("/deployments/{slug}/log"), vec![])))).unwrap();
+    assert!(!log.contains("c2tfbGl2ZV9kZXJp"), "base64 of the key: {log}");
+
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
     let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
     match &report.reruns[..] {
-        [(0, verify::Rerun::Skipped(why))] => assert!(why.contains("which the server refuses"), "{why}"),
+        [(0, verify::Rerun::Skipped(go)), (1, verify::Rerun::Skipped(past))] => {
+            assert!(go.contains("which the server refuses"), "{go}");
+            assert!(past.contains("computed a true or false from the secret api_key"), "{past}");
+        }
         other => panic!("{other:?}\n{}", verify::describe(&report, None)),
     }
     assert!(report.ok(), "{}", verify::describe(&report, None));
@@ -11731,29 +11771,36 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
     let (large, tight, alikes) = (|_: &str| large.clone(), |_: &str| tight.clone(), |_: &str| alikes.clone());
     // And a body past what a record keeps of a step, whatever the secret.
     let sized = |_: &str| "x".repeat(20 * 1024);
+    // S2 (2a, 2026-11-25): `btoa` can fail, on a character past Latin-1, so a line below it runs
+    // only where it didn't, which the secret decides: the run's answer is then withheld, not
+    // marked, and the check doesn't run it again (the row "past"). Each row whose mark is what
+    // it holds computes its `btoa` in a `try` of its own, as an author keeping such a value
+    // writes it: the lines after the try run either way.
     let rows: Vec<(&str, &str, Sent, bool)> = vec![
-        ("basic", "const got = await host.get(\"/a\", { headers: { authorization: `Basic ${btoa(`user:${k}`)}` } })\n  return { status: got.status }", nothing, true),
+        ("past", "const h = btoa(k)
+  return { h }", nothing, false),
+        ("basic", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.get(\"/a\", { headers: { authorization: `Basic ${b}` } })\n  return { status: got.status }", nothing, true),
         (
             "mixed",
-            "const got = await host.get(\"/a\", {\n    headers: { accept: \"application/json\", authorization: `Basic ${btoa(`user:${k}`)}`, \"x-n\": \"1\" },\n  })\n  return { status: got.status }",
+            "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.get(\"/a\", {\n    headers: { accept: \"application/json\", authorization: `Basic ${b}`, \"x-n\": \"1\" },\n  })\n  return { status: got.status }",
             nothing,
             true,
         ),
-        ("body", "const got = await host.post(\"/a\", { body: JSON.stringify({ auth: btoa(k), n: 1 }) })\n  return { status: got.status }", nothing, true),
-        ("answer", "return { header: `Basic ${btoa(k)}` }", nothing, true),
-        ("twice", "const got = await host.post(\"/a\", { body: `${btoa(k)}.${btoa(btoa(k))}` })\n  return { status: got.status }", nothing, true),
-        ("check", "const ok = secure_equals(req.body, btoa(k))\n  return (ok ? { ok } : undefined) ?? status(401)", &|k: &str| holon_core::bytes_text(k.as_bytes(), "base64").unwrap(), true),
+        ("body", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, n: 1 }) })\n  return { status: got.status }", nothing, true),
+        ("answer", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  return { header: `Basic ${b}` }", nothing, true),
+        ("twice", "let b\n  try {\n    b = `${btoa(k)}.${btoa(btoa(k))}`\n  } catch {}\n  const got = await host.post(\"/a\", { body: b })\n  return { status: got.status }", nothing, true),
+        ("check", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const ok = secure_equals(req.body, b)\n  return (ok ? { ok } : undefined) ?? status(401)", &|k: &str| holon_core::bytes_text(k.as_bytes(), "base64").unwrap(), true),
         // Asked across rounds on marks (a call fed one is asked again, R61): a value computed
         // from the secret after a call's answer; a second call fed a mark and the first's
         // answer; a database read by a value computed from it (its line's reads answer it).
-        ("after", "const got = await host.get(\"/a\")\n  return { h: btoa(`${k}:${got.status}`) }", nothing, true),
+        ("after", "const got = await host.get(\"/a\")\n  let b\n  try {\n    b = btoa(`${k}:${got.status}`)\n  } catch {}\n  return { h: b }", nothing, true),
         (
             "both",
-            "const got = await host.get(\"/a\")\n  const again = await host.post(\"/a\", { headers: { authorization: `Basic ${btoa(k)}` }, body: String(got.status) })\n  return { status: again.status }",
+            "const got = await host.get(\"/a\")\n  let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const again = await host.post(\"/a\", { headers: { authorization: `Basic ${b}` }, body: String(got.status) })\n  return { status: again.status }",
             nothing,
             true,
         ),
-        ("database", "const row = keys.one(\"select count(*) as n from tokens where k = $1\", btoa(k))\n  return { n: row.n }", nothing, true),
+        ("database", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const row = keys.one(\"select count(*) as n from tokens where k = $1\", b)\n  return { n: row.n }", nothing, true),
         ("number", "const got = await host.get(\"/a\", { headers: { \"x-n\": String(k.length) } })\n  return { status: got.status }", nothing, false),
         ("bool", "const got = await host.get(\"/a\", { headers: { \"x-live\": String(k.startsWith(\"live_\")) } })\n  return { status: got.status }", nothing, false),
         ("short", "const got = await host.get(\"/a\", { headers: { \"x-start\": k.slice(0, 3) } })\n  return { status: got.status }", nothing, false),
@@ -11788,14 +11835,14 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
             nothing,
             false,
         ),
-        ("large", "const big = { k: btoa(k), pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &large, true),
-        ("tight", "const big = { k: btoa(k), pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &tight, true),
-        ("lookalike", "const big = { k: btoa(k), pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &alikes, true),
-        ("cvcsized", "const big = { k: btoa(k), pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &cvcsized, true),
+        ("large", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &large, true),
+        ("tight", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &tight, true),
+        ("lookalike", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &alikes, true),
+        ("cvcsized", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &cvcsized, true),
         // A value computed from it beside a file's text the log keeps by its hash: the step that
         // gives the two isn't kept, as the file is the log's already, and the check computes it
         // on the marks.
-        ("filed", "const text = notes[\"five\"]\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: btoa(k), text }) })\n  return { status: got.status }", nothing, true),
+        ("filed", "const text = notes[\"five\"]\n  let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, text }) })\n  return { status: got.status }", nothing, true),
         // The same text and the secret in a value a leaf computes (trimmed): the step that gives
         // it carries the file and isn't kept, and the check can't compute it on a mark, so the
         // record withholds (R66).
@@ -11805,13 +11852,13 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
         // holds the two only moves them, isn't kept, and the check builds it again on the marks
         // (R66). A credential in a header beside such a body isn't this: the two reach the call
         // apart, no step holds both, and the record is whole before R66 as after.
-        ("header", "const got = await host.post(\"/a\", { headers: { authorization: `Basic ${btoa(`user:${k}`)}` }, body: req.body })\n  return { status: got.status }", &sized, true),
-        ("sized","const got = await host.post(\"/a\", { body: JSON.stringify({ auth: btoa(`user:${k}`), data: req.body }) })\n  return { status: got.status }", &sized, true),
-        ("joined", "const got = await host.post(\"/a\", { body: `${btoa(`user:${k}`)}:${req.body}` })\n  return { status: got.status }", &sized, true),
+        ("header", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.post(\"/a\", { headers: { authorization: `Basic ${b}` }, body: req.body })\n  return { status: got.status }", &sized, true),
+        ("sized","let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, data: req.body }) })\n  return { status: got.status }", &sized, true),
+        ("joined", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.post(\"/a\", { body: `${b}:${req.body}` })\n  return { status: got.status }", &sized, true),
         // A body that is a record keyed by a value computed from it, past what a record keeps of
         // a step: the steps that build and write it only move it, and the check builds them again
         // on the mark, a key of one (R66).
-        ("keyed", "const sent = { [btoa(`user:${k}`)]: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(sent) })\n  return { status: got.status }", &sized, true),
+        ("keyed", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const sent = { [b]: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(sent) })\n  return { status: got.status }", &sized, true),
         // A text computed from it that holds a value the flow never keeps, under its key (a form
         // with the caller's CVC, signed): no hash of it is listed, since one would be the CVC a
         // thousand tries away for whoever holds the key; the run's record withholds what it
@@ -11882,6 +11929,8 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
             match (marked, rerun) {
                 (true, verify::Rerun::Matched) => {}
                 (false, verify::Rerun::Skipped(why)) if why.ends_with(verify::MARK_STANDS_FOR) || why.contains("inside a function applied to each item") => {}
+                // Past a step the secret can make fail: whether it failed is a true or false.
+                (false, verify::Rerun::Skipped(why)) if *path == "past" && why.contains("computed a true or false from the secret") => {}
                 // The bytes of a mark, read back, are the mark: the check computes the step the
                 // record withholds, and what it sends is withheld the same way before the two
                 // are compared.
@@ -11921,6 +11970,137 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
         }
     }
     assert!(report.ok(), "{said}");
+}
+
+/// **Guards:** whether a step the secret can make fail failed is the secret's, and nothing kept
+/// says it. Each route turns a fact of the secret (longer than 10 characters or not) into a step
+/// that fails or doesn't, or a branch, and writes a clean counter where the secret decides
+/// whether the line runs: below a step it can make fail (`/chain`, `/enc`), under an `if` it
+/// decides (`/write`), inside the `try` around such a step (`/tried`'s `inside`). Run with a secret
+/// of 10 characters and one of 34, none of those counters is ever kept, with either: the state
+/// two secrets leave reads the same. A write above the step (`/above`) and one after the `try`
+/// (`/tried`'s `after`) run with either, so they are kept, with either. And each pair of runs
+/// reads the same in the record but where a secret's `if` already makes two differ (`/chosen`,
+/// `/write`): `/chain` answers its failure's 500 with the short secret and its own answer with
+/// the long one (the caller has what the deploy approved), and the record withholds both answers
+/// alike, the failure's reason with them.
+///
+/// **Why:** S2 (2a, 2026-11-25, the owner's strict way). A failure ends the lines below it, as
+/// JavaScript's throw does. Were a clean write below a secret-fed step kept, it would be kept
+/// only where the step didn't fail, and the state would carry one bit of the secret per call:
+/// `/chain` with the length test is the smallest such leak, `/enc` the plainest (`base64` fails
+/// on a character past Latin-1).
+///
+/// **If it fails:** a counter the secret decides was kept (the state now says something of the
+/// secret), or one it doesn't decide was refused (a write above a step, or after a try, lost),
+/// or the two `/chain` runs' records differ where the caller's answer does.
+#[test]
+fn whether_a_step_the_secret_can_make_fail_failed_is_kept_nowhere() {
+    let text = r#"import { base64, flow, route, status, text_length } from "holon"
+import state from "state"
+import blob from "secret:blob"
+
+flow("smuggle", { port: 18302 })
+
+route.get("/write", () => {
+  if (text_length(blob) > 10) {
+    ++state.w
+  }
+  return "done"
+})
+
+route.get("/chain", () => {
+  const p = JSON.parse(text_length(blob) > 10 ? "1" : "{")
+  ++state.n
+  return "done"
+})
+
+route.get("/enc", () => {
+  const t = base64(blob)
+  ++state.e
+  return "done"
+})
+
+route.get("/above", () => {
+  ++state.a
+  const t = base64(blob)
+  return "done"
+})
+
+route.get("/tried", () => {
+  let t
+  try {
+    t = base64(blob)
+    ++state.inside
+  } catch {}
+  ++state.after
+  return "done"
+})
+
+route.get("/chosen", () => {
+  if (text_length(blob) > 10) {
+    return "done"
+  }
+  return status(500, { error: "too short" })
+})
+"#;
+    let paths = ["/write", "/chain", "/enc", "/above", "/tried", "/chosen"];
+    let mut answers = Vec::new();
+    let mut records = Vec::new();
+    // One server per secret, each from nothing: what one leaves is what the other does.
+    for secret in ["short-k-10", "a-longer-secret-of-thirty-four-chs"] {
+        let state = claims_state("");
+        let slug = deploy_text(&state, text, "x");
+        let set = req("POST", &format!("/deployments/{slug}/secrets/blob"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
+        assert_eq!(route(&state, &set).status_code, 200);
+        for path in paths {
+            let (status, body, _) = data_call(&state, &slug, "GET", path, "");
+            answers.push((path, status, body));
+        }
+        let current = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/state"), vec![])));
+        let count = |k: &str| current["state"].get(k).map_or(0.0, |v| v["value"].as_f64().unwrap());
+        let counts: Vec<(&str, f64)> = ["w", "n", "e", "inside", "a", "after"].into_iter().map(|k| (k, count(k))).collect();
+        assert_eq!(counts, [("w", 0.0), ("n", 0.0), ("e", 0.0), ("inside", 0.0), ("a", 1.0), ("after", 1.0)], "the secret of {} characters: {current}", secret.len());
+        records.push(log_entries(&state, &slug));
+    }
+    // What the caller gets: `/chain` fails with the short secret, as JavaScript's JSON.parse("{")
+    // throws; `/chosen` answers its 500 the same way by an `if`; every other answer is the route's.
+    let answered = |path: &str| answers.iter().filter(|(p, ..)| *p == path).map(|(_, s, b)| (*s, b.as_str())).collect::<Vec<_>>();
+    assert_eq!(answered("/chain"), [(500, r#"{"error":"JSON.parse: the text is not valid JSON"}"#), (200, "done")], "{answers:?}");
+    assert_eq!(answered("/chosen"), [(500, r#"{"error":"too short"}"#), (200, "done")], "{answers:?}");
+    assert!(answers.iter().filter(|(p, ..)| !["/chain", "/chosen"].contains(p)).all(|(_, s, b)| (*s, b.as_str()) == (200, "done")), "{answers:?}");
+
+    // The two runs of each route read the same in the record, but for what is the secret's own.
+    // What `/chain`'s pair differs in is what the two a secret already decided by an `if` differ
+    // in, and nothing more: the answer's status and the steps, as `/chosen`'s (the caller has
+    // the answer, the deploy approved it; whoever reads a run's steps reads what it chose by),
+    // and a refused write's output, there in one run and not reached in the other, as
+    // `/write`'s. The reason the failure gave is withheld in the record, as `/chosen`'s is.
+    let mut wrong = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let (one, other) = (&records[0][i], &records[1][i]);
+        assert_eq!(one["url"], *path, "{one}");
+        let mut at = Vec::new();
+        differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
+        let fields: BTreeSet<&str> = at.iter().map(|d| d[1..].split(['.', '[', ':']).next().unwrap()).collect();
+        let decided: &[&str] = match *path {
+            "/write" => &["outputs", "timeline"],
+            "/chain" => &["outputs", "status", "timeline"],
+            "/chosen" => &["status", "timeline"],
+            _ => &[],
+        };
+        if fields != decided.iter().copied().collect() {
+            wrong.push(format!("{path}: two secrets, two records, in {fields:?}:\n  {}", at.join("\n  ")));
+        }
+        if ["/chain", "/chosen"].contains(path) {
+            for entry in [one, other] {
+                if entry["response_body"] != "‹withheld: computed from a secret›" {
+                    wrong.push(format!("{path}: its answer isn't withheld: {entry}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// **Guards:** what R67 leaves of a record saying what its secret holds, named. A far side that
