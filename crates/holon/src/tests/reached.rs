@@ -90,6 +90,21 @@ pub(super) const A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE: Debt = Debt {
     name: "a write of a value that isn't there is not made",
     says: "a state write whose value didn't arrive (a finally writing what its try failed to parse) writes nothing, where JavaScript writes undefined there",
 };
+/// Found in S2 2b (2026-11-26), older than S2: a function's returned names are its outputs, and a
+/// caller's `got.p` reads output `p`, so where the function has one output named `p` the field read
+/// gives the whole value. Not a reached difference, and no stage of text-means-javascript names it:
+/// what a function hands back is the owner's to place.
+pub(super) const A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE: Debt = Debt {
+    name: "a field of a one-output function's value is the whole value",
+    says: "a function that returns one name (const p = …; return p) is called as a step with the output p, so got.p is p itself, where JavaScript reads the field p of what the function returned",
+};
+/// Found in S2 2b (2026-11-26), older than S2: `return { p: x }` names the function's outputs, so
+/// a record of one field is returned as that field. Not a reached difference, and no stage of
+/// text-means-javascript names it: what a function hands back is the owner's to place.
+pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
+    name: "a record of one field returned by a function is that field",
+    says: "a function that returns { p: x } has the one output p, so its caller gets x, where JavaScript gets the record { p: x }",
+};
 // B, "a line after a failure outside a try still runs", struck by S2 (2a, 2026-11-25): in a route,
 // a step that can fail outside a `try` ends the route where it fails, as JavaScript's throw does,
 // and the route answers 500 (row 11 does as JavaScript does; the grids' 15 site runs and 30 runs
@@ -107,6 +122,8 @@ pub(super) const DEBTS: &[&Debt] = &[
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
     &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
+    &A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE,
+    &A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD,
 ];
 
 /// How a row stands today.
@@ -440,6 +457,36 @@ fn rows() -> Vec<Row> {
             answer: true,
             javascript: "answers 500; writes got = undefined",
             today: Today::Differs(&A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE, "answers 500"),
+            long: None,
+        },
+        Row {
+            name: "a function's try with a finally and no catch, its parse under an if failing",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31\", { port: 19653 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json)\n  return got\n})\n",
+            request: r#"{"go":true,"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers 500; writes f = 1",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31-long\", { port: 19654 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read({ go: false, text: req.json.text })\n  return got\n})\n",
+                "answers \"skipped\"; writes f = 1",
+            )),
+        },
+        Row {
+            name: "a field read of what a function returned, the function returning one name",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-29\", { port: 19651 })\n\nfunction read(t) {\n  const p = JSON.parse(t)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  return got.p\n})\n",
+            request: r#"{"text":"{\"p\":5}"}"#,
+            answer: true,
+            javascript: "answers \"5\"",
+            today: Today::Differs(&A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE, "answers \"{\\\"p\\\":5}\""),
+            long: None,
+        },
+        Row {
+            name: "a function returning a record of one field",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-30\", { port: 19652 })\n\nfunction plain(t) {\n  const n = t + \"!\"\n  return { p: n }\n}\n\nroute.post(\"/go\", (req) => {\n  const got = plain(req.json.text)\n  return got\n})\n",
+            request: r#"{"text":"a"}"#,
+            answer: true,
+            javascript: "answers \"{\\\"p\\\":\\\"a!\\\"}\"",
+            today: Today::Differs(&A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD, "answers \"a!\""),
             long: None,
         },
     ]
@@ -837,7 +884,7 @@ fn unit_of(doc: &holon_author::builder::FlowDocument) -> String {
 type Rewire<'a> = (&'a str, usize, &'a str, usize);
 
 /// `text` read, then rewired as a person moves a wire, by each of `moves` ([`Rewire`]).
-fn rewired(text: &str, moves: &[Rewire]) ->(holon_author::lang::Lowered, holon_author::builder::FlowDocument) {
+fn rewired(text: &str, moves: &[Rewire]) -> (holon_author::lang::Lowered, holon_author::builder::FlowDocument) {
     let l = holon_author::lang::ts::compile(text).expect("read");
     let mut canvas = l.doc.clone();
     for (to, i, from, j) in moves {
@@ -952,6 +999,8 @@ const COLUMNS: &[(&str, Column)] = &[
     (A_FOLD_STOPS_AT_NOTHING.name, Column::ListOrder),
     (A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING.name, Column::Value),
     (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),
+    (A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE.name, Column::Value),
+    (A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD.name, Column::Value),
 ];
 
 /// The rows whose difference site runs don't read yet, by name, and why. The list only shrinks:

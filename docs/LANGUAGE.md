@@ -2958,10 +2958,37 @@ or what its `?? status(…)` says; a function or an action gives nothing, which 
 `try` reads; a clock's or a file's run ends there. `fail(m)` may be called as a leaf too, in an
 expression.
 
-**A step a secret can make fail.** Outside a try, a route's line that can fail ends the handler
-where it fails, as JavaScript's throw does: the route answers 500 with the step's fixed words
-(`{"error": "JSON.parse: the text is not valid JSON"}`), and each line below it runs only where it
-didn't fail. When the step is handed a secret, or what was computed from one, whether it failed is
+**A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
+`xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps) ends the handler
+where it fails, as JavaScript's throw does: the lines below it run only where it didn't fail, and
+those above it are kept. This holds in every handler (a route, a clock, a queue, a file, a mail, a
+feed, a socket, an action) and in a function. A route answers 500 with the step's fixed words
+(`{"error": "JSON.parse: the text is not valid JSON"}`). A function's failure is its call's: the
+caller's lines below the call don't run, as JavaScript's exception goes on up, and a `try` with a
+catch around the call catches it. A `try` with a `finally` and no `catch` runs the `finally` and
+lets the failure go on, so the lines after the `try` don't run, and a route answers 500. A step in
+an `if` that isn't entered doesn't run and so doesn't fail, in a function's `try` as elsewhere.
+
+```ts
+function read(text) {
+  const parsed = JSON.parse(text)
+  ++state.inner // not run where the parse failed
+  return parsed
+}
+
+route.post("/", (req) => {
+  const got = read(req.json.text)
+  ++state.n // not run either: the failure ends the caller too
+  return got // a route answers 500 with the parse's words
+})
+```
+
+`runs --run` shows where it stopped: the parse's line gives the failure, `{ message: "JSON.parse:
+the text is not valid JSON", name: "SyntaxError" }`, and each line below it says it didn't run.
+
+**A step a secret can make fail.** In a route, a step that can fail outside a try ends the handler
+where it fails, as above, and the route answers 500 with the step's fixed words. When the step is
+handed a secret, or what was computed from one, whether it failed is
 the secret's to decide, as an `if` on the secret is: a state, collection or channel write below it
 is refused, as one under such an `if` is, and `holon check` says so, naming the step above it
 ("would write its state "e" only where base64 above it didn't fail, which the secret "blob"
@@ -3006,6 +3033,25 @@ absence:
 - `catch (e)` is refused, "write `catch { … }`; the reason is in the run's log": a failure carries
   no reason as a value yet (the L4's slice 10). A `return` or `throw` in `finally`, and a `switch`
   that returns inside a try block, come in later slices.
+
+These differ from JavaScript today and are owed, each to be made to run as JavaScript or be
+refused:
+
+- **A `throw` no catch catches doesn't end the run as a failure.** `if (req.json.bad) throw new
+  Error("bad")` in a route answers 404, where JavaScript answers 500; a function that throws gives
+  nothing and its caller's lines below the call still run. The steps above end a run; `throw` is
+  still a `return` of nothing (above).
+- **An action whose step failed still answers its start.** An action's lines below a failed step
+  don't run, but what it returns is still answered to the route that started it.
+- **A field of a function's one value.** A function that returns one name (`const p = …; return
+  p`) gives `p` itself, so a caller's `got.p` reads the whole value where JavaScript reads the
+  field `p`; a function that returns `{ p: x }` gives `x` where JavaScript gives the record.
+- **Two lines that can fail, the second under an `if`, with a write after both** (`const p =
+  JSON.parse(a); if (go) { state.q = JSON.parse(t) }; state.done = true`) is refused at `holon
+  check` with "this flow's steps can't be written back as text"; give the second its own name
+  (`const q = JSON.parse(t); state.q = q`) and it is taken.
+- A step that can fail inside a list callback (`items.map((x) => JSON.parse(x))`) is not covered
+  by the rule above yet; it comes in a step of its own.
 
 ### 6.6 Reads at the start, writes at the end
 

@@ -3691,7 +3691,10 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         // nothing may be caught by a `catch` that answers nothing, a clock's: not on it.)
         let mut step_at = chain.step_at.clone();
         for n in &self.g.nodes {
-            if chain.answered.contains(&n.id) && !step_at.contains_key(&n.id) && let Some(&t) = chain.tie_at.get(&n.id) {
+            if chain.answered.contains(&n.id) && !step_at.contains_key(&n.id) {
+                // One tied by what isn't a tie of the block's or the chain's (an `if` in a `try`,
+                // `guard(c, true)`) is tied to nothing past a step that can fail: at 0 (2c).
+                let t = chain.tie_at.get(&n.id).copied().unwrap_or(0);
                 step_at.insert(n.id.clone(), t + 1);
             }
         }

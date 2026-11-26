@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **In a route, a line that fails ends the route, as a throw does in JavaScript.** In
+- **A line that fails ends its handler, as a throw does in JavaScript.** In
   `const order = JSON.parse(req.body); ++state.orders; return "kept"`, a body that isn't JSON used
   to count the order anyway and answer "kept". Now nothing below the failing line runs, and the route
   answers 500 with the step's own words: `{"error": "JSON.parse: the text is not valid JSON"}`.
@@ -22,8 +22,20 @@
   send or answer; for a body the step can't read, they no longer run and the caller gets 500, not
   the route's answer. So does a route that reads a call's answer the run didn't get (its secret
   not set yet, so the call is held): it answers 500 `JSON.parse: nothing to read` where it
-  answered 404. Functions, actions and handlers other than routes are unchanged for now. Routes
-  with such a step get a new fingerprint.
+  answered 404.
+  The same holds in every other handler (a clock, a queue, a file, a mail, a feed, a socket, an
+  action) and in a function: the lines below a failing step don't run. A function's failure ends
+  its caller too, as an exception goes on up in JavaScript: in
+  `function read(t) { const p = JSON.parse(t); ++state.inner; return p }` called by a route as
+  `const got = read(req.json.text); ++state.n; return got`, text that isn't JSON leaves both counts
+  as they were, and the route answers 500 with the parse's words. A `try` around the call catches
+  it. A `try { … } finally { … }` with no `catch` runs the `finally` and lets the failure go on, so
+  the lines after it don't run. The `dexpaprika` sample reads its answer's body in a
+  `try { … } catch { … }`, so a body that isn't JSON is still answered as its text.
+  Who notices: a handler or function with such a step outside a `try` and lines below it; for
+  text the step can't read, those lines no longer run. A `throw` that nothing catches is not yet a
+  failure: a route still answers 404, and a function that throws still lets its caller go on.
+  Flows with such a step get a new fingerprint.
 
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you

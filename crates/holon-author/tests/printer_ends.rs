@@ -119,7 +119,7 @@ fn the_printer_ends_on_every_rewired_canvas() {
     for (name, text) in &texts {
         let l = ts::compile(text).unwrap_or_else(|e| panic!("{name}: {e}"));
         let steps = movable(&l.doc);
-        let mut shapes: Vec<Vec<&Move>> =steps.iter().map(|s| vec![s]).collect();
+        let mut shapes: Vec<Vec<&Move>> = steps.iter().map(|s| vec![s]).collect();
         for i in 0..steps.len() {
             for j in [i + 1, i + 2] {
                 if j < steps.len() {
