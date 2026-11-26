@@ -85,7 +85,9 @@ pub(super) const A_READ_IS_ASKED_PAST_A_RETURN: Debt = Debt {
 // B, "a line after a failure outside a try still runs", struck by S2 (2a, 2026-11-25): in a route,
 // a step that can fail outside a `try` ends the route where it fails, as JavaScript's throw does,
 // and the route answers 500 (row 11 does as JavaScript does; the grids' 15 site runs and 30 runs
-// owed under it before are none). A function's body, an action's and other handlers' come with 2b.
+// owed under it before are none). Since 2b (2026-11-26) a function's body, an action's and every
+// other handler's too, and a function's failure ends its caller (rows 24 to 27). A list method's
+// function, a lambda's, doesn't yet: "a list's function goes on past an item that fails" below.
 
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
@@ -271,6 +273,55 @@ fn rows() -> Vec<Row> {
                 "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11-long\", { port: 19631 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
                 "answers \"failed\"",
             )),
+        },
+        Row {
+            name: "a function that fails, its own line below and its caller's",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24\", { port: 19645 })\n\nfunction read(t) {\n  const parsed = JSON.parse(t)\n  ++state.inner\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            // JavaScript throws in the function, and nothing below runs in it or in its caller.
+            // Since S2 (2b, 2026-11-26) the function's failure ends its caller as a throw does,
+            // and the route answers the failure's 500; only what it does is compared.
+            answer: false,
+            javascript: "does nothing",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24-long\", { port: 19646 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.inner\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
+                "answers \"failed\"",
+            )),
+        },
+        Row {
+            name: "a function whose step that can fail is under an if that doesn't hold",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-27\", { port: 19649 })\n\nfunction maybe(go, t) {\n  if (go) {\n    const p = JSON.parse(t)\n    state.p = p\n  }\n  state.fn = \"ran\"\n  return 1\n}\n\nroute.post(\"/go\", (req) => {\n  const got = maybe(req.json.go, req.json.text)\n  return \"end\"\n})\n",
+            request: r#"{"go":false,"text":"{bad"}"#,
+            // Not reached, the parse doesn't run, so it doesn't fail (S2 2b: a function's, as a
+            // route's since 2a).
+            answer: true,
+            javascript: "answers \"end\"; writes fn = \"ran\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "an action whose step fails, with a line below it",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-25\", { port: 19647 })\n\nexport const pay = action((input) => {\n  const parsed = JSON.parse(input.text)\n  ++state.n\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            // JavaScript throws in pay, and its line below doesn't run (S2 2b). What a starter
+            // sees of a run that failed is Holon's own (§8.4), so only what it does is compared.
+            answer: false,
+            javascript: "starts pay",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a try with a finally and no catch, its step failing",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-26\", { port: 19648 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            // JavaScript doesn't catch the failure: the finally's line runs, then the route ends,
+            // the line below the try not run. The route answers the failure's 500 (S2 2b); only
+            // what it does is compared.
+            answer: false,
+            javascript: "writes fin = 1",
+            today: Today::AsJavascript,
+            long: None,
         },
         Row {
             name: "a list's function that starts something, the list read only in a branch not taken",
@@ -749,21 +800,26 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
 /// A canvas's shape the text can't write yet, owed by name (S2 step 2a, 2026-11-25): past a step
 /// that can fail outside a `try`, the lines below are reached only where it didn't fail, and the
 /// text says that by line order alone. A doing step the canvas ties to the handler's start beside
-/// such a step (made whether or not it fails) has no line to go on: JavaScript writes it as a
-/// piece of `await Promise.allSettled([…])`, the piece rule of S2 step 7.
+/// such a step (made whether or not it fails) has no line to go on, but for one: since 2b a `try`
+/// with a `finally` and no catch runs its `finally` whether the `try` failed or not, as
+/// JavaScript's does, so such a step after the failing ones is written in a `finally`. What is
+/// left (a statement tied on both sides of a failure) waits for the piece rule of S2 step 7.
 pub(super) const INDEPENDENT_PIECES_WAIT: &str = "independent pieces wait for the piece rule (S2 step 7, Promise.allSettled)";
 
-/// **Guards:** the debt [`INDEPENDENT_PIECES_WAIT`]: a send the canvas wires to the request beside
-/// a `JSON.parse` whose failure answers the route is refused by the printer, naming the debt, and
-/// the text it came from, with the send on the line below the parse, still writes back.
+/// **Guards:** a send the canvas wires to the request beside a `JSON.parse` whose failure answers
+/// the route is written as a `try` with the send in its `finally` (S2 2b), which reads back as
+/// itself and runs as JavaScript runs it: the send is made whether or not the parse fails, and
+/// the route answers the failure where it fails. The text it came from, with the send on the line
+/// below the parse, still writes back.
 ///
 /// **Why:** written below the parse, the send would read back tied past it, a flow other than the
-/// canvas's; refused in plain words, the editor says why instead of showing another flow.
+/// canvas's.
 ///
-/// **If it fails:** the printer writes such a graph now: if it reads back as itself, strike the
-/// debt (S2 step 7); if it reads back as another flow, the refusal went.
+/// **If it fails:** a refusal naming [`INDEPENDENT_PIECES_WAIT`] means the `finally` writing
+/// went; another text means the printer writes the piece another way: read whether it is still
+/// the canvas's flow.
 #[test]
-fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
+fn a_canvas_piece_beside_a_failure_is_written_in_a_finally() {
     use holon_author::lang::{print, ts};
     let text = "import { flow, route } from \"holon\"\nimport audit from \"channel:audit\"\n\nflow(\"pieces\", { port: 19644 })\n\nroute.post(\"/go\", (req) => {\n  const p = JSON.parse(req.json.text)\n  audit.send({ after: 1 })\n  return \"end\"\n})\n";
     assert!(holon_author::lang::compile(text).is_ok(), "the text's own graph writes back");
@@ -778,9 +834,20 @@ fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
         w.source = from.clone();
         w.source_handle = handle.clone();
     }
-    let refused = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).expect_err("refused");
-    println!("{refused}");
-    assert!(refused.contains(INDEPENDENT_PIECES_WAIT), "{refused}");
+    let written = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).unwrap_or_else(|e| panic!("refused (naming the piece rule's debt: {}): {e}", e.contains(INDEPENDENT_PIECES_WAIT)));
+    println!("{written}");
+    assert!(written.contains("} finally {\n    audit.send({ after: 1 })"), "{written}");
+    assert!(holon_author::lang::compile(&written).is_ok(), "the finally writes back: {:?}", holon_author::lang::compile(&written).err());
+    // Read again, it is the canvas's flow: written again, the same text.
+    let again = ts::compile(&written).expect("read again");
+    let rewritten = print(Some("pieces"), &again.doc, &mut holon_core::MapResolver::new(), &Default::default(), &again.names).expect("written again");
+    assert_eq!(written, rewritten);
+    // And it runs as JavaScript runs it.
+    let state = claims_state("");
+    let (host, _hits) = counting_server();
+    let slug = deploy_text(&state, &written, &host);
+    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{bad"}"#, true), "answers 500; sends audit");
+    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{}"}"#, true), "answers \"end\"; sends audit");
 }
 
 /// **Guards:** a loop is refused, in plain words, as the language says (docs/LANGUAGE.md: until

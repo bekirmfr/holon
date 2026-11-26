@@ -38,11 +38,14 @@ async function dexpaprika(path) {
       accept: "application/json",
     },
   })
-  const answer = {
-    status: response.status === 0 ? 502 : response.status,
-    body: JSON.parse(response.body) ??
-      response.body ?? { error: response.error, message: response.message },
+  // Its JSON, or, where the body isn't JSON (JSON.parse throws), its text, or why it got none.
+  let body
+  try {
+    body = JSON.parse(response.body)
+  } catch {
+    body = response.body ?? { error: response.error, message: response.message }
   }
+  const answer = { status: response.status === 0 ? 502 : response.status, body }
   return answer
 }
 
@@ -131,11 +134,14 @@ async function dexpaprika_pro(path) {
       accept: "application/json",
     },
   })
-  const answer = {
-    status: response.status === 0 ? 502 : response.status,
-    body: JSON.parse(response.body) ??
-      response.body ?? { error: response.error, message: response.message },
+  // Its JSON, or, where the body isn't JSON (JSON.parse throws), its text, or why it got none.
+  let body
+  try {
+    body = JSON.parse(response.body)
+  } catch {
+    body = response.body ?? { error: response.error, message: response.message }
   }
+  const answer = { status: response.status === 0 ? 502 : response.status, body }
   return answer
 }
 

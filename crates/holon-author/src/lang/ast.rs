@@ -39,6 +39,10 @@ pub struct File {
     /// Where each `try` block with a catch is written: a step that can fail there is caught, and
     /// one outside every one is not (S2: an uncaught failure ends its handler).
     pub tries: Vec<Span>,
+    /// Each `try` without a catch that has a `finally`: its block, and its `finally`'s. A failure
+    /// in the block isn't caught, and the `finally` runs whether it came or not, as JavaScript's
+    /// does; then the failure goes on (S2, 2b).
+    pub finallies: Vec<(Span, Span)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

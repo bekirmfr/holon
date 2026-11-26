@@ -539,6 +539,8 @@ struct Reader<'s, 't> {
     sites: Vec<Site>,
     /// Where each `try` block with a catch is written ([`File::tries`]).
     tries: Vec<Span>,
+    /// Each `try` without a catch that has a `finally` ([`File::finallies`]).
+    finallies: Vec<(Span, Span)>,
 }
 
 impl<'s, 't> Reader<'s, 't> {
@@ -560,6 +562,7 @@ impl<'s, 't> Reader<'s, 't> {
             kind_seen: false,
             sites: Vec::new(),
             tries: Vec::new(),
+            finallies: Vec::new(),
         }
     }
 
@@ -618,7 +621,7 @@ impl<'s, 't> Reader<'s, 't> {
         let mut headers = self.headers;
         let at = headers.first().map(|h| h.span).unwrap_or_default();
         headers.extend(self.state_keys.iter().map(|k| Header { kind: HeaderKind::State(k.clone()), span: at }));
-        Ok((File { headers, items, tries: self.tries }, self.sites))
+        Ok((File { headers, items, tries: self.tries, finallies: self.finallies }, self.sites))
     }
 
     fn import(&mut self, i: &js::ImportDeclaration) -> R<()> {
@@ -2055,11 +2058,13 @@ impl<'s, 't> Reader<'s, 't> {
 
     /// A binding of a call that does something, made under a condition: tied to it if nothing
     /// reads the binding ([`Self::settle`]).
-    /// So is a step that can fail (a parse, S2) in a route, where one outside a `try` ends the
-    /// handler (lower.rs `chain_past`): under an `if` not taken, JavaScript doesn't run it, so it
-    /// doesn't fail there. (Other handlers and functions come with S2 step 2b.)
+    /// So is a step that can fail (a parse, S2) in a route, and outside a `try` in any other
+    /// handler or a function, where one ends it (lower.rs `chain_past`): under an `if` not taken,
+    /// JavaScript doesn't run it, so it doesn't fail there. (In a `try` outside a route it isn't
+    /// yet: tied there, a function's names can meet the handler's in the printer, which
+    /// statement-archive shows; S2 2c.)
     fn note_call(&mut self, name: &str, value: &Expr, span: Span) {
-        if (self.contains_sink(value) || self.calls_function(value) || (self.frame.route && can_fail(value)))
+        if (self.contains_sink(value) || self.calls_function(value) || ((self.frame.route || self.frame.trying.is_empty()) && can_fail(value)))
             && let Some(trigger) = self.trigger(span)
         {
             self.frame.guarded_calls.push((name.to_string(), trigger));
@@ -2860,6 +2865,9 @@ impl<'s, 't> Reader<'s, 't> {
                 self.caught(&t.block.body, &h.body.body, block, stmts, start, at)?
             }
             None => {
+                if let Some(f) = &t.finalizer {
+                    self.finallies.push((self.span(t.block.span), self.span(f.span)));
+                }
                 self.scopes.push(HashMap::new());
                 let r = self.within(&t.block.body, block, stmts, start);
                 self.scopes.pop();

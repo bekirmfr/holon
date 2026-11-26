@@ -366,9 +366,14 @@ struct Group<'g> {
     /// written in the branch, inline, though what they make leaves by an output too.
     in_arm: HashSet<String>,
     /// S2: the steps that can fail whose failure nothing answers (`failed` read by nothing): in a
-    /// route, where one outside a `try` ends the handler (lower.rs `chain_past`), each is written
-    /// in a `try` of its own, `let p` and `try { p = JSON.parse(t) } catch {}`.
+    /// handler or a function, where one outside a `try` ends its lines (lower.rs `chain_past`),
+    /// each is written in a `try` of its own, `let p` and `try { p = JSON.parse(t) } catch {}`,
+    /// where it must be: a function's failure leaves by its `failed` output, so one read by
+    /// nothing was caught; in a handler, the lowering links a step's failure only where a line
+    /// below ties to it (lower.rs `link`), so one read by nothing is written as it is unless
+    /// something that does something reads its value (`sunk`), which a line below would tie.
     caught: HashSet<String>,
+    sunk: HashSet<String>,
     chain: Chain,
 }
 
@@ -376,7 +381,7 @@ impl<'g> Group<'g> {
     fn new(nodes: Vec<&'g Node>, wires: Vec<BlockWire>, outs: Vec<(String, String, String)>) -> Group<'g> {
         let caught: HashSet<String> = nodes
             .iter()
-            .filter(|n| n.data.body == PlacedBody::Primitive && holon_core::given_nothing(&n.data.name).is_some())
+            .filter(|n| fails_on_reach(n))
             .filter(|n| !wires.iter().any(|(s, _, _)| matches!(s, Src::Node { id, output } if *id == n.id && output == holon_core::FAILED)))
             .filter(|n| !outs.iter().any(|(id, output, _)| *id == n.id && output == holon_core::FAILED))
             .map(|n| n.id.clone())
@@ -424,7 +429,24 @@ impl<'g> Group<'g> {
                 }
             }
         }
-        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, chain }
+        // What a step that does something (a sink) reads, however far down.
+        let sunk: HashSet<String> = caught
+            .iter()
+            .filter(|c| {
+                let mut seen: HashSet<&str> = HashSet::new();
+                let mut todo: Vec<&str> = vec![c.as_str()];
+                while let Some(id) = todo.pop() {
+                    for (_, to) in edges.iter().filter(|(from, _)| from == id) {
+                        if seen.insert(to.as_str()) {
+                            todo.push(to.as_str());
+                        }
+                    }
+                }
+                nodes.iter().any(|n| seen.contains(n.id.as_str()) && n.data.inputs.iter().any(|p| p.name == TRIGGER))
+            })
+            .cloned()
+            .collect();
+        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, sunk, chain }
     }
 
     fn node(&self, id: &str) -> &'g Node {
@@ -459,6 +481,7 @@ type Untied<'n> = (Vec<&'n Node>, Vec<BlockWire>, HashSet<String>, Beside, HashS
 /// make.
 fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(String, String, String)]) -> Untied<'n> {
     let (nodes, wires) = without_entered_holds(nodes, wires);
+    let (nodes, wires, chain_held) = without_chain_holds(nodes, wires);
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), *n)).collect();
     // The last wire into an input is the one that counts, as `Group` keeps it: a holon's
     // boundary is listed as its node first, then as the port.
@@ -624,7 +647,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     // the respond takes the first failure that arrived (`failed`, through `coalesce`s). The text
     // writes both by order alone, as JavaScript's lines below a throw aren't run: they go, with
     // their tests, and a tie to one is the block's.
-    let failed_out = |src: &Src| matches!(src, Src::Node { id, output } if output == holon_core::FAILED && by_id.get(id.as_str()).is_some_and(|n| n.data.body == PlacedBody::Primitive && holon_core::given_nothing(&n.data.name).is_some()));
+    let failed_out = |src: &Src| matches!(src, Src::Node { id, output } if output == holon_core::FAILED && by_id.get(id.as_str()).is_some_and(|n| fails_on_reach(n)));
     let link = |id: &str| -> Option<[String; 3]> {
         if !leaf(id, "guard") {
             return None;
@@ -652,6 +675,12 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         failures.extend(found);
     }
     gone.extend(links.iter().cloned());
+    for (to, _, parts) in &chain_held {
+        if parts.iter().all(|p| !gone.contains(p)) {
+            beside.extend(parts.iter().map(|p| (p.clone(), Some(to.clone()))));
+            gone.extend(parts.iter().cloned());
+        }
+    }
     // Each link is on the line of the step it holds to not failing; the failures the respond
     // takes, on the respond's (`place_beside`).
     for parts in nodes.iter().filter_map(|n| link(&n.id)) {
@@ -684,7 +713,31 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     tied.extend(tied_by_chain);
     // Where each step stands on the chain, for the text's order to say it (`Chain`).
     let mut chain = Chain::default();
-    if !links.is_empty() {
+    // A step that can fail outside a `try` with no line tied below it has no link (lower.rs
+    // `link`, placed only where something ties to it), its failure leaving by what answers it: the
+    // respond, through the failures it takes, or the function's `failed` output. It is on the
+    // chain all the same: a line tied above it is written above it.
+    let answers = |id: &str, output: &str| -> bool {
+        let (mut todo, mut seen) = (vec![(id.to_string(), output.to_string())], HashSet::new());
+        while let Some((id, output)) = todo.pop() {
+            if outs.iter().any(|(n, o, port)| *n == id && *o == output && port == holon_core::FAILED) {
+                return true;
+            }
+            for (s, to, input) in &wires {
+                if matches!(s, Src::Node { id: f, output: o } if *f == id && *o == output) {
+                    if input == "failed" && by_id.get(to.as_str()).is_some_and(|n| n.is_template("respond")) {
+                        return true;
+                    }
+                    if leaf(to, "coalesce") && seen.insert(to.clone()) {
+                        todo.push((to.clone(), "out".to_string()));
+                    }
+                }
+            }
+        }
+        false
+    };
+    chain.answered = nodes.iter().filter(|n| fails_on_reach(n) && answers(&n.id, holon_core::FAILED)).map(|n| n.id.clone()).collect();
+    {
         let depth = |id: &str| -> usize {
             let (mut id, mut d) = (id.to_string(), 0);
             while links.contains(&id) && leaf(&id, "guard") {
@@ -721,8 +774,22 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
                 chain.tie_at.insert(to.clone(), at);
             }
         }
+        for (to, l, _) in &chain_held {
+            chain.tie_at.insert(to.clone(), depth(l));
+        }
     }
     (nodes.into_iter().filter(|n| !gone.contains(&n.id)).collect(), kept, tied, beside, in_arm, chain)
+}
+
+/// S2: whether `n` is a step that can fail once reached: a pure leaf of
+/// [`holon_core::FAILS_WHEN_REACHED`], or a call of a function of the flow's whose failure leaves
+/// by its `failed` output (lower.rs `uncaught_step`, 2b).
+fn fails_on_reach(n: &Node) -> bool {
+    match &n.data.body {
+        PlacedBody::Primitive => holon_core::given_nothing(&n.data.name).is_some(),
+        PlacedBody::Composite { .. } => n.data.outputs.iter().any(|o| o.name == holon_core::FAILED),
+        _ => false,
+    }
 }
 
 /// S2: a handler's chain past its steps that can fail outside a `try` (lower.rs `chain_past`),
@@ -737,6 +804,9 @@ struct Chain {
     step_at: HashMap<String, usize>,
     /// Each step tied to the block or to the chain, with how many of those steps it is past.
     tie_at: HashMap<String, usize>,
+    /// Each step that can fail whose failure leaves by what answers it (the respond, the
+    /// function's `failed` output), linked or not: on the chain where nothing ties below it too.
+    answered: HashSet<String>,
 }
 
 /// `nodes` and `wires` of a function's body without the holds that tie what a statement's `after`
@@ -784,6 +854,59 @@ fn without_entered_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node
     let gone: HashSet<String> = holds.keys().cloned().chain(entered.iter().filter(|id| !read(id)).map(|id| id.to_string())).collect();
     let wires = wires.into_iter().filter(|(_, to, _)| !gone.contains(to)).collect();
     (nodes.into_iter().filter(|n| !gone.contains(&n.id)).collect(), wires)
+}
+
+/// `nodes` and `wires` without the holds that tie what a statement's `after` names (a wait's
+/// value, the `x` of an `if (x !== undefined)`) to the chain past a step that can fail (lower.rs
+/// `stmt_tied`, 2b): `when(has_value(link), v)`, a guard whose test is `has_value` of a chain's
+/// link, read by nothing else. The text says the chain by order alone, so each trigger it fed is
+/// fed `v`, and the hold goes with its `has_value`; each such trigger, with the link it was held
+/// to, for the chain's order (`Chain::tie_at`).
+/// The hold and its test stay among the nodes, to go with the chain (`without_block_ties`), each
+/// with the first trigger it fed, on whose line they are.
+type ChainHeld = Vec<(String, String, [String; 2])>;
+
+fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>, Vec<BlockWire>, ChainHeld) {
+    let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), *n)).collect();
+    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s);
+    let leaf = |id: &str, name: &str| by_id.get(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == name);
+    let feeds = |id: &str| wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: from, .. } if from == id)).count();
+    let failed = |src: &Src| matches!(src, Src::Node { id, output } if output == holon_core::FAILED && by_id.get(id.as_str()).is_some_and(|n| fails_on_reach(n)));
+    let link = |id: &str| {
+        leaf(id, "guard")
+            && matches!(into(id, "cond"), Some(Src::Node { id: not, .. }) if leaf(not, "not") && matches!(into(not, "v"), Some(Src::Node { id: has, .. }) if leaf(has, "has_value") && into(has, "value").is_some_and(failed)))
+    };
+    let mut holds: HashMap<String, (Src, String, String)> = HashMap::new();
+    for n in &nodes {
+        if !leaf(&n.id, "guard") {
+            continue;
+        }
+        let Some(Src::Node { id: has, .. }) = into(&n.id, "cond") else { continue };
+        let Some(Src::Node { id: l, .. }) = into(has, "value") else { continue };
+        let all_triggers = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).all(|(_, _, i)| i == TRIGGER);
+        if leaf(has, "has_value") && feeds(has) == 1 && link(l) && all_triggers
+            && let Some(v) = into(&n.id, "value")
+        {
+            holds.insert(n.id.clone(), (v.clone(), has.clone(), l.clone()));
+        }
+    }
+    if holds.is_empty() {
+        return (nodes, wires, vec![]);
+    }
+    let mut held: ChainHeld = Vec::new();
+    let wires: Vec<BlockWire> = wires
+        .into_iter()
+        .filter(|(_, to, _)| !holds.contains_key(to) && !holds.values().any(|(_, has, _)| has == to))
+        .map(|(s, to, input)| match &s {
+            Src::Node { id, .. } if holds.contains_key(id) => {
+                let (v, has, l) = &holds[id];
+                held.push((to.clone(), l.clone(), [id.clone(), has.clone()]));
+                (v.clone(), to, input)
+            }
+            _ => (s, to, input),
+        })
+        .collect();
+    (nodes, wires, held)
 }
 
 /// Whether an action's body answers before its first wait: its hold (ts.rs `waited_on`) is held to
@@ -2267,7 +2390,11 @@ impl<'s> Printer<'s> {
             return self.js_def(&unit, hname);
         }
         let opened = self.open(hash, hname, &unit)?;
-        let group = Group::new(opened.children.iter().collect(), opened.wires.clone(), opened.outs.clone());
+        // Its uncaught failure leaves by `failed` (lower.rs `holon`, 2b): the text says it by the
+        // lines alone, as a throw goes up through the call; the `coalesce`s that hand it out go
+        // with the chain (`without_block_ties`).
+        let mut group = Group::new(opened.children.iter().collect(), opened.wires.clone(), opened.outs.clone());
+        group.outs.retain(|(_, _, port)| port != holon_core::FAILED);
         let ins = params_of(&group, &unit, hname)?;
         let calls = call_outputs(&unit, self.store);
         let mut block = Block::new(self, &group, Kind::Function, None);
@@ -2603,17 +2730,77 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             && !self.held.contains(&node.id)
             && !self.matches.contains_key(&node.id)
             && !self.caught(node)
+            && !self.read_past_itself(node)
     }
 
-    /// Whether `node` is a step that can fail whose failure nothing answers, in a route, where one
-    /// outside a `try` would end the handler: written in a `try` of its own (`Group::caught`).
+    /// Whether `node` is a step on the chain (`Chain::step_at`) whose value goes, by steps that
+    /// fold into one expression with it, into a step tied past it: folded in, it would be on that
+    /// step's line, which the lowering reads as above the step (the canvas writes it on a line of
+    /// its own, with a name).
+    fn read_past_itself(&self, node: &Node) -> bool {
+        let Some(&k) = self.g.chain.step_at.get(&node.id) else { return false };
+        let mut todo = vec![node.id.clone()];
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(id) = todo.pop() {
+            for (to, _) in self.g.uses(&id) {
+                if self.g.chain.tie_at.get(to).is_some_and(|&t| t >= k) {
+                    return true;
+                }
+                let n = self.g.node(to);
+                if seen.insert(to.clone()) && !self.named(n) && self.g.consumed_total(n) == 1 {
+                    todo.push(to.clone());
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether `node` is a step that can fail whose failure nothing answers, in a handler's or a
+    /// function's lines, where one outside a `try` would end them: written in a `try` of its own
+    /// (`Group::caught`).
     fn caught(&self, node: &Node) -> bool {
-        self.kind == Kind::Route && self.g.caught.contains(&node.id)
+        !self.g.in_arm.contains(&node.id) && self.uncaught_here(node)
+    }
+
+    /// [`Self::caught`] but for where it is written: one placed in a branch of a choice
+    /// (`Group::in_arm`) is written in its branch, inline, and the statement it is in gets the
+    /// `try` (`binding`).
+    fn uncaught_here(&self, node: &Node) -> bool {
+        self.g.caught.contains(&node.id)
+            && match self.kind {
+                Kind::Lambda => false,
+                // A route's answer reads every failure outside a `try` (lower.rs `respond`).
+                Kind::Function | Kind::Route => true,
+                // Elsewhere one outside a `try` with nothing tied below it is linked to nothing
+                // (lower.rs `link`), as a caught one: written as it is where every step that does
+                // something is made from it, as it would read back the same; else in a `try`, or
+                // a line below it doing something would read back past it.
+                _ => self.g.sunk.contains(&node.id) || self.g.nodes.iter().any(|n| n.id != node.id && !fails_on_reach(n) && n.data.inputs.iter().any(|p| p.name == TRIGGER) && !self.reaches(&node.id, &n.id)),
+            }
+    }
+
+    /// Whether what `from` makes goes, by steps of the block however far, into `to`.
+    fn reaches(&self, from: &str, to: &str) -> bool {
+        let (mut todo, mut seen) = (vec![from.to_string()], HashSet::new());
+        while let Some(id) = todo.pop() {
+            for ((t, _), src) in &self.g.incoming {
+                if matches!(src, Src::Node { id: f, .. } if *f == id) {
+                    if t == to {
+                        return true;
+                    }
+                    if seen.insert(t.clone()) {
+                        todo.push(t.clone());
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// `name = text`, in a `try` of its own where `node` is [`Self::caught`]; else `const`.
     fn binding(&mut self, node: &Node, name: String, text: String) -> Stmt {
-        if self.caught(node) {
+        let arm = self.touched.iter().any(|id| self.g.in_arm.contains(id) && self.g.nodes.iter().any(|n| n.id == *id && self.uncaught_here(n)));
+        if self.caught(node) || arm {
             let mut s = self.statement(format!("try {{\n{name} = {text}\n}} catch {{}}"));
             s.declares = Some(name);
             return s;
@@ -2720,8 +2907,10 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         let Some(Src::Node { id, .. }) = self.g.incoming.get(&(links[0].id.clone(), "value".to_string())) else { return None };
         let call = self.g.node(id);
         let calls = self.answers(call);
-        let values: Vec<&str> = call.data.outputs.iter().enumerate().filter(|(k, o)| o.ty != WType::Effect && !calls.contains(k)).map(|(_, o)| o.name.as_str()).collect();
-        if !matches!(call.data.body, PlacedBody::Composite { .. }) || values.len() != links.len() || self.g.consumed_total(call) != values.len() {
+        // Not its failure (`failed`, 2b), which its line's chain reads, not the record.
+        let values: Vec<&str> = call.data.outputs.iter().enumerate().filter(|(k, o)| o.ty != WType::Effect && !calls.contains(k) && !is_failure(&call.data, *k)).map(|(_, o)| o.name.as_str()).collect();
+        let failure_reads = self.g.consumers.get(&(call.id.clone(), holon_core::FAILED.to_string())).copied().unwrap_or(0);
+        if !matches!(call.data.body, PlacedBody::Composite { .. }) || values.len() != links.len() || self.g.consumed_total(call) - failure_reads != values.len() {
             return None;
         }
         for (l, out) in links.iter().zip(&values) {
@@ -3346,8 +3535,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         for id in self.auto.clone() {
             stmts.push(autos.remove(&id).expect("written"));
         }
-        self.chain_in_order(&stmts)?;
-        let mut out = self.ifs(stmts);
+        let mut out = self.chain_in_order(self.ifs(stmts))?;
         out.extend(answer);
         if self.kind == Kind::Function && self.awaits {
             return Err("a function computes: what it waits for (a request, another flow's action) is a handler's".into());
@@ -3355,32 +3543,187 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         Ok(out)
     }
 
-    /// Whether the statements' order says the block's chain ([`Chain`]): each step tied at depth k
-    /// written after exactly k steps that can fail. Refused where it can't, as a named debt:
-    /// independent pieces wait for the piece rule (S2 step 7, `Promise.allSettled`), and
+    /// The statements in an order that says the block's chain ([`Chain`]): each step tied at depth
+    /// k written after exactly k steps that can fail. A run of statements tied at a depth the
+    /// order has passed is written above the steps past it where it was made before them and reads
+    /// nothing of theirs (a function's steps keep an order of their own, so there always where it
+    /// reads nothing: `ping(x)` above `JSON.parse(t)`); else, right after them, it is a `finally`
+    /// (2b): `try { A } finally { C }` without a catch runs C whether A failed or not, and A's
+    /// failure goes on, so what is below is past it again (lower.rs `stmt`). A step whose failure
+    /// is answered (`Chain::answered`) is on the chain though no line is tied below it. Any other
+    /// order is refused, as a named debt: independent
+    /// pieces wait for the piece rule (S2 step 7, `Promise.allSettled`), and
     /// crates/holon/src/tests/reached.rs counts them.
-    fn chain_in_order(&self, stmts: &[Stmt]) -> Result<(), String> {
-        let chain = &self.g.chain;
-        if chain.step_at.is_empty() {
-            return Ok(());
+    /// Whether `s` reads what a statement of `block` makes, however far up (or a collection or
+    /// folder one of them writes, or writes one they read): written above them, it would read
+    /// what isn't made yet.
+    /// Whether `s` was made before every statement of `block`: in a function, whose unit keeps
+    /// its steps in an order of their own (not the text's), always; in a handler, whose steps
+    /// keep the text's order, where its first step comes before theirs. One made after them was
+    /// written below them, in a `finally`.
+    fn made_before(&self, s: &Stmt, block: &[Stmt]) -> bool {
+        if self.kind == Kind::Function {
+            return true;
         }
-        let mut past: Vec<&str> = Vec::new();
-        for s in stmts {
-            for id in &s.nodes {
-                if let Some(&k) = chain.tie_at.get(id)
-                    && k != past.len()
+        fn first(s: &Stmt, at: &HashMap<&str, usize>) -> Option<usize> {
+            s.nodes.iter().filter_map(|id| at.get(id.as_str()).copied()).chain(s.kids.iter().filter_map(|k| first(k, at))).min()
+        }
+        let at: HashMap<&str, usize> = self.g.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+        match (first(s, &at), block.iter().filter_map(|b| first(b, &at)).min()) {
+            (Some(a), Some(b)) => a < b,
+            _ => false,
+        }
+    }
+
+    fn reads_any(&self, s: &Stmt, block: &[Stmt]) -> bool {
+        fn nodes_of<'s>(s: &'s Stmt, out: &mut Vec<&'s String>) {
+            out.extend(s.nodes.iter());
+            for k in &s.kids {
+                nodes_of(k, out);
+            }
+        }
+        fn stores(s: &Stmt, reads: &mut BTreeSet<String>, writes: &mut BTreeSet<String>) {
+            reads.extend(s.reads.iter().cloned());
+            writes.extend(s.writes.iter().cloned());
+            for k in &s.kids {
+                stores(k, reads, writes);
+            }
+        }
+        let mut made = Vec::new();
+        for b in block {
+            nodes_of(b, &mut made);
+        }
+        let made: HashSet<&str> = made.into_iter().map(String::as_str).collect();
+        let (mut br, mut bw, mut sr, mut sw) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        for b in block {
+            stores(b, &mut br, &mut bw);
+        }
+        stores(s, &mut sr, &mut sw);
+        if !sr.is_disjoint(&bw) || !sw.is_disjoint(&br) || !sw.is_disjoint(&bw) {
+            return true;
+        }
+        let mut todo = Vec::new();
+        nodes_of(s, &mut todo);
+        let mut todo: Vec<String> = todo.into_iter().cloned().collect();
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some(id) = todo.pop() {
+            for ((to, _), src) in &self.g.incoming {
+                if *to == id
+                    && let Src::Node { id: from, .. } = src
                 {
-                    let step = |id: &str| self.g.nodes.iter().find(|n| n.id == id).map_or(id.to_string(), |n| n.data.name.clone());
-                    let failing = past.get(k).or(past.last()).map_or_else(|| "a step that can fail".to_string(), |f| step(f));
-                    return Err(format!(
-                        "{} runs whether or not {failing} before it fails, and a line below one that fails isn't run: independent pieces wait for the piece rule (S2 step 7, Promise.allSettled), so wire it after {failing}, or leave {failing}'s failure unwired",
-                        step(id)
-                    ));
+                    if made.contains(from.as_str()) {
+                        return true;
+                    }
+                    if seen.insert(from.clone()) {
+                        todo.push(from.clone());
+                    }
                 }
             }
-            past.extend(s.nodes.iter().filter(|id| chain.step_at.contains_key(*id)).map(String::as_str));
         }
-        Ok(())
+        false
+    }
+
+    fn chain_in_order(&self, stmts: Vec<Stmt>) -> Result<Vec<Stmt>, String> {
+        let chain = &self.g.chain;
+        // The steps on the chain: each linked one, and each with no line tied below it whose
+        // failure is answered (`Chain::answered`): one past the depth it is tied at. (One read by
+        // nothing may be caught by a `catch` that answers nothing, a clock's: not on it.)
+        let mut step_at = chain.step_at.clone();
+        for n in &self.g.nodes {
+            if chain.answered.contains(&n.id) && !step_at.contains_key(&n.id) && let Some(&t) = chain.tie_at.get(&n.id) {
+                step_at.insert(n.id.clone(), t + 1);
+            }
+        }
+        if step_at.is_empty() {
+            return Ok(stmts);
+        }
+        fn nodes_of(s: &Stmt, out: &mut Vec<String>) {
+            out.extend(s.nodes.iter().cloned());
+            for k in &s.kids {
+                nodes_of(k, out);
+            }
+        }
+        let all = |s: &Stmt| {
+            let mut v = Vec::new();
+            nodes_of(s, &mut v);
+            v
+        };
+        let ties = |s: &Stmt| all(s).iter().filter_map(|id| chain.tie_at.get(id).copied()).collect::<BTreeSet<usize>>();
+        let steps = |s: &Stmt| all(s).into_iter().filter(|id| step_at.contains_key(id)).collect::<Vec<String>>();
+        let step = |id: &str| self.g.nodes.iter().find(|n| n.id == id).map_or(id.to_string(), |n| n.data.name.clone());
+        let mut out: Vec<Stmt> = Vec::new();
+        // Each chain step written so far, with the index in `out` of its statement.
+        let mut past: Vec<(String, usize)> = Vec::new();
+        let mut i = 0;
+        let refuse = |id: Option<&str>, k: usize, past: &[(String, usize)]| {
+            let failing = past.get(k).or(past.last()).map_or_else(|| "a step that can fail".to_string(), |(f, _)| step(f));
+            let what = id.map_or_else(|| "a step".to_string(), step);
+            format!(
+                "{what} runs whether or not {failing} before it fails, and a line below one that fails isn't run: independent pieces wait for the piece rule (S2 step 7, Promise.allSettled), so wire it after {failing}, or leave {failing}'s failure unwired"
+            )
+        };
+        while i < stmts.len() {
+            let t = ties(&stmts[i]);
+            let first_off = all(&stmts[i]).into_iter().find(|id| chain.tie_at.get(id).is_some_and(|&k| k != past.len()));
+            match (t.len(), t.iter().next().copied()) {
+                (0, _) => {}
+                (1, Some(k)) if k == past.len() => {}
+                (1, Some(k)) if k < past.len() && steps(&stmts[i]).is_empty() && self.made_before(&stmts[i], &out[past[k].1..]) && !self.reads_any(&stmts[i], &out[past[k].1..]) => {
+                    // Read nothing of the statements from the one with step k + 1 on, and made
+                    // before them: written above them, where its line says its tie, as its author
+                    // wrote it.
+                    let from = past[k].1;
+                    for p in past.iter_mut().filter(|p| p.1 >= from) {
+                        p.1 += 1;
+                    }
+                    out.insert(from, stmts[i].clone());
+                    i += 1;
+                    continue;
+                }
+                (1, Some(k)) if k < past.len() => {
+                    // A `finally`: the statements from the one with step k + 1 on are its `try`,
+                    // and this one and those right after it tied at k its `finally`.
+                    let from = past[k].1;
+                    let mut finally = Vec::new();
+                    while i < stmts.len() && ties(&stmts[i]).iter().all(|&j| j == k) && (finally.is_empty() || !ties(&stmts[i]).is_empty()) && steps(&stmts[i]).is_empty() {
+                        finally.push(stmts[i].clone());
+                        i += 1;
+                    }
+                    let block: Vec<Stmt> = out.drain(from..).collect();
+                    // A name the block binds is read below it too: declared before the `try`.
+                    let mut lets = Vec::new();
+                    let block: Vec<Stmt> = block
+                        .into_iter()
+                        .map(|mut s| {
+                            if let Some(rest) = s.text.strip_prefix("const ")
+                                && let Some((name, _)) = rest.split_once(" = ")
+                                && is_identifier(name)
+                            {
+                                lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
+                                s.text = rest.to_string();
+                            }
+                            s
+                        })
+                        .collect();
+                    let text = |ss: &[Stmt]| ss.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join("
+");
+                    let wrapped = format!("try {{
+{}
+}} finally {{
+{}
+}}", text(&block), text(&finally));
+                    out.extend(lets);
+                    out.push(Stmt { text: wrapped, kids: block.into_iter().chain(finally).collect(), ..Default::default() });
+                    continue;
+                }
+                _ => return Err(refuse(first_off.as_deref(), t.iter().next().copied().unwrap_or(0), &past)),
+            }
+            let at = out.len();
+            past.extend(steps(&stmts[i]).into_iter().map(|id| (id, at)));
+            out.push(stmts[i].clone());
+            i += 1;
+        }
+        Ok(out)
     }
 
     /// A new statement starts: nothing rendered into it yet.
@@ -4244,7 +4587,13 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             }
             "guard" => {
                 let c = self.condition(node, "cond", COALESCE)?;
-                let v = self.required(node, "value", COND)?;
+                // An `if`'s tie past a step that can fail, `when(chain, test)`: the chain went
+                // (`without_block_ties`), and the text says it by order alone, so the tie is the
+                // test's, `when(true, test)`, as before any such step.
+                let v = match self.g.incoming.contains_key(&(node.id.clone(), "value".to_string())) {
+                    true => self.required(node, "value", COND)?,
+                    false => "true".to_string(),
+                };
                 Ok((format!("{c} ? {v} : undefined"), COND))
             }
             "add" | "multiply" | "and" | "or" if d.inputs.len() >= 2 => {
@@ -5398,7 +5747,13 @@ fn value_outputs(d: &crate::canvas::NodeData) -> usize {
 
 /// Whether output `k` of node `d` is its failure: the `failed` output of a leaf that can fail.
 fn is_failure(d: &crate::canvas::NodeData, k: usize) -> bool {
-    d.body == PlacedBody::Primitive && holon_core::can_fail(&d.name).is_some() && d.outputs.get(k).is_some_and(|o| o.name == holon_core::FAILED)
+    let fails = match &d.body {
+        PlacedBody::Primitive => holon_core::can_fail(&d.name).is_some(),
+        // A function of the flow's: its uncaught failure (lower.rs `holon`, 2b).
+        PlacedBody::Composite { .. } => true,
+        _ => false,
+    };
+    fails && d.outputs.get(k).is_some_and(|o| o.name == holon_core::FAILED)
 }
 
 #[cfg(test)]
@@ -5417,7 +5772,7 @@ mod tests {
     }
 
     fn printed(name: Option<&str>, doc: &FlowDocument, bindings: &BTreeMap<String, String>) -> String {
-        print(name, doc, &mut MapResolver::new(), &Names::new(), bindings).unwrap_or_else(|e| panic!("{e}"))
+        print(name, doc, &mut MapResolver::new(), &Names::new(), bindings).unwrap_or_else(|e| panic!("{}: {e}", name.unwrap_or_default()))
     }
 
     /// Why `doc` has no TypeScript form.

@@ -11238,18 +11238,19 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/whoami"), "… #fdfdc301f7d5d577 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] ·
   [0, 2] Text("")
-  [0, 3, 8] Text("Bearer ")
-  [0, 3, 4] Text("")
+  [0, 3, 9] Text("Bearer ")
   [0, 3, 5] Text("")
+  [0, 3, 6] Text("")
   [0, 3, 1] Boolean(true)
-  [0, 3, 7] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/whoami"), "… #fdfdc301f7d5d577
-  [0, 3, 6] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
-  [0, 3, 2] ·
-  [0, 3, 10] ·
-  [0, 3, 9] ·
+  [0, 3, 8] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/whoami"), "… #fdfdc301f7d5d577
+  [0, 3, 7] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 3, 3] ·
+  [0, 3, 11] ·
+  [0, 3, 10] ·
+  [0, 3, 4] ·
   [0, 3, 0] · | Record({"message": Text("jwt_verify: nothing to read"), "name": Text("Error")})
-  [0, 3] ·
+  [0, 3, 2] Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
+  [0, 3] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 13] Boolean(false)
   [0, 15] Boolean(false)
   [0, 16] ·
@@ -11297,18 +11298,19 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #b2b6f97a5302e8f3 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] ·
   [0, 2] Text("")
-  [0, 3, 8] Text("Bearer ")
-  [0, 3, 4] Text("")
+  [0, 3, 9] Text("Bearer ")
   [0, 3, 5] Text("")
+  [0, 3, 6] Text("")
   [0, 3, 1] Boolean(true)
-  [0, 3, 7] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #b2b6f97a5302e8f3
-  [0, 3, 6] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
-  [0, 3, 2] ·
-  [0, 3, 10] ·
-  [0, 3, 9] ·
+  [0, 3, 8] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #b2b6f97a5302e8f3
+  [0, 3, 7] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 3, 3] ·
+  [0, 3, 11] ·
+  [0, 3, 10] ·
+  [0, 3, 4] ·
   [0, 3, 0] · | Record({"message": Text("jwt_verify: nothing to read"), "name": Text("Error")})
-  [0, 3] ·
+  [0, 3, 2] Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
+  [0, 3] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 13] Boolean(false)
   [0, 15] Boolean(false)
   [0, 16] ·
@@ -11356,18 +11358,19 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #1e5fc1893870290c | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] ·
   [0, 2] Text("")
-  [0, 3, 8] Text("Bearer ")
-  [0, 3, 4] Text("")
+  [0, 3, 9] Text("Bearer ")
   [0, 3, 5] Text("")
+  [0, 3, 6] Text("")
   [0, 3, 1] Boolean(true)
-  [0, 3, 7] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #1e5fc1893870290c
-  [0, 3, 6] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
-  [0, 3, 2] ·
-  [0, 3, 10] ·
-  [0, 3, 9] ·
+  [0, 3, 8] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #1e5fc1893870290c
+  [0, 3, 7] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 3, 3] ·
+  [0, 3, 11] ·
+  [0, 3, 10] ·
+  [0, 3, 4] ·
   [0, 3, 0] · | Record({"message": Text("jwt_verify: nothing to read"), "name": Text("Error")})
-  [0, 3] ·
+  [0, 3, 2] Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
+  [0, 3] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 13] Boolean(false)
   [0, 15] Boolean(false)
   [0, 16] ·
@@ -11415,18 +11418,19 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/payouts"),… #58c93cfd9a07618d | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] ·
   [0, 2] Text("")
-  [0, 3, 8] Text("Bearer ")
-  [0, 3, 4] Text("")
+  [0, 3, 9] Text("Bearer ")
   [0, 3, 5] Text("")
+  [0, 3, 6] Text("")
   [0, 3, 1] Boolean(true)
-  [0, 3, 7] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/payouts"),… #58c93cfd9a07618d
-  [0, 3, 6] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
-  [0, 3, 2] ·
-  [0, 3, 10] ·
-  [0, 3, 9] ·
+  [0, 3, 8] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/payouts"),… #58c93cfd9a07618d
+  [0, 3, 7] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 3, 3] ·
+  [0, 3, 11] ·
+  [0, 3, 10] ·
+  [0, 3, 4] ·
   [0, 3, 0] · | Record({"message": Text("jwt_verify: nothing to read"), "name": Text("Error")})
-  [0, 3] ·
+  [0, 3, 2] Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
+  [0, 3] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 4] ·
   [0, 5] ·
   [0, 6] Text("/")
@@ -11518,18 +11522,19 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #46fa9ec1ba38f7b9 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] ·
   [0, 2] Text("")
-  [0, 3, 8] Text("Bearer ")
-  [0, 3, 4] Text("")
+  [0, 3, 9] Text("Bearer ")
   [0, 3, 5] Text("")
+  [0, 3, 6] Text("")
   [0, 3, 1] Boolean(true)
-  [0, 3, 7] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #46fa9ec1ba38f7b9
-  [0, 3, 6] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
-  [0, 3, 2] ·
-  [0, 3, 10] ·
-  [0, 3, 9] ·
+  [0, 3, 8] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #46fa9ec1ba38f7b9
+  [0, 3, 7] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 3, 3] ·
+  [0, 3, 11] ·
+  [0, 3, 10] ·
+  [0, 3, 4] ·
   [0, 3, 0] · | Record({"message": Text("jwt_verify: nothing to read"), "name": Text("Error")})
-  [0, 3] ·
+  [0, 3, 2] Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
+  [0, 3] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 4] ·
   [0, 5] ·
   [0, 6] Text("/")
@@ -11621,18 +11626,19 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0f70eba0546e3620 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] ·
   [0, 2] Text("")
-  [0, 3, 8] Text("Bearer ")
-  [0, 3, 4] Text("")
+  [0, 3, 9] Text("Bearer ")
   [0, 3, 5] Text("")
+  [0, 3, 6] Text("")
   [0, 3, 1] Boolean(true)
-  [0, 3, 7] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0f70eba0546e3620
-  [0, 3, 6] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
-  [0, 3, 2] ·
-  [0, 3, 10] ·
-  [0, 3, 9] ·
+  [0, 3, 8] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0f70eba0546e3620
+  [0, 3, 7] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 3, 3] ·
+  [0, 3, 11] ·
+  [0, 3, 10] ·
+  [0, 3, 4] ·
   [0, 3, 0] · | Record({"message": Text("jwt_verify: nothing to read"), "name": Text("Error")})
-  [0, 3] ·
+  [0, 3, 2] Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
+  [0, 3] · | Record({"message": Text("jwt_decode: the text is not a JWT"), "name": Text("Error")})
   [0, 4] ·
   [0, 5] ·
   [0, 6] Text("/")
@@ -13357,19 +13363,28 @@
   [0, 43] ·
   [0, 44] ·
   [0, 45] ·
+  [0, 35] ·
+  [0, 42] ·
+  [0, 60] ·
+  [0, 36] · | ·
+  [0, 49] Boolean(false)
+  [0, 50] Boolean(true)
+  [0, 51] Record({})
+  [0, 52] Boolean(true)
   [0, 48] ·
-  [0, 46] ·
-  [0, 49] Record({})
-  [0, 50] ·
-  [0, 51] ·
-  [0, 52] ·
   [0, 53] ·
-  [0, 54, 0] Record({})
-  [0, 54, 1] Number(200.0)
-  [0, 54, 2] Record({"status": Number(200.0)})
-  [0, 54, 3] ·
-  [0, 54, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0, 54] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 46] ·
+  [0, 54] Record({})
+  [0, 55] ·
+  [0, 56] ·
+  [0, 57] ·
+  [0, 58] ·
+  [0, 59, 0] Record({})
+  [0, 59, 1] Number(200.0)
+  [0, 59, 2] Record({"status": Number(200.0)})
+  [0, 59, 3] ·
+  [0, 59, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 59] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
   => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
 == trading-bot · action place · input 1
@@ -13421,19 +13436,28 @@
   [0, 43] ·
   [0, 44] ·
   [0, 45] Text("x")
+  [0, 35] ·
+  [0, 42] ·
+  [0, 60] ·
+  [0, 36] · | ·
+  [0, 49] Boolean(false)
+  [0, 50] Boolean(true)
+  [0, 51] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
+  [0, 52] Boolean(true)
   [0, 48] ·
-  [0, 46] ·
-  [0, 49] Record({})
-  [0, 50] ·
-  [0, 51] ·
-  [0, 52] ·
   [0, 53] ·
-  [0, 54, 0] Record({})
-  [0, 54, 1] Number(200.0)
-  [0, 54, 2] Record({"status": Number(200.0)})
-  [0, 54, 3] ·
-  [0, 54, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0, 54] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 46] ·
+  [0, 54] Record({})
+  [0, 55] ·
+  [0, 56] ·
+  [0, 57] ·
+  [0, 58] ·
+  [0, 59, 0] Record({})
+  [0, 59, 1] Number(200.0)
+  [0, 59, 2] Record({"status": Number(200.0)})
+  [0, 59, 3] ·
+  [0, 59, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 59] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
   => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
 == trading-bot · action place · input 2
@@ -13485,19 +13509,28 @@
   [0, 43] ·
   [0, 44] ·
   [0, 45] ·
+  [0, 35] ·
+  [0, 42] ·
+  [0, 60] ·
+  [0, 36] · | ·
+  [0, 49] Boolean(false)
+  [0, 50] Boolean(true)
+  [0, 51] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
+  [0, 52] Boolean(true)
   [0, 48] ·
-  [0, 46] ·
-  [0, 49] Record({})
-  [0, 50] ·
-  [0, 51] ·
-  [0, 52] ·
   [0, 53] ·
-  [0, 54, 0] Record({})
-  [0, 54, 1] Number(200.0)
-  [0, 54, 2] Record({"status": Number(200.0)})
-  [0, 54, 3] ·
-  [0, 54, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0, 54] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 46] ·
+  [0, 54] Record({})
+  [0, 55] ·
+  [0, 56] ·
+  [0, 57] ·
+  [0, 58] ·
+  [0, 59, 0] Record({})
+  [0, 59, 1] Number(200.0)
+  [0, 59, 2] Record({"status": Number(200.0)})
+  [0, 59, 3] ·
+  [0, 59, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 59] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
   => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
 == trading-bot · action reconcile · input 0
@@ -16586,39 +16619,45 @@
   [0, 0, 3] Text("")
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/networks"),… #6956f8f9cc7be105 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
-  [0, 1, 0] Text("/networks")
-  [0, 1, 1, 19] Record({})
-  [0, 1, 1, 27] Text("application/json")
-  [0, 1, 1, 18] Record({"accept": Text("application/json")})
-  [0, 1, 1, 8] ·
-  [0, 1, 1, 30] ·
-  [0, 1, 1, 0] Record({"accept": Text("application/json")})
-  [0, 1, 1, 7] Boolean(true)
-  [0, 1, 1, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/networks"),… #6956f8f9cc7be105
-  [0, 1, 1, 26] · | ·
-  [0, 1, 1, 20] Record({})
-  [0, 1, 1, 14] ·
-  [0, 1, 1, 9] Number(0.0)
-  [0, 1, 1, 25] ·
-  [0, 1, 1, 24] ·
-  [0, 1, 1, 15] Boolean(false)
-  [0, 1, 1, 29] Boolean(true)
-  [0, 1, 1, 13] ·
-  [0, 1, 1, 23] ·
-  [0, 1, 1, 10] ·
-  [0, 1, 1, 3] ·
-  [0, 1, 1, 6] ·
-  [0, 1, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 1, 5] ·
-  [0, 1, 1, 12] ·
-  [0, 1, 1, 21] Record({})
-  [0, 1, 1, 2] ·
-  [0, 1, 1, 1] ·
-  [0, 1, 1, 28] ·
-  [0, 1, 1, 17] ·
-  [0, 1, 1, 11] ·
-  [0, 1, 1, 31] ·
-  [0, 1, 1] · | ·
+  [0, 1, 1] Text("/networks")
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/networks"),… #6956f8f9cc7be105
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -16636,39 +16675,45 @@
   [0, 0, 3] Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #3bd53b50a07f4673 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
-  [0, 1, 0] Text("/networks")
-  [0, 1, 1, 19] Record({})
-  [0, 1, 1, 27] Text("application/json")
-  [0, 1, 1, 18] Record({"accept": Text("application/json")})
-  [0, 1, 1, 8] ·
-  [0, 1, 1, 30] ·
-  [0, 1, 1, 0] Record({"accept": Text("application/json")})
-  [0, 1, 1, 7] Boolean(true)
-  [0, 1, 1, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #3bd53b50a07f4673
-  [0, 1, 1, 26] · | ·
-  [0, 1, 1, 20] Record({})
-  [0, 1, 1, 14] ·
-  [0, 1, 1, 9] Number(0.0)
-  [0, 1, 1, 25] ·
-  [0, 1, 1, 24] ·
-  [0, 1, 1, 15] Boolean(false)
-  [0, 1, 1, 29] Boolean(true)
-  [0, 1, 1, 13] ·
-  [0, 1, 1, 23] ·
-  [0, 1, 1, 10] ·
-  [0, 1, 1, 3] ·
-  [0, 1, 1, 6] ·
-  [0, 1, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 1, 5] ·
-  [0, 1, 1, 12] ·
-  [0, 1, 1, 21] Record({})
-  [0, 1, 1, 2] ·
-  [0, 1, 1, 1] ·
-  [0, 1, 1, 28] ·
-  [0, 1, 1, 17] ·
-  [0, 1, 1, 11] ·
-  [0, 1, 1, 31] ·
-  [0, 1, 1] · | ·
+  [0, 1, 1] Text("/networks")
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #3bd53b50a07f4673
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -16686,39 +16731,45 @@
   [0, 0, 3] Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3b75e8617856d9bc | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
-  [0, 1, 0] Text("/networks")
-  [0, 1, 1, 19] Record({})
-  [0, 1, 1, 27] Text("application/json")
-  [0, 1, 1, 18] Record({"accept": Text("application/json")})
-  [0, 1, 1, 8] ·
-  [0, 1, 1, 30] ·
-  [0, 1, 1, 0] Record({"accept": Text("application/json")})
-  [0, 1, 1, 7] Boolean(true)
-  [0, 1, 1, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3b75e8617856d9bc
-  [0, 1, 1, 26] · | ·
-  [0, 1, 1, 20] Record({})
-  [0, 1, 1, 14] ·
-  [0, 1, 1, 9] Number(0.0)
-  [0, 1, 1, 25] ·
-  [0, 1, 1, 24] ·
-  [0, 1, 1, 15] Boolean(false)
-  [0, 1, 1, 29] Boolean(true)
-  [0, 1, 1, 13] ·
-  [0, 1, 1, 23] ·
-  [0, 1, 1, 10] ·
-  [0, 1, 1, 3] ·
-  [0, 1, 1, 6] ·
-  [0, 1, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 1, 5] ·
-  [0, 1, 1, 12] ·
-  [0, 1, 1, 21] Record({})
-  [0, 1, 1, 2] ·
-  [0, 1, 1, 1] ·
-  [0, 1, 1, 28] ·
-  [0, 1, 1, 17] ·
-  [0, 1, 1, 11] ·
-  [0, 1, 1, 31] ·
-  [0, 1, 1] · | ·
+  [0, 1, 1] Text("/networks")
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3b75e8617856d9bc
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -16737,7 +16788,7 @@
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #c515402939f5203a | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
-  [0, 2, 1] Text("/networks/")
+  [0, 2, 2] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -16772,41 +16823,47 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 4] Text("tea")
-  [0, 2, 2] Text("/dexes")
-  [0, 2, 3] Text("/networks/tea/dexes")
-  [0, 2, 5, 19] Record({})
-  [0, 2, 5, 27] Text("application/json")
-  [0, 2, 5, 18] Record({"accept": Text("application/json")})
-  [0, 2, 5, 8] ·
-  [0, 2, 5, 30] ·
-  [0, 2, 5, 0] Record({"accept": Text("application/json")})
-  [0, 2, 5, 7] Boolean(true)
-  [0, 2, 5, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #c515402939f5203a
-  [0, 2, 5, 26] · | ·
-  [0, 2, 5, 20] Record({})
-  [0, 2, 5, 14] ·
-  [0, 2, 5, 9] Number(0.0)
-  [0, 2, 5, 25] ·
-  [0, 2, 5, 24] ·
-  [0, 2, 5, 15] Boolean(false)
-  [0, 2, 5, 29] Boolean(true)
-  [0, 2, 5, 13] ·
-  [0, 2, 5, 23] ·
-  [0, 2, 5, 10] ·
-  [0, 2, 5, 3] ·
-  [0, 2, 5, 6] ·
-  [0, 2, 5, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 5, 5] ·
-  [0, 2, 5, 12] ·
-  [0, 2, 5, 21] Record({})
-  [0, 2, 5, 2] ·
-  [0, 2, 5, 1] ·
-  [0, 2, 5, 28] ·
-  [0, 2, 5, 17] ·
-  [0, 2, 5, 11] ·
-  [0, 2, 5, 31] ·
-  [0, 2, 5] · | ·
+  [0, 2, 5] Text("tea")
+  [0, 2, 3] Text("/dexes")
+  [0, 2, 4] Text("/networks/tea/dexes")
+  [0, 2, 1, 21] Record({})
+  [0, 2, 1, 32] Text("application/json")
+  [0, 2, 1, 20] Record({"accept": Text("application/json")})
+  [0, 2, 1, 8] ·
+  [0, 2, 1, 36] ·
+  [0, 2, 1, 0] Record({"accept": Text("application/json")})
+  [0, 2, 1, 7] Boolean(true)
+  [0, 2, 1, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #c515402939f5203a
+  [0, 2, 1, 31] · | ·
+  [0, 2, 1, 23] Record({})
+  [0, 2, 1, 14] ·
+  [0, 2, 1, 9] Number(0.0)
+  [0, 2, 1, 29] ·
+  [0, 2, 1, 27] ·
+  [0, 2, 1, 15] Boolean(false)
+  [0, 2, 1, 34] Boolean(true)
+  [0, 2, 1, 13] ·
+  [0, 2, 1, 25] ·
+  [0, 2, 1, 10] ·
+  [0, 2, 1, 3] ·
+  [0, 2, 1, 5] ·
+  [0, 2, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 1, 30] Boolean(false)
+  [0, 2, 1, 17] Boolean(false)
+  [0, 2, 1, 26] ·
+  [0, 2, 1, 16] Boolean(false)
+  [0, 2, 1, 35] Boolean(true)
+  [0, 2, 1, 6] ·
+  [0, 2, 1, 22] Record({})
+  [0, 2, 1, 2] ·
+  [0, 2, 1, 1] ·
+  [0, 2, 1, 33] ·
+  [0, 2, 1, 19] ·
+  [0, 2, 1, 12] ·
+  [0, 2, 1, 24] ·
+  [0, 2, 1, 11] ·
+  [0, 2, 1, 37] ·
+  [0, 2, 1] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -16825,7 +16882,7 @@
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #3ea179d3e2cd38f6 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
-  [0, 2, 1] Text("/networks/")
+  [0, 2, 2] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -16860,41 +16917,47 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 4] Text("tea")
-  [0, 2, 2] Text("/dexes")
-  [0, 2, 3] Text("/networks/tea/dexes")
-  [0, 2, 5, 19] Record({})
-  [0, 2, 5, 27] Text("application/json")
-  [0, 2, 5, 18] Record({"accept": Text("application/json")})
-  [0, 2, 5, 8] ·
-  [0, 2, 5, 30] ·
-  [0, 2, 5, 0] Record({"accept": Text("application/json")})
-  [0, 2, 5, 7] Boolean(true)
-  [0, 2, 5, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #3ea179d3e2cd38f6
-  [0, 2, 5, 26] · | ·
-  [0, 2, 5, 20] Record({})
-  [0, 2, 5, 14] ·
-  [0, 2, 5, 9] Number(0.0)
-  [0, 2, 5, 25] ·
-  [0, 2, 5, 24] ·
-  [0, 2, 5, 15] Boolean(false)
-  [0, 2, 5, 29] Boolean(true)
-  [0, 2, 5, 13] ·
-  [0, 2, 5, 23] ·
-  [0, 2, 5, 10] ·
-  [0, 2, 5, 3] ·
-  [0, 2, 5, 6] ·
-  [0, 2, 5, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 5, 5] ·
-  [0, 2, 5, 12] ·
-  [0, 2, 5, 21] Record({})
-  [0, 2, 5, 2] ·
-  [0, 2, 5, 1] ·
-  [0, 2, 5, 28] ·
-  [0, 2, 5, 17] ·
-  [0, 2, 5, 11] ·
-  [0, 2, 5, 31] ·
-  [0, 2, 5] · | ·
+  [0, 2, 5] Text("tea")
+  [0, 2, 3] Text("/dexes")
+  [0, 2, 4] Text("/networks/tea/dexes")
+  [0, 2, 1, 21] Record({})
+  [0, 2, 1, 32] Text("application/json")
+  [0, 2, 1, 20] Record({"accept": Text("application/json")})
+  [0, 2, 1, 8] ·
+  [0, 2, 1, 36] ·
+  [0, 2, 1, 0] Record({"accept": Text("application/json")})
+  [0, 2, 1, 7] Boolean(true)
+  [0, 2, 1, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #3ea179d3e2cd38f6
+  [0, 2, 1, 31] · | ·
+  [0, 2, 1, 23] Record({})
+  [0, 2, 1, 14] ·
+  [0, 2, 1, 9] Number(0.0)
+  [0, 2, 1, 29] ·
+  [0, 2, 1, 27] ·
+  [0, 2, 1, 15] Boolean(false)
+  [0, 2, 1, 34] Boolean(true)
+  [0, 2, 1, 13] ·
+  [0, 2, 1, 25] ·
+  [0, 2, 1, 10] ·
+  [0, 2, 1, 3] ·
+  [0, 2, 1, 5] ·
+  [0, 2, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 1, 30] Boolean(false)
+  [0, 2, 1, 17] Boolean(false)
+  [0, 2, 1, 26] ·
+  [0, 2, 1, 16] Boolean(false)
+  [0, 2, 1, 35] Boolean(true)
+  [0, 2, 1, 6] ·
+  [0, 2, 1, 22] Record({})
+  [0, 2, 1, 2] ·
+  [0, 2, 1, 1] ·
+  [0, 2, 1, 33] ·
+  [0, 2, 1, 19] ·
+  [0, 2, 1, 12] ·
+  [0, 2, 1, 24] ·
+  [0, 2, 1, 11] ·
+  [0, 2, 1, 37] ·
+  [0, 2, 1] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -16913,7 +16976,7 @@
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #e78d4ab0bfc29d8c | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
-  [0, 2, 1] Text("/networks/")
+  [0, 2, 2] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -16948,41 +17011,47 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 4] Text("tea")
-  [0, 2, 2] Text("/dexes")
-  [0, 2, 3] Text("/networks/tea/dexes")
-  [0, 2, 5, 19] Record({})
-  [0, 2, 5, 27] Text("application/json")
-  [0, 2, 5, 18] Record({"accept": Text("application/json")})
-  [0, 2, 5, 8] ·
-  [0, 2, 5, 30] ·
-  [0, 2, 5, 0] Record({"accept": Text("application/json")})
-  [0, 2, 5, 7] Boolean(true)
-  [0, 2, 5, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #e78d4ab0bfc29d8c
-  [0, 2, 5, 26] · | ·
-  [0, 2, 5, 20] Record({})
-  [0, 2, 5, 14] ·
-  [0, 2, 5, 9] Number(0.0)
-  [0, 2, 5, 25] ·
-  [0, 2, 5, 24] ·
-  [0, 2, 5, 15] Boolean(false)
-  [0, 2, 5, 29] Boolean(true)
-  [0, 2, 5, 13] ·
-  [0, 2, 5, 23] ·
-  [0, 2, 5, 10] ·
-  [0, 2, 5, 3] ·
-  [0, 2, 5, 6] ·
-  [0, 2, 5, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 5, 5] ·
-  [0, 2, 5, 12] ·
-  [0, 2, 5, 21] Record({})
-  [0, 2, 5, 2] ·
-  [0, 2, 5, 1] ·
-  [0, 2, 5, 28] ·
-  [0, 2, 5, 17] ·
-  [0, 2, 5, 11] ·
-  [0, 2, 5, 31] ·
-  [0, 2, 5] · | ·
+  [0, 2, 5] Text("tea")
+  [0, 2, 3] Text("/dexes")
+  [0, 2, 4] Text("/networks/tea/dexes")
+  [0, 2, 1, 21] Record({})
+  [0, 2, 1, 32] Text("application/json")
+  [0, 2, 1, 20] Record({"accept": Text("application/json")})
+  [0, 2, 1, 8] ·
+  [0, 2, 1, 36] ·
+  [0, 2, 1, 0] Record({"accept": Text("application/json")})
+  [0, 2, 1, 7] Boolean(true)
+  [0, 2, 1, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #e78d4ab0bfc29d8c
+  [0, 2, 1, 31] · | ·
+  [0, 2, 1, 23] Record({})
+  [0, 2, 1, 14] ·
+  [0, 2, 1, 9] Number(0.0)
+  [0, 2, 1, 29] ·
+  [0, 2, 1, 27] ·
+  [0, 2, 1, 15] Boolean(false)
+  [0, 2, 1, 34] Boolean(true)
+  [0, 2, 1, 13] ·
+  [0, 2, 1, 25] ·
+  [0, 2, 1, 10] ·
+  [0, 2, 1, 3] ·
+  [0, 2, 1, 5] ·
+  [0, 2, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 1, 30] Boolean(false)
+  [0, 2, 1, 17] Boolean(false)
+  [0, 2, 1, 26] ·
+  [0, 2, 1, 16] Boolean(false)
+  [0, 2, 1, 35] Boolean(true)
+  [0, 2, 1, 6] ·
+  [0, 2, 1, 22] Record({})
+  [0, 2, 1, 2] ·
+  [0, 2, 1, 1] ·
+  [0, 2, 1, 33] ·
+  [0, 2, 1, 19] ·
+  [0, 2, 1, 12] ·
+  [0, 2, 1, 24] ·
+  [0, 2, 1, 11] ·
+  [0, 2, 1, 37] ·
+  [0, 2, 1] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -17000,39 +17069,45 @@
   [0, 0, 3] Text("")
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/stats"), "q… #75f920070e3a41a5 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
-  [0, 1, 0] Text("/stats")
-  [0, 1, 1, 19] Record({})
-  [0, 1, 1, 27] Text("application/json")
-  [0, 1, 1, 18] Record({"accept": Text("application/json")})
-  [0, 1, 1, 8] ·
-  [0, 1, 1, 30] ·
-  [0, 1, 1, 0] Record({"accept": Text("application/json")})
-  [0, 1, 1, 7] Boolean(true)
-  [0, 1, 1, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/stats"), "q… #75f920070e3a41a5
-  [0, 1, 1, 26] · | ·
-  [0, 1, 1, 20] Record({})
-  [0, 1, 1, 14] ·
-  [0, 1, 1, 9] Number(0.0)
-  [0, 1, 1, 25] ·
-  [0, 1, 1, 24] ·
-  [0, 1, 1, 15] Boolean(false)
-  [0, 1, 1, 29] Boolean(true)
-  [0, 1, 1, 13] ·
-  [0, 1, 1, 23] ·
-  [0, 1, 1, 10] ·
-  [0, 1, 1, 3] ·
-  [0, 1, 1, 6] ·
-  [0, 1, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 1, 5] ·
-  [0, 1, 1, 12] ·
-  [0, 1, 1, 21] Record({})
-  [0, 1, 1, 2] ·
-  [0, 1, 1, 1] ·
-  [0, 1, 1, 28] ·
-  [0, 1, 1, 17] ·
-  [0, 1, 1, 11] ·
-  [0, 1, 1, 31] ·
-  [0, 1, 1] · | ·
+  [0, 1, 1] Text("/stats")
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/stats"), "q… #75f920070e3a41a5
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -17050,39 +17125,45 @@
   [0, 0, 3] Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #215ff180d4426edf | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
-  [0, 1, 0] Text("/stats")
-  [0, 1, 1, 19] Record({})
-  [0, 1, 1, 27] Text("application/json")
-  [0, 1, 1, 18] Record({"accept": Text("application/json")})
-  [0, 1, 1, 8] ·
-  [0, 1, 1, 30] ·
-  [0, 1, 1, 0] Record({"accept": Text("application/json")})
-  [0, 1, 1, 7] Boolean(true)
-  [0, 1, 1, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #215ff180d4426edf
-  [0, 1, 1, 26] · | ·
-  [0, 1, 1, 20] Record({})
-  [0, 1, 1, 14] ·
-  [0, 1, 1, 9] Number(0.0)
-  [0, 1, 1, 25] ·
-  [0, 1, 1, 24] ·
-  [0, 1, 1, 15] Boolean(false)
-  [0, 1, 1, 29] Boolean(true)
-  [0, 1, 1, 13] ·
-  [0, 1, 1, 23] ·
-  [0, 1, 1, 10] ·
-  [0, 1, 1, 3] ·
-  [0, 1, 1, 6] ·
-  [0, 1, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 1, 5] ·
-  [0, 1, 1, 12] ·
-  [0, 1, 1, 21] Record({})
-  [0, 1, 1, 2] ·
-  [0, 1, 1, 1] ·
-  [0, 1, 1, 28] ·
-  [0, 1, 1, 17] ·
-  [0, 1, 1, 11] ·
-  [0, 1, 1, 31] ·
-  [0, 1, 1] · | ·
+  [0, 1, 1] Text("/stats")
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #215ff180d4426edf
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -17100,39 +17181,45 @@
   [0, 0, 3] Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #96ff405c2c4407b1 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
-  [0, 1, 0] Text("/stats")
-  [0, 1, 1, 19] Record({})
-  [0, 1, 1, 27] Text("application/json")
-  [0, 1, 1, 18] Record({"accept": Text("application/json")})
-  [0, 1, 1, 8] ·
-  [0, 1, 1, 30] ·
-  [0, 1, 1, 0] Record({"accept": Text("application/json")})
-  [0, 1, 1, 7] Boolean(true)
-  [0, 1, 1, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #96ff405c2c4407b1
-  [0, 1, 1, 26] · | ·
-  [0, 1, 1, 20] Record({})
-  [0, 1, 1, 14] ·
-  [0, 1, 1, 9] Number(0.0)
-  [0, 1, 1, 25] ·
-  [0, 1, 1, 24] ·
-  [0, 1, 1, 15] Boolean(false)
-  [0, 1, 1, 29] Boolean(true)
-  [0, 1, 1, 13] ·
-  [0, 1, 1, 23] ·
-  [0, 1, 1, 10] ·
-  [0, 1, 1, 3] ·
-  [0, 1, 1, 6] ·
-  [0, 1, 1, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 1, 5] ·
-  [0, 1, 1, 12] ·
-  [0, 1, 1, 21] Record({})
-  [0, 1, 1, 2] ·
-  [0, 1, 1, 1] ·
-  [0, 1, 1, 28] ·
-  [0, 1, 1, 17] ·
-  [0, 1, 1, 11] ·
-  [0, 1, 1, 31] ·
-  [0, 1, 1] · | ·
+  [0, 1, 1] Text("/stats")
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #96ff405c2c4407b1
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -17150,49 +17237,55 @@
   [0, 0, 3] Text("")
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/search"), "… #5b4fcb0c7fb315f4 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
-  [0, 1, 4] Text("/search?")
-  [0, 1, 3] Record({})
-  [0, 1, 1] Text("")
-  [0, 1, 0] Record({"query": Text("")})
-  [0, 1, 6, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 1, 6, 2] List([Record({"after": Text("a")}), Record({"query": Text("")})])
-  [0, 1, 6, 1] ·
-  [0, 1, 6, 3] ·
-  [0, 1, 6] ·
-  [0, 1, 2] ·
-  [0, 1, 5] ·
-  [0, 1, 7, 19] Record({})
-  [0, 1, 7, 27] Text("application/json")
-  [0, 1, 7, 18] Record({"accept": Text("application/json")})
-  [0, 1, 7, 8] ·
-  [0, 1, 7, 30] ·
-  [0, 1, 7, 0] Record({"accept": Text("application/json")})
-  [0, 1, 7, 7] Boolean(true)
-  [0, 1, 7, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/search"), "… #5b4fcb0c7fb315f4
-  [0, 1, 7, 26] · | ·
-  [0, 1, 7, 20] Record({})
-  [0, 1, 7, 14] ·
-  [0, 1, 7, 9] Number(0.0)
-  [0, 1, 7, 25] ·
-  [0, 1, 7, 24] ·
-  [0, 1, 7, 15] Boolean(false)
-  [0, 1, 7, 29] Boolean(true)
-  [0, 1, 7, 13] ·
-  [0, 1, 7, 23] ·
-  [0, 1, 7, 10] ·
-  [0, 1, 7, 3] ·
-  [0, 1, 7, 6] ·
-  [0, 1, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 7, 5] ·
-  [0, 1, 7, 12] ·
-  [0, 1, 7, 21] Record({})
-  [0, 1, 7, 2] ·
+  [0, 1, 5] Text("/search?")
+  [0, 1, 4] Record({})
+  [0, 1, 2] Text("")
+  [0, 1, 1] Record({"query": Text("")})
+  [0, 1, 7, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 1, 7, 2] List([Record({"after": Text("a")}), Record({"query": Text("")})])
   [0, 1, 7, 1] ·
-  [0, 1, 7, 28] ·
-  [0, 1, 7, 17] ·
-  [0, 1, 7, 11] ·
-  [0, 1, 7, 31] ·
-  [0, 1, 7] · | ·
+  [0, 1, 7, 3] ·
+  [0, 1, 7] ·
+  [0, 1, 3] ·
+  [0, 1, 6] ·
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({}), "path": Text("/search"), "… #5b4fcb0c7fb315f4
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -17210,49 +17303,55 @@
   [0, 0, 3] Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #ef6f910ebca0e813 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
-  [0, 1, 4] Text("/search?")
-  [0, 1, 3] Record({})
-  [0, 1, 1] Text("")
-  [0, 1, 0] Record({"query": Text("")})
-  [0, 1, 6, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 1, 6, 2] List([Record({"after": Text("a")}), Record({"query": Text("")})])
-  [0, 1, 6, 1] ·
-  [0, 1, 6, 3] ·
-  [0, 1, 6] ·
-  [0, 1, 2] ·
-  [0, 1, 5] ·
-  [0, 1, 7, 19] Record({})
-  [0, 1, 7, 27] Text("application/json")
-  [0, 1, 7, 18] Record({"accept": Text("application/json")})
-  [0, 1, 7, 8] ·
-  [0, 1, 7, 30] ·
-  [0, 1, 7, 0] Record({"accept": Text("application/json")})
-  [0, 1, 7, 7] Boolean(true)
-  [0, 1, 7, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #ef6f910ebca0e813
-  [0, 1, 7, 26] · | ·
-  [0, 1, 7, 20] Record({})
-  [0, 1, 7, 14] ·
-  [0, 1, 7, 9] Number(0.0)
-  [0, 1, 7, 25] ·
-  [0, 1, 7, 24] ·
-  [0, 1, 7, 15] Boolean(false)
-  [0, 1, 7, 29] Boolean(true)
-  [0, 1, 7, 13] ·
-  [0, 1, 7, 23] ·
-  [0, 1, 7, 10] ·
-  [0, 1, 7, 3] ·
-  [0, 1, 7, 6] ·
-  [0, 1, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 7, 5] ·
-  [0, 1, 7, 12] ·
-  [0, 1, 7, 21] Record({})
-  [0, 1, 7, 2] ·
+  [0, 1, 5] Text("/search?")
+  [0, 1, 4] Record({})
+  [0, 1, 2] Text("")
+  [0, 1, 1] Record({"query": Text("")})
+  [0, 1, 7, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 1, 7, 2] List([Record({"after": Text("a")}), Record({"query": Text("")})])
   [0, 1, 7, 1] ·
-  [0, 1, 7, 28] ·
-  [0, 1, 7, 17] ·
-  [0, 1, 7, 11] ·
-  [0, 1, 7, 31] ·
-  [0, 1, 7] · | ·
+  [0, 1, 7, 3] ·
+  [0, 1, 7] ·
+  [0, 1, 3] ·
+  [0, 1, 6] ·
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #ef6f910ebca0e813
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -17270,49 +17369,55 @@
   [0, 0, 3] Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #6d10b8fe055b8e39 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
-  [0, 1, 4] Text("/search?")
-  [0, 1, 3] Record({})
-  [0, 1, 1] Text("")
-  [0, 1, 0] Record({"query": Text("")})
-  [0, 1, 6, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 1, 6, 2] List([Record({"after": Text("a")}), Record({"query": Text("")})])
-  [0, 1, 6, 1] ·
-  [0, 1, 6, 3] ·
-  [0, 1, 6] ·
-  [0, 1, 2] ·
-  [0, 1, 5] ·
-  [0, 1, 7, 19] Record({})
-  [0, 1, 7, 27] Text("application/json")
-  [0, 1, 7, 18] Record({"accept": Text("application/json")})
-  [0, 1, 7, 8] ·
-  [0, 1, 7, 30] ·
-  [0, 1, 7, 0] Record({"accept": Text("application/json")})
-  [0, 1, 7, 7] Boolean(true)
-  [0, 1, 7, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #6d10b8fe055b8e39
-  [0, 1, 7, 26] · | ·
-  [0, 1, 7, 20] Record({})
-  [0, 1, 7, 14] ·
-  [0, 1, 7, 9] Number(0.0)
-  [0, 1, 7, 25] ·
-  [0, 1, 7, 24] ·
-  [0, 1, 7, 15] Boolean(false)
-  [0, 1, 7, 29] Boolean(true)
-  [0, 1, 7, 13] ·
-  [0, 1, 7, 23] ·
-  [0, 1, 7, 10] ·
-  [0, 1, 7, 3] ·
-  [0, 1, 7, 6] ·
-  [0, 1, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 1, 7, 5] ·
-  [0, 1, 7, 12] ·
-  [0, 1, 7, 21] Record({})
-  [0, 1, 7, 2] ·
+  [0, 1, 5] Text("/search?")
+  [0, 1, 4] Record({})
+  [0, 1, 2] Text("")
+  [0, 1, 1] Record({"query": Text("")})
+  [0, 1, 7, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 1, 7, 2] List([Record({"after": Text("a")}), Record({"query": Text("")})])
   [0, 1, 7, 1] ·
-  [0, 1, 7, 28] ·
-  [0, 1, 7, 17] ·
-  [0, 1, 7, 11] ·
-  [0, 1, 7, 31] ·
-  [0, 1, 7] · | ·
+  [0, 1, 7, 3] ·
+  [0, 1, 7] ·
+  [0, 1, 3] ·
+  [0, 1, 6] ·
+  [0, 1, 0, 21] Record({})
+  [0, 1, 0, 32] Text("application/json")
+  [0, 1, 0, 20] Record({"accept": Text("application/json")})
+  [0, 1, 0, 8] ·
+  [0, 1, 0, 36] ·
+  [0, 1, 0, 0] Record({"accept": Text("application/json")})
+  [0, 1, 0, 7] Boolean(true)
+  [0, 1, 0, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #6d10b8fe055b8e39
+  [0, 1, 0, 31] · | ·
+  [0, 1, 0, 23] Record({})
+  [0, 1, 0, 14] ·
+  [0, 1, 0, 9] Number(0.0)
+  [0, 1, 0, 29] ·
+  [0, 1, 0, 27] ·
+  [0, 1, 0, 15] Boolean(false)
+  [0, 1, 0, 34] Boolean(true)
+  [0, 1, 0, 13] ·
+  [0, 1, 0, 25] ·
+  [0, 1, 0, 10] ·
+  [0, 1, 0, 3] ·
+  [0, 1, 0, 5] ·
+  [0, 1, 0, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 1, 0, 30] Boolean(false)
+  [0, 1, 0, 17] Boolean(false)
+  [0, 1, 0, 26] ·
+  [0, 1, 0, 16] Boolean(false)
+  [0, 1, 0, 35] Boolean(true)
+  [0, 1, 0, 6] ·
+  [0, 1, 0, 22] Record({})
+  [0, 1, 0, 2] ·
+  [0, 1, 0, 1] ·
+  [0, 1, 0, 33] ·
+  [0, 1, 0, 19] ·
+  [0, 1, 0, 12] ·
+  [0, 1, 0, 24] ·
+  [0, 1, 0, 11] ·
+  [0, 1, 0, 37] ·
+  [0, 1, 0] · | ·
   [0, 1] · | ·
   [0, 2] ·
   [0, 3] ·
@@ -17331,7 +17436,7 @@
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #bbfc1eb62fd93294 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -17366,50 +17471,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 5] Text("tea")
-  [0, 2, 8] Text("/tokens/search?")
-  [0, 2, 7] Record({})
+  [0, 2, 6] Text("tea")
+  [0, 2, 9] Text("/tokens/search?")
+  [0, 2, 8] Record({})
   [0, 2, 1] Number(50.0)
-  [0, 2, 3] Record({"limit": Number(50.0)})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 6] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #bbfc1eb62fd93294
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 4] Record({"limit": Number(50.0)})
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 7] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #bbfc1eb62fd93294
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -17428,7 +17539,7 @@
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #eade417a39178019 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -17463,50 +17574,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 5] Text("tea")
-  [0, 2, 8] Text("/tokens/search?")
-  [0, 2, 7] Record({})
+  [0, 2, 6] Text("tea")
+  [0, 2, 9] Text("/tokens/search?")
+  [0, 2, 8] Record({})
   [0, 2, 1] Number(50.0)
-  [0, 2, 3] Record({"limit": Number(50.0)})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 6] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #eade417a39178019
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 4] Record({"limit": Number(50.0)})
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 7] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #eade417a39178019
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -17525,7 +17642,7 @@
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #d5000e29552f1170 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -17560,50 +17677,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 5] Text("tea")
-  [0, 2, 8] Text("/tokens/search?")
-  [0, 2, 7] Record({})
+  [0, 2, 6] Text("tea")
+  [0, 2, 9] Text("/tokens/search?")
+  [0, 2, 8] Record({})
   [0, 2, 1] Number(50.0)
-  [0, 2, 3] Record({"limit": Number(50.0)})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 6] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #d5000e29552f1170
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 4] Record({"limit": Number(50.0)})
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 7] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #d5000e29552f1170
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -17623,7 +17746,7 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #c9cac28cb673f662 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 3] Text("/networks/")
+  [0, 3, 4] Text("/networks/")
   [0, 3, 0, 11] Boolean(true)
   [0, 3, 0, 22] Text("tea")
   [0, 3, 0, 18] Text("")
@@ -17658,8 +17781,8 @@
   [0, 3, 0, 20] Boolean(true)
   [0, 3, 0, 23] Text("tea")
   [0, 3, 0] Text("tea")
-  [0, 3, 4] Text("tea")
-  [0, 3, 6] Text("/tokens/")
+  [0, 3, 5] Text("tea")
+  [0, 3, 7] Text("/tokens/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
   [0, 3, 1, 18] Text("")
@@ -17694,40 +17817,46 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 5] Text("tea")
+  [0, 3, 6] Text("tea")
   [0, 3, 2] Text("/networks/tea/tokens/tea")
-  [0, 3, 7, 19] Record({})
-  [0, 3, 7, 27] Text("application/json")
-  [0, 3, 7, 18] Record({"accept": Text("application/json")})
-  [0, 3, 7, 8] ·
-  [0, 3, 7, 30] ·
-  [0, 3, 7, 0] Record({"accept": Text("application/json")})
-  [0, 3, 7, 7] Boolean(true)
-  [0, 3, 7, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #c9cac28cb673f662
-  [0, 3, 7, 26] · | ·
-  [0, 3, 7, 20] Record({})
-  [0, 3, 7, 14] ·
-  [0, 3, 7, 9] Number(0.0)
-  [0, 3, 7, 25] ·
-  [0, 3, 7, 24] ·
-  [0, 3, 7, 15] Boolean(false)
-  [0, 3, 7, 29] Boolean(true)
-  [0, 3, 7, 13] ·
-  [0, 3, 7, 23] ·
-  [0, 3, 7, 10] ·
-  [0, 3, 7, 3] ·
-  [0, 3, 7, 6] ·
-  [0, 3, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 7, 5] ·
-  [0, 3, 7, 12] ·
-  [0, 3, 7, 21] Record({})
-  [0, 3, 7, 2] ·
-  [0, 3, 7, 1] ·
-  [0, 3, 7, 28] ·
-  [0, 3, 7, 17] ·
-  [0, 3, 7, 11] ·
-  [0, 3, 7, 31] ·
-  [0, 3, 7] · | ·
+  [0, 3, 3, 21] Record({})
+  [0, 3, 3, 32] Text("application/json")
+  [0, 3, 3, 20] Record({"accept": Text("application/json")})
+  [0, 3, 3, 8] ·
+  [0, 3, 3, 36] ·
+  [0, 3, 3, 0] Record({"accept": Text("application/json")})
+  [0, 3, 3, 7] Boolean(true)
+  [0, 3, 3, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #c9cac28cb673f662
+  [0, 3, 3, 31] · | ·
+  [0, 3, 3, 23] Record({})
+  [0, 3, 3, 14] ·
+  [0, 3, 3, 9] Number(0.0)
+  [0, 3, 3, 29] ·
+  [0, 3, 3, 27] ·
+  [0, 3, 3, 15] Boolean(false)
+  [0, 3, 3, 34] Boolean(true)
+  [0, 3, 3, 13] ·
+  [0, 3, 3, 25] ·
+  [0, 3, 3, 10] ·
+  [0, 3, 3, 3] ·
+  [0, 3, 3, 5] ·
+  [0, 3, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 3, 30] Boolean(false)
+  [0, 3, 3, 17] Boolean(false)
+  [0, 3, 3, 26] ·
+  [0, 3, 3, 16] Boolean(false)
+  [0, 3, 3, 35] Boolean(true)
+  [0, 3, 3, 6] ·
+  [0, 3, 3, 22] Record({})
+  [0, 3, 3, 2] ·
+  [0, 3, 3, 1] ·
+  [0, 3, 3, 33] ·
+  [0, 3, 3, 19] ·
+  [0, 3, 3, 12] ·
+  [0, 3, 3, 24] ·
+  [0, 3, 3, 11] ·
+  [0, 3, 3, 37] ·
+  [0, 3, 3] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -17747,7 +17876,7 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #762d20734bf24e11 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 3] Text("/networks/")
+  [0, 3, 4] Text("/networks/")
   [0, 3, 0, 11] Boolean(true)
   [0, 3, 0, 22] Text("tea")
   [0, 3, 0, 18] Text("")
@@ -17782,8 +17911,8 @@
   [0, 3, 0, 20] Boolean(true)
   [0, 3, 0, 23] Text("tea")
   [0, 3, 0] Text("tea")
-  [0, 3, 4] Text("tea")
-  [0, 3, 6] Text("/tokens/")
+  [0, 3, 5] Text("tea")
+  [0, 3, 7] Text("/tokens/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
   [0, 3, 1, 18] Text("")
@@ -17818,40 +17947,46 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 5] Text("tea")
+  [0, 3, 6] Text("tea")
   [0, 3, 2] Text("/networks/tea/tokens/tea")
-  [0, 3, 7, 19] Record({})
-  [0, 3, 7, 27] Text("application/json")
-  [0, 3, 7, 18] Record({"accept": Text("application/json")})
-  [0, 3, 7, 8] ·
-  [0, 3, 7, 30] ·
-  [0, 3, 7, 0] Record({"accept": Text("application/json")})
-  [0, 3, 7, 7] Boolean(true)
-  [0, 3, 7, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #762d20734bf24e11
-  [0, 3, 7, 26] · | ·
-  [0, 3, 7, 20] Record({})
-  [0, 3, 7, 14] ·
-  [0, 3, 7, 9] Number(0.0)
-  [0, 3, 7, 25] ·
-  [0, 3, 7, 24] ·
-  [0, 3, 7, 15] Boolean(false)
-  [0, 3, 7, 29] Boolean(true)
-  [0, 3, 7, 13] ·
-  [0, 3, 7, 23] ·
-  [0, 3, 7, 10] ·
-  [0, 3, 7, 3] ·
-  [0, 3, 7, 6] ·
-  [0, 3, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 7, 5] ·
-  [0, 3, 7, 12] ·
-  [0, 3, 7, 21] Record({})
-  [0, 3, 7, 2] ·
-  [0, 3, 7, 1] ·
-  [0, 3, 7, 28] ·
-  [0, 3, 7, 17] ·
-  [0, 3, 7, 11] ·
-  [0, 3, 7, 31] ·
-  [0, 3, 7] · | ·
+  [0, 3, 3, 21] Record({})
+  [0, 3, 3, 32] Text("application/json")
+  [0, 3, 3, 20] Record({"accept": Text("application/json")})
+  [0, 3, 3, 8] ·
+  [0, 3, 3, 36] ·
+  [0, 3, 3, 0] Record({"accept": Text("application/json")})
+  [0, 3, 3, 7] Boolean(true)
+  [0, 3, 3, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #762d20734bf24e11
+  [0, 3, 3, 31] · | ·
+  [0, 3, 3, 23] Record({})
+  [0, 3, 3, 14] ·
+  [0, 3, 3, 9] Number(0.0)
+  [0, 3, 3, 29] ·
+  [0, 3, 3, 27] ·
+  [0, 3, 3, 15] Boolean(false)
+  [0, 3, 3, 34] Boolean(true)
+  [0, 3, 3, 13] ·
+  [0, 3, 3, 25] ·
+  [0, 3, 3, 10] ·
+  [0, 3, 3, 3] ·
+  [0, 3, 3, 5] ·
+  [0, 3, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 3, 30] Boolean(false)
+  [0, 3, 3, 17] Boolean(false)
+  [0, 3, 3, 26] ·
+  [0, 3, 3, 16] Boolean(false)
+  [0, 3, 3, 35] Boolean(true)
+  [0, 3, 3, 6] ·
+  [0, 3, 3, 22] Record({})
+  [0, 3, 3, 2] ·
+  [0, 3, 3, 1] ·
+  [0, 3, 3, 33] ·
+  [0, 3, 3, 19] ·
+  [0, 3, 3, 12] ·
+  [0, 3, 3, 24] ·
+  [0, 3, 3, 11] ·
+  [0, 3, 3, 37] ·
+  [0, 3, 3] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -17871,7 +18006,7 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #6b71ddb9bff2c15b | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 3] Text("/networks/")
+  [0, 3, 4] Text("/networks/")
   [0, 3, 0, 11] Boolean(true)
   [0, 3, 0, 22] Text("tea")
   [0, 3, 0, 18] Text("")
@@ -17906,8 +18041,8 @@
   [0, 3, 0, 20] Boolean(true)
   [0, 3, 0, 23] Text("tea")
   [0, 3, 0] Text("tea")
-  [0, 3, 4] Text("tea")
-  [0, 3, 6] Text("/tokens/")
+  [0, 3, 5] Text("tea")
+  [0, 3, 7] Text("/tokens/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
   [0, 3, 1, 18] Text("")
@@ -17942,40 +18077,46 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 5] Text("tea")
+  [0, 3, 6] Text("tea")
   [0, 3, 2] Text("/networks/tea/tokens/tea")
-  [0, 3, 7, 19] Record({})
-  [0, 3, 7, 27] Text("application/json")
-  [0, 3, 7, 18] Record({"accept": Text("application/json")})
-  [0, 3, 7, 8] ·
-  [0, 3, 7, 30] ·
-  [0, 3, 7, 0] Record({"accept": Text("application/json")})
-  [0, 3, 7, 7] Boolean(true)
-  [0, 3, 7, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #6b71ddb9bff2c15b
-  [0, 3, 7, 26] · | ·
-  [0, 3, 7, 20] Record({})
-  [0, 3, 7, 14] ·
-  [0, 3, 7, 9] Number(0.0)
-  [0, 3, 7, 25] ·
-  [0, 3, 7, 24] ·
-  [0, 3, 7, 15] Boolean(false)
-  [0, 3, 7, 29] Boolean(true)
-  [0, 3, 7, 13] ·
-  [0, 3, 7, 23] ·
-  [0, 3, 7, 10] ·
-  [0, 3, 7, 3] ·
-  [0, 3, 7, 6] ·
-  [0, 3, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 7, 5] ·
-  [0, 3, 7, 12] ·
-  [0, 3, 7, 21] Record({})
-  [0, 3, 7, 2] ·
-  [0, 3, 7, 1] ·
-  [0, 3, 7, 28] ·
-  [0, 3, 7, 17] ·
-  [0, 3, 7, 11] ·
-  [0, 3, 7, 31] ·
-  [0, 3, 7] · | ·
+  [0, 3, 3, 21] Record({})
+  [0, 3, 3, 32] Text("application/json")
+  [0, 3, 3, 20] Record({"accept": Text("application/json")})
+  [0, 3, 3, 8] ·
+  [0, 3, 3, 36] ·
+  [0, 3, 3, 0] Record({"accept": Text("application/json")})
+  [0, 3, 3, 7] Boolean(true)
+  [0, 3, 3, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #6b71ddb9bff2c15b
+  [0, 3, 3, 31] · | ·
+  [0, 3, 3, 23] Record({})
+  [0, 3, 3, 14] ·
+  [0, 3, 3, 9] Number(0.0)
+  [0, 3, 3, 29] ·
+  [0, 3, 3, 27] ·
+  [0, 3, 3, 15] Boolean(false)
+  [0, 3, 3, 34] Boolean(true)
+  [0, 3, 3, 13] ·
+  [0, 3, 3, 25] ·
+  [0, 3, 3, 10] ·
+  [0, 3, 3, 3] ·
+  [0, 3, 3, 5] ·
+  [0, 3, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 3, 30] Boolean(false)
+  [0, 3, 3, 17] Boolean(false)
+  [0, 3, 3, 26] ·
+  [0, 3, 3, 16] Boolean(false)
+  [0, 3, 3, 35] Boolean(true)
+  [0, 3, 3, 6] ·
+  [0, 3, 3, 22] Record({})
+  [0, 3, 3, 2] ·
+  [0, 3, 3, 1] ·
+  [0, 3, 3, 33] ·
+  [0, 3, 3, 19] ·
+  [0, 3, 3, 12] ·
+  [0, 3, 3, 24] ·
+  [0, 3, 3, 11] ·
+  [0, 3, 3, 37] ·
+  [0, 3, 3] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -17994,7 +18135,7 @@
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #4594b2383af7a234 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -18029,50 +18170,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 5] Text("tea")
-  [0, 2, 8] Text("/multi/prices?")
-  [0, 2, 7] Record({})
-  [0, 2, 3] Text("")
+  [0, 2, 6] Text("tea")
+  [0, 2, 9] Text("/multi/prices?")
+  [0, 2, 8] Record({})
+  [0, 2, 4] Text("")
   [0, 2, 1] Record({"tokens": Text("")})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"tokens": Text("")})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 6] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #4594b2383af7a234
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"tokens": Text("")})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 7] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #4594b2383af7a234
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -18091,7 +18238,7 @@
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #cc60cb4c14bc7d02 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -18126,50 +18273,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 5] Text("tea")
-  [0, 2, 8] Text("/multi/prices?")
-  [0, 2, 7] Record({})
-  [0, 2, 3] Text("")
+  [0, 2, 6] Text("tea")
+  [0, 2, 9] Text("/multi/prices?")
+  [0, 2, 8] Record({})
+  [0, 2, 4] Text("")
   [0, 2, 1] Record({"tokens": Text("")})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"tokens": Text("")})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 6] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #cc60cb4c14bc7d02
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"tokens": Text("")})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 7] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #cc60cb4c14bc7d02
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -18188,7 +18341,7 @@
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #5acf9b3465706c92 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -18223,50 +18376,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 5] Text("tea")
-  [0, 2, 8] Text("/multi/prices?")
-  [0, 2, 7] Record({})
-  [0, 2, 3] Text("")
+  [0, 2, 6] Text("tea")
+  [0, 2, 9] Text("/multi/prices?")
+  [0, 2, 8] Record({})
+  [0, 2, 4] Text("")
   [0, 2, 1] Record({"tokens": Text("")})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"tokens": Text("")})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 6] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #5acf9b3465706c92
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"tokens": Text("")})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 7] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #5acf9b3465706c92
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -18357,14 +18516,14 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 11] Text("tea")
-  [0, 3, 10] Text("/ohlcv?")
-  [0, 3, 15] Record({})
+  [0, 3, 14] Text("tea")
+  [0, 3, 11] Text("/ohlcv?")
+  [0, 3, 16] Record({})
   [0, 3, 3] Text("-24h")
   [0, 3, 6] Record({"start": Text("-24h")})
   [0, 3, 7] Text("")
   [0, 3, 19] Record({"end": Text(""), "start": Text("-24h")})
-  [0, 3, 14] Text("24h")
+  [0, 3, 15] Text("24h")
   [0, 3, 4] Record({"end": Text(""), "interval": Text("24h"), "start": Text("-24h")})
   [0, 3, 2] Number(50.0)
   [0, 3, 5] Record({"end": Text(""), "interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
@@ -18375,38 +18534,44 @@
   [0, 3, 18] ·
   [0, 3, 13] ·
   [0, 3, 9] ·
-  [0, 3, 16, 21] Record({})
-  [0, 3, 16, 26] Text("application/json")
-  [0, 3, 16, 18] Record({"accept": Text("application/json")})
-  [0, 3, 16, 8] ·
-  [0, 3, 16, 30] ·
-  [0, 3, 16, 0] Record({"accept": Text("application/json")})
-  [0, 3, 16, 7] Boolean(true)
-  [0, 3, 16, 24] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #0f75441b83bf4eec
-  [0, 3, 16, 29] · | ·
-  [0, 3, 16, 19] Record({})
-  [0, 3, 16, 14] ·
-  [0, 3, 16, 9] Number(0.0)
-  [0, 3, 16, 25] ·
-  [0, 3, 16, 23] ·
-  [0, 3, 16, 15] Boolean(false)
-  [0, 3, 16, 28] Boolean(true)
-  [0, 3, 16, 13] ·
-  [0, 3, 16, 22] ·
-  [0, 3, 16, 10] ·
-  [0, 3, 16, 3] ·
-  [0, 3, 16, 6] ·
-  [0, 3, 16, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 16, 5] ·
-  [0, 3, 16, 12] ·
-  [0, 3, 16, 20] Record({})
-  [0, 3, 16, 2] ·
-  [0, 3, 16, 1] ·
-  [0, 3, 16, 27] ·
-  [0, 3, 16, 17] ·
-  [0, 3, 16, 11] ·
-  [0, 3, 16, 31] ·
-  [0, 3, 16] · | ·
+  [0, 3, 10, 23] Record({})
+  [0, 3, 10, 31] Text("application/json")
+  [0, 3, 10, 20] Record({"accept": Text("application/json")})
+  [0, 3, 10, 8] ·
+  [0, 3, 10, 36] ·
+  [0, 3, 10, 0] Record({"accept": Text("application/json")})
+  [0, 3, 10, 7] Boolean(true)
+  [0, 3, 10, 26] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #0f75441b83bf4eec
+  [0, 3, 10, 35] · | ·
+  [0, 3, 10, 22] Record({})
+  [0, 3, 10, 14] ·
+  [0, 3, 10, 9] Number(0.0)
+  [0, 3, 10, 29] ·
+  [0, 3, 10, 28] ·
+  [0, 3, 10, 15] Boolean(false)
+  [0, 3, 10, 33] Boolean(true)
+  [0, 3, 10, 13] ·
+  [0, 3, 10, 25] ·
+  [0, 3, 10, 10] ·
+  [0, 3, 10, 3] ·
+  [0, 3, 10, 5] ·
+  [0, 3, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 10, 30] Boolean(false)
+  [0, 3, 10, 17] Boolean(false)
+  [0, 3, 10, 27] ·
+  [0, 3, 10, 16] Boolean(false)
+  [0, 3, 10, 34] Boolean(true)
+  [0, 3, 10, 6] ·
+  [0, 3, 10, 21] Record({})
+  [0, 3, 10, 2] ·
+  [0, 3, 10, 1] ·
+  [0, 3, 10, 32] ·
+  [0, 3, 10, 19] ·
+  [0, 3, 10, 12] ·
+  [0, 3, 10, 24] ·
+  [0, 3, 10, 11] ·
+  [0, 3, 10, 37] ·
+  [0, 3, 10] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -18497,14 +18662,14 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 11] Text("tea")
-  [0, 3, 10] Text("/ohlcv?")
-  [0, 3, 15] Record({})
+  [0, 3, 14] Text("tea")
+  [0, 3, 11] Text("/ohlcv?")
+  [0, 3, 16] Record({})
   [0, 3, 3] Text("-24h")
   [0, 3, 6] Record({"start": Text("-24h")})
   [0, 3, 7] Text("")
   [0, 3, 19] Record({"end": Text(""), "start": Text("-24h")})
-  [0, 3, 14] Text("24h")
+  [0, 3, 15] Text("24h")
   [0, 3, 4] Record({"end": Text(""), "interval": Text("24h"), "start": Text("-24h")})
   [0, 3, 2] Number(50.0)
   [0, 3, 5] Record({"end": Text(""), "interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
@@ -18515,38 +18680,44 @@
   [0, 3, 18] ·
   [0, 3, 13] ·
   [0, 3, 9] ·
-  [0, 3, 16, 21] Record({})
-  [0, 3, 16, 26] Text("application/json")
-  [0, 3, 16, 18] Record({"accept": Text("application/json")})
-  [0, 3, 16, 8] ·
-  [0, 3, 16, 30] ·
-  [0, 3, 16, 0] Record({"accept": Text("application/json")})
-  [0, 3, 16, 7] Boolean(true)
-  [0, 3, 16, 24] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #17d38cbb155af7ee
-  [0, 3, 16, 29] · | ·
-  [0, 3, 16, 19] Record({})
-  [0, 3, 16, 14] ·
-  [0, 3, 16, 9] Number(0.0)
-  [0, 3, 16, 25] ·
-  [0, 3, 16, 23] ·
-  [0, 3, 16, 15] Boolean(false)
-  [0, 3, 16, 28] Boolean(true)
-  [0, 3, 16, 13] ·
-  [0, 3, 16, 22] ·
-  [0, 3, 16, 10] ·
-  [0, 3, 16, 3] ·
-  [0, 3, 16, 6] ·
-  [0, 3, 16, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 16, 5] ·
-  [0, 3, 16, 12] ·
-  [0, 3, 16, 20] Record({})
-  [0, 3, 16, 2] ·
-  [0, 3, 16, 1] ·
-  [0, 3, 16, 27] ·
-  [0, 3, 16, 17] ·
-  [0, 3, 16, 11] ·
-  [0, 3, 16, 31] ·
-  [0, 3, 16] · | ·
+  [0, 3, 10, 23] Record({})
+  [0, 3, 10, 31] Text("application/json")
+  [0, 3, 10, 20] Record({"accept": Text("application/json")})
+  [0, 3, 10, 8] ·
+  [0, 3, 10, 36] ·
+  [0, 3, 10, 0] Record({"accept": Text("application/json")})
+  [0, 3, 10, 7] Boolean(true)
+  [0, 3, 10, 26] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #17d38cbb155af7ee
+  [0, 3, 10, 35] · | ·
+  [0, 3, 10, 22] Record({})
+  [0, 3, 10, 14] ·
+  [0, 3, 10, 9] Number(0.0)
+  [0, 3, 10, 29] ·
+  [0, 3, 10, 28] ·
+  [0, 3, 10, 15] Boolean(false)
+  [0, 3, 10, 33] Boolean(true)
+  [0, 3, 10, 13] ·
+  [0, 3, 10, 25] ·
+  [0, 3, 10, 10] ·
+  [0, 3, 10, 3] ·
+  [0, 3, 10, 5] ·
+  [0, 3, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 10, 30] Boolean(false)
+  [0, 3, 10, 17] Boolean(false)
+  [0, 3, 10, 27] ·
+  [0, 3, 10, 16] Boolean(false)
+  [0, 3, 10, 34] Boolean(true)
+  [0, 3, 10, 6] ·
+  [0, 3, 10, 21] Record({})
+  [0, 3, 10, 2] ·
+  [0, 3, 10, 1] ·
+  [0, 3, 10, 32] ·
+  [0, 3, 10, 19] ·
+  [0, 3, 10, 12] ·
+  [0, 3, 10, 24] ·
+  [0, 3, 10, 11] ·
+  [0, 3, 10, 37] ·
+  [0, 3, 10] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -18637,14 +18808,14 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 11] Text("tea")
-  [0, 3, 10] Text("/ohlcv?")
-  [0, 3, 15] Record({})
+  [0, 3, 14] Text("tea")
+  [0, 3, 11] Text("/ohlcv?")
+  [0, 3, 16] Record({})
   [0, 3, 3] Text("-24h")
   [0, 3, 6] Record({"start": Text("-24h")})
   [0, 3, 7] Text("")
   [0, 3, 19] Record({"end": Text(""), "start": Text("-24h")})
-  [0, 3, 14] Text("24h")
+  [0, 3, 15] Text("24h")
   [0, 3, 4] Record({"end": Text(""), "interval": Text("24h"), "start": Text("-24h")})
   [0, 3, 2] Number(50.0)
   [0, 3, 5] Record({"end": Text(""), "interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
@@ -18655,38 +18826,44 @@
   [0, 3, 18] ·
   [0, 3, 13] ·
   [0, 3, 9] ·
-  [0, 3, 16, 21] Record({})
-  [0, 3, 16, 26] Text("application/json")
-  [0, 3, 16, 18] Record({"accept": Text("application/json")})
-  [0, 3, 16, 8] ·
-  [0, 3, 16, 30] ·
-  [0, 3, 16, 0] Record({"accept": Text("application/json")})
-  [0, 3, 16, 7] Boolean(true)
-  [0, 3, 16, 24] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #5a71c8a316dc73d2
-  [0, 3, 16, 29] · | ·
-  [0, 3, 16, 19] Record({})
-  [0, 3, 16, 14] ·
-  [0, 3, 16, 9] Number(0.0)
-  [0, 3, 16, 25] ·
-  [0, 3, 16, 23] ·
-  [0, 3, 16, 15] Boolean(false)
-  [0, 3, 16, 28] Boolean(true)
-  [0, 3, 16, 13] ·
-  [0, 3, 16, 22] ·
-  [0, 3, 16, 10] ·
-  [0, 3, 16, 3] ·
-  [0, 3, 16, 6] ·
-  [0, 3, 16, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 16, 5] ·
-  [0, 3, 16, 12] ·
-  [0, 3, 16, 20] Record({})
-  [0, 3, 16, 2] ·
-  [0, 3, 16, 1] ·
-  [0, 3, 16, 27] ·
-  [0, 3, 16, 17] ·
-  [0, 3, 16, 11] ·
-  [0, 3, 16, 31] ·
-  [0, 3, 16] · | ·
+  [0, 3, 10, 23] Record({})
+  [0, 3, 10, 31] Text("application/json")
+  [0, 3, 10, 20] Record({"accept": Text("application/json")})
+  [0, 3, 10, 8] ·
+  [0, 3, 10, 36] ·
+  [0, 3, 10, 0] Record({"accept": Text("application/json")})
+  [0, 3, 10, 7] Boolean(true)
+  [0, 3, 10, 26] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #5a71c8a316dc73d2
+  [0, 3, 10, 35] · | ·
+  [0, 3, 10, 22] Record({})
+  [0, 3, 10, 14] ·
+  [0, 3, 10, 9] Number(0.0)
+  [0, 3, 10, 29] ·
+  [0, 3, 10, 28] ·
+  [0, 3, 10, 15] Boolean(false)
+  [0, 3, 10, 33] Boolean(true)
+  [0, 3, 10, 13] ·
+  [0, 3, 10, 25] ·
+  [0, 3, 10, 10] ·
+  [0, 3, 10, 3] ·
+  [0, 3, 10, 5] ·
+  [0, 3, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 10, 30] Boolean(false)
+  [0, 3, 10, 17] Boolean(false)
+  [0, 3, 10, 27] ·
+  [0, 3, 10, 16] Boolean(false)
+  [0, 3, 10, 34] Boolean(true)
+  [0, 3, 10, 6] ·
+  [0, 3, 10, 21] Record({})
+  [0, 3, 10, 2] ·
+  [0, 3, 10, 1] ·
+  [0, 3, 10, 32] ·
+  [0, 3, 10, 19] ·
+  [0, 3, 10, 12] ·
+  [0, 3, 10, 24] ·
+  [0, 3, 10, 11] ·
+  [0, 3, 10, 37] ·
+  [0, 3, 10] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -18777,30 +18954,30 @@
   [0, 3, 2, 20] Boolean(true)
   [0, 3, 2, 23] Text("tea")
   [0, 3, 2] Text("tea")
-  [0, 3, 25] Text("tea")
+  [0, 3, 28] Text("tea")
   [0, 3, 11] Text("/indicators?")
-  [0, 3, 28] Record({})
+  [0, 3, 29] Record({})
   [0, 3, 0] Text("rsi")
   [0, 3, 3] Record({"indicator": Text("rsi")})
-  [0, 3, 18] Text("")
-  [0, 3, 7] Record({"indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 12] Text("")
-  [0, 3, 8] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 13] Text("")
-  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 21] Text("")
-  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 17] Text("")
-  [0, 3, 9] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
-  [0, 3, 15] Text("")
-  [0, 3, 4] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
-  [0, 3, 19] Text("")
-  [0, 3, 23] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
   [0, 3, 16] Text("")
-  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
-  [0, 3, 20] Text("")
-  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 7] Record({"indicator": Text("rsi"), "interval": Text("")})
   [0, 3, 14] Text("")
+  [0, 3, 8] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 15] Text("")
+  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 19] Text("")
+  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 20] Text("")
+  [0, 3, 9] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
+  [0, 3, 18] Text("")
+  [0, 3, 4] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
+  [0, 3, 13] Text("")
+  [0, 3, 23] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
+  [0, 3, 17] Text("")
+  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
+  [0, 3, 12] Text("")
+  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 21] Text("")
   [0, 3, 10] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
   [0, 3, 31, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
   [0, 3, 31, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
@@ -18809,38 +18986,44 @@
   [0, 3, 31] ·
   [0, 3, 27] ·
   [0, 3, 24] ·
-  [0, 3, 29, 21] Record({})
-  [0, 3, 29, 26] Text("application/json")
-  [0, 3, 29, 18] Record({"accept": Text("application/json")})
-  [0, 3, 29, 8] ·
-  [0, 3, 29, 30] ·
-  [0, 3, 29, 0] Record({"accept": Text("application/json")})
-  [0, 3, 29, 7] Boolean(true)
-  [0, 3, 29, 24] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #f1f32366dd186625
-  [0, 3, 29, 29] · | ·
-  [0, 3, 29, 19] Record({})
-  [0, 3, 29, 14] ·
-  [0, 3, 29, 9] Number(0.0)
-  [0, 3, 29, 25] ·
-  [0, 3, 29, 23] ·
-  [0, 3, 29, 15] Boolean(false)
-  [0, 3, 29, 28] Boolean(true)
-  [0, 3, 29, 13] ·
-  [0, 3, 29, 22] ·
-  [0, 3, 29, 10] ·
-  [0, 3, 29, 3] ·
-  [0, 3, 29, 6] ·
-  [0, 3, 29, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 29, 5] ·
-  [0, 3, 29, 12] ·
-  [0, 3, 29, 20] Record({})
-  [0, 3, 29, 2] ·
-  [0, 3, 29, 1] ·
-  [0, 3, 29, 27] ·
-  [0, 3, 29, 17] ·
-  [0, 3, 29, 11] ·
-  [0, 3, 29, 31] ·
-  [0, 3, 29] · | ·
+  [0, 3, 25, 23] Record({})
+  [0, 3, 25, 31] Text("application/json")
+  [0, 3, 25, 20] Record({"accept": Text("application/json")})
+  [0, 3, 25, 8] ·
+  [0, 3, 25, 36] ·
+  [0, 3, 25, 0] Record({"accept": Text("application/json")})
+  [0, 3, 25, 7] Boolean(true)
+  [0, 3, 25, 26] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #f1f32366dd186625
+  [0, 3, 25, 35] · | ·
+  [0, 3, 25, 22] Record({})
+  [0, 3, 25, 14] ·
+  [0, 3, 25, 9] Number(0.0)
+  [0, 3, 25, 29] ·
+  [0, 3, 25, 28] ·
+  [0, 3, 25, 15] Boolean(false)
+  [0, 3, 25, 33] Boolean(true)
+  [0, 3, 25, 13] ·
+  [0, 3, 25, 25] ·
+  [0, 3, 25, 10] ·
+  [0, 3, 25, 3] ·
+  [0, 3, 25, 5] ·
+  [0, 3, 25, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 25, 30] Boolean(false)
+  [0, 3, 25, 17] Boolean(false)
+  [0, 3, 25, 27] ·
+  [0, 3, 25, 16] Boolean(false)
+  [0, 3, 25, 34] Boolean(true)
+  [0, 3, 25, 6] ·
+  [0, 3, 25, 21] Record({})
+  [0, 3, 25, 2] ·
+  [0, 3, 25, 1] ·
+  [0, 3, 25, 32] ·
+  [0, 3, 25, 19] ·
+  [0, 3, 25, 12] ·
+  [0, 3, 25, 24] ·
+  [0, 3, 25, 11] ·
+  [0, 3, 25, 37] ·
+  [0, 3, 25] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -18931,30 +19114,30 @@
   [0, 3, 2, 20] Boolean(true)
   [0, 3, 2, 23] Text("tea")
   [0, 3, 2] Text("tea")
-  [0, 3, 25] Text("tea")
+  [0, 3, 28] Text("tea")
   [0, 3, 11] Text("/indicators?")
-  [0, 3, 28] Record({})
+  [0, 3, 29] Record({})
   [0, 3, 0] Text("rsi")
   [0, 3, 3] Record({"indicator": Text("rsi")})
-  [0, 3, 18] Text("")
-  [0, 3, 7] Record({"indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 12] Text("")
-  [0, 3, 8] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 13] Text("")
-  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 21] Text("")
-  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 17] Text("")
-  [0, 3, 9] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
-  [0, 3, 15] Text("")
-  [0, 3, 4] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
-  [0, 3, 19] Text("")
-  [0, 3, 23] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
   [0, 3, 16] Text("")
-  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
-  [0, 3, 20] Text("")
-  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 7] Record({"indicator": Text("rsi"), "interval": Text("")})
   [0, 3, 14] Text("")
+  [0, 3, 8] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 15] Text("")
+  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 19] Text("")
+  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 20] Text("")
+  [0, 3, 9] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
+  [0, 3, 18] Text("")
+  [0, 3, 4] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
+  [0, 3, 13] Text("")
+  [0, 3, 23] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
+  [0, 3, 17] Text("")
+  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
+  [0, 3, 12] Text("")
+  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 21] Text("")
   [0, 3, 10] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
   [0, 3, 31, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
   [0, 3, 31, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
@@ -18963,38 +19146,44 @@
   [0, 3, 31] ·
   [0, 3, 27] ·
   [0, 3, 24] ·
-  [0, 3, 29, 21] Record({})
-  [0, 3, 29, 26] Text("application/json")
-  [0, 3, 29, 18] Record({"accept": Text("application/json")})
-  [0, 3, 29, 8] ·
-  [0, 3, 29, 30] ·
-  [0, 3, 29, 0] Record({"accept": Text("application/json")})
-  [0, 3, 29, 7] Boolean(true)
-  [0, 3, 29, 24] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #2530531ff0255644
-  [0, 3, 29, 29] · | ·
-  [0, 3, 29, 19] Record({})
-  [0, 3, 29, 14] ·
-  [0, 3, 29, 9] Number(0.0)
-  [0, 3, 29, 25] ·
-  [0, 3, 29, 23] ·
-  [0, 3, 29, 15] Boolean(false)
-  [0, 3, 29, 28] Boolean(true)
-  [0, 3, 29, 13] ·
-  [0, 3, 29, 22] ·
-  [0, 3, 29, 10] ·
-  [0, 3, 29, 3] ·
-  [0, 3, 29, 6] ·
-  [0, 3, 29, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 29, 5] ·
-  [0, 3, 29, 12] ·
-  [0, 3, 29, 20] Record({})
-  [0, 3, 29, 2] ·
-  [0, 3, 29, 1] ·
-  [0, 3, 29, 27] ·
-  [0, 3, 29, 17] ·
-  [0, 3, 29, 11] ·
-  [0, 3, 29, 31] ·
-  [0, 3, 29] · | ·
+  [0, 3, 25, 23] Record({})
+  [0, 3, 25, 31] Text("application/json")
+  [0, 3, 25, 20] Record({"accept": Text("application/json")})
+  [0, 3, 25, 8] ·
+  [0, 3, 25, 36] ·
+  [0, 3, 25, 0] Record({"accept": Text("application/json")})
+  [0, 3, 25, 7] Boolean(true)
+  [0, 3, 25, 26] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #2530531ff0255644
+  [0, 3, 25, 35] · | ·
+  [0, 3, 25, 22] Record({})
+  [0, 3, 25, 14] ·
+  [0, 3, 25, 9] Number(0.0)
+  [0, 3, 25, 29] ·
+  [0, 3, 25, 28] ·
+  [0, 3, 25, 15] Boolean(false)
+  [0, 3, 25, 33] Boolean(true)
+  [0, 3, 25, 13] ·
+  [0, 3, 25, 25] ·
+  [0, 3, 25, 10] ·
+  [0, 3, 25, 3] ·
+  [0, 3, 25, 5] ·
+  [0, 3, 25, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 25, 30] Boolean(false)
+  [0, 3, 25, 17] Boolean(false)
+  [0, 3, 25, 27] ·
+  [0, 3, 25, 16] Boolean(false)
+  [0, 3, 25, 34] Boolean(true)
+  [0, 3, 25, 6] ·
+  [0, 3, 25, 21] Record({})
+  [0, 3, 25, 2] ·
+  [0, 3, 25, 1] ·
+  [0, 3, 25, 32] ·
+  [0, 3, 25, 19] ·
+  [0, 3, 25, 12] ·
+  [0, 3, 25, 24] ·
+  [0, 3, 25, 11] ·
+  [0, 3, 25, 37] ·
+  [0, 3, 25] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -19085,30 +19274,30 @@
   [0, 3, 2, 20] Boolean(true)
   [0, 3, 2, 23] Text("tea")
   [0, 3, 2] Text("tea")
-  [0, 3, 25] Text("tea")
+  [0, 3, 28] Text("tea")
   [0, 3, 11] Text("/indicators?")
-  [0, 3, 28] Record({})
+  [0, 3, 29] Record({})
   [0, 3, 0] Text("rsi")
   [0, 3, 3] Record({"indicator": Text("rsi")})
-  [0, 3, 18] Text("")
-  [0, 3, 7] Record({"indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 12] Text("")
-  [0, 3, 8] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 13] Text("")
-  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 21] Text("")
-  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 17] Text("")
-  [0, 3, 9] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
-  [0, 3, 15] Text("")
-  [0, 3, 4] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
-  [0, 3, 19] Text("")
-  [0, 3, 23] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
   [0, 3, 16] Text("")
-  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
-  [0, 3, 20] Text("")
-  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 7] Record({"indicator": Text("rsi"), "interval": Text("")})
   [0, 3, 14] Text("")
+  [0, 3, 8] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 15] Text("")
+  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 19] Text("")
+  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 20] Text("")
+  [0, 3, 9] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
+  [0, 3, 18] Text("")
+  [0, 3, 4] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
+  [0, 3, 13] Text("")
+  [0, 3, 23] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
+  [0, 3, 17] Text("")
+  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
+  [0, 3, 12] Text("")
+  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 21] Text("")
   [0, 3, 10] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
   [0, 3, 31, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
   [0, 3, 31, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
@@ -19117,38 +19306,44 @@
   [0, 3, 31] ·
   [0, 3, 27] ·
   [0, 3, 24] ·
-  [0, 3, 29, 21] Record({})
-  [0, 3, 29, 26] Text("application/json")
-  [0, 3, 29, 18] Record({"accept": Text("application/json")})
-  [0, 3, 29, 8] ·
-  [0, 3, 29, 30] ·
-  [0, 3, 29, 0] Record({"accept": Text("application/json")})
-  [0, 3, 29, 7] Boolean(true)
-  [0, 3, 29, 24] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #b605cd259d4b2f91
-  [0, 3, 29, 29] · | ·
-  [0, 3, 29, 19] Record({})
-  [0, 3, 29, 14] ·
-  [0, 3, 29, 9] Number(0.0)
-  [0, 3, 29, 25] ·
-  [0, 3, 29, 23] ·
-  [0, 3, 29, 15] Boolean(false)
-  [0, 3, 29, 28] Boolean(true)
-  [0, 3, 29, 13] ·
-  [0, 3, 29, 22] ·
-  [0, 3, 29, 10] ·
-  [0, 3, 29, 3] ·
-  [0, 3, 29, 6] ·
-  [0, 3, 29, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 29, 5] ·
-  [0, 3, 29, 12] ·
-  [0, 3, 29, 20] Record({})
-  [0, 3, 29, 2] ·
-  [0, 3, 29, 1] ·
-  [0, 3, 29, 27] ·
-  [0, 3, 29, 17] ·
-  [0, 3, 29, 11] ·
-  [0, 3, 29, 31] ·
-  [0, 3, 29] · | ·
+  [0, 3, 25, 23] Record({})
+  [0, 3, 25, 31] Text("application/json")
+  [0, 3, 25, 20] Record({"accept": Text("application/json")})
+  [0, 3, 25, 8] ·
+  [0, 3, 25, 36] ·
+  [0, 3, 25, 0] Record({"accept": Text("application/json")})
+  [0, 3, 25, 7] Boolean(true)
+  [0, 3, 25, 26] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #b605cd259d4b2f91
+  [0, 3, 25, 35] · | ·
+  [0, 3, 25, 22] Record({})
+  [0, 3, 25, 14] ·
+  [0, 3, 25, 9] Number(0.0)
+  [0, 3, 25, 29] ·
+  [0, 3, 25, 28] ·
+  [0, 3, 25, 15] Boolean(false)
+  [0, 3, 25, 33] Boolean(true)
+  [0, 3, 25, 13] ·
+  [0, 3, 25, 25] ·
+  [0, 3, 25, 10] ·
+  [0, 3, 25, 3] ·
+  [0, 3, 25, 5] ·
+  [0, 3, 25, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 25, 30] Boolean(false)
+  [0, 3, 25, 17] Boolean(false)
+  [0, 3, 25, 27] ·
+  [0, 3, 25, 16] Boolean(false)
+  [0, 3, 25, 34] Boolean(true)
+  [0, 3, 25, 6] ·
+  [0, 3, 25, 21] Record({})
+  [0, 3, 25, 2] ·
+  [0, 3, 25, 1] ·
+  [0, 3, 25, 32] ·
+  [0, 3, 25, 19] ·
+  [0, 3, 25, 12] ·
+  [0, 3, 25, 24] ·
+  [0, 3, 25, 11] ·
+  [0, 3, 25, 37] ·
+  [0, 3, 25] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -19167,7 +19362,7 @@
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #e86959e330e65838 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -19202,50 +19397,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 6] Text("tea")
-  [0, 2, 5] Text("/pools/search?")
-  [0, 2, 8] Record({})
+  [0, 2, 7] Text("tea")
+  [0, 2, 6] Text("/pools/search?")
+  [0, 2, 9] Record({})
   [0, 2, 1] Number(50.0)
-  [0, 2, 3] Record({"limit": Number(50.0)})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 7] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #e86959e330e65838
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 4] Record({"limit": Number(50.0)})
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 8] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"network": Text("tea")}), "pat… #e86959e330e65838
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -19264,7 +19465,7 @@
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #31b023b415a5a204 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -19299,50 +19500,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 6] Text("tea")
-  [0, 2, 5] Text("/pools/search?")
-  [0, 2, 8] Record({})
+  [0, 2, 7] Text("tea")
+  [0, 2, 6] Text("/pools/search?")
+  [0, 2, 9] Record({})
   [0, 2, 1] Number(50.0)
-  [0, 2, 3] Record({"limit": Number(50.0)})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 7] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #31b023b415a5a204
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 4] Record({"limit": Number(50.0)})
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 8] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #31b023b415a5a204
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -19361,7 +19568,7 @@
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #783ff1ba20075342 | Record({"network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
-  [0, 2, 4] Text("/networks/")
+  [0, 2, 5] Text("/networks/")
   [0, 2, 0, 11] Boolean(true)
   [0, 2, 0, 22] Text("tea")
   [0, 2, 0, 18] Text("")
@@ -19396,50 +19603,56 @@
   [0, 2, 0, 20] Boolean(true)
   [0, 2, 0, 23] Text("tea")
   [0, 2, 0] Text("tea")
-  [0, 2, 6] Text("tea")
-  [0, 2, 5] Text("/pools/search?")
-  [0, 2, 8] Record({})
+  [0, 2, 7] Text("tea")
+  [0, 2, 6] Text("/pools/search?")
+  [0, 2, 9] Record({})
   [0, 2, 1] Number(50.0)
-  [0, 2, 3] Record({"limit": Number(50.0)})
-  [0, 2, 9, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 2, 9, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
-  [0, 2, 9, 1] ·
-  [0, 2, 9, 3] ·
-  [0, 2, 9] ·
-  [0, 2, 7] ·
-  [0, 2, 2] ·
-  [0, 2, 10, 19] Record({})
-  [0, 2, 10, 27] Text("application/json")
-  [0, 2, 10, 18] Record({"accept": Text("application/json")})
-  [0, 2, 10, 8] ·
-  [0, 2, 10, 30] ·
-  [0, 2, 10, 0] Record({"accept": Text("application/json")})
-  [0, 2, 10, 7] Boolean(true)
-  [0, 2, 10, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #783ff1ba20075342
-  [0, 2, 10, 26] · | ·
-  [0, 2, 10, 20] Record({})
-  [0, 2, 10, 14] ·
-  [0, 2, 10, 9] Number(0.0)
-  [0, 2, 10, 25] ·
-  [0, 2, 10, 24] ·
-  [0, 2, 10, 15] Boolean(false)
-  [0, 2, 10, 29] Boolean(true)
-  [0, 2, 10, 13] ·
-  [0, 2, 10, 23] ·
-  [0, 2, 10, 10] ·
-  [0, 2, 10, 3] ·
-  [0, 2, 10, 6] ·
-  [0, 2, 10, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 2, 10, 5] ·
-  [0, 2, 10, 12] ·
-  [0, 2, 10, 21] Record({})
-  [0, 2, 10, 2] ·
+  [0, 2, 4] Record({"limit": Number(50.0)})
+  [0, 2, 10, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 2, 10, 2] List([Record({"after": Text("a")}), Record({"limit": Number(50.0)})])
   [0, 2, 10, 1] ·
-  [0, 2, 10, 28] ·
-  [0, 2, 10, 17] ·
-  [0, 2, 10, 11] ·
-  [0, 2, 10, 31] ·
-  [0, 2, 10] · | ·
+  [0, 2, 10, 3] ·
+  [0, 2, 10] ·
+  [0, 2, 8] ·
+  [0, 2, 2] ·
+  [0, 2, 3, 21] Record({})
+  [0, 2, 3, 32] Text("application/json")
+  [0, 2, 3, 20] Record({"accept": Text("application/json")})
+  [0, 2, 3, 8] ·
+  [0, 2, 3, 36] ·
+  [0, 2, 3, 0] Record({"accept": Text("application/json")})
+  [0, 2, 3, 7] Boolean(true)
+  [0, 2, 3, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #783ff1ba20075342
+  [0, 2, 3, 31] · | ·
+  [0, 2, 3, 23] Record({})
+  [0, 2, 3, 14] ·
+  [0, 2, 3, 9] Number(0.0)
+  [0, 2, 3, 29] ·
+  [0, 2, 3, 27] ·
+  [0, 2, 3, 15] Boolean(false)
+  [0, 2, 3, 34] Boolean(true)
+  [0, 2, 3, 13] ·
+  [0, 2, 3, 25] ·
+  [0, 2, 3, 10] ·
+  [0, 2, 3, 3] ·
+  [0, 2, 3, 5] ·
+  [0, 2, 3, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 2, 3, 30] Boolean(false)
+  [0, 2, 3, 17] Boolean(false)
+  [0, 2, 3, 26] ·
+  [0, 2, 3, 16] Boolean(false)
+  [0, 2, 3, 35] Boolean(true)
+  [0, 2, 3, 6] ·
+  [0, 2, 3, 22] Record({})
+  [0, 2, 3, 2] ·
+  [0, 2, 3, 1] ·
+  [0, 2, 3, 33] ·
+  [0, 2, 3, 19] ·
+  [0, 2, 3, 12] ·
+  [0, 2, 3, 24] ·
+  [0, 2, 3, 11] ·
+  [0, 2, 3, 37] ·
+  [0, 2, 3] · | ·
   [0, 2] · | ·
   [0, 3] ·
   [0, 4] ·
@@ -19459,7 +19672,7 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #b3bb47886a07f961 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 4] Text("/networks/")
+  [0, 3, 5] Text("/networks/")
   [0, 3, 0, 11] Boolean(true)
   [0, 3, 0, 22] Text("tea")
   [0, 3, 0, 18] Text("")
@@ -19494,7 +19707,7 @@
   [0, 3, 0, 20] Boolean(true)
   [0, 3, 0, 23] Text("tea")
   [0, 3, 0] Text("tea")
-  [0, 3, 5] Text("tea")
+  [0, 3, 6] Text("tea")
   [0, 3, 2] Text("/pools/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
@@ -19530,40 +19743,46 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 6] Text("tea")
+  [0, 3, 7] Text("tea")
   [0, 3, 3] Text("/networks/tea/pools/tea")
-  [0, 3, 7, 19] Record({})
-  [0, 3, 7, 27] Text("application/json")
-  [0, 3, 7, 18] Record({"accept": Text("application/json")})
-  [0, 3, 7, 8] ·
-  [0, 3, 7, 30] ·
-  [0, 3, 7, 0] Record({"accept": Text("application/json")})
-  [0, 3, 7, 7] Boolean(true)
-  [0, 3, 7, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #b3bb47886a07f961
-  [0, 3, 7, 26] · | ·
-  [0, 3, 7, 20] Record({})
-  [0, 3, 7, 14] ·
-  [0, 3, 7, 9] Number(0.0)
-  [0, 3, 7, 25] ·
-  [0, 3, 7, 24] ·
-  [0, 3, 7, 15] Boolean(false)
-  [0, 3, 7, 29] Boolean(true)
-  [0, 3, 7, 13] ·
-  [0, 3, 7, 23] ·
-  [0, 3, 7, 10] ·
-  [0, 3, 7, 3] ·
-  [0, 3, 7, 6] ·
-  [0, 3, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 7, 5] ·
-  [0, 3, 7, 12] ·
-  [0, 3, 7, 21] Record({})
-  [0, 3, 7, 2] ·
-  [0, 3, 7, 1] ·
-  [0, 3, 7, 28] ·
-  [0, 3, 7, 17] ·
-  [0, 3, 7, 11] ·
-  [0, 3, 7, 31] ·
-  [0, 3, 7] · | ·
+  [0, 3, 4, 21] Record({})
+  [0, 3, 4, 32] Text("application/json")
+  [0, 3, 4, 20] Record({"accept": Text("application/json")})
+  [0, 3, 4, 8] ·
+  [0, 3, 4, 36] ·
+  [0, 3, 4, 0] Record({"accept": Text("application/json")})
+  [0, 3, 4, 7] Boolean(true)
+  [0, 3, 4, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #b3bb47886a07f961
+  [0, 3, 4, 31] · | ·
+  [0, 3, 4, 23] Record({})
+  [0, 3, 4, 14] ·
+  [0, 3, 4, 9] Number(0.0)
+  [0, 3, 4, 29] ·
+  [0, 3, 4, 27] ·
+  [0, 3, 4, 15] Boolean(false)
+  [0, 3, 4, 34] Boolean(true)
+  [0, 3, 4, 13] ·
+  [0, 3, 4, 25] ·
+  [0, 3, 4, 10] ·
+  [0, 3, 4, 3] ·
+  [0, 3, 4, 5] ·
+  [0, 3, 4, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 4, 30] Boolean(false)
+  [0, 3, 4, 17] Boolean(false)
+  [0, 3, 4, 26] ·
+  [0, 3, 4, 16] Boolean(false)
+  [0, 3, 4, 35] Boolean(true)
+  [0, 3, 4, 6] ·
+  [0, 3, 4, 22] Record({})
+  [0, 3, 4, 2] ·
+  [0, 3, 4, 1] ·
+  [0, 3, 4, 33] ·
+  [0, 3, 4, 19] ·
+  [0, 3, 4, 12] ·
+  [0, 3, 4, 24] ·
+  [0, 3, 4, 11] ·
+  [0, 3, 4, 37] ·
+  [0, 3, 4] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -19583,7 +19802,7 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #e5e9c6b674538d94 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 4] Text("/networks/")
+  [0, 3, 5] Text("/networks/")
   [0, 3, 0, 11] Boolean(true)
   [0, 3, 0, 22] Text("tea")
   [0, 3, 0, 18] Text("")
@@ -19618,7 +19837,7 @@
   [0, 3, 0, 20] Boolean(true)
   [0, 3, 0, 23] Text("tea")
   [0, 3, 0] Text("tea")
-  [0, 3, 5] Text("tea")
+  [0, 3, 6] Text("tea")
   [0, 3, 2] Text("/pools/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
@@ -19654,40 +19873,46 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 6] Text("tea")
+  [0, 3, 7] Text("tea")
   [0, 3, 3] Text("/networks/tea/pools/tea")
-  [0, 3, 7, 19] Record({})
-  [0, 3, 7, 27] Text("application/json")
-  [0, 3, 7, 18] Record({"accept": Text("application/json")})
-  [0, 3, 7, 8] ·
-  [0, 3, 7, 30] ·
-  [0, 3, 7, 0] Record({"accept": Text("application/json")})
-  [0, 3, 7, 7] Boolean(true)
-  [0, 3, 7, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #e5e9c6b674538d94
-  [0, 3, 7, 26] · | ·
-  [0, 3, 7, 20] Record({})
-  [0, 3, 7, 14] ·
-  [0, 3, 7, 9] Number(0.0)
-  [0, 3, 7, 25] ·
-  [0, 3, 7, 24] ·
-  [0, 3, 7, 15] Boolean(false)
-  [0, 3, 7, 29] Boolean(true)
-  [0, 3, 7, 13] ·
-  [0, 3, 7, 23] ·
-  [0, 3, 7, 10] ·
-  [0, 3, 7, 3] ·
-  [0, 3, 7, 6] ·
-  [0, 3, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 7, 5] ·
-  [0, 3, 7, 12] ·
-  [0, 3, 7, 21] Record({})
-  [0, 3, 7, 2] ·
-  [0, 3, 7, 1] ·
-  [0, 3, 7, 28] ·
-  [0, 3, 7, 17] ·
-  [0, 3, 7, 11] ·
-  [0, 3, 7, 31] ·
-  [0, 3, 7] · | ·
+  [0, 3, 4, 21] Record({})
+  [0, 3, 4, 32] Text("application/json")
+  [0, 3, 4, 20] Record({"accept": Text("application/json")})
+  [0, 3, 4, 8] ·
+  [0, 3, 4, 36] ·
+  [0, 3, 4, 0] Record({"accept": Text("application/json")})
+  [0, 3, 4, 7] Boolean(true)
+  [0, 3, 4, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #e5e9c6b674538d94
+  [0, 3, 4, 31] · | ·
+  [0, 3, 4, 23] Record({})
+  [0, 3, 4, 14] ·
+  [0, 3, 4, 9] Number(0.0)
+  [0, 3, 4, 29] ·
+  [0, 3, 4, 27] ·
+  [0, 3, 4, 15] Boolean(false)
+  [0, 3, 4, 34] Boolean(true)
+  [0, 3, 4, 13] ·
+  [0, 3, 4, 25] ·
+  [0, 3, 4, 10] ·
+  [0, 3, 4, 3] ·
+  [0, 3, 4, 5] ·
+  [0, 3, 4, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 4, 30] Boolean(false)
+  [0, 3, 4, 17] Boolean(false)
+  [0, 3, 4, 26] ·
+  [0, 3, 4, 16] Boolean(false)
+  [0, 3, 4, 35] Boolean(true)
+  [0, 3, 4, 6] ·
+  [0, 3, 4, 22] Record({})
+  [0, 3, 4, 2] ·
+  [0, 3, 4, 1] ·
+  [0, 3, 4, 33] ·
+  [0, 3, 4, 19] ·
+  [0, 3, 4, 12] ·
+  [0, 3, 4, 24] ·
+  [0, 3, 4, 11] ·
+  [0, 3, 4, 37] ·
+  [0, 3, 4] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -19707,7 +19932,7 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0cdbaf458828175f | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 4] Text("/networks/")
+  [0, 3, 5] Text("/networks/")
   [0, 3, 0, 11] Boolean(true)
   [0, 3, 0, 22] Text("tea")
   [0, 3, 0, 18] Text("")
@@ -19742,7 +19967,7 @@
   [0, 3, 0, 20] Boolean(true)
   [0, 3, 0, 23] Text("tea")
   [0, 3, 0] Text("tea")
-  [0, 3, 5] Text("tea")
+  [0, 3, 6] Text("tea")
   [0, 3, 2] Text("/pools/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
@@ -19778,40 +20003,46 @@
   [0, 3, 1, 20] Boolean(true)
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
-  [0, 3, 6] Text("tea")
+  [0, 3, 7] Text("tea")
   [0, 3, 3] Text("/networks/tea/pools/tea")
-  [0, 3, 7, 19] Record({})
-  [0, 3, 7, 27] Text("application/json")
-  [0, 3, 7, 18] Record({"accept": Text("application/json")})
-  [0, 3, 7, 8] ·
-  [0, 3, 7, 30] ·
-  [0, 3, 7, 0] Record({"accept": Text("application/json")})
-  [0, 3, 7, 7] Boolean(true)
-  [0, 3, 7, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0cdbaf458828175f
-  [0, 3, 7, 26] · | ·
-  [0, 3, 7, 20] Record({})
-  [0, 3, 7, 14] ·
-  [0, 3, 7, 9] Number(0.0)
-  [0, 3, 7, 25] ·
-  [0, 3, 7, 24] ·
-  [0, 3, 7, 15] Boolean(false)
-  [0, 3, 7, 29] Boolean(true)
-  [0, 3, 7, 13] ·
-  [0, 3, 7, 23] ·
-  [0, 3, 7, 10] ·
-  [0, 3, 7, 3] ·
-  [0, 3, 7, 6] ·
-  [0, 3, 7, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 7, 5] ·
-  [0, 3, 7, 12] ·
-  [0, 3, 7, 21] Record({})
-  [0, 3, 7, 2] ·
-  [0, 3, 7, 1] ·
-  [0, 3, 7, 28] ·
-  [0, 3, 7, 17] ·
-  [0, 3, 7, 11] ·
-  [0, 3, 7, 31] ·
-  [0, 3, 7] · | ·
+  [0, 3, 4, 21] Record({})
+  [0, 3, 4, 32] Text("application/json")
+  [0, 3, 4, 20] Record({"accept": Text("application/json")})
+  [0, 3, 4, 8] ·
+  [0, 3, 4, 36] ·
+  [0, 3, 4, 0] Record({"accept": Text("application/json")})
+  [0, 3, 4, 7] Boolean(true)
+  [0, 3, 4, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0cdbaf458828175f
+  [0, 3, 4, 31] · | ·
+  [0, 3, 4, 23] Record({})
+  [0, 3, 4, 14] ·
+  [0, 3, 4, 9] Number(0.0)
+  [0, 3, 4, 29] ·
+  [0, 3, 4, 27] ·
+  [0, 3, 4, 15] Boolean(false)
+  [0, 3, 4, 34] Boolean(true)
+  [0, 3, 4, 13] ·
+  [0, 3, 4, 25] ·
+  [0, 3, 4, 10] ·
+  [0, 3, 4, 3] ·
+  [0, 3, 4, 5] ·
+  [0, 3, 4, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 4, 30] Boolean(false)
+  [0, 3, 4, 17] Boolean(false)
+  [0, 3, 4, 26] ·
+  [0, 3, 4, 16] Boolean(false)
+  [0, 3, 4, 35] Boolean(true)
+  [0, 3, 4, 6] ·
+  [0, 3, 4, 22] Record({})
+  [0, 3, 4, 2] ·
+  [0, 3, 4, 1] ·
+  [0, 3, 4, 33] ·
+  [0, 3, 4, 19] ·
+  [0, 3, 4, 12] ·
+  [0, 3, 4, 24] ·
+  [0, 3, 4, 11] ·
+  [0, 3, 4, 37] ·
+  [0, 3, 4] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -19831,7 +20062,43 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #d6135ff574f366a3 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 8] Text("/networks/")
+  [0, 3, 9] Text("/networks/")
+  [0, 3, 0, 11] Boolean(true)
+  [0, 3, 0, 22] Text("tea")
+  [0, 3, 0, 18] Text("")
+  [0, 3, 0, 25] Boolean(false)
+  [0, 3, 0, 28] Boolean(true)
+  [0, 3, 0, 31] Text(".")
+  [0, 3, 0, 26] Boolean(false)
+  [0, 3, 0, 29] Boolean(true)
+  [0, 3, 0, 21] Text("..")
+  [0, 3, 0, 24] Boolean(false)
+  [0, 3, 0, 27] Boolean(true)
+  [0, 3, 0, 10] Text("/")
+  [0, 3, 0, 9] Number(-1.0)
+  [0, 3, 0, 13] Number(0.0)
+  [0, 3, 0, 0] Boolean(true)
+  [0, 3, 0, 32] Text("\\")
+  [0, 3, 0, 7] Number(-1.0)
+  [0, 3, 0, 15] Number(0.0)
+  [0, 3, 0, 3] Boolean(true)
+  [0, 3, 0, 19] Text("?")
+  [0, 3, 0, 8] Number(-1.0)
+  [0, 3, 0, 16] Number(0.0)
+  [0, 3, 0, 4] Boolean(true)
+  [0, 3, 0, 30] Text("#")
+  [0, 3, 0, 5] Number(-1.0)
+  [0, 3, 0, 12] Number(0.0)
+  [0, 3, 0, 2] Boolean(true)
+  [0, 3, 0, 17] Text("%")
+  [0, 3, 0, 6] Number(-1.0)
+  [0, 3, 0, 14] Number(0.0)
+  [0, 3, 0, 1] Boolean(true)
+  [0, 3, 0, 20] Boolean(true)
+  [0, 3, 0, 23] Text("tea")
+  [0, 3, 0] Text("tea")
+  [0, 3, 12] Text("tea")
+  [0, 3, 2] Text("/pools/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
   [0, 3, 1, 18] Text("")
@@ -19867,89 +20134,59 @@
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
   [0, 3, 13] Text("tea")
-  [0, 3, 2] Text("/pools/")
-  [0, 3, 0, 11] Boolean(true)
-  [0, 3, 0, 22] Text("tea")
-  [0, 3, 0, 18] Text("")
-  [0, 3, 0, 25] Boolean(false)
-  [0, 3, 0, 28] Boolean(true)
-  [0, 3, 0, 31] Text(".")
-  [0, 3, 0, 26] Boolean(false)
-  [0, 3, 0, 29] Boolean(true)
-  [0, 3, 0, 21] Text("..")
-  [0, 3, 0, 24] Boolean(false)
-  [0, 3, 0, 27] Boolean(true)
-  [0, 3, 0, 10] Text("/")
-  [0, 3, 0, 9] Number(-1.0)
-  [0, 3, 0, 13] Number(0.0)
-  [0, 3, 0, 0] Boolean(true)
-  [0, 3, 0, 32] Text("\\")
-  [0, 3, 0, 7] Number(-1.0)
-  [0, 3, 0, 15] Number(0.0)
-  [0, 3, 0, 3] Boolean(true)
-  [0, 3, 0, 19] Text("?")
-  [0, 3, 0, 8] Number(-1.0)
-  [0, 3, 0, 16] Number(0.0)
-  [0, 3, 0, 4] Boolean(true)
-  [0, 3, 0, 30] Text("#")
-  [0, 3, 0, 5] Number(-1.0)
-  [0, 3, 0, 12] Number(0.0)
-  [0, 3, 0, 2] Boolean(true)
-  [0, 3, 0, 17] Text("%")
-  [0, 3, 0, 6] Number(-1.0)
-  [0, 3, 0, 14] Number(0.0)
-  [0, 3, 0, 1] Boolean(true)
-  [0, 3, 0, 20] Boolean(true)
-  [0, 3, 0, 23] Text("tea")
-  [0, 3, 0] Text("tea")
-  [0, 3, 11] Text("tea")
-  [0, 3, 10] Text("/ohlcv?")
-  [0, 3, 15] Record({})
+  [0, 3, 11] Text("/ohlcv?")
+  [0, 3, 16] Record({})
   [0, 3, 4] Text("-24h")
-  [0, 3, 7] Record({"start": Text("-24h")})
-  [0, 3, 14] Text("24h")
+  [0, 3, 8] Record({"start": Text("-24h")})
+  [0, 3, 15] Text("24h")
   [0, 3, 5] Record({"interval": Text("24h"), "start": Text("-24h")})
   [0, 3, 3] Number(50.0)
-  [0, 3, 6] Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
-  [0, 3, 16, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 3, 16, 2] List([Record({"after": Text("a")}), Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})])
-  [0, 3, 16, 1] ·
-  [0, 3, 16, 3] ·
-  [0, 3, 16] ·
-  [0, 3, 12] ·
-  [0, 3, 9] ·
-  [0, 3, 17, 19] Record({})
-  [0, 3, 17, 27] Text("application/json")
-  [0, 3, 17, 18] Record({"accept": Text("application/json")})
-  [0, 3, 17, 8] ·
-  [0, 3, 17, 30] ·
-  [0, 3, 17, 0] Record({"accept": Text("application/json")})
-  [0, 3, 17, 7] Boolean(true)
-  [0, 3, 17, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #d6135ff574f366a3
-  [0, 3, 17, 26] · | ·
-  [0, 3, 17, 20] Record({})
-  [0, 3, 17, 14] ·
-  [0, 3, 17, 9] Number(0.0)
-  [0, 3, 17, 25] ·
-  [0, 3, 17, 24] ·
-  [0, 3, 17, 15] Boolean(false)
-  [0, 3, 17, 29] Boolean(true)
-  [0, 3, 17, 13] ·
-  [0, 3, 17, 23] ·
-  [0, 3, 17, 10] ·
-  [0, 3, 17, 3] ·
-  [0, 3, 17, 6] ·
-  [0, 3, 17, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 17, 5] ·
-  [0, 3, 17, 12] ·
-  [0, 3, 17, 21] Record({})
-  [0, 3, 17, 2] ·
+  [0, 3, 7] Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
+  [0, 3, 17, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 3, 17, 2] List([Record({"after": Text("a")}), Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})])
   [0, 3, 17, 1] ·
-  [0, 3, 17, 28] ·
-  [0, 3, 17, 17] ·
-  [0, 3, 17, 11] ·
-  [0, 3, 17, 31] ·
-  [0, 3, 17] · | ·
+  [0, 3, 17, 3] ·
+  [0, 3, 17] ·
+  [0, 3, 14] ·
+  [0, 3, 10] ·
+  [0, 3, 6, 21] Record({})
+  [0, 3, 6, 32] Text("application/json")
+  [0, 3, 6, 20] Record({"accept": Text("application/json")})
+  [0, 3, 6, 8] ·
+  [0, 3, 6, 36] ·
+  [0, 3, 6, 0] Record({"accept": Text("application/json")})
+  [0, 3, 6, 7] Boolean(true)
+  [0, 3, 6, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #d6135ff574f366a3
+  [0, 3, 6, 31] · | ·
+  [0, 3, 6, 23] Record({})
+  [0, 3, 6, 14] ·
+  [0, 3, 6, 9] Number(0.0)
+  [0, 3, 6, 29] ·
+  [0, 3, 6, 27] ·
+  [0, 3, 6, 15] Boolean(false)
+  [0, 3, 6, 34] Boolean(true)
+  [0, 3, 6, 13] ·
+  [0, 3, 6, 25] ·
+  [0, 3, 6, 10] ·
+  [0, 3, 6, 3] ·
+  [0, 3, 6, 5] ·
+  [0, 3, 6, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 6, 30] Boolean(false)
+  [0, 3, 6, 17] Boolean(false)
+  [0, 3, 6, 26] ·
+  [0, 3, 6, 16] Boolean(false)
+  [0, 3, 6, 35] Boolean(true)
+  [0, 3, 6, 6] ·
+  [0, 3, 6, 22] Record({})
+  [0, 3, 6, 2] ·
+  [0, 3, 6, 1] ·
+  [0, 3, 6, 33] ·
+  [0, 3, 6, 19] ·
+  [0, 3, 6, 12] ·
+  [0, 3, 6, 24] ·
+  [0, 3, 6, 11] ·
+  [0, 3, 6, 37] ·
+  [0, 3, 6] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -19969,7 +20206,43 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #6f2e8ac627e0d384 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 8] Text("/networks/")
+  [0, 3, 9] Text("/networks/")
+  [0, 3, 0, 11] Boolean(true)
+  [0, 3, 0, 22] Text("tea")
+  [0, 3, 0, 18] Text("")
+  [0, 3, 0, 25] Boolean(false)
+  [0, 3, 0, 28] Boolean(true)
+  [0, 3, 0, 31] Text(".")
+  [0, 3, 0, 26] Boolean(false)
+  [0, 3, 0, 29] Boolean(true)
+  [0, 3, 0, 21] Text("..")
+  [0, 3, 0, 24] Boolean(false)
+  [0, 3, 0, 27] Boolean(true)
+  [0, 3, 0, 10] Text("/")
+  [0, 3, 0, 9] Number(-1.0)
+  [0, 3, 0, 13] Number(0.0)
+  [0, 3, 0, 0] Boolean(true)
+  [0, 3, 0, 32] Text("\\")
+  [0, 3, 0, 7] Number(-1.0)
+  [0, 3, 0, 15] Number(0.0)
+  [0, 3, 0, 3] Boolean(true)
+  [0, 3, 0, 19] Text("?")
+  [0, 3, 0, 8] Number(-1.0)
+  [0, 3, 0, 16] Number(0.0)
+  [0, 3, 0, 4] Boolean(true)
+  [0, 3, 0, 30] Text("#")
+  [0, 3, 0, 5] Number(-1.0)
+  [0, 3, 0, 12] Number(0.0)
+  [0, 3, 0, 2] Boolean(true)
+  [0, 3, 0, 17] Text("%")
+  [0, 3, 0, 6] Number(-1.0)
+  [0, 3, 0, 14] Number(0.0)
+  [0, 3, 0, 1] Boolean(true)
+  [0, 3, 0, 20] Boolean(true)
+  [0, 3, 0, 23] Text("tea")
+  [0, 3, 0] Text("tea")
+  [0, 3, 12] Text("tea")
+  [0, 3, 2] Text("/pools/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
   [0, 3, 1, 18] Text("")
@@ -20005,89 +20278,59 @@
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
   [0, 3, 13] Text("tea")
-  [0, 3, 2] Text("/pools/")
-  [0, 3, 0, 11] Boolean(true)
-  [0, 3, 0, 22] Text("tea")
-  [0, 3, 0, 18] Text("")
-  [0, 3, 0, 25] Boolean(false)
-  [0, 3, 0, 28] Boolean(true)
-  [0, 3, 0, 31] Text(".")
-  [0, 3, 0, 26] Boolean(false)
-  [0, 3, 0, 29] Boolean(true)
-  [0, 3, 0, 21] Text("..")
-  [0, 3, 0, 24] Boolean(false)
-  [0, 3, 0, 27] Boolean(true)
-  [0, 3, 0, 10] Text("/")
-  [0, 3, 0, 9] Number(-1.0)
-  [0, 3, 0, 13] Number(0.0)
-  [0, 3, 0, 0] Boolean(true)
-  [0, 3, 0, 32] Text("\\")
-  [0, 3, 0, 7] Number(-1.0)
-  [0, 3, 0, 15] Number(0.0)
-  [0, 3, 0, 3] Boolean(true)
-  [0, 3, 0, 19] Text("?")
-  [0, 3, 0, 8] Number(-1.0)
-  [0, 3, 0, 16] Number(0.0)
-  [0, 3, 0, 4] Boolean(true)
-  [0, 3, 0, 30] Text("#")
-  [0, 3, 0, 5] Number(-1.0)
-  [0, 3, 0, 12] Number(0.0)
-  [0, 3, 0, 2] Boolean(true)
-  [0, 3, 0, 17] Text("%")
-  [0, 3, 0, 6] Number(-1.0)
-  [0, 3, 0, 14] Number(0.0)
-  [0, 3, 0, 1] Boolean(true)
-  [0, 3, 0, 20] Boolean(true)
-  [0, 3, 0, 23] Text("tea")
-  [0, 3, 0] Text("tea")
-  [0, 3, 11] Text("tea")
-  [0, 3, 10] Text("/ohlcv?")
-  [0, 3, 15] Record({})
+  [0, 3, 11] Text("/ohlcv?")
+  [0, 3, 16] Record({})
   [0, 3, 4] Text("-24h")
-  [0, 3, 7] Record({"start": Text("-24h")})
-  [0, 3, 14] Text("24h")
+  [0, 3, 8] Record({"start": Text("-24h")})
+  [0, 3, 15] Text("24h")
   [0, 3, 5] Record({"interval": Text("24h"), "start": Text("-24h")})
   [0, 3, 3] Number(50.0)
-  [0, 3, 6] Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
-  [0, 3, 16, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 3, 16, 2] List([Record({"after": Text("a")}), Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})])
-  [0, 3, 16, 1] ·
-  [0, 3, 16, 3] ·
-  [0, 3, 16] ·
-  [0, 3, 12] ·
-  [0, 3, 9] ·
-  [0, 3, 17, 19] Record({})
-  [0, 3, 17, 27] Text("application/json")
-  [0, 3, 17, 18] Record({"accept": Text("application/json")})
-  [0, 3, 17, 8] ·
-  [0, 3, 17, 30] ·
-  [0, 3, 17, 0] Record({"accept": Text("application/json")})
-  [0, 3, 17, 7] Boolean(true)
-  [0, 3, 17, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #6f2e8ac627e0d384
-  [0, 3, 17, 26] · | ·
-  [0, 3, 17, 20] Record({})
-  [0, 3, 17, 14] ·
-  [0, 3, 17, 9] Number(0.0)
-  [0, 3, 17, 25] ·
-  [0, 3, 17, 24] ·
-  [0, 3, 17, 15] Boolean(false)
-  [0, 3, 17, 29] Boolean(true)
-  [0, 3, 17, 13] ·
-  [0, 3, 17, 23] ·
-  [0, 3, 17, 10] ·
-  [0, 3, 17, 3] ·
-  [0, 3, 17, 6] ·
-  [0, 3, 17, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 17, 5] ·
-  [0, 3, 17, 12] ·
-  [0, 3, 17, 21] Record({})
-  [0, 3, 17, 2] ·
+  [0, 3, 7] Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
+  [0, 3, 17, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 3, 17, 2] List([Record({"after": Text("a")}), Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})])
   [0, 3, 17, 1] ·
-  [0, 3, 17, 28] ·
-  [0, 3, 17, 17] ·
-  [0, 3, 17, 11] ·
-  [0, 3, 17, 31] ·
-  [0, 3, 17] · | ·
+  [0, 3, 17, 3] ·
+  [0, 3, 17] ·
+  [0, 3, 14] ·
+  [0, 3, 10] ·
+  [0, 3, 6, 21] Record({})
+  [0, 3, 6, 32] Text("application/json")
+  [0, 3, 6, 20] Record({"accept": Text("application/json")})
+  [0, 3, 6, 8] ·
+  [0, 3, 6, 36] ·
+  [0, 3, 6, 0] Record({"accept": Text("application/json")})
+  [0, 3, 6, 7] Boolean(true)
+  [0, 3, 6, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #6f2e8ac627e0d384
+  [0, 3, 6, 31] · | ·
+  [0, 3, 6, 23] Record({})
+  [0, 3, 6, 14] ·
+  [0, 3, 6, 9] Number(0.0)
+  [0, 3, 6, 29] ·
+  [0, 3, 6, 27] ·
+  [0, 3, 6, 15] Boolean(false)
+  [0, 3, 6, 34] Boolean(true)
+  [0, 3, 6, 13] ·
+  [0, 3, 6, 25] ·
+  [0, 3, 6, 10] ·
+  [0, 3, 6, 3] ·
+  [0, 3, 6, 5] ·
+  [0, 3, 6, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 6, 30] Boolean(false)
+  [0, 3, 6, 17] Boolean(false)
+  [0, 3, 6, 26] ·
+  [0, 3, 6, 16] Boolean(false)
+  [0, 3, 6, 35] Boolean(true)
+  [0, 3, 6, 6] ·
+  [0, 3, 6, 22] Record({})
+  [0, 3, 6, 2] ·
+  [0, 3, 6, 1] ·
+  [0, 3, 6, 33] ·
+  [0, 3, 6, 19] ·
+  [0, 3, 6, 12] ·
+  [0, 3, 6, 24] ·
+  [0, 3, 6, 11] ·
+  [0, 3, 6, 37] ·
+  [0, 3, 6] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -20107,7 +20350,43 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #15fda95337cf7aab | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 8] Text("/networks/")
+  [0, 3, 9] Text("/networks/")
+  [0, 3, 0, 11] Boolean(true)
+  [0, 3, 0, 22] Text("tea")
+  [0, 3, 0, 18] Text("")
+  [0, 3, 0, 25] Boolean(false)
+  [0, 3, 0, 28] Boolean(true)
+  [0, 3, 0, 31] Text(".")
+  [0, 3, 0, 26] Boolean(false)
+  [0, 3, 0, 29] Boolean(true)
+  [0, 3, 0, 21] Text("..")
+  [0, 3, 0, 24] Boolean(false)
+  [0, 3, 0, 27] Boolean(true)
+  [0, 3, 0, 10] Text("/")
+  [0, 3, 0, 9] Number(-1.0)
+  [0, 3, 0, 13] Number(0.0)
+  [0, 3, 0, 0] Boolean(true)
+  [0, 3, 0, 32] Text("\\")
+  [0, 3, 0, 7] Number(-1.0)
+  [0, 3, 0, 15] Number(0.0)
+  [0, 3, 0, 3] Boolean(true)
+  [0, 3, 0, 19] Text("?")
+  [0, 3, 0, 8] Number(-1.0)
+  [0, 3, 0, 16] Number(0.0)
+  [0, 3, 0, 4] Boolean(true)
+  [0, 3, 0, 30] Text("#")
+  [0, 3, 0, 5] Number(-1.0)
+  [0, 3, 0, 12] Number(0.0)
+  [0, 3, 0, 2] Boolean(true)
+  [0, 3, 0, 17] Text("%")
+  [0, 3, 0, 6] Number(-1.0)
+  [0, 3, 0, 14] Number(0.0)
+  [0, 3, 0, 1] Boolean(true)
+  [0, 3, 0, 20] Boolean(true)
+  [0, 3, 0, 23] Text("tea")
+  [0, 3, 0] Text("tea")
+  [0, 3, 12] Text("tea")
+  [0, 3, 2] Text("/pools/")
   [0, 3, 1, 11] Boolean(true)
   [0, 3, 1, 22] Text("tea")
   [0, 3, 1, 18] Text("")
@@ -20143,89 +20422,59 @@
   [0, 3, 1, 23] Text("tea")
   [0, 3, 1] Text("tea")
   [0, 3, 13] Text("tea")
-  [0, 3, 2] Text("/pools/")
-  [0, 3, 0, 11] Boolean(true)
-  [0, 3, 0, 22] Text("tea")
-  [0, 3, 0, 18] Text("")
-  [0, 3, 0, 25] Boolean(false)
-  [0, 3, 0, 28] Boolean(true)
-  [0, 3, 0, 31] Text(".")
-  [0, 3, 0, 26] Boolean(false)
-  [0, 3, 0, 29] Boolean(true)
-  [0, 3, 0, 21] Text("..")
-  [0, 3, 0, 24] Boolean(false)
-  [0, 3, 0, 27] Boolean(true)
-  [0, 3, 0, 10] Text("/")
-  [0, 3, 0, 9] Number(-1.0)
-  [0, 3, 0, 13] Number(0.0)
-  [0, 3, 0, 0] Boolean(true)
-  [0, 3, 0, 32] Text("\\")
-  [0, 3, 0, 7] Number(-1.0)
-  [0, 3, 0, 15] Number(0.0)
-  [0, 3, 0, 3] Boolean(true)
-  [0, 3, 0, 19] Text("?")
-  [0, 3, 0, 8] Number(-1.0)
-  [0, 3, 0, 16] Number(0.0)
-  [0, 3, 0, 4] Boolean(true)
-  [0, 3, 0, 30] Text("#")
-  [0, 3, 0, 5] Number(-1.0)
-  [0, 3, 0, 12] Number(0.0)
-  [0, 3, 0, 2] Boolean(true)
-  [0, 3, 0, 17] Text("%")
-  [0, 3, 0, 6] Number(-1.0)
-  [0, 3, 0, 14] Number(0.0)
-  [0, 3, 0, 1] Boolean(true)
-  [0, 3, 0, 20] Boolean(true)
-  [0, 3, 0, 23] Text("tea")
-  [0, 3, 0] Text("tea")
-  [0, 3, 11] Text("tea")
-  [0, 3, 10] Text("/ohlcv?")
-  [0, 3, 15] Record({})
+  [0, 3, 11] Text("/ohlcv?")
+  [0, 3, 16] Record({})
   [0, 3, 4] Text("-24h")
-  [0, 3, 7] Record({"start": Text("-24h")})
-  [0, 3, 14] Text("24h")
+  [0, 3, 8] Record({"start": Text("-24h")})
+  [0, 3, 15] Text("24h")
   [0, 3, 5] Record({"interval": Text("24h"), "start": Text("-24h")})
   [0, 3, 3] Number(50.0)
-  [0, 3, 6] Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
-  [0, 3, 16, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 3, 16, 2] List([Record({"after": Text("a")}), Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})])
-  [0, 3, 16, 1] ·
-  [0, 3, 16, 3] ·
-  [0, 3, 16] ·
-  [0, 3, 12] ·
-  [0, 3, 9] ·
-  [0, 3, 17, 19] Record({})
-  [0, 3, 17, 27] Text("application/json")
-  [0, 3, 17, 18] Record({"accept": Text("application/json")})
-  [0, 3, 17, 8] ·
-  [0, 3, 17, 30] ·
-  [0, 3, 17, 0] Record({"accept": Text("application/json")})
-  [0, 3, 17, 7] Boolean(true)
-  [0, 3, 17, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #15fda95337cf7aab
-  [0, 3, 17, 26] · | ·
-  [0, 3, 17, 20] Record({})
-  [0, 3, 17, 14] ·
-  [0, 3, 17, 9] Number(0.0)
-  [0, 3, 17, 25] ·
-  [0, 3, 17, 24] ·
-  [0, 3, 17, 15] Boolean(false)
-  [0, 3, 17, 29] Boolean(true)
-  [0, 3, 17, 13] ·
-  [0, 3, 17, 23] ·
-  [0, 3, 17, 10] ·
-  [0, 3, 17, 3] ·
-  [0, 3, 17, 6] ·
-  [0, 3, 17, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 17, 5] ·
-  [0, 3, 17, 12] ·
-  [0, 3, 17, 21] Record({})
-  [0, 3, 17, 2] ·
+  [0, 3, 7] Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})
+  [0, 3, 17, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 3, 17, 2] List([Record({"after": Text("a")}), Record({"interval": Text("24h"), "limit": Number(50.0), "start": Text("-24h")})])
   [0, 3, 17, 1] ·
-  [0, 3, 17, 28] ·
-  [0, 3, 17, 17] ·
-  [0, 3, 17, 11] ·
-  [0, 3, 17, 31] ·
-  [0, 3, 17] · | ·
+  [0, 3, 17, 3] ·
+  [0, 3, 17] ·
+  [0, 3, 14] ·
+  [0, 3, 10] ·
+  [0, 3, 6, 21] Record({})
+  [0, 3, 6, 32] Text("application/json")
+  [0, 3, 6, 20] Record({"accept": Text("application/json")})
+  [0, 3, 6, 8] ·
+  [0, 3, 6, 36] ·
+  [0, 3, 6, 0] Record({"accept": Text("application/json")})
+  [0, 3, 6, 7] Boolean(true)
+  [0, 3, 6, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #15fda95337cf7aab
+  [0, 3, 6, 31] · | ·
+  [0, 3, 6, 23] Record({})
+  [0, 3, 6, 14] ·
+  [0, 3, 6, 9] Number(0.0)
+  [0, 3, 6, 29] ·
+  [0, 3, 6, 27] ·
+  [0, 3, 6, 15] Boolean(false)
+  [0, 3, 6, 34] Boolean(true)
+  [0, 3, 6, 13] ·
+  [0, 3, 6, 25] ·
+  [0, 3, 6, 10] ·
+  [0, 3, 6, 3] ·
+  [0, 3, 6, 5] ·
+  [0, 3, 6, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 6, 30] Boolean(false)
+  [0, 3, 6, 17] Boolean(false)
+  [0, 3, 6, 26] ·
+  [0, 3, 6, 16] Boolean(false)
+  [0, 3, 6, 35] Boolean(true)
+  [0, 3, 6, 6] ·
+  [0, 3, 6, 22] Record({})
+  [0, 3, 6, 2] ·
+  [0, 3, 6, 1] ·
+  [0, 3, 6, 33] ·
+  [0, 3, 6, 19] ·
+  [0, 3, 6, 12] ·
+  [0, 3, 6, 24] ·
+  [0, 3, 6, 11] ·
+  [0, 3, 6, 37] ·
+  [0, 3, 6] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -20245,7 +20494,43 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #6e7bcb5106b38899 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 23] Text("/networks/")
+  [0, 3, 24] Text("/networks/")
+  [0, 3, 1, 11] Boolean(true)
+  [0, 3, 1, 22] Text("tea")
+  [0, 3, 1, 18] Text("")
+  [0, 3, 1, 25] Boolean(false)
+  [0, 3, 1, 28] Boolean(true)
+  [0, 3, 1, 31] Text(".")
+  [0, 3, 1, 26] Boolean(false)
+  [0, 3, 1, 29] Boolean(true)
+  [0, 3, 1, 21] Text("..")
+  [0, 3, 1, 24] Boolean(false)
+  [0, 3, 1, 27] Boolean(true)
+  [0, 3, 1, 10] Text("/")
+  [0, 3, 1, 9] Number(-1.0)
+  [0, 3, 1, 13] Number(0.0)
+  [0, 3, 1, 0] Boolean(true)
+  [0, 3, 1, 32] Text("\\")
+  [0, 3, 1, 7] Number(-1.0)
+  [0, 3, 1, 15] Number(0.0)
+  [0, 3, 1, 3] Boolean(true)
+  [0, 3, 1, 19] Text("?")
+  [0, 3, 1, 8] Number(-1.0)
+  [0, 3, 1, 16] Number(0.0)
+  [0, 3, 1, 4] Boolean(true)
+  [0, 3, 1, 30] Text("#")
+  [0, 3, 1, 5] Number(-1.0)
+  [0, 3, 1, 12] Number(0.0)
+  [0, 3, 1, 2] Boolean(true)
+  [0, 3, 1, 17] Text("%")
+  [0, 3, 1, 6] Number(-1.0)
+  [0, 3, 1, 14] Number(0.0)
+  [0, 3, 1, 1] Boolean(true)
+  [0, 3, 1, 20] Boolean(true)
+  [0, 3, 1, 23] Text("tea")
+  [0, 3, 1] Text("tea")
+  [0, 3, 27] Text("tea")
+  [0, 3, 3] Text("/pools/")
   [0, 3, 2, 11] Boolean(true)
   [0, 3, 2, 22] Text("tea")
   [0, 3, 2, 18] Text("")
@@ -20281,105 +20566,75 @@
   [0, 3, 2, 23] Text("tea")
   [0, 3, 2] Text("tea")
   [0, 3, 28] Text("tea")
-  [0, 3, 3] Text("/pools/")
-  [0, 3, 1, 11] Boolean(true)
-  [0, 3, 1, 22] Text("tea")
-  [0, 3, 1, 18] Text("")
-  [0, 3, 1, 25] Boolean(false)
-  [0, 3, 1, 28] Boolean(true)
-  [0, 3, 1, 31] Text(".")
-  [0, 3, 1, 26] Boolean(false)
-  [0, 3, 1, 29] Boolean(true)
-  [0, 3, 1, 21] Text("..")
-  [0, 3, 1, 24] Boolean(false)
-  [0, 3, 1, 27] Boolean(true)
-  [0, 3, 1, 10] Text("/")
-  [0, 3, 1, 9] Number(-1.0)
-  [0, 3, 1, 13] Number(0.0)
-  [0, 3, 1, 0] Boolean(true)
-  [0, 3, 1, 32] Text("\\")
-  [0, 3, 1, 7] Number(-1.0)
-  [0, 3, 1, 15] Number(0.0)
-  [0, 3, 1, 3] Boolean(true)
-  [0, 3, 1, 19] Text("?")
-  [0, 3, 1, 8] Number(-1.0)
-  [0, 3, 1, 16] Number(0.0)
-  [0, 3, 1, 4] Boolean(true)
-  [0, 3, 1, 30] Text("#")
-  [0, 3, 1, 5] Number(-1.0)
-  [0, 3, 1, 12] Number(0.0)
-  [0, 3, 1, 2] Boolean(true)
-  [0, 3, 1, 17] Text("%")
-  [0, 3, 1, 6] Number(-1.0)
-  [0, 3, 1, 14] Number(0.0)
-  [0, 3, 1, 1] Boolean(true)
-  [0, 3, 1, 20] Boolean(true)
-  [0, 3, 1, 23] Text("tea")
-  [0, 3, 1] Text("tea")
-  [0, 3, 26] Text("tea")
-  [0, 3, 12] Text("/indicators?")
-  [0, 3, 29] Record({})
+  [0, 3, 13] Text("/indicators?")
+  [0, 3, 30] Record({})
   [0, 3, 0] Text("rsi")
   [0, 3, 4] Record({"indicator": Text("rsi")})
-  [0, 3, 15] Text("")
-  [0, 3, 8] Record({"indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 22] Text("")
-  [0, 3, 9] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 16] Text("")
-  [0, 3, 31] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 20] Text("")
-  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 21] Text("")
-  [0, 3, 10] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
-  [0, 3, 19] Text("")
-  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
-  [0, 3, 13] Text("")
-  [0, 3, 24] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
-  [0, 3, 14] Text("")
-  [0, 3, 7] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
-  [0, 3, 18] Text("")
-  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
   [0, 3, 17] Text("")
-  [0, 3, 11] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
-  [0, 3, 30, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 3, 30, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
-  [0, 3, 30, 1] ·
-  [0, 3, 30, 3] ·
-  [0, 3, 30] ·
-  [0, 3, 27] ·
-  [0, 3, 25] ·
-  [0, 3, 33, 19] Record({})
-  [0, 3, 33, 27] Text("application/json")
-  [0, 3, 33, 18] Record({"accept": Text("application/json")})
-  [0, 3, 33, 8] ·
-  [0, 3, 33, 30] ·
-  [0, 3, 33, 0] Record({"accept": Text("application/json")})
-  [0, 3, 33, 7] Boolean(true)
-  [0, 3, 33, 22] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #6e7bcb5106b38899
-  [0, 3, 33, 26] · | ·
-  [0, 3, 33, 20] Record({})
-  [0, 3, 33, 14] ·
-  [0, 3, 33, 9] Number(0.0)
-  [0, 3, 33, 25] ·
-  [0, 3, 33, 24] ·
-  [0, 3, 33, 15] Boolean(false)
-  [0, 3, 33, 29] Boolean(true)
-  [0, 3, 33, 13] ·
-  [0, 3, 33, 23] ·
-  [0, 3, 33, 10] ·
-  [0, 3, 33, 3] ·
-  [0, 3, 33, 6] ·
-  [0, 3, 33, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 33, 5] ·
-  [0, 3, 33, 12] ·
-  [0, 3, 33, 21] Record({})
-  [0, 3, 33, 2] ·
-  [0, 3, 33, 1] ·
-  [0, 3, 33, 28] ·
-  [0, 3, 33, 17] ·
-  [0, 3, 33, 11] ·
-  [0, 3, 33, 31] ·
-  [0, 3, 33] · | ·
+  [0, 3, 8] Record({"indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 23] Text("")
+  [0, 3, 10] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 14] Text("")
+  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 19] Text("")
+  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 22] Text("")
+  [0, 3, 11] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
+  [0, 3, 18] Text("")
+  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
+  [0, 3, 16] Text("")
+  [0, 3, 25] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
+  [0, 3, 20] Text("")
+  [0, 3, 7] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
+  [0, 3, 21] Text("")
+  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 15] Text("")
+  [0, 3, 12] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
+  [0, 3, 31, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 3, 31, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
+  [0, 3, 31, 1] ·
+  [0, 3, 31, 3] ·
+  [0, 3, 31] ·
+  [0, 3, 29] ·
+  [0, 3, 26] ·
+  [0, 3, 9, 21] Record({})
+  [0, 3, 9, 32] Text("application/json")
+  [0, 3, 9, 20] Record({"accept": Text("application/json")})
+  [0, 3, 9, 8] ·
+  [0, 3, 9, 36] ·
+  [0, 3, 9, 0] Record({"accept": Text("application/json")})
+  [0, 3, 9, 7] Boolean(true)
+  [0, 3, 9, 28] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"address": Text("tea"), "netwo… #6e7bcb5106b38899
+  [0, 3, 9, 31] · | ·
+  [0, 3, 9, 23] Record({})
+  [0, 3, 9, 14] ·
+  [0, 3, 9, 9] Number(0.0)
+  [0, 3, 9, 29] ·
+  [0, 3, 9, 27] ·
+  [0, 3, 9, 15] Boolean(false)
+  [0, 3, 9, 34] Boolean(true)
+  [0, 3, 9, 13] ·
+  [0, 3, 9, 25] ·
+  [0, 3, 9, 10] ·
+  [0, 3, 9, 3] ·
+  [0, 3, 9, 5] ·
+  [0, 3, 9, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 9, 30] Boolean(false)
+  [0, 3, 9, 17] Boolean(false)
+  [0, 3, 9, 26] ·
+  [0, 3, 9, 16] Boolean(false)
+  [0, 3, 9, 35] Boolean(true)
+  [0, 3, 9, 6] ·
+  [0, 3, 9, 22] Record({})
+  [0, 3, 9, 2] ·
+  [0, 3, 9, 1] ·
+  [0, 3, 9, 33] ·
+  [0, 3, 9, 19] ·
+  [0, 3, 9, 12] ·
+  [0, 3, 9, 24] ·
+  [0, 3, 9, 11] ·
+  [0, 3, 9, 37] ·
+  [0, 3, 9] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -20399,7 +20654,43 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #f4adab0ec82eff24 | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 23] Text("/networks/")
+  [0, 3, 24] Text("/networks/")
+  [0, 3, 1, 11] Boolean(true)
+  [0, 3, 1, 22] Text("tea")
+  [0, 3, 1, 18] Text("")
+  [0, 3, 1, 25] Boolean(false)
+  [0, 3, 1, 28] Boolean(true)
+  [0, 3, 1, 31] Text(".")
+  [0, 3, 1, 26] Boolean(false)
+  [0, 3, 1, 29] Boolean(true)
+  [0, 3, 1, 21] Text("..")
+  [0, 3, 1, 24] Boolean(false)
+  [0, 3, 1, 27] Boolean(true)
+  [0, 3, 1, 10] Text("/")
+  [0, 3, 1, 9] Number(-1.0)
+  [0, 3, 1, 13] Number(0.0)
+  [0, 3, 1, 0] Boolean(true)
+  [0, 3, 1, 32] Text("\\")
+  [0, 3, 1, 7] Number(-1.0)
+  [0, 3, 1, 15] Number(0.0)
+  [0, 3, 1, 3] Boolean(true)
+  [0, 3, 1, 19] Text("?")
+  [0, 3, 1, 8] Number(-1.0)
+  [0, 3, 1, 16] Number(0.0)
+  [0, 3, 1, 4] Boolean(true)
+  [0, 3, 1, 30] Text("#")
+  [0, 3, 1, 5] Number(-1.0)
+  [0, 3, 1, 12] Number(0.0)
+  [0, 3, 1, 2] Boolean(true)
+  [0, 3, 1, 17] Text("%")
+  [0, 3, 1, 6] Number(-1.0)
+  [0, 3, 1, 14] Number(0.0)
+  [0, 3, 1, 1] Boolean(true)
+  [0, 3, 1, 20] Boolean(true)
+  [0, 3, 1, 23] Text("tea")
+  [0, 3, 1] Text("tea")
+  [0, 3, 27] Text("tea")
+  [0, 3, 3] Text("/pools/")
   [0, 3, 2, 11] Boolean(true)
   [0, 3, 2, 22] Text("tea")
   [0, 3, 2, 18] Text("")
@@ -20435,105 +20726,75 @@
   [0, 3, 2, 23] Text("tea")
   [0, 3, 2] Text("tea")
   [0, 3, 28] Text("tea")
-  [0, 3, 3] Text("/pools/")
-  [0, 3, 1, 11] Boolean(true)
-  [0, 3, 1, 22] Text("tea")
-  [0, 3, 1, 18] Text("")
-  [0, 3, 1, 25] Boolean(false)
-  [0, 3, 1, 28] Boolean(true)
-  [0, 3, 1, 31] Text(".")
-  [0, 3, 1, 26] Boolean(false)
-  [0, 3, 1, 29] Boolean(true)
-  [0, 3, 1, 21] Text("..")
-  [0, 3, 1, 24] Boolean(false)
-  [0, 3, 1, 27] Boolean(true)
-  [0, 3, 1, 10] Text("/")
-  [0, 3, 1, 9] Number(-1.0)
-  [0, 3, 1, 13] Number(0.0)
-  [0, 3, 1, 0] Boolean(true)
-  [0, 3, 1, 32] Text("\\")
-  [0, 3, 1, 7] Number(-1.0)
-  [0, 3, 1, 15] Number(0.0)
-  [0, 3, 1, 3] Boolean(true)
-  [0, 3, 1, 19] Text("?")
-  [0, 3, 1, 8] Number(-1.0)
-  [0, 3, 1, 16] Number(0.0)
-  [0, 3, 1, 4] Boolean(true)
-  [0, 3, 1, 30] Text("#")
-  [0, 3, 1, 5] Number(-1.0)
-  [0, 3, 1, 12] Number(0.0)
-  [0, 3, 1, 2] Boolean(true)
-  [0, 3, 1, 17] Text("%")
-  [0, 3, 1, 6] Number(-1.0)
-  [0, 3, 1, 14] Number(0.0)
-  [0, 3, 1, 1] Boolean(true)
-  [0, 3, 1, 20] Boolean(true)
-  [0, 3, 1, 23] Text("tea")
-  [0, 3, 1] Text("tea")
-  [0, 3, 26] Text("tea")
-  [0, 3, 12] Text("/indicators?")
-  [0, 3, 29] Record({})
+  [0, 3, 13] Text("/indicators?")
+  [0, 3, 30] Record({})
   [0, 3, 0] Text("rsi")
   [0, 3, 4] Record({"indicator": Text("rsi")})
-  [0, 3, 15] Text("")
-  [0, 3, 8] Record({"indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 22] Text("")
-  [0, 3, 9] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 16] Text("")
-  [0, 3, 31] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 20] Text("")
-  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 21] Text("")
-  [0, 3, 10] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
-  [0, 3, 19] Text("")
-  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
-  [0, 3, 13] Text("")
-  [0, 3, 24] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
-  [0, 3, 14] Text("")
-  [0, 3, 7] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
-  [0, 3, 18] Text("")
-  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
   [0, 3, 17] Text("")
-  [0, 3, 11] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
-  [0, 3, 30, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 3, 30, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
-  [0, 3, 30, 1] ·
-  [0, 3, 30, 3] ·
-  [0, 3, 30] ·
-  [0, 3, 27] ·
-  [0, 3, 25] ·
-  [0, 3, 33, 19] Record({})
-  [0, 3, 33, 27] Text("application/json")
-  [0, 3, 33, 18] Record({"accept": Text("application/json")})
-  [0, 3, 33, 8] ·
-  [0, 3, 33, 30] ·
-  [0, 3, 33, 0] Record({"accept": Text("application/json")})
-  [0, 3, 33, 7] Boolean(true)
-  [0, 3, 33, 22] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #f4adab0ec82eff24
-  [0, 3, 33, 26] · | ·
-  [0, 3, 33, 20] Record({})
-  [0, 3, 33, 14] ·
-  [0, 3, 33, 9] Number(0.0)
-  [0, 3, 33, 25] ·
-  [0, 3, 33, 24] ·
-  [0, 3, 33, 15] Boolean(false)
-  [0, 3, 33, 29] Boolean(true)
-  [0, 3, 33, 13] ·
-  [0, 3, 33, 23] ·
-  [0, 3, 33, 10] ·
-  [0, 3, 33, 3] ·
-  [0, 3, 33, 6] ·
-  [0, 3, 33, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 33, 5] ·
-  [0, 3, 33, 12] ·
-  [0, 3, 33, 21] Record({})
-  [0, 3, 33, 2] ·
-  [0, 3, 33, 1] ·
-  [0, 3, 33, 28] ·
-  [0, 3, 33, 17] ·
-  [0, 3, 33, 11] ·
-  [0, 3, 33, 31] ·
-  [0, 3, 33] · | ·
+  [0, 3, 8] Record({"indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 23] Text("")
+  [0, 3, 10] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 14] Text("")
+  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 19] Text("")
+  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 22] Text("")
+  [0, 3, 11] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
+  [0, 3, 18] Text("")
+  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
+  [0, 3, 16] Text("")
+  [0, 3, 25] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
+  [0, 3, 20] Text("")
+  [0, 3, 7] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
+  [0, 3, 21] Text("")
+  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 15] Text("")
+  [0, 3, 12] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
+  [0, 3, 31, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 3, 31, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
+  [0, 3, 31, 1] ·
+  [0, 3, 31, 3] ·
+  [0, 3, 31] ·
+  [0, 3, 29] ·
+  [0, 3, 26] ·
+  [0, 3, 9, 21] Record({})
+  [0, 3, 9, 32] Text("application/json")
+  [0, 3, 9, 20] Record({"accept": Text("application/json")})
+  [0, 3, 9, 8] ·
+  [0, 3, 9, 36] ·
+  [0, 3, 9, 0] Record({"accept": Text("application/json")})
+  [0, 3, 9, 7] Boolean(true)
+  [0, 3, 9, 28] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #f4adab0ec82eff24
+  [0, 3, 9, 31] · | ·
+  [0, 3, 9, 23] Record({})
+  [0, 3, 9, 14] ·
+  [0, 3, 9, 9] Number(0.0)
+  [0, 3, 9, 29] ·
+  [0, 3, 9, 27] ·
+  [0, 3, 9, 15] Boolean(false)
+  [0, 3, 9, 34] Boolean(true)
+  [0, 3, 9, 13] ·
+  [0, 3, 9, 25] ·
+  [0, 3, 9, 10] ·
+  [0, 3, 9, 3] ·
+  [0, 3, 9, 5] ·
+  [0, 3, 9, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 9, 30] Boolean(false)
+  [0, 3, 9, 17] Boolean(false)
+  [0, 3, 9, 26] ·
+  [0, 3, 9, 16] Boolean(false)
+  [0, 3, 9, 35] Boolean(true)
+  [0, 3, 9, 6] ·
+  [0, 3, 9, 22] Record({})
+  [0, 3, 9, 2] ·
+  [0, 3, 9, 1] ·
+  [0, 3, 9, 33] ·
+  [0, 3, 9, 19] ·
+  [0, 3, 9, 12] ·
+  [0, 3, 9, 24] ·
+  [0, 3, 9, 11] ·
+  [0, 3, 9, 37] ·
+  [0, 3, 9] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·
@@ -20553,7 +20814,43 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #2dcd1b55424b667b | Record({"address": Text("tea"), "network": Text("tea")}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] Text("tea")
   [0, 2] Text("tea")
-  [0, 3, 23] Text("/networks/")
+  [0, 3, 24] Text("/networks/")
+  [0, 3, 1, 11] Boolean(true)
+  [0, 3, 1, 22] Text("tea")
+  [0, 3, 1, 18] Text("")
+  [0, 3, 1, 25] Boolean(false)
+  [0, 3, 1, 28] Boolean(true)
+  [0, 3, 1, 31] Text(".")
+  [0, 3, 1, 26] Boolean(false)
+  [0, 3, 1, 29] Boolean(true)
+  [0, 3, 1, 21] Text("..")
+  [0, 3, 1, 24] Boolean(false)
+  [0, 3, 1, 27] Boolean(true)
+  [0, 3, 1, 10] Text("/")
+  [0, 3, 1, 9] Number(-1.0)
+  [0, 3, 1, 13] Number(0.0)
+  [0, 3, 1, 0] Boolean(true)
+  [0, 3, 1, 32] Text("\\")
+  [0, 3, 1, 7] Number(-1.0)
+  [0, 3, 1, 15] Number(0.0)
+  [0, 3, 1, 3] Boolean(true)
+  [0, 3, 1, 19] Text("?")
+  [0, 3, 1, 8] Number(-1.0)
+  [0, 3, 1, 16] Number(0.0)
+  [0, 3, 1, 4] Boolean(true)
+  [0, 3, 1, 30] Text("#")
+  [0, 3, 1, 5] Number(-1.0)
+  [0, 3, 1, 12] Number(0.0)
+  [0, 3, 1, 2] Boolean(true)
+  [0, 3, 1, 17] Text("%")
+  [0, 3, 1, 6] Number(-1.0)
+  [0, 3, 1, 14] Number(0.0)
+  [0, 3, 1, 1] Boolean(true)
+  [0, 3, 1, 20] Boolean(true)
+  [0, 3, 1, 23] Text("tea")
+  [0, 3, 1] Text("tea")
+  [0, 3, 27] Text("tea")
+  [0, 3, 3] Text("/pools/")
   [0, 3, 2, 11] Boolean(true)
   [0, 3, 2, 22] Text("tea")
   [0, 3, 2, 18] Text("")
@@ -20589,105 +20886,75 @@
   [0, 3, 2, 23] Text("tea")
   [0, 3, 2] Text("tea")
   [0, 3, 28] Text("tea")
-  [0, 3, 3] Text("/pools/")
-  [0, 3, 1, 11] Boolean(true)
-  [0, 3, 1, 22] Text("tea")
-  [0, 3, 1, 18] Text("")
-  [0, 3, 1, 25] Boolean(false)
-  [0, 3, 1, 28] Boolean(true)
-  [0, 3, 1, 31] Text(".")
-  [0, 3, 1, 26] Boolean(false)
-  [0, 3, 1, 29] Boolean(true)
-  [0, 3, 1, 21] Text("..")
-  [0, 3, 1, 24] Boolean(false)
-  [0, 3, 1, 27] Boolean(true)
-  [0, 3, 1, 10] Text("/")
-  [0, 3, 1, 9] Number(-1.0)
-  [0, 3, 1, 13] Number(0.0)
-  [0, 3, 1, 0] Boolean(true)
-  [0, 3, 1, 32] Text("\\")
-  [0, 3, 1, 7] Number(-1.0)
-  [0, 3, 1, 15] Number(0.0)
-  [0, 3, 1, 3] Boolean(true)
-  [0, 3, 1, 19] Text("?")
-  [0, 3, 1, 8] Number(-1.0)
-  [0, 3, 1, 16] Number(0.0)
-  [0, 3, 1, 4] Boolean(true)
-  [0, 3, 1, 30] Text("#")
-  [0, 3, 1, 5] Number(-1.0)
-  [0, 3, 1, 12] Number(0.0)
-  [0, 3, 1, 2] Boolean(true)
-  [0, 3, 1, 17] Text("%")
-  [0, 3, 1, 6] Number(-1.0)
-  [0, 3, 1, 14] Number(0.0)
-  [0, 3, 1, 1] Boolean(true)
-  [0, 3, 1, 20] Boolean(true)
-  [0, 3, 1, 23] Text("tea")
-  [0, 3, 1] Text("tea")
-  [0, 3, 26] Text("tea")
-  [0, 3, 12] Text("/indicators?")
-  [0, 3, 29] Record({})
+  [0, 3, 13] Text("/indicators?")
+  [0, 3, 30] Record({})
   [0, 3, 0] Text("rsi")
   [0, 3, 4] Record({"indicator": Text("rsi")})
-  [0, 3, 15] Text("")
-  [0, 3, 8] Record({"indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 22] Text("")
-  [0, 3, 9] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 16] Text("")
-  [0, 3, 31] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 20] Text("")
-  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
-  [0, 3, 21] Text("")
-  [0, 3, 10] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
-  [0, 3, 19] Text("")
-  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
-  [0, 3, 13] Text("")
-  [0, 3, 24] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
-  [0, 3, 14] Text("")
-  [0, 3, 7] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
-  [0, 3, 18] Text("")
-  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
   [0, 3, 17] Text("")
-  [0, 3, 11] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
-  [0, 3, 30, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
-  [0, 3, 30, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
-  [0, 3, 30, 1] ·
-  [0, 3, 30, 3] ·
-  [0, 3, 30] ·
-  [0, 3, 27] ·
-  [0, 3, 25] ·
-  [0, 3, 33, 19] Record({})
-  [0, 3, 33, 27] Text("application/json")
-  [0, 3, 33, 18] Record({"accept": Text("application/json")})
-  [0, 3, 33, 8] ·
-  [0, 3, 33, 30] ·
-  [0, 3, 33, 0] Record({"accept": Text("application/json")})
-  [0, 3, 33, 7] Boolean(true)
-  [0, 3, 33, 22] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #2dcd1b55424b667b
-  [0, 3, 33, 26] · | ·
-  [0, 3, 33, 20] Record({})
-  [0, 3, 33, 14] ·
-  [0, 3, 33, 9] Number(0.0)
-  [0, 3, 33, 25] ·
-  [0, 3, 33, 24] ·
-  [0, 3, 33, 15] Boolean(false)
-  [0, 3, 33, 29] Boolean(true)
-  [0, 3, 33, 13] ·
-  [0, 3, 33, 23] ·
-  [0, 3, 33, 10] ·
-  [0, 3, 33, 3] ·
-  [0, 3, 33, 6] ·
-  [0, 3, 33, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
-  [0, 3, 33, 5] ·
-  [0, 3, 33, 12] ·
-  [0, 3, 33, 21] Record({})
-  [0, 3, 33, 2] ·
-  [0, 3, 33, 1] ·
-  [0, 3, 33, 28] ·
-  [0, 3, 33, 17] ·
-  [0, 3, 33, 11] ·
-  [0, 3, 33, 31] ·
-  [0, 3, 33] · | ·
+  [0, 3, 8] Record({"indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 23] Text("")
+  [0, 3, 10] Record({"cursor": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 14] Text("")
+  [0, 3, 32] Record({"cursor": Text(""), "end": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 19] Text("")
+  [0, 3, 6] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text("")})
+  [0, 3, 22] Text("")
+  [0, 3, 11] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text("")})
+  [0, 3, 18] Text("")
+  [0, 3, 5] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text("")})
+  [0, 3, 16] Text("")
+  [0, 3, 25] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #3dc072769738021d
+  [0, 3, 20] Text("")
+  [0, 3, 7] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #ab9f63705983ae66
+  [0, 3, 21] Text("")
+  [0, 3, 33] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #e202bd6dd7b6ff98
+  [0, 3, 15] Text("")
+  [0, 3, 12] Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit": Text(""), "period": Text(""), "si… #323f7accc437ee9f
+  [0, 3, 31, 0] Text("(given, defaults) => {\n  const q = { ...defaults }\n  for (const k of Object.keys(defaults))\n    if (given[k] !== undefined && given[k] !== \"\") q[k] =… #be82135abf5b6dd6
+  [0, 3, 31, 2] List([Record({"after": Text("a")}), Record({"cursor": Text(""), "end": Text(""), "fast_period": Text(""), "indicator": Text("rsi"), "interval": Text(""), "limit… #5ee946dc69fd1db6
+  [0, 3, 31, 1] ·
+  [0, 3, 31, 3] ·
+  [0, 3, 31] ·
+  [0, 3, 29] ·
+  [0, 3, 26] ·
+  [0, 3, 9, 21] Record({})
+  [0, 3, 9, 32] Text("application/json")
+  [0, 3, 9, 20] Record({"accept": Text("application/json")})
+  [0, 3, 9, 8] ·
+  [0, 3, 9, 36] ·
+  [0, 3, 9, 0] Record({"accept": Text("application/json")})
+  [0, 3, 9, 7] Boolean(true)
+  [0, 3, 9, 28] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #2dcd1b55424b667b
+  [0, 3, 9, 31] · | ·
+  [0, 3, 9, 23] Record({})
+  [0, 3, 9, 14] ·
+  [0, 3, 9, 9] Number(0.0)
+  [0, 3, 9, 29] ·
+  [0, 3, 9, 27] ·
+  [0, 3, 9, 15] Boolean(false)
+  [0, 3, 9, 34] Boolean(true)
+  [0, 3, 9, 13] ·
+  [0, 3, 9, 25] ·
+  [0, 3, 9, 10] ·
+  [0, 3, 9, 3] ·
+  [0, 3, 9, 5] ·
+  [0, 3, 9, 4] · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0, 3, 9, 30] Boolean(false)
+  [0, 3, 9, 17] Boolean(false)
+  [0, 3, 9, 26] ·
+  [0, 3, 9, 16] Boolean(false)
+  [0, 3, 9, 35] Boolean(true)
+  [0, 3, 9, 6] ·
+  [0, 3, 9, 22] Record({})
+  [0, 3, 9, 2] ·
+  [0, 3, 9, 1] ·
+  [0, 3, 9, 33] ·
+  [0, 3, 9, 19] ·
+  [0, 3, 9, 12] ·
+  [0, 3, 9, 24] ·
+  [0, 3, 9, 11] ·
+  [0, 3, 9, 37] ·
+  [0, 3, 9] · | ·
   [0, 3] · | ·
   [0, 4] ·
   [0, 5] ·

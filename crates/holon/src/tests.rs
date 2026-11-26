@@ -807,7 +807,10 @@ fn a_flow_writes_log_lines_beside_its_runs_and_not_in_them() {
 #[test]
 fn a_log_line_never_shows_a_secret() {
     let state = test_state();
-    let text = "import { action, base64, flow } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"leaky\")\n\nexport const run = action(() => {\n  console.log(\"the key is\", api_key)\n  console.warn(\"encoded\", base64(api_key))\n  console.debug(\"done\")\n})\n";
+    // `base64` can fail, so a line below it outside a `try` runs only where it didn't, which the
+    // secret decides (S2): that line is then withheld too. The encoding is in a `try` of its own,
+    // as an author keeping such a line writes it, so "done" is a line from nothing secret.
+    let text = "import { action, base64, flow } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"leaky\")\n\nexport const run = action(() => {\n  console.log(\"the key is\", api_key)\n  let encoded\n  try {\n    encoded = base64(api_key)\n  } catch {}\n  console.warn(\"encoded\", encoded)\n  console.debug(\"done\")\n})\n";
     let plan = holon_author::agent::plan(text).unwrap_or_else(|e| panic!("{e}"));
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -18373,9 +18376,16 @@ allow_private_addresses = true").unwrap());
 #[test]
 fn a_runs_sends_are_held_to_the_grant_and_the_secrets_whether_it_finishes_or_parks() {
     let rows = ["clean", "raw", "derived", "narrowed"];
+    // `base64` can fail (S2): the lines below one outside a `try` are sent only where it didn't,
+    // which the secret decides, so they'd be refused for that and not for the rule this checks.
+    // The encoding is in a `try` of its own, as an author keeping the sends below it writes it.
     let sends = r#"clean.send({ item: order.item })
   raw.send({ key: api_key })
-  derived.send({ t: base64(api_key) })
+  let t
+  try {
+    t = base64(api_key)
+  } catch {}
+  derived.send({ t })
   narrowed.send({ item: order.item })"#;
     let head = |name: &str, port: u16| {
         format!(
