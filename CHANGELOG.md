@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **A canvas is written as text only when that text runs as the canvas does.** Rewire a step on
+  the canvas so that no line of text can say it (for example, in the `cache-aside` sample, wire
+  the `JSON.parse` of the fetched id straight from the request, out of the branch that fetches
+  only for a name with no id yet), and the text pane used to show a text anyway: one that fetches
+  on every request, which, saved and deployed, would run another flow than the canvas shows. Now
+  the text is read back as it is written and compared with the canvas; when they differ, the pane
+  says so instead of showing a text: "the text written for this canvas would read back with
+  http_request's trigger (line 10) wired otherwise than the canvas has it, and run another flow
+  than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the
+  step you moved onto the step written above it". A canvas that doesn't build, whose text would,
+  is refused the same way, with its own mistake. An agent's prints go through the same check, and
+  the code change shown before a deploy is left out when the canvas is refused. Who notices: someone who rewires a canvas into a shape the text
+  can't write; before, they got a wrong text, now a refusal. Writing a canvas as text takes about
+  half as long again (the largest sample, chess, 98 ms to 144 ms natively).
+
 - **A line that fails ends its handler, as a throw does in JavaScript.** In
   `const order = JSON.parse(req.body); ++state.orders; return "kept"`, a body that isn't JSON used
   to count the order anyway and answer "kept". Now nothing below the failing line runs, and the route

@@ -12,9 +12,10 @@
 //! the text nests deepest when what is written back nests too deep, else at the `flow(…)` line.
 //! (The server's deploy checks a document's canvas against its unit, not its text.)
 //!
-//! The round trip reads the printed text with [`ts::compile`], not [`lang::compile`]: the printer
-//! itself compiles what it wrote to check its actions ([`print`]'s `same_actions`, with
-//! [`ts::compile`] too), so neither ever comes back here.
+//! The round trip reads the printed text with [`ts::compile`], not [`lang::compile`], so it never
+//! comes back here, and reads it once: the printer's `read_back` writes and reads it, checking
+//! its actions (`same_actions`), and this compares the units. A canvas's print (`print_lines`)
+//! makes the same comparison itself (`same_flow`), in the words of the one who rewired it.
 //!
 //! [`lang::compile`]: crate::lang::compile
 //! [`lower`]: crate::lang::lower
@@ -24,12 +25,10 @@ use std::collections::BTreeMap;
 use holon_core::MapResolver;
 
 use crate::composites::Names;
-use crate::flow::flow_unit;
 use crate::lang::ast::{HeaderKind, Item, Pos, Span};
 use crate::lang::lower::{LowerError, Lowered};
 use crate::lang::{print, ts};
 use crate::text::restore;
-use crate::to_hex;
 
 /// Where a mistake with no place of its own is said: the text's start.
 const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } };
@@ -38,14 +37,16 @@ const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, c
 /// same flow unit (and so the same units under it: a unit's hash is that of all it is made of).
 pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerError> {
     let mut store = MapResolver::new();
-    let text = match print::print(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
-        Ok(text) => text,
+    // Written and read back once: the printer's own check of a canvas's text (print_lines'
+    // same_flow) is this comparison, said here in the words of the one who wrote the text.
+    let back = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
+        Ok((_, _, back)) => back,
         // A flow wrong as a whole (two routes on one path, a flow that doesn't build) is refused
         // where it is checked whole, in its own words, which the printer's would only hide.
         Err(_) if !whole(&lowered.doc) => return Ok(()),
         Err(e) => return Err(refusal(src, lowered, &e)),
     };
-    let back = ts::compile(&text).map_err(|e| match too_deep(&e.message) {
+    let back = back.map_err(|e| match too_deep(&e.message) {
         true => deep(src),
         false => LowerError {
             span: flow_span(src),
@@ -79,10 +80,7 @@ fn whole(doc: &crate::builder::FlowDocument) -> bool {
 
 /// The flow unit `doc` deploys as, in hex.
 fn unit_of(doc: &crate::builder::FlowDocument) -> Result<String, String> {
-    let mut store = MapResolver::new();
-    restore(doc, &mut store, &Names::new());
-    let port = doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
-    flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| to_hex(&h))
+    print::unit_of(doc, &Names::new())
 }
 
 /// Why the steps of `src` can't be written back (`said`, the printer's words for the canvas), in

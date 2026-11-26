@@ -4,7 +4,8 @@
 //! **Guards:** every sample, and the canvas pieces of S2's examples, each rewired as a person
 //! moves wires beside a step that can fail: each step tied past something (a step that can fail,
 //! an `if`) moved onto what its handler starts with, one at a time and two at a time. Each print
-//! returns within its bound; a text it gives reads back as the canvas's own flow, never another.
+//! returns within its bound; a text it gives reads back as the canvas's own flow, never another
+//! (one that would is refused, by the printer's own read-back, and counted).
 //!
 //! **Why:** S2 2b's printer wrapped two independent pieces (a parse and its send, twice, side by
 //! side) in a `try` again and again until memory ran out (piece-examples, example 3, 2026-11-26),
@@ -12,7 +13,7 @@
 //!
 //! **If it fails:** "didn't end" names a sample and the steps moved: the printer loops on that
 //! shape; "another flow" names a text the printer wrote that reads as a flow other than the
-//! canvas's, a wrong text, to be written as the canvas's flow or refused.
+//! canvas's, a wrong text past the printer's read-back (print.rs same_flow).
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -116,6 +117,8 @@ fn the_printer_ends_on_every_rewired_canvas() {
     texts.extend(files.iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(p).expect("a case").replace("\r\n", "\n"))));
     let (mut prints, mut written, mut refused) = (0, 0, 0);
     let (mut wrong, mut texts_of): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    // Those refused because their text would read as another flow (print.rs same_flow).
+    let mut read_back: Vec<String> = Vec::new();
     for (name, text) in &texts {
         let l = ts::compile(text).unwrap_or_else(|e| panic!("{name}: {e}"));
         let steps = movable(&l.doc);
@@ -141,7 +144,12 @@ fn the_printer_ends_on_every_rewired_canvas() {
             prints += 1;
             match rx.recv_timeout(BOUND) {
                 Err(_) => panic!("{name}, {what} moved: the print didn't end within {BOUND:?}"),
-                Ok(Err(_)) => refused += 1,
+                Ok(Err(e)) => {
+                    refused += 1;
+                    if e.contains("run another flow than the canvas shows") {
+                        read_back.push(format!("{name}, {what}"));
+                    }
+                }
                 Ok(Ok(out)) => {
                     written += 1;
                     // A text it gives is the canvas's flow: read back, the same unit.
@@ -154,23 +162,27 @@ fn the_printer_ends_on_every_rewired_canvas() {
             }
         }
     }
-    println!("{prints} prints of rewired canvases: {written} written, {refused} refused, {} another flow", wrong.len());
+    println!("{prints} prints of rewired canvases: {written} written, {refused} refused ({} as reading back as another flow), {} another flow", read_back.len(), wrong.len());
     assert!(prints > 100, "too few shapes to hold anything: {prints}");
-    // The texts that read as another flow are owed by name, each to be struck when it reads as
-    // the canvas's flow or is refused: a new one fails, as does one no longer written so.
-    let new: Vec<&String> = texts_of.iter().zip(&wrong).filter(|(_, w)| !ANOTHER_FLOW.contains(&w.as_str())).map(|(t, _)| t).collect();
-    let struck: Vec<&&str> = ANOTHER_FLOW.iter().filter(|k| !wrong.iter().any(|w| w == *k)).collect();
-    assert!(new.is_empty(), "{}\n\n{} new texts read as another flow", new.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n\n"), new.len());
-    assert!(struck.is_empty(), "no longer written as another flow: strike them from ANOTHER_FLOW: {struck:?}");
+    // No text is another flow: the printer refuses one that would read back so.
+    assert!(wrong.is_empty(), "{}\n\n{} texts read as another flow", texts_of.join("\n\n"), wrong.len());
+    // The refusals for it are counted by name: a new one is a print the printer used to write
+    // right, or a shape it should write; one no longer refused so is struck here.
+    let new: Vec<&String> = read_back.iter().filter(|w| !READ_BACK_AS_ANOTHER.contains(&w.as_str())).collect();
+    let struck: Vec<&&str> = READ_BACK_AS_ANOTHER.iter().filter(|k| !read_back.iter().any(|w| w == *k)).collect();
+    assert!(new.is_empty(), "newly refused as reading back as another flow: {new:#?}");
+    assert!(struck.is_empty(), "no longer refused as reading back as another flow: strike them from READ_BACK_AS_ANOTHER: {struck:?}");
 }
 
-/// Canvases rewired here whose printed text reads as another flow: owed (2b2, 2026-11-26). Each
-/// moves a step that the canvas held in a branch or past a wait out of it, or a step onto the
-/// chain past a step that can fail in a branch, and the text writes the step where the canvas's
-/// graph isn't: a wrong text, to be written as the canvas's flow or refused. All but the two
-/// marked were written so before S2 2b too (at fe033277, by the same sweep); the two came with
-/// 2b, which puts a chain in actions and calls.
-const ANOTHER_FLOW: &[&str] = &[
+/// Canvases rewired here whose text would read as another flow, refused for it (S2 2d,
+/// 2026-11-26): until 2d each was printed as that other flow's text (2b2's owed list). Each moves
+/// a step that the canvas held in a branch or past a wait out of it, or a step onto the chain
+/// past a step that can fail in a branch, where no line of text can say it. All but the two
+/// marked were printed so before S2 2b too (at fe033277); the two came with 2b, which puts a
+/// chain in actions and calls. The two moved past a wait leave a canvas that doesn't build (a
+/// value made twice), whose text would. One the printer comes to write as the canvas's flow is
+/// struck.
+const READ_BACK_AS_ANOTHER: &[&str] = &[
     "cache-aside, http_request-4 (onto request-0)",
     "cache-aside, json_parse-6 (onto request-0)",
     "client-credentials, json_parse-29 (onto request-0)",

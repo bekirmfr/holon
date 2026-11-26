@@ -17,7 +17,8 @@
 //! What TypeScript can't write is refused, with what to change: nodes under no handler, a group
 //! whose request isn't a route's, a bound `state.set` outside a function, a match the reader
 //! can't take back. The printer never changes the graph: `ts::compile(print(doc))` carries the
-//! same unit hashes as `doc`, and printing is idempotent through compiling.
+//! same unit hashes as `doc` (it reads its text back and refuses one that doesn't, [`same_flow`]),
+//! and printing is idempotent through compiling.
 //!
 //! [`format`]: crate::lang::format
 
@@ -1512,10 +1513,116 @@ pub fn print(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, kn
 /// its call's first line, an inline node's is its consumer's statement's, a statement's own is
 /// where it starts (a `switch`'s case values, the case's). What view mode shows beside a selected
 /// node.
+///
+/// The text is refused when it reads back as another flow ([`same_flow`]): a canvas a person
+/// rewired can hold a graph no line of text says, and a text written for it anyway would be
+/// saved, deployed and run as something other than what the canvas shows.
 pub fn print_lines(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<(String, BTreeMap<String, u32>), String> {
-    let (text, lines, early) = written(name, doc, store, known, bindings)?;
-    same_actions(doc, known, &text, &early)?;
+    let (text, lines, back) = read_back(name, doc, store, known, bindings)?;
+    if let Ok(back) = &back {
+        same_flow(doc, known, &back.doc, &lines)?;
+    }
     Ok((text, lines))
+}
+
+/// What [`read_back`] gives: the text, each step's line, and the text read again (or the reader's
+/// mistake).
+pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::lower::Lowered, crate::lang::lower::LowerError>);
+
+/// [`written`], and its text read back by the reader alone (`lang::compile` prints what it reads,
+/// which would come back here): the actions written with a row of returns above their first wait
+/// held to `doc`'s ([`same_actions`]), and the reading given to whoever compares the rest, once:
+/// [`print_lines`] with [`same_flow`], a text's round trip (agree.rs) in its author's words.
+pub(crate) fn read_back(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<ReadBack, String> {
+    let (text, lines, early) = written(name, doc, store, known, bindings)?;
+    let back = crate::lang::ts::compile(&text);
+    if let Ok(b) = &back {
+        same_actions(doc, known, &b.doc, &early)?;
+    }
+    Ok((text, lines, back))
+}
+
+/// The flow unit `doc` deploys as, its composites restored from `known` too.
+pub(crate) fn unit_of(doc: &FlowDocument, known: &Names) -> Result<String, String> {
+    let mut store = MapResolver::new();
+    restore(doc, &mut store, known);
+    let port = doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
+    crate::flow::flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| crate::to_hex(&h))
+}
+
+/// `back`, the text written for `doc` read again, the same flow unit as `doc`; else refused, naming
+/// the step the text wires otherwise (its line in the text, from `lines`) and what to rewire. A
+/// `doc` whose flow doesn't build is refused where it is checked whole, in its own words; here
+/// only when its text would build, which is then a flow the canvas isn't (a rewire that leaves a
+/// value made twice, say, which the text writes once).
+fn same_flow(doc: &FlowDocument, known: &Names, back: &FlowDocument, lines: &BTreeMap<String, u32>) -> Result<(), String> {
+    let is = unit_of(back, &Names::new());
+    match unit_of(doc, known) {
+        Ok(was) if is.as_ref() == Ok(&was) => Ok(()),
+        Ok(_) => Err(another_flow(doc, back, lines)),
+        Err(why) if is.is_ok() => Err(format!("{why}; the text written for this canvas wouldn't be so, and would run another flow than the canvas shows, so fix the canvas first")),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Why the text written for `doc` reads as another flow (`back`), for the one who rewired it: the
+/// first step, by its line, whose inputs the text wires otherwise, or else the steps the text adds.
+/// Steps are matched by what feeds each input in leaf names, followed through guards (node ids
+/// aren't kept through a reading), so this names a step but decides nothing: the units do.
+fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String, u32>) -> String {
+    fn fed(doc: &FlowDocument, id: &str, input: &str, depth: usize) -> String {
+        let Some(w) = doc.edges.iter().find(|w| w.target == id && w.input() == input) else { return "-".into() };
+        let name = doc.nodes.iter().find(|n| n.id == w.source).map(|n| n.data.name.clone()).unwrap_or_default();
+        if depth > 6 {
+            return format!("{name}…");
+        }
+        let at = |input: &str| fed(doc, &w.source, input, depth + 1);
+        match name.as_str() {
+            "guard" => format!("guard({}, {})", at("cond"), at("value")),
+            "not" => format!("not({})", at("v")),
+            "has_value" => format!("has_value({})", at("value")),
+            "and" | "or" => format!("{name}({}, {})", at("a"), at("b")),
+            _ => format!("{name}.{}", w.output()),
+        }
+    }
+    // Each node's inputs as what feeds them: (node id, its name, the input, what feeds it).
+    let wired = |d: &FlowDocument| -> Vec<(String, String, String, String)> {
+        let mut v = Vec::new();
+        for n in &d.nodes {
+            for w in d.edges.iter().filter(|w| w.target == n.id) {
+                v.push((n.id.clone(), n.data.name.clone(), w.input().to_string(), fed(d, &n.id, w.input(), 0)));
+            }
+        }
+        v
+    };
+    let (canvas, read) = (wired(doc), wired(back));
+    let unmatched = |of: &[(String, String, String, String)], against: &[(String, String, String, String)]| {
+        let mut left: Vec<(&str, &str, &str)> = against.iter().map(|(_, n, i, f)| (n.as_str(), i.as_str(), f.as_str())).collect();
+        let mut out = Vec::new();
+        for x in of {
+            match left.iter().position(|y| *y == (x.1.as_str(), x.2.as_str(), x.3.as_str())) {
+                Some(k) => {
+                    left.remove(k);
+                }
+                None => out.push(x.clone()),
+            }
+        }
+        out
+    };
+    let mut moved = unmatched(&canvas, &read);
+    moved.sort_by_key(|(id, ..)| lines.get(id).copied().unwrap_or(u32::MAX));
+    if let Some((id, step, input, _)) = moved.first() {
+        let line = lines.get(id).map_or_else(String::new, |l| format!(" (line {l})"));
+        return format!(
+            "the text written for this canvas would read back with {step}'s {input}{line} wired otherwise than the canvas has it, and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it"
+        );
+    }
+    let mut added: Vec<String> = unmatched(&read, &canvas).into_iter().map(|(_, n, ..)| n).collect();
+    added.dedup();
+    format!(
+        "the text written for this canvas would read back with steps it doesn't have ({}), and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it",
+        added.join(", ")
+    )
 }
 
 /// What [`written`] gives: the text, each step's line, and each action written with a row of
@@ -1621,21 +1728,19 @@ fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, know
 /// read back from `text` as the very action `doc` holds. The row's shapes are taken apart by
 /// pattern ([`early_answers`]); a canvas edit the row can't say (a test read again by a step past
 /// the wait that the text would hold to the returns not taken) could otherwise print as another
-/// flow. A text that doesn't read back, or an action `doc` can't make, isn't judged here: the
-/// reader's error, or the action's own, is what is shown.
-fn same_actions(doc: &FlowDocument, known: &Names, text: &str, early: &[(String, String)]) -> Result<(), String> {
+/// flow. Said before [`same_flow`], in the row's words. An action `doc` can't make isn't judged
+/// here: the action's own error is what is shown.
+fn same_actions(doc: &FlowDocument, known: &Names, back: &FlowDocument, early: &[(String, String)]) -> Result<(), String> {
     if early.is_empty() {
         return Ok(());
     }
-    // The reader alone: `lang::compile` prints what it reads, which would come back here.
-    let Ok(back) = crate::lang::ts::compile(text) else { return Ok(()) };
     let actions = |doc: &FlowDocument, known: &Names| -> HashMap<String, String> {
         let mut store = MapResolver::new();
         restore(doc, &mut store, known);
         let port = doc.server.as_ref().map(|s| s.port.clone()).unwrap_or_default();
         crate::flow::derive_server(&doc.nodes, &doc.edges, &mut store, &port, doc.unit_settings()).actions.into_iter().map(|a| (a.name, a.hash)).collect()
     };
-    let (was, is) = (actions(doc, known), actions(&back.doc, &Names::new()));
+    let (was, is) = (actions(doc, known), actions(back, &Names::new()));
     match early.iter().find(|(_, name)| was.get(name).is_some_and(|h| is.get(name) != Some(h))) {
         Some((label, _)) => Err(format!("{label} answers before its first wait in a shape the text can't write (its text reads back as another action): the text writes it as if (test) return value, right above the wait")),
         None => Ok(()),
@@ -7056,5 +7161,38 @@ export const t = action((input) => {
         let s = samples::sample(&name).unwrap();
         let first = compile(s.text).unwrap();
         println!("{}", print(Some(&name), &first.doc, &mut MapResolver::new(), &Names::new(), &first.names).unwrap_or_else(|e| e));
+    }
+
+    /// What the read-back check costs a canvas's print (S2 2d): the three largest samples printed
+    /// as before it (written, and read back only for an action with a row of returns) and with it
+    /// (print_lines), the middle of eleven each. A measure, not a check: `--ignored --nocapture`,
+    /// in release.
+    #[test]
+    #[ignore]
+    fn what_the_read_back_costs() {
+        let mut largest: Vec<&samples::Sample> = samples::samples().iter().collect();
+        largest.sort_by_key(|s| std::cmp::Reverse(s.text.len()));
+        let middle = |f: &dyn Fn()| {
+            let mut ms: Vec<f64> = (0..11)
+                .map(|_| {
+                    let at = std::time::Instant::now();
+                    f();
+                    at.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            ms[5]
+        };
+        for s in largest.iter().take(3) {
+            let l = crate::lang::ts::compile(s.text).unwrap();
+            let before = middle(&|| {
+                let (text, _, early) = written(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap();
+                if !early.is_empty() {
+                    drop(crate::lang::ts::compile(&text));
+                }
+            });
+            let after = middle(&|| drop(print_lines(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap()));
+            println!("{} ({} bytes): before {before:.1} ms, with the read-back {after:.1} ms", s.name, s.text.len());
+        }
     }
 }
