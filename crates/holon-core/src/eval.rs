@@ -812,21 +812,29 @@ fn eval_as(
                 Chosen::Need(_) => unreachable!("every input is given"),
             }
         }
-        // `fail` gives nothing, and the observer hears why, at this node, as for a module that
-        // can't run: the language's `throw new Error(message)`, its message for the run's log.
+        // `fail`, the language's `throw new Error(message)`, reached: no value, and its failure
+        // `{name: "Error", message}` (`thrown`), which a `catch (e)` reads and which, caught by
+        // nothing, ends the handler as any step's failure does. The observer hears the message
+        // too, at this node, for the run's log, as for a module that can't run.
         (Body::Fail, _) => {
-            if let Some(Some(message)) = inputs.first() {
+            let message = inputs.first().copied().flatten();
+            if let Some(message) = message {
                 // Its message written as text is `to_text`'s work, charged as it is.
-                if !charge(observer, primitives::reading(Op::ToText, [(*message, false)]).0) {
-                    return smallvec![Slot::Absent];
+                if !charge(observer, primitives::reading(Op::ToText, [(message, false)]).0) {
+                    return smallvec![Slot::Absent; unit.outputs.len().max(1)];
                 }
-                let reason = match message {
-                    Value::Text(t) => t.clone(),
-                    other => primitives::compute("to_text", &[other], &[]).map_or_else(String::new, |t| if let Value::Text(t) = t { t } else { String::new() }),
-                };
-                observer.failed(path, &reason);
             }
-            smallvec![Slot::Absent]
+            let failure = crate::thrown(message);
+            if let Value::Record(r) = &failure
+                && let Some(Value::Text(reason)) = r.get("message")
+                && message.is_some()
+            {
+                observer.failed(path, reason);
+            }
+            match kind.fails {
+                Some(fails) => fails.slots(unit, Slot::Absent, Some(failure)),
+                None => smallvec![Slot::Absent; unit.outputs.len().max(1)],
+            }
         }
         (Body::Leaf { variadic, op }, UnitBody::Primitive { name }) => {
             // Present values in port order **by reference** — `compute` borrows them, so an O(1)
@@ -3464,7 +3472,8 @@ mod tests {
             ("pgp_verify", vec![], vec![vec![t("d"), t("s"), t("k"), num(0.0)], vec![t("e"), t("t"), t("u"), num(1.0)]], None),
             ("pgp_key", vec![], vec![vec![t("x")], vec![t("y")]], None),
         ];
-        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n)).collect();
+        // A throw fails with what it is handed, not fixed words: its own test below.
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail").collect();
         assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
         for (name, params, failing, passing) in cases {
             let base = crate::interface_of(name).unwrap();
@@ -3518,6 +3527,37 @@ mod tests {
                 assert!(under.iter().all(Option::is_none), "{name} not reached: nothing, and no failure: {under:?}");
             }
         }
+    }
+
+    /// **Guards:** `fail`, `throw new Error(message)`, reached, gives no value and its failure
+    /// `{name: "Error", message}`, the message as text (`""` handed nothing, as `new Error()`'s);
+    /// not reached, nothing and no failure. Alone, under a composite and by the eager oracle.
+    /// **Why:** `catch (e)` reads `e.message` of a throw, and a throw nothing catches ends its
+    /// handler by this failure (S2 2e).
+    /// **If it fails:** an evaluator path computes `fail` without its failure, or with another.
+    #[test]
+    fn a_throw_fails_with_its_message() {
+        let unit = crate::interface_of("fail").unwrap();
+        let failed = crate::failed_output(&unit).unwrap();
+        let mut r = MapResolver::new();
+        let h = r.insert(unit.clone()).unwrap();
+        let n_in = unit.inputs.len() as u32;
+        let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+        edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+        let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+        let ways = |inputs: &[Option<Value>]| {
+            let alone = eval(&unit, inputs, &r).into_vec();
+            assert_eq!(alone, eval(&root, inputs, &r).into_vec(), "{inputs:?}: alone and under a composite");
+            assert_eq!(alone, crate::eager::eval_eager(&unit, inputs, &r), "{inputs:?}: lazily and eagerly");
+            alone
+        };
+        let reached = Some(Value::Boolean(true));
+        for (message, said) in [(Some(Value::Text("too much".into())), "too much"), (Some(num(3.0)), "3"), (None, "")] {
+            let outs = ways(&[message.clone(), reached.clone()]);
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(crate::failure("Error", said))), "{message:?}");
+        }
+        let held = eval(&root, &[Some(Value::Text("x".into())), None], &r).into_vec();
+        assert!(held.iter().all(Option::is_none), "not reached: nothing, and no failure: {held:?}");
     }
 
     /// A call that can fail fails only on an answer whose kind its table lists (`REQUEST_FAILS`,

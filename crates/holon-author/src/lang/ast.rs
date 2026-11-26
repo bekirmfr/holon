@@ -405,6 +405,9 @@ pub enum ExprKind {
     /// `( expr )`, kept: parentheses are the author saying "two nodes" where an operator chain
     /// would otherwise flatten.
     Paren(Box<Expr>),
+    /// What `catch (e)` binds: the failure of the `try` block written at `tried`, `{name,
+    /// message}` of the step in it that failed; nothing where none did (S2 2e).
+    Caught { tried: Span },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

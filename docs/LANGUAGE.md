@@ -191,7 +191,6 @@ derived from the leaves, never from the words.
 | Common-subexpression elimination | The text's structure is the graph's. Sharing is explicit (a binding), so the canvas shows what was written |
 | `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
 | Reading a collection or folder after writing it | A run reads its starting state and writes once, at its end, and the syntax looks like JavaScript's, where a write is seen at once. So a read after a write in the same handler is refused, per collection or folder, as it would mislead |
-| `catch (e)` | A failure is an absence (§6.3), which carries no reason: a throw's message goes to the run's log, and `catch { … }` is written without a name. The L4's slice 10 makes a failure carry its reason, which `catch (e)` reads |
 
 ## 3. A tour, by the samples
 
@@ -1644,8 +1643,14 @@ route.post("/orders", (req) => {
   return status(201, order)
 })
 
-// Checks an order without keeping it.
-route.post("/check", (req) => status(200, { total: total(req.json) }) ?? status(422))
+// Checks an order without keeping it: 422 with what is wrong with it.
+route.post("/check", (req) => {
+  try {
+    return { total: total(req.json) }
+  } catch (e) {
+    return status(422, { error: e?.message ?? "not an order" })
+  }
+})
 
 // One order, as it was kept.
 route.get("/orders/:id", (req) => orders[req.params.id])
@@ -1654,12 +1659,17 @@ route.get("/orders/:id", (req) => orders[req.params.id])
 route.get("/stats", () => ({ tried: state.tried ?? 0 }))
 ```
 
-`throw new Error(message)` is the `fail` leaf: nothing, with its message given to the run's log.
-`total` answers nothing for an order without lines, and the try block fails at that line: the
+`throw new Error(message)` is the `fail` leaf: where it is reached, no value, and its failure
+`{ name: "Error", message }`, which `catch (e)` reads; the message goes to the run's log too.
+`total` fails for an order without lines, and the try block fails at that line: the
 write to `orders` is below it and isn't reached, so nothing is kept, and the catch's 400 answers. A body that isn't JSON fails it the same way, and so does a line without a
 price, whose sum has no value: catch catches a value that has none, as much as a throw (§6.5a).
-`finally` is tied to neither, so every attempt counts. `/check` has no try, and a throw nothing
-catches is nothing, which its `?? status(422)` answers.
+`finally` is tied to neither, so every attempt counts. `/check` answers 422 with what `total`
+threw, read from `e.message`; for a body with no `lines` at all nothing failed (the length has no
+value, so neither has the total), `e` is nothing, and it answers `"not an order"`. Without its try, the throw would end the route, as a throw nothing
+catches does in JavaScript, and it would answer 500 `{"error": "an order has lines"}`. (Until
+2026-11-26 a throw nothing caught was a value of nothing, and `/check` was written
+`status(200, { total: total(req.json) }) ?? status(422)`.)
 
 ### map and reduce
 
@@ -2950,13 +2960,37 @@ route.post("/n", (req) => {
 })
 ```
 
-`throw new Error(message)` is the `fail` leaf, which gives nothing and hands its message to the
-run's log (the observer, as a `js()` function's failure is). In a try block it is a value that
-never arrives, so the block fails where the throw is reached, and the statements after it in the
-block aren't reached. Elsewhere it ends the handler as a `return` of nothing: a route answers 404,
-or what its `?? status(…)` says; a function or an action gives nothing, which a caller's `??` or
-`try` reads; a clock's or a file's run ends there. `fail(m)` may be called as a leaf too, in an
-expression.
+`throw new Error(message)` is the `fail` leaf, a step that fails where it is reached: no value,
+and its failure `{ name: "Error", message }`, the message also handed to the run's log (the
+observer, as a `js()` function's failure is). In a try block the block fails where the throw is
+reached, the statements after it in the block aren't reached, and `catch (e)` reads the failure.
+Elsewhere it ends the handler as a step that fails does (below): a route answers 500 with the
+message (`{"error": "too much"}`), a function's caller ends there too, a clock's or a file's run
+ends there. `fail(m)` may be called as a leaf too, in an expression. (Until 2026-11-26 a throw
+nothing caught was a `return` of nothing: a route answered 404, or what its `?? status(…)` said.)
+
+**`catch (e)`** binds what failed: `{ name, message }` of the first line of the try block that
+failed, as JavaScript's `catch (e)` does. A throw gives `name: "Error"` and its message; a step that
+can fail gives its own fixed words (`SyntaxError`, "JSON.parse: the text is not valid JSON"), the
+same whatever it was handed. Where the catch runs though no line failed (a value the block makes
+didn't arrive, below), `e` is nothing, and so is `e.message`: a record holding it is nothing too,
+and an answer made of it answers 404, so say what to answer there, `e?.message ?? "…"` or
+`e ? … : …`. (In JavaScript a missing value read so throws a `TypeError`, and `e` is never
+nothing; Holon's missing value isn't a failure, §6.5a.)
+
+```ts
+route.post("/parse", (req) => {
+  try {
+    return JSON.parse(req.json.text)
+  } catch (e) {
+    return status(400, { error: e.message }) // "JSON.parse: the text is not valid JSON"
+  }
+})
+```
+
+The try block succeeds where every value it makes arrives and no line of it failed: a failure that
+no value it tests says (`typeof JSON.parse(t)`, which is `"undefined"` where the parse failed, or
+`JSON.parse(t) ?? 0`) runs the catch too, as in JavaScript.
 
 **A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
 `xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps) ends the handler
@@ -3030,17 +3064,13 @@ absence:
   what failed). So the requests a try block makes go one after another, each in a round of its
   own, where elsewhere those that don't read each other go together. Its answer's arriving is part
   of `ok`, so a failed request reaches the catch.
-- `catch (e)` is refused, "write `catch { … }`; the reason is in the run's log": a failure carries
-  no reason as a value yet (the L4's slice 10). A `return` or `throw` in `finally`, and a `switch`
-  that returns inside a try block, come in later slices.
+- A `return` or `throw` in `finally`, and a `switch` that returns inside a try block, come in
+  later slices. A `catch` names its error with a plain name, `catch (e)`; `catch ({ message })`
+  is refused.
 
 These differ from JavaScript today and are owed, each to be made to run as JavaScript or be
 refused:
 
-- **A `throw` no catch catches doesn't end the run as a failure.** `if (req.json.bad) throw new
-  Error("bad")` in a route answers 404, where JavaScript answers 500; a function that throws gives
-  nothing and its caller's lines below the call still run. The steps above end a run; `throw` is
-  still a `return` of nothing (above).
 - **An action whose step failed still answers its start.** An action's lines below a failed step
   don't run, but what it returns is still answered to the route that started it.
 - **A field of a function's one value.** A function that returns one name (`const p = …; return
@@ -3205,7 +3235,7 @@ The error catalogue the reader and the lowering produce, each with the span it p
 | a method's function (`map`'s, `filter`'s…) isn't async | the function |
 | no leaf does `.m(…)`: do it in a `js()` function | the method |
 | a loop | the statement |
-| `catch (e)`: write `catch { … }`; the reason is in the run's log | the name |
+| catch takes a name, `catch (e)`: `e.name` and `e.message` are what failed | the name |
 | a throw throws `new Error(message)` | the throw |
 | nothing in this try can fail, so its catch never runs | the `try` |
 | a `finally` holds writes and calls: a return or a throw in it comes later | the `finally` |

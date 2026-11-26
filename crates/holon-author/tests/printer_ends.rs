@@ -189,6 +189,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // 2b.
     "client-credentials, http_request-19 (onto guard-22) and json_parse-29 (onto request-0)",
     "early-answer-above-wait.holon.ts, channel_send-16 (onto await-3)",
+    // 2e: its sample, a call of `quantity` moved onto its route's start.
+    "error-reasons, quantity-73 (onto request-64)",
     "refund-review, store_write-38 (onto await-20)",
     // 2b.
     "trading-bot, collection_put-156 (onto guard-163)",

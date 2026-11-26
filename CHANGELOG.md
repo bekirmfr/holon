@@ -48,9 +48,37 @@
   the lines after it don't run. The `dexpaprika` sample reads its answer's body in a
   `try { … } catch { … }`, so a body that isn't JSON is still answered as its text.
   Who notices: a handler or function with such a step outside a `try` and lines below it; for
-  text the step can't read, those lines no longer run. A `throw` that nothing catches is not yet a
-  failure: a route still answers 404, and a function that throws still lets its caller go on.
-  Flows with such a step get a new fingerprint.
+  text the step can't read, those lines no longer run. Flows with such a step get a new
+  fingerprint.
+
+- **`catch (e)` says what failed, and a `throw` nothing catches is a failure.** In
+  `try { const o = JSON.parse(req.body); return o.id } catch (e) { return status(400, { error: e.message }) }`,
+  `e.name` and `e.message` are what failed: `SyntaxError` and the parse's words for a body that
+  isn't JSON, `Error` and the throw's text for `throw new Error("…")`. Before, a catch could take
+  no name (`catch (e)` was refused). A `throw` outside a `try` now ends its handler and every
+  function that called it, as an exception does in JavaScript: a route whose function throws for
+  an order with no lines answered 404 and let the lines after the call run; now nothing below the
+  throw runs, writes above it are kept, and the route answers 500 with the throw's text
+  (`{"error": "an order has lines"}`). A `try` around it catches it, and `catch (e)` reads the
+  text. A `try` whose failing line still gives a value (`return typeof JSON.parse(t)`, or
+  `JSON.parse(t) ?? 0`) now runs its catch when the line fails, as in JavaScript; before, the
+  block succeeded with `"undefined"` or `0`. When the thrown text is computed from a
+  secret, `e.message` is the secret's, held as any value made from it is. Where the catch runs
+  though no line failed (a value the block makes never arrived, as `req.json.a.b` with no `a`),
+  `e` is nothing: write `e?.message ?? "…"` to answer for it, or the answer is nothing and the
+  route answers 404. Only `catch (e)` is taken: `catch ({ message })` is refused, naming
+  `catch (e)`. The `intake` sample's `/check` answers what the throw said
+  (`422 {"error":"an order has lines"}`, and `422 {"error":"not an order"}` for a body with no
+  lines at all, where both answered `422 {"error":"no value to answer with"}`), and the new
+  `error-reasons` sample shows `catch (e)`, a caught `throw` and a route whose failure nothing
+  catches. A canvas with a step that can fail under an `if` in a `try`, and a write after the
+  `if` (`try { if (x) JSON.parse(t); state.k = 1 } catch {}`), was refused as text that would run
+  another flow; it is now written, the write in a `try` of its own. The `tsconfig.json` that
+  `holon types` writes sets `useUnknownInCatchVariables` off, so TypeScript reads `e.message` in
+  a catch as Holon does.
+  Who notices: a flow with a `throw` outside a `try`; a route that answered 404 for it, or a
+  caller that went on past it, now answers 500 and stops. Flows with a `throw` get a new
+  fingerprint.
 
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you

@@ -1571,9 +1571,9 @@ declare module "holon" {
   export function equals(...args: any[]): any
 
   /**
-   * `fail(message: Text) -> out: Any`
+   * `fail(message: Text, trigger: Any) -> out: Any, failed: Record`
    *
-   * Nothing, with message given to the run's log as the reason: JavaScript's throw new Error(message). What reads it has no value, unless a ?? or a catch gives one.
+   * JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: "Error", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.
    */
   export function fail(...args: any[]): any
 

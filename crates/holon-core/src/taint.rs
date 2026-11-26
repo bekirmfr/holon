@@ -776,7 +776,15 @@ impl<R: Resolver> Walk<'_, R> {
                 // is what a signature is for). A call's is the far side's or the host's, clean as
                 // its answer is, unless a kind of failure the step's own content decides is listed
                 // (`DECIDED_BY_CONTENT`) and it was fed a secret.
+                // A throw's (`fail`) holds its message as it was handed: the message's taint, or
+                // derived where a secret decides whether the throw is reached (its trigger).
+                let thrown = || {
+                    let message = inputs.first().copied().unwrap_or_default();
+                    let reach = if crate::takes_trigger(unit) { inputs.last().copied().unwrap_or_default() } else { Taint::Clean };
+                    if reach > Taint::Clean { Taint::Derived.max(message) } else { message }
+                };
                 let failure = || match crate::CALLS.contains(&name.as_str()) {
+                    _ if name == "fail" => thrown(),
                     true if !crate::DECIDED_BY_CONTENT.is_empty() && most > Taint::Clean => Taint::Derived,
                     true => Taint::Clean,
                     false if value() > Taint::Clean => Taint::Derived,
@@ -2029,6 +2037,14 @@ mod tests {
                     match call {
                         true => assert_eq!(failure, Taint::Clean, "{at}: a call's failure is the far side's"),
                         false => assert_eq!(failure > Taint::Clean, value > Taint::Clean, "{at}: its failure is the secret's where its value is ({value:?}, {failure:?})"),
+                    }
+                    // A throw's failure holds its message as it was handed (catalog `thrown`):
+                    // the secret itself where the message is, which redaction finds there.
+                    if name == "fail" {
+                        if port == 0 && fed.is_empty() {
+                            assert_eq!(failure, Taint::Literal, "{at}: a throw's message is what it was handed");
+                        }
+                        continue;
                     }
                     assert_ne!(failure, Taint::Literal, "{at}: a failure never holds the secret itself");
                 }

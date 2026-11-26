@@ -779,7 +779,24 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     ("http_stream", "TypeError", "fetch failed"),
     ("flow_call", "Error", "the call failed"),
     ("flow_start", "Error", "the start failed"),
+    // `throw new Error(message)`: the one whose message is what it was handed ([`thrown`]), so
+    // its failure holds what made the message (taint.rs).
+    ("fail", "Error", ""),
 ];
+
+/// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
+/// message as text (`""` where it was handed nothing, as `new Error(undefined)` has).
+pub fn thrown(message: Option<&crate::Value>) -> crate::Value {
+    let text = match message {
+        Some(crate::Value::Text(t)) => t.clone(),
+        Some(other) => match crate::primitives::compute("to_text", &[other], &[]) {
+            Some(crate::Value::Text(t)) => t,
+            _ => String::new(),
+        },
+        None => String::new(),
+    };
+    failure("Error", &text)
+}
 
 /// The failure leaf `name` gives, if it can fail ([`CAN_FAIL`]): its error's name and message.
 pub fn can_fail(name: &str) -> Option<(&'static str, &'static str)> {
@@ -803,6 +820,8 @@ pub const FAILS_WHEN_REACHED: &[(&str, &str)] = &[
     ("jwt_verify", "jwt_verify: nothing to read"),
     ("pgp_verify", "pgp_verify: nothing to read"),
     ("pgp_key", "pgp_key: nothing to read"),
+    // A throw reached with a message of nothing throws `new Error(undefined)`, whose message is "".
+    ("fail", ""),
 ];
 
 /// The message pure step `name` fails with where it is reached and handed nothing, if it is one

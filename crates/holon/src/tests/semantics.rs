@@ -868,11 +868,10 @@ const KNOWN_FAULTS: &[(&str, &str, &str)] = &[
 /// same steps; then the debt fails the test until it is struck.
 type Owes = fn(&Case) -> bool;
 const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
-    // Found by the websocket grid (2026-11-23): a message block whose answer, returned from a
-    // case, is a start, a request, an upload or another flow's action called.
-    ("a websocket's message returning a call from a case is written back as another flow", Some(Block::Socket), |c| {
-        c.shape == "returned from a case" && matches!(c.mark, "s" | "r" | "u" | "k")
-    }),
+    // Struck by S2 2e (2026-11-26): "a websocket's message returning a call from a case is written
+    // back as another flow" (found by the websocket grid, 2026-11-23: a start, a request, an
+    // upload or another flow's action called, returned from a case). The printer writes an
+    // action's and a socket's switch whose cases return as a route's, with `return` in each case.
     // Struck by C3 (2026-11-24), one mechanism for the three: "the printer writes && / || around
     // an awaited function", "… around a function with a try of its own" and "… around a function
     // that takes a trigger as other steps". The lowering now ties each to the truth of the left

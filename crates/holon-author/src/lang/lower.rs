@@ -1140,6 +1140,38 @@ impl<'a> Lowerer<'a> {
             && self.spans.get(id).is_some_and(|at| !self.tries.iter().any(|t| within(at, t)))
     }
 
+    /// What `catch (e)` binds (ts.rs `caught`, S2 2e): the failure of the `try` block written at
+    /// `tried`, the first that arrived of its steps that can fail (only one can: the lines below
+    /// one that failed aren't reached), `coalesce(a = f, b = the rest)`; a `try` inside it with a
+    /// catch of its own catches its own. Where it has none, nothing: `guard(false, false)`.
+    fn caught(&mut self, tried: Span, at: Span) -> R<Val> {
+        let inner: Vec<Span> = self.tries.iter().filter(|t| **t != tried && within(t, &tried)).copied().collect();
+        let steps: Vec<String> = self
+            .cur()
+            .created
+            .iter()
+            .filter(|id| {
+                self.b.data(id).is_some_and(|d| match &d.body {
+                    crate::canvas::PlacedBody::Primitive => holon_core::given_nothing(&d.name).is_some(),
+                    crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
+                    _ => false,
+                }) && self.spans.get(*id).is_some_and(|s| within(s, &tried) && !inner.iter().any(|t| within(s, t)))
+            })
+            .cloned()
+            .collect();
+        let mut it = steps.iter().rev();
+        let Some(last) = it.next() else {
+            let no = self.node("const", &[("value".into(), "false".into()), ("type".into(), "Boolean".into())], at)?;
+            return self.node_with("guard", &[], &[("cond", no.clone()), ("value", no)], at);
+        };
+        let mut acc = self.failed_of(last);
+        for id in it {
+            let f = self.failed_of(id);
+            acc = self.node_with("coalesce", &[], &[("a", f), ("b", acc)], at)?;
+        }
+        Ok(acc)
+    }
+
     /// The `failed` output of node `id`.
     fn failed_of(&self, id: &str) -> Val {
         let outputs = self.b.data(id).map(|d| d.outputs.clone()).unwrap_or_default();
@@ -1209,6 +1241,11 @@ impl<'a> Lowerer<'a> {
             // A call of a function is tied whatever the function is (ts.rs `calls_function`): one
             // that only computes has no trigger, and nothing to hold back.
             if self.placed > functions {
+                return Ok(());
+            }
+            // What a `catch (e)` gave is nothing already where nothing in its try was reached:
+            // no step of its own to tie (ts.rs ties a `let` given it under an `if`).
+            if matches!(&s.kind, StmtKind::Bind { value: Expr { kind: ExprKind::Caught { .. }, .. }, .. }) {
                 return Ok(());
             }
             return err(after.span, "`after` ties a write or a call to what it names: this statement makes none");
@@ -2471,6 +2508,7 @@ impl<'a> Lowerer<'a> {
                 self.node_with("concat", &[], &inputs, e.span)
             }
             ExprKind::Name(n) => self.name(n, e.span),
+            ExprKind::Caught { tried } => self.caught(*tried, e.span),
             ExprKind::Secret(n) if !self.secrets.contains(n) => err(e.span, format!("\"{n}\" isn't a secret this flow imports: import key from \"secret:{n}\"")),
             ExprKind::Secret(n) => self.node("secret", &[("name".into(), n.clone())], e.span),
             ExprKind::State(k) => {

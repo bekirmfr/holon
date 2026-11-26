@@ -170,7 +170,7 @@ pub fn origin(root: &Unit, resolver: &impl Resolver, seen: &impl Seen, at: &[u32
 /// inputs a call may leave out. Any other leaf gives nothing when an input it is wired gave
 /// nothing. A call is held when one is absent (eval.rs `held_when_absent`), so it is one of
 /// those.
-fn runs_without_an_input(name: &str) -> bool {
+pub fn runs_without_an_input(name: &str) -> bool {
     matches!(name, "guard" | "coalesce" | "and" | "or" | "default" | "has_value")
         || (crate::primitives::has_optional_ports(name) && !CALLS.contains(&name))
         || PASSES_EXTRA.contains(&name)

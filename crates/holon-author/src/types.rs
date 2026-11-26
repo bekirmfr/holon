@@ -14,7 +14,8 @@ const VOCABULARY: &str = include_str!("holon.d.ts");
 
 /// Beside it: no DOM and no Node, so `fetch`, `console` and `setTimeout` are unknown names, as
 /// they are to Holon; strict but for `noImplicitAny`, as a function's parameters needn't have
-/// types, and `strictNullChecks`, as absence goes through plain `.` in Holon.
+/// types, and `strictNullChecks`, as absence goes through plain `.` in Holon, and
+/// `useUnknownInCatchVariables`, as `catch (e)`'s `e` is `{ name, message }` in Holon (S2 2e).
 pub const TSCONFIG: &str = r#"{
   "compilerOptions": {
     "target": "esnext",
@@ -25,6 +26,7 @@ pub const TSCONFIG: &str = r#"{
     "strict": true,
     "noImplicitAny": false,
     "strictNullChecks": false,
+    "useUnknownInCatchVariables": false,
     "noEmit": true
   }
 }

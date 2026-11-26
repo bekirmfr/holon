@@ -41,6 +41,13 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
 /// where its text isn't JSON. A call is answered by nobody here, so it never fails.
 fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
     let mut outs = vec![None; unit.outputs.len().max(1)];
+    // A throw, reached, fails with what it was handed (eval.rs's `Body::Fail`).
+    if name == "fail" {
+        if let Some(at) = crate::catalog::failed_output(unit) {
+            outs[at] = Some(crate::thrown(inputs.first().and_then(Option::as_ref)));
+        }
+        return outs;
+    }
     if let (Some(at), Some((error, message))) = (crate::catalog::failed_output(unit), crate::catalog::can_fail(name)) {
         // A reviver's parse is handed its trigger too, last; reached, as here (held otherwise).
         let given = if reviver(unit) && inputs.len() == unit.inputs.len() && crate::takes_trigger(unit) { &inputs[..inputs.len() - 1] } else { inputs };

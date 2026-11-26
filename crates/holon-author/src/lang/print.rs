@@ -376,6 +376,10 @@ struct Group<'g> {
     caught: HashSet<String>,
     sunk: HashSet<String>,
     chain: Chain,
+    /// S2 2e: the steps that can fail whose failure is read (what `catch (e)` binds, lower.rs
+    /// `caught`): each written in a `try` of its own, its failure given a name in the catch,
+    /// `try { p = JSON.parse(t) } catch (e) { failure = e }`.
+    read_failure: HashSet<String>,
 }
 
 impl<'g> Group<'g> {
@@ -388,6 +392,19 @@ impl<'g> Group<'g> {
             .map(|n| n.id.clone())
             .collect();
         let (nodes, wires, block_tied, beside, in_arm, chain) = without_block_ties(nodes, wires, &outs);
+        // What reads a failure once the chain, the respond's and the function's are gone: what
+        // `catch (e)` binds (2e).
+        // (The function's `failed` output is read past the block, not in it.)
+        let read_failure: HashSet<String> = wires
+            .iter()
+            .filter(|(_, to, _)| nodes.iter().any(|n| n.id == *to))
+            .filter_map(|(s, _, _)| match s {
+                Src::Node { id, output } if output == holon_core::FAILED && nodes.iter().any(|n| n.id == *id && fails_on_reach(n)) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut caught = caught;
+        caught.extend(read_failure.iter().cloned());
         let ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
         let mut incoming = HashMap::new();
         let mut consumers: HashMap<(String, String), usize> = HashMap::new();
@@ -447,7 +464,7 @@ impl<'g> Group<'g> {
             })
             .cloned()
             .collect();
-        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, sunk, chain }
+        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, sunk, chain, read_failure }
     }
 
     fn node(&self, id: &str) -> &'g Node {
@@ -679,6 +696,26 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         }
         failures.extend(found);
     }
+    // Only those the respond takes or the function's `failed` output gives: one read otherwise
+    // is what a `catch (e)` binds (lower.rs `caught`, 2e), written as the text reads it.
+    let answered = |id: &str| -> bool {
+        let (mut todo, mut seen) = (vec![id.to_string()], HashSet::new());
+        while let Some(id) = todo.pop() {
+            if outs.iter().any(|(n, o, port)| *n == id && o == "out" && port == holon_core::FAILED) {
+                return true;
+            }
+            for (_, to, input) in wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if *f == id)) {
+                if input == "failed" && by_id.get(to.as_str()).is_some_and(|n| n.is_template("respond")) {
+                    return true;
+                }
+                if failures.contains(to) && seen.insert(to.clone()) {
+                    todo.push(to.clone());
+                }
+            }
+        }
+        false
+    };
+    let failures: HashSet<String> = failures.iter().filter(|f| answered(f)).cloned().collect();
     gone.extend(links.iter().cloned());
     for (to, _, parts) in &chain_held {
         if parts.iter().all(|p| !gone.contains(p)) {
@@ -2927,7 +2964,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     /// (`Group::in_arm`) is written in its branch, inline, and the statement it is in gets the
     /// `try` (`binding`).
     fn uncaught_here(&self, node: &Node) -> bool {
-        self.g.caught.contains(&node.id)
+        // One whose failure is read is in a `try` of its own wherever it is (2e).
+        (self.kind != Kind::Lambda && self.g.read_failure.contains(&node.id))
+            || self.g.caught.contains(&node.id)
             && match self.kind {
                 Kind::Lambda => false,
                 // A route's answer reads every failure outside a `try` (lower.rs `respond`).
@@ -2936,7 +2975,8 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 // (lower.rs `link`), as a caught one: written as it is where every step that does
                 // something is made from it, as it would read back the same; else in a `try`, or
                 // a line below it doing something would read back past it.
-                _ => self.g.sunk.contains(&node.id) || self.g.nodes.iter().any(|n| n.id != node.id && !fails_on_reach(n) && n.data.inputs.iter().any(|p| p.name == TRIGGER) && !self.reaches(&node.id, &n.id)),
+                // A throw's `fail` below is such a line too (2e): it is tied where it is reached.
+                _ => self.g.sunk.contains(&node.id) || self.g.nodes.iter().any(|n| n.id != node.id && (!fails_on_reach(n) || n.data.name == "fail") && n.data.inputs.iter().any(|p| p.name == TRIGGER) && !self.reaches(&node.id, &n.id)),
             }
     }
 
@@ -2958,9 +2998,58 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         false
     }
 
+    /// The output that is the failure of `steps` together, as a `try` holding them gives it: one
+    /// step's `failed`, or the `coalesce` of theirs (first failed first) reading each once.
+    fn failure_of(&self, steps: &HashSet<String>) -> Option<(String, String)> {
+        if steps.len() == 1 {
+            return steps.iter().next().map(|id| (id.clone(), holon_core::FAILED.to_string()));
+        }
+        fn leaves(g: &Group, id: &str, into: &mut Vec<String>) -> bool {
+            let of = |id: &str| g.nodes.iter().find(|n| n.id == id).copied();
+            if !of(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == "coalesce") {
+                return false;
+            }
+            ["a", "b"].iter().all(|input| match g.incoming.get(&(id.to_string(), input.to_string())) {
+                Some(Src::Node { id: f, output }) if output == holon_core::FAILED && of(f).is_some_and(fails_on_reach) => {
+                    into.push(f.clone());
+                    true
+                }
+                Some(Src::Node { id: c, output }) if output == "out" => leaves(g, c, into),
+                _ => false,
+            })
+        }
+        self.g.nodes.iter().find_map(|n| {
+            let mut found = Vec::new();
+            (leaves(self.g, &n.id, &mut found) && found.len() == steps.len() && found.iter().all(|f| steps.contains(f))).then(|| (n.id.clone(), "out".to_string()))
+        })
+    }
+
     /// `name = text`, in a `try` of its own where `node` is [`Self::caught`]; else `const`.
     fn binding(&mut self, node: &Node, name: String, text: String) -> Stmt {
         let arm = self.touched.iter().any(|id| self.g.in_arm.contains(id) && self.g.nodes.iter().any(|n| n.id == *id && self.uncaught_here(n)));
+        if self.caught(node) && self.g.read_failure.contains(&node.id) {
+            // Its failure read (2e): named in the catch, as `catch (e)` gives it; the try's own
+            // test reads its value alone, and the name is nothing where it gave one.
+            let failure = self.fresh_name("failure");
+            self.captured.insert((node.id.clone(), holon_core::FAILED.to_string()), failure.clone());
+            let mut s = self.statement(format!("try {{\n{name} = {text}\n}} catch (e) {{\n{failure} = e\n}}"));
+            s.declares = Some(format!("{name}\nlet {failure}"));
+            return s;
+        }
+        // Steps in its branches whose failure is read: the statement is the `try`, and what
+        // `catch (e)` gives is the failure of the steps in it, the first that failed (lower.rs
+        // `caught`).
+        let failing: HashSet<String> = self.touched.iter().filter(|id| self.g.in_arm.contains(*id) && self.g.nodes.iter().any(|n| n.id == **id && fails_on_reach(n))).cloned().collect();
+        if arm
+            && failing.iter().any(|id| self.g.read_failure.contains(id))
+            && let Some(key) = self.failure_of(&failing)
+        {
+            let failure = self.fresh_name("failure");
+            self.captured.insert(key, failure.clone());
+            let mut s = self.statement(format!("try {{\n{name} = {text}\n}} catch (e) {{\n{failure} = e\n}}"));
+            s.declares = Some(format!("{name}\nlet {failure}"));
+            return s;
+        }
         if self.caught(node) || arm {
             let mut s = self.statement(format!("try {{\n{name} = {text}\n}} catch {{}}"));
             s.declares = Some(name);
@@ -2969,13 +3058,40 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         self.statement(format!("const {name} = {text}"))
     }
 
+    /// `s`, a statement that isn't a binding (a write, a send), in a `try` of its own where it holds
+    /// a step placed in a branch of a choice whose failure is caught there (`uncaught_here`), as
+    /// [`Self::binding`] writes a binding: `try { state.k = c ? JSON.parse(t) : … } catch {}`.
+    /// Bare, the step's failure would end the lines below it (lower.rs `chain_past`); in the
+    /// `try`, a failure leaves the statement undone, which the step's absent value does too.
+    fn arm_try(&mut self, mut s: Stmt) -> Stmt {
+        let arm = s.nodes.iter().any(|id| self.g.in_arm.contains(id) && self.g.nodes.iter().any(|n| n.id == *id && self.uncaught_here(n)));
+        if !arm {
+            return s;
+        }
+        let failing: HashSet<String> = s.nodes.iter().filter(|id| self.g.in_arm.contains(*id) && self.g.nodes.iter().any(|n| n.id == **id && fails_on_reach(n))).cloned().collect();
+        if failing.iter().any(|id| self.g.read_failure.contains(id))
+            && let Some(key) = self.failure_of(&failing)
+        {
+            let failure = self.fresh_name("failure");
+            self.captured.insert(key, failure.clone());
+            s.text = format!("try {{\n{}\n}} catch (e) {{\n{failure} = e\n}}", s.text);
+            s.declares = Some(failure);
+            return s;
+        }
+        s.text = format!("try {{\n{}\n}} catch {{}}", s.text);
+        s
+    }
+
     /// Whether `node` is a call placed in a branch of a choice (`Group::in_arm`) read once besides
     /// what it makes, which leaves by the function's outputs: written in its branch.
     fn in_arm_once(&self, node: &Node) -> bool {
         // What it makes or what its calls answered, leaving by an output (`call_outputs`).
         // A leaf's call (a start, a request) leaves by a port of its own (`calls`).
         let handed = self.g.outs.iter().filter(|(id, output, port)| *id == node.id && (self.calls.contains(port) || node.data.outputs.iter().skip(1).any(|o| o.name == *output))).count();
-        self.g.in_arm.contains(&node.id) && self.g.consumed_total(node) == handed + 1
+        // Its failure is no value: read by `catch (e)`, the statement's (`binding`); given by the
+        // function's `failed`, the function's.
+        let failure = if fails_on_reach(node) { self.g.consumed(&node.id, holon_core::FAILED) } else { 0 };
+        self.g.in_arm.contains(&node.id) && self.g.consumed_total(node) == handed + failure + 1
     }
 
     /// Whether `node` is a call its block makes when reached (tied to the block's trigger) that,
@@ -3325,8 +3441,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 }
             }
         }
-        // A route answering a match: a `switch` whose cases return.
-        if self.kind == Kind::Route
+        // A route answering a match: a `switch` whose cases return. An action's and a socket's
+        // too (2e): a case that throws is an exit, which `picked = fail(…)` doesn't read back as.
+        if matches!(self.kind, Kind::Route | Kind::Action)
             && let Some(respond) = self.g.nodes.iter().find(|n| n.is_template("respond"))
             && respond.param("headers") != "true"
             && respond.param("status_input") != "true"
@@ -3609,7 +3726,8 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             }
             if self.auto.contains(id) {
                 self.begin();
-                let mut s = self.effect_statement(node)?;
+                let s = self.effect_statement(node)?;
+                let mut s = self.arm_try(s);
                 self.after_of(node, &mut s)?;
                 autos.insert(id.clone(), s);
                 continue;
@@ -3653,12 +3771,13 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 if !self.handler() {
                     return Err(format!("the function's {} leaves through no output, which TypeScript can't say: wire it to one", node.data.name));
                 }
-                let mut s = if effect {
+                let s = if effect {
                     self.effect_statement(node)?
                 } else {
                     let text = self.render(node, "")?.0;
                     self.statement(text)
                 };
+                let mut s = self.arm_try(s);
                 self.after_of(node, &mut s)?;
                 stmts.push(s);
                 continue;
@@ -4103,6 +4222,18 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     fn ok(&self, ts: &str) -> bool {
         let lowered = local_name(ts);
         is_identifier(ts) && !self.p.avoid.contains(ts) && !self.used.contains(ts) && !self.lowered.contains(&lowered) && !self.p.avoid.contains(&lowered) && ts_name(&lowered) == ts && !ts.starts_with('$')
+    }
+
+    /// A name of the block's own from `base`: `base`, else `base_2`, `base_3`, ….
+    fn fresh_name(&mut self, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut n = 2;
+        while !self.ok(&name) {
+            name = format!("{base}_{n}");
+            n += 1;
+        }
+        self.claim(&name);
+        name
     }
 
     fn claim(&mut self, ts: &str) {

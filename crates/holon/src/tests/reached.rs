@@ -489,6 +489,78 @@ fn rows() -> Vec<Row> {
             today: Today::Differs(&A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD, "answers \"a!\""),
             long: None,
         },
+        // S2 2e: `catch (e)` gives what failed, and a try's catch runs where a step in it failed,
+        // whether or not what the try returns says so.
+        Row {
+            name: "catch (e) answering the name of what failed",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-32\", { port: 19655 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = JSON.parse(req.json.text)\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"SyntaxError\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "typeof of a parse that fails, in a try",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-33\", { port: 19656 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"caught\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "catch (e) of a parse in a branch of a choice",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-34\", { port: 19657 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+            request: r#"{"raw":true,"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"SyntaxError\"",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\n\nflow(\"reached-34-long\", { port: 19658 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = !req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+                "answers \"{bad\"",
+            )),
+        },
+        Row {
+            name: "the second of two parses failing, the catch writing the name of what failed",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-35\", { port: 19659 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const a = JSON.parse(req.json.a)\n    state.a = a\n    const b = JSON.parse(req.json.b)\n    return \"both\"\n  } catch (e) {\n    state.err = e.name\n    return \"bad\"\n  }\n})\n",
+            request: r#"{"a":"1","b":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"bad\"; writes a = 1, err = \"SyntaxError\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        // S2 2e: a throw is a step that fails where it is reached.
+        Row {
+            name: "a throw nothing catches, in a route",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36\", { port: 19660 })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
+            request: r#"{"bad":true}"#,
+            answer: true,
+            javascript: "answers 500; writes before = 1",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36-long\", { port: 19661 })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (!req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
+                "answers \"fine\"; writes after = 1, before = 1",
+            )),
+        },
+        Row {
+            name: "a function's throw, caught by its caller with catch (e)",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-37\", { port: 19662 })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    return check(req.json.n)\n  } catch (e) {\n    return e.name + \": \" + e.message\n  }\n})\n",
+            request: r#"{"n":5}"#,
+            answer: true,
+            javascript: "answers \"Error: over 5\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function's throw nothing catches, a write below its call",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-38\", { port: 19663 })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  const n = check(req.json.n)\n  ++state.c\n  return n\n})\n",
+            request: r#"{"n":5}"#,
+            answer: true,
+            javascript: "answers 500",
+            today: Today::AsJavascript,
+            long: None,
+        },
     ]
 }
 
