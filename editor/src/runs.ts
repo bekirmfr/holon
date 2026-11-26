@@ -83,13 +83,20 @@ export function runActions(e: LogEntry): { label: string; title: string; color: 
   return acts;
 }
 
-/** How a run ended: answered, failed (an error, or a 5xx it answered), or waiting for an
- *  approval or an event at a waiting point (a durable run's part). */
+/** How a run ended: answered, failed (an error, a 5xx it answered, or a line of its handler that
+ *  failed outside a `try`), or waiting for an approval or an event at a waiting point (a durable
+ *  run's part). */
 export type Outcome = "ok" | "failed" | "waiting";
 export function runOutcome(e: LogEntry): Outcome {
-  if (e.error !== null || (e.status ?? 0) >= 500) return "failed";
+  if (e.error !== null || (e.status ?? 0) >= 500 || uncaughtSaid(e) !== null) return "failed";
   if ((e.parked ?? []).length > 0) return "waiting";
   return "ok";
+}
+
+/** Why a line of its handler failed outside a `try`, as its record says it; none where it didn't,
+ *  or where that is withheld (a secret's to say, in every run of its handler). */
+export function uncaughtSaid(e: LogEntry): string | null {
+  return e.uncaught != null && !e.uncaught.startsWith("‹withheld") ? e.uncaught : null;
 }
 
 /** How a run's answer is headed: by its status, or by none for a run that has none (an action's,

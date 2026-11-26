@@ -1441,6 +1441,10 @@ export type LogEntry = {
   performed: PerformedEntry[];
   response_body: string | null;
   error: string | null;
+  /** Why a line of its handler failed outside a `try` (S2): "Name: message". What it did before
+   *  that line stands. "‹withheld: …›" in every run of a handler where whether it failed is a
+   *  secret's to say; absent where it didn't fail. */
+  uncaught?: string;
   /** When each step ran (absent from servers before it was recorded). */
   timeline?: NodeTiming[];
   /** The outbound requests it made, round by round (absent when none). */

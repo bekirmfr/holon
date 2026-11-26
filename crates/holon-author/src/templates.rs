@@ -60,7 +60,12 @@ use serde::Serialize;
 use crate::wire::{frozen_value, WParam, WPort, WType};
 
 /// The templates, in palette order.
-pub const TEMPLATES: &[&str] = &["request", "respond", "websocket", "stripe_verify", "every", "on_file", "on_mail", "on_feed", "on_queue", "action"];
+pub const TEMPLATES: &[&str] = &["request", "respond", "websocket", "stripe_verify", "every", "on_file", "on_mail", "on_feed", "on_queue", "action", "uncaught"];
+
+/// The output an `uncaught` node gives a handler's uncaught failure on, and the name the handler's
+/// unit keeps it under: the host reads a run's failure off the output so named (S2, 2f). A route
+/// answers its own, 500 through its respond's `failed`.
+pub const UNCAUGHT: &str = "uncaught";
 
 /// The templates a handler's run starts at: each says how its runs are recorded (`log`).
 pub const HANDLERS: &[&str] = &["request", "websocket", "every", "on_file", "on_mail", "on_feed", "on_queue", "action"];
@@ -214,6 +219,9 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "action" => {
             "An action: a run by hand, by the name set on the node, with input, what was sent (a JSON value; {} when nothing). A respond it wires to gives the answer. Everything wired to it is that run: its writes and calls out are tied to it. Beside a flow's routes, it shares their state."
         }
+        "uncaught" => {
+            "A handler's uncaught failure, for a handler that answers no request (a clock, a file, a mail, a feed, a queue, a websocket's block, an action): the first failure no try caught, {name, message}. Where it arrives the run is a failed run, with its name and message as why; an action answers 500 with the message, and a flow that awaited it gets a failure. Placed by the text, for the handler's lines that can fail outside a try."
+        }
         "stripe_verify" => {
             "Checks a Stripe webhook's signature as Stripe's own libraries do: the HMAC-SHA256 of the timestamp and raw body under the endpoint's secret, compared in constant time with each v1 signature (any one matching passes, as while a secret is rolled), the timestamp within tolerance seconds of now. Gives the event (the body parsed) only when it verifies; otherwise nothing, so a respond refuses it."
         }
@@ -258,6 +266,7 @@ pub fn interface(name: &str, params: &[WParam]) -> Option<Interface> {
         "on_feed" => Interface { inputs: vec![], outputs: vec![WPort::new("event", Record)], hidden_inputs: false },
         "on_queue" => Interface { inputs: vec![], outputs: vec![WPort::new("message", Record)], hidden_inputs: false },
         "action" => Interface { inputs: vec![WPort::new("input", Any)], outputs: vec![WPort::new("input", Any)], hidden_inputs: true },
+        "uncaught" => Interface { inputs: vec![WPort::new("failed", Record)], outputs: vec![WPort::new(UNCAUGHT, Record)], hidden_inputs: false },
         "stripe_verify" => Interface {
             inputs: vec![request(), WPort::new("secret", Text), WPort::new("now", Number)],
             outputs: vec![WPort::new("event", Any), WPort::new("verified", Boolean)],
@@ -295,6 +304,7 @@ pub fn defaults(name: &str) -> Option<Vec<WParam>> {
         "on_feed" => vec![f("feed", "prices"), f("log", "")],
         "on_queue" => vec![f("queue", "payouts"), f("log", "")],
         "action" => vec![f("name", "run"), f("log", "")],
+        "uncaught" => vec![],
         _ => return None,
     })
 }
@@ -574,6 +584,10 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
             action_name(params)?;
             Ok(composite(vec![], vec![e(B, 0, B, 0)], inputs, outputs))
         }
+
+        // The handler's uncaught failure, passed through to the handler's outputs, where the host
+        // reads it by its name ([`UNCAUGHT`]).
+        "uncaught" => Ok(composite(vec![], vec![e(B, 0, B, 0)], inputs, outputs)),
 
         // respond
         _ => {

@@ -13,7 +13,7 @@ import type { WValue } from "./holon";
 import { secretUses, witnessed, type Witness } from "./flowFacts";
 import { executionOrder, nodeTimings } from "./replay";
 import type { Route } from "./routes";
-import { answeredHead, field, outside, runLabel, runOutcome, startedBy, text } from "./runs";
+import { answeredHead, field, outside, runLabel, runOutcome, startedBy, text, uncaughtSaid } from "./runs";
 import { downloadRuns, getDeployedDocument, getRun, getSummary, ServerError, type FlowDocument, type LogEntry } from "./server";
 import { useKeys } from "./ui/Keys";
 
@@ -147,6 +147,7 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
         {(run.retries ?? 0) > 0 && <Tile label="ran again" value={String(run.retries)} />}
       </div>
       {run.error && <div className="hl-flow__banner hl-flow__bad">{run.error}</div>}
+      {!run.error && uncaughtSaid(run) && <div className="hl-flow__banner hl-flow__bad">failed: {uncaughtSaid(run)}</div>}
 
       <Section title="Steps">
         {steps.length === 0 ? (

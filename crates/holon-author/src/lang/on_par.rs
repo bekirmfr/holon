@@ -35,6 +35,11 @@ mod tests {
         ("http_stream", "a streamed request placed alone is written as an answer the reader refuses: it is only taken as `respond(sent.body, { stream: true })`"),
         ("await", "a wait drawn on the canvas has none of the hold the text adds after every wait, so its text reads back as other steps"),
         ("approval", "a wait for people drawn on the canvas has none of the hold the text adds after every wait, so its text reads back as other steps"),
+        // S2 2f: the end a handler other than a route's gives its failure outside a `try`, placed
+        // by the text (lower.rs `uncaught_exit`) where a line can fail and written back as that
+        // line (print.rs drops it): it has no text of its own, and a route, where this test places
+        // a template alone, answers its failure itself and refuses it.
+        ("uncaught", "the end of a handler's failure outside a try is the text's own, placed where a line can fail and written back as that line: drawn alone, under a route, it is refused"),
     ];
 
     /// The flow unit `doc` deploys as, in hex.

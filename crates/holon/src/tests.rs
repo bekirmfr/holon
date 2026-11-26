@@ -432,7 +432,14 @@ fn a_clock_runs_history_never_shows_a_secret() {
     assert!(history.contains("\"ticks\":[{"), "it ticked: {history}");
     assert!(!history.contains(value), "the history leaks it: {history}");
     assert!(history.contains("‹secret:api_key v1 #"), "{history}");
-    assert!(!history.contains("c2tfbGl2ZV9rZXB0") && history.contains(secrets::DERIVED_MARK) && !history.contains("‹withheld"), "{history}");
+    assert!(!history.contains("c2tfbGl2ZV9rZXB0") && history.contains(secrets::DERIVED_MARK), "{history}");
+    // What it computed is marked, not withheld; only whether `base64` failed outside a `try` is,
+    // the clock's last output (S2 2f): the secret decides it, in every run.
+    let ticks = body_json(route(&state, &req("GET", "/deployments/leak/history", vec![])));
+    let outputs = ticks["ticks"][0]["outputs"].as_array().unwrap();
+    let (exit, rest) = outputs.split_last().unwrap();
+    assert_eq!(exit["value"], crate::taint::WITHHELD, "{history}");
+    assert!(!serde_json::to_string(rest).unwrap().contains("‹withheld"), "{history}");
     let current = body_json(route(&state, &req("GET", "/deployments/leak/state", vec![])));
     assert!(current["state"].get("encoded").is_none(), "the derived write was refused: {current}");
     assert!(state.deployments.lock().unwrap()["leak"].history[0].outputs.iter().flatten().all(|o| !format!("{o:?}").contains(value)), "not kept either");
@@ -11684,6 +11691,58 @@ fn differs(a: &serde_json::Value, b: &serde_json::Value, at: String, out: &mut V
     }
 }
 
+/// **Guards:** whether a handler other than a route's failed outside a `try` (S2 2f), where a
+/// secret decides it, is said in no run's record: the failed mark and its reason are record
+/// additions, withheld under the strict tie exactly as a route's 500 reason is. An action and a
+/// clock whose `btoa` of the secret fails on one secret (a character past Latin-1) and not on the
+/// other are each run with both: the two records read the same, but for the marks' prints and the
+/// hashes its entry lists, each says its failure `‹withheld›`, and neither is listed as failed.
+///
+/// **Why:** a failed run is listed as one, with why; where that is the secret's to say, listing it
+/// would say which of two secrets the run had.
+///
+/// **If it fails:** a place named differs between the two runs: the failure, or what follows from
+/// it, reached the record in the clear.
+#[test]
+fn whether_a_handler_failed_is_withheld_where_a_secret_decides_it() {
+    let state = claims_state("");
+    let text = "import { action, every, flow } from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\n\nflow(\"tied\")\n\nexport const go = action((input) => {\n  const h = btoa(k)\n  return { h }\n})\n\nevery(\"1s\", () => {\n  state.ticked = true\n  const h = btoa(k)\n})\n";
+    let slug = deploy_text(&state, text, "127.0.0.1:9");
+    let tick = || route(&state, &req("POST", &format!("/deployments/{slug}/tick"), serde_json::to_vec(&serde_json::json!({ "clock": "every 1s" })).unwrap()));
+    let set = |secret: &str| route(&state, &req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap())).status_code;
+    // A tick first, so each run below begins with the state it leaves.
+    assert_eq!(set("live_alpha-key"), 200);
+    assert_eq!(tick().status_code, 200);
+    let mut runs = Vec::new();
+    for secret in ["live_alpha-key", "test_\u{fc}nicode-key"] {
+        assert_eq!(set(secret), 200);
+        route(&state, &req("POST", &format!("/trigger/{slug}/go"), b"{}".to_vec()));
+        assert_eq!(tick().status_code, 200);
+        let entries = log_entries(&state, &slug);
+        runs.push(entries[entries.len() - 2..].to_vec());
+    }
+    let mut wrong = Vec::new();
+    for (one, other) in runs[0].iter().zip(&runs[1]) {
+        let mut at = Vec::new();
+        differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
+        if !at.is_empty() {
+            wrong.push(format!("{}: two secrets, two records:\n  {}", one["kind"], at.join("\n  ")));
+        }
+        for e in [one, other] {
+            if e["uncaught"] != crate::taint::WITHHELD {
+                wrong.push(format!("{}: its failure isn't withheld: {e}", e["kind"]));
+            }
+        }
+    }
+    let heads = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/log/heads"), vec![])));
+    for head in heads["entries"].as_array().unwrap() {
+        if head["failed"] != false {
+            wrong.push(format!("listed as failed: {head}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// **Guards:** a run's record says nothing of what the run computed from a secret. A flow that
 /// computes from its secret in each way a flow does (encoded into a header, beside headers that
 /// are nobody's secret, into a JSON body, answered to the caller, encoded twice and joined,
@@ -20431,6 +20490,73 @@ fn a_call_that_cant_be_made_says_why() {
     assert_eq!(error("g"), None, "granted back");
 }
 
+/// An action whose line fails outside a `try` (S2 2f) doesn't answer its `return`: its run is a
+/// failed one, its record saying why, and whoever ran it is answered 500 with why, as a route's
+/// caller is. A flow that awaited it fails there as an awaited async function that throws does:
+/// reachable by try/catch, a 500 uncaught. A start not awaited goes on, as an unhandled rejection
+/// doesn't stop its caller. An action whose `return` gives nothing is no failure: it answers no
+/// value, as one that only writes.
+#[test]
+fn an_action_that_fails_fails_whoever_awaited_it() {
+    let state = claims_state("");
+    deploy_text(
+        &state,
+        "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"payments\")\n\nexport const pay = action((input) => {\n  const p = JSON.parse(input.text)\n  ++state.n\n  return p\n})\n\nexport const nothing = action((input) => {\n  ++state.m\n  return input.missing\n})\n",
+        "127.0.0.1:9",
+    );
+    deploy_text(
+        &state,
+        "import { flow, route } from \"holon\"\nimport { pay, nothing } from \"flow:payments\"\n\nflow(\"till\", { port: 18321 })\n\nroute.post(\"/awaited\", async (req) => {\n  const paid = await pay(req.json)\n  return paid\n})\n\nroute.post(\"/caught\", async (req) => {\n  try {\n    const paid = await pay(req.json)\n    return paid.answer\n  } catch (e) {\n    return `${e.name}: ${e.message}`\n  }\n})\n\nroute.post(\"/started\", (req) => {\n  const h = pay(req.json)\n  return \"started\"\n})\n\nroute.post(\"/nothing\", async (req) => {\n  const got = await nothing(req.json)\n  return got\n})\n\nroute.post(\"/twice\", async (req) => {\n  const got = await pay(req.json) ?? await pay({ text: \"2\" })\n  return got\n})\n",
+        "127.0.0.1:9",
+    );
+    let bad = r#"{"text":"{bad"}"#;
+    let last = |slug: &str| log_entries(&state, slug).last().cloned().unwrap();
+
+    // Run by a person: 500, with why; the line below it not run.
+    let r = route(&state, &req("POST", "/trigger/payments/pay", bad.as_bytes().to_vec()));
+    let status = r.status_code;
+    let said = body_json(r);
+    assert_eq!(status, 500, "{said}");
+    assert!(said["error"].as_str().is_some_and(|e| e.starts_with("SyntaxError: ")), "{said}");
+    let ran = last("payments");
+    assert!(ran["uncaught"].as_str().is_some_and(|e| e.starts_with("SyntaxError: ")), "{ran}");
+    assert!(!ran["performed"].to_string().contains("StateWrite"), "the line below the failure isn't run: {ran}");
+    let heads = body_json(route(&state, &req("GET", "/deployments/payments/log/heads", vec![])));
+    let head = heads["entries"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(head["failed"], true, "listed as failed: {head}");
+    // Run well, it answers.
+    let r = route(&state, &req("POST", "/trigger/payments/pay", br#"{"text":"{\"ok\":1}"}"#.to_vec()));
+    assert_eq!(r.status_code, 200);
+    assert!(last("payments").get("uncaught").is_none_or(|u| u.is_null()));
+
+    // Awaited by a flow: the caller fails there, a 500; caught, it says what failed.
+    let (status, body, _) = data_call(&state, "till", "POST", "/awaited", bad);
+    assert_eq!(status, 500, "{body}");
+    let (status, body, _) = data_call(&state, "till", "POST", "/caught", bad);
+    assert_eq!((status, body.as_str()), (200, "Error: the call failed (failed)"));
+    assert!(last("payments")["uncaught"].is_string(), "the action's run failed, in its own log");
+    let (status, body, _) = data_call(&state, "till", "POST", "/caught", r#"{"text":"7"}"#);
+    assert_eq!((status, body.as_str()), (200, "7"), "it answers where it doesn't fail");
+
+    // Started, not awaited: the starter goes on; the action's run is a failed one.
+    let (status, body, _) = data_call(&state, "till", "POST", "/started", bad);
+    assert_eq!((status, body.as_str()), (200, "started"));
+    assert!(last("payments")["uncaught"].is_string(), "{}", last("payments"));
+
+    // A `return` that gives nothing is no failure: the call answers its run and no value.
+    let (status, body, _) = data_call(&state, "till", "POST", "/nothing", "{}");
+    assert_eq!(status, 200, "{body}");
+    let got: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(got["run"].is_number() && got.get("error").is_none() && got.get("answer").is_none(), "{got}");
+
+    // `await pay(a) ?? await pay(b)`: where the first fails, the line ends there, as a throw
+    // does in JavaScript, and the second is never made (though the first gave nothing).
+    let before = log_entries(&state, "payments").len();
+    let (status, body, _) = data_call(&state, "till", "POST", "/twice", bad);
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(log_entries(&state, "payments").len(), before + 1, "one call made, not two");
+}
+
 /// A flow isn't called from its own chain, and a chain is only so long (`max_call_depth`).
 #[test]
 fn a_chain_of_calls_is_never_a_loop_and_is_only_so_long() {
@@ -20538,9 +20664,15 @@ fn a_flow_call_sends_and_hands_back_data_only() {
     deploy("maker", server(vec![stage(&state, &make)], None));
     let pull = endpoint(&state, "POST", "/pull", vec![iface("flow_call", vec![frozen("flow", "maker"), frozen("action", "make")])], vec![e(0, 0, BOUNDARY, 0)], 0);
     deploy("puller", server(vec![pull], Some("18343")));
-    let (_, body, _) = data_call(&state, "puller", "POST", "/pull", "{}");
-    assert!(body.contains("\"error\":\"failed\"") && body.contains("has no JSON form"), "{body}");
+    let (status, body, _) = data_call(&state, "puller", "POST", "/pull", "{}");
+    // The call failed (S2 2f: core's `CALL_FAILS`), as an awaited async function that throws: the
+    // route, which reads no failure, has no answer. Why is in what the call was answered, kept
+    // in the caller's record.
+    assert_eq!(status, 500, "{body}");
     assert!(!body.contains("store_write"), "nothing of the effect is handed back: {body}");
+    let rounds = log_entries(&state, "puller").last().unwrap()["rounds"].to_string();
+    assert!(rounds.contains("has no JSON form"), "{rounds}");
+    assert!(!rounds.contains("store_write"), "nothing of the effect is handed back: {rounds}");
 }
 
 // ── The throughput check (docs/L4s/request-path-plan.md, step 1) ─────────────────────────────

@@ -2942,6 +2942,7 @@ mod tests {
             skipped: vec![],
             response_body: Some(t()),
             error: Some(t()),
+            uncaught: Some(t()),
             timeline: vec![NodeTiming { path: vec![0], start_us: 0.0, end_us: 1.0, round: 0, outputs: Some(vec![Some(v())]), reason: Some(t()) }],
             rounds: vec![LoggedRound { exchanges: vec![LoggedExchange { path: vec![0], request: v(), response: v(), start_us: 0.0, end_us: 1.0 }] }],
             run_id: t(),

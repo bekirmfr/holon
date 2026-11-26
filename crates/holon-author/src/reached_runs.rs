@@ -88,7 +88,8 @@ struct Context {
     /// The function whose body it is.
     function: Option<String>,
     /// For each child, in order, its `failed` output where it is a step that can fail once reached:
-    /// a leaf of [`holon_core::FAILS_WHEN_REACHED`], or a call of a function of the flow's with a
+    /// a leaf of [`holon_core::FAILS_WHEN_REACHED`], a call one of whose answers is a failure
+    /// ([`holon_core::fails_once_run`]), or a call of a function of the flow's with a
     /// failure of its own. A handler's lines and a function's past one that failed, outside a
     /// `try`, aren't reached (S2, 2a and 2b; lower.rs `uncaught_step`).
     fails: Vec<Option<usize>>,
@@ -103,7 +104,8 @@ fn fails_of(store: &impl Resolver, unit: &Unit) -> Vec<Option<usize>> {
             let u = store.resolve(h)?;
             let failed = u.outputs.iter().position(|p| p.name == holon_core::FAILED)?;
             match &u.body {
-                UnitBody::Primitive { name } if holon_core::given_nothing(name).is_some() => Some(failed),
+                // A call one of whose answers is a failure too (2f, core's `fails_once_run`).
+                UnitBody::Primitive { name } if holon_core::fails_once_run(name) => Some(failed),
                 UnitBody::Composite { .. } => Some(failed),
                 _ => None,
             }

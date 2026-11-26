@@ -99,7 +99,7 @@ pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
     let node = |id: &str| doc.nodes.iter().find(|n| n.id == id && n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str());
     let feeds = |id: &str| doc.edges.iter().filter(|w| w.source == id).count();
     let composite = |id: &str| doc.nodes.iter().any(|n| n.id == id && matches!(n.data.body, PlacedBody::Composite { .. }));
-    let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && (node(&w.source).is_some_and(|n| holon_core::given_nothing(n).is_some()) || composite(&w.source)));
+    let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && (node(&w.source).is_some_and(holon_core::fails_once_run) || composite(&w.source)));
     let mut steps = HashSet::new();
     for g in doc.nodes.iter().filter(|n| node(&n.id) == Some("guard")) {
         let Some(not) = into(&g.id, "cond").map(|w| w.source.as_str()).filter(|n| node(n) == Some("not") && feeds(n) == 1) else { continue };
@@ -409,6 +409,10 @@ struct Frame {
     /// How many such steps each node was placed past, for those tied when the block ends
     /// (`tie_block`).
     chained: HashMap<String, usize>,
+    /// The calls `a ?? b` falls back to past a left side that can fail outside a `try`, each with
+    /// how many such steps it was placed past (`fallback`): tied by `after` past them too, as the
+    /// next line's would be (`stmt_tied`).
+    past_failure: HashMap<String, usize>,
     /// The `failed` outputs of the steps that can fail outside a `try`, in order, each with its
     /// statement's span: the handler's answer is the first that arrived (respond's `failed`).
     uncaught: Vec<Val>,
@@ -435,6 +439,7 @@ impl Frame {
             entered: None,
             links: vec![],
             chained: HashMap::new(),
+            past_failure: HashMap::new(),
             uncaught: vec![],
             uncaught_at: vec![],
             reach: None,
@@ -841,6 +846,7 @@ impl<'a> Lowerer<'a> {
 
     /// The same for what `a ?? …` falls back to: taken where `a` has no value. `a === a` is
     /// true of a value and nothing of none, so its `!`, or `true` in its place, says which.
+    /// (Where `a` failed it has none either: `fallback` holds the branch past its failure.)
     fn taken_without(&mut self, since: usize, a: &Val, span: Span) -> R<()> {
         if self.cur().branch_fns.len() == since {
             return Ok(());
@@ -860,6 +866,19 @@ impl<'a> Lowerer<'a> {
                 self.node_with("guard", &[], &[("cond", taken), ("value", v.clone())], at)?
             }
             None => v.clone(),
+        };
+        // What `??` falls back to past a step that can fail (`fallback`): where its branch is
+        // taken, held to the chain past that step, outermost, as a line below it is,
+        // `when(has_value(chain), taken)`, so it reads back as the same steps.
+        let v = match self.cur().past_failure.get(id).copied() {
+            Some(depth) => match self.link(depth)? {
+                Some(c) => {
+                    let has = self.node_with("has_value", &[], &[("value", c)], span)?;
+                    self.node_with("guard", &[], &[("cond", has), ("value", v)], span)?
+                }
+                None => v,
+            },
+            None => v,
         };
         self.connect(&v, id, TRIGGER, span)
     }
@@ -1132,7 +1151,9 @@ impl<'a> Lowerer<'a> {
     fn uncaught_step(&self, id: &str) -> bool {
         self.cur().reach.is_some()
             && self.b.data(id).is_some_and(|d| match &d.body {
-                crate::canvas::PlacedBody::Primitive => holon_core::given_nothing(&d.name).is_some(),
+                // A pure step, or a call one of whose answers is a failure (2f: another flow's
+                // action, awaited).
+                crate::canvas::PlacedBody::Primitive => holon_core::fails_once_run(&d.name),
                 // A call of a function of the flow's with a failure of its own (2b).
                 crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
                 _ => false,
@@ -1152,7 +1173,7 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter(|id| {
                 self.b.data(id).is_some_and(|d| match &d.body {
-                    crate::canvas::PlacedBody::Primitive => holon_core::given_nothing(&d.name).is_some(),
+                    crate::canvas::PlacedBody::Primitive => holon_core::fails_once_run(&d.name),
                     crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
                     _ => false,
                 }) && self.spans.get(*id).is_some_and(|s| within(s, &tried) && !inner.iter().any(|t| within(s, t)))
@@ -1224,6 +1245,20 @@ impl<'a> Lowerer<'a> {
         Ok(Some(acc))
     }
 
+    /// S2 (2f): a handler that answers no HTTP request (a clock, a file, a mail, a feed, a queue,
+    /// a websocket's block, an action) leaves its uncaught failure by an `uncaught` node, whose
+    /// output the handler's unit keeps (`templates::UNCAUGHT`): where one arrives the run is a
+    /// failed run, with the failure as why, as an exception no one catches ends a JavaScript
+    /// handler. An action's starter that awaited it gets a failure (calls.rs). None where nothing
+    /// can fail outside a `try`.
+    fn uncaught_exit(&mut self, span: Span) -> R<()> {
+        let Some(failure) = self.uncaught_failure(span)? else { return Ok(()) };
+        let node = self.node("uncaught", &[], span)?;
+        let Val::Out { id, .. } = &node else { unreachable!() };
+        let id = id.clone();
+        self.connect(&failure, &id, "failed", span)
+    }
+
     fn stmt_tied(&mut self, s: &'a Stmt, depth: usize) -> R<()> {
         let Some(after) = &s.after else { return self.stmt_kind(s) };
         let (before, functions) = (self.cur().created.len(), self.placed);
@@ -1263,7 +1298,14 @@ impl<'a> Lowerer<'a> {
             };
             let reached = self.entered(tie, after.span)?;
             for id in &sinks {
-                self.tie(&reached, id, after.span)?;
+                // What `??` falls back to past a step that can fail is held to that chain by
+                // `tie` itself.
+                if self.cur().past_failure.contains_key(id) {
+                    let plain = self.entered(v.clone(), after.span)?;
+                    self.tie(&plain, id, after.span)?;
+                } else {
+                    self.tie(&reached, id, after.span)?;
+                }
             }
         }
         if let Some(name) = held {
@@ -1340,7 +1382,8 @@ impl<'a> Lowerer<'a> {
         let untied: Vec<String> = self.cur().created.iter().filter(|id| self.untied(id)).cloned().collect();
         for id in &untied {
             // Past a step that can fail outside a `try`, to the chain its line was read under.
-            let depth = self.cur().chained.get(id).copied().unwrap_or(0);
+            // (What `??` falls back to past one is held to it by `tie`, outermost.)
+            let depth = if self.cur().past_failure.contains_key(id) { 0 } else { self.cur().chained.get(id).copied().unwrap_or(0) };
             let v = self.link(depth)?.unwrap_or_else(|| v.clone());
             self.tie(&v, id, span)?;
         }
@@ -1667,10 +1710,22 @@ impl<'a> Lowerer<'a> {
     /// that writes is answered. A call's answer is the far side's, not the block's to give, so
     /// `route_spec` never takes it for the block's answer.
     fn answer_nothing(&mut self, from: &str, port: &str, span: Span) -> R<()> {
-        let node = self.node("respond", &[("status".to_string(), "204".to_string()), ("missing".to_string(), "404".to_string())], span)?;
+        // A route's call that failed outside a `try` is its 500, as its `return`'s would be (S2
+        // 2f: an awaited call of another flow's action can fail). Another handler's failure ends
+        // at its `uncaught` step (`uncaught_exit`).
+        let http = self.b.data(from).is_some_and(|d| d.name == "request");
+        let failed = if http { self.uncaught_failure(span)? } else { None };
+        let mut params = vec![("status".to_string(), "204".to_string()), ("missing".to_string(), "404".to_string())];
+        if failed.is_some() {
+            params.push(("failed".to_string(), "true".to_string()));
+        }
+        let node = self.node("respond", &params, span)?;
         let Val::Out { id, .. } = &node else { unreachable!() };
         let id = id.clone();
         self.b.wire(from, port, &id, "request").or_else(|e| err(span, e))?;
+        if let Some(failure) = failed {
+            self.connect(&failure, &id, "failed", span)?;
+        }
         match &mut self.frame().kind {
             FrameKind::Route { responded, .. } | FrameKind::Action { responded, .. } | FrameKind::Message { responded, .. } => *responded = Some(span),
             _ => {}
@@ -1799,6 +1854,7 @@ impl<'a> Lowerer<'a> {
             self.stmt(s)?;
         }
         self.tie_block(&tick, e.head)?;
+        self.uncaught_exit(e.head)?;
         let does = self.does_something();
         let frame = self.frames.pop().expect("the block's frame");
         if !does {
@@ -1838,6 +1894,7 @@ impl<'a> Lowerer<'a> {
             self.stmt(s)?;
         }
         self.tie_block(&file, o.head)?;
+        self.uncaught_exit(o.head)?;
         let does = self.does_something();
         let frame = self.frames.pop().expect("the block's frame");
         if !does {
@@ -1869,6 +1926,7 @@ impl<'a> Lowerer<'a> {
             self.stmt(s)?;
         }
         self.tie_block(&message, o.head)?;
+        self.uncaught_exit(o.head)?;
         let does = self.does_something();
         let frame = self.frames.pop().expect("the block's frame");
         if !does {
@@ -1900,6 +1958,7 @@ impl<'a> Lowerer<'a> {
             self.stmt(s)?;
         }
         self.tie_block(&event, o.head)?;
+        self.uncaught_exit(o.head)?;
         let does = self.does_something();
         let frame = self.frames.pop().expect("the block's frame");
         if !does {
@@ -1931,6 +1990,7 @@ impl<'a> Lowerer<'a> {
             self.stmt(s)?;
         }
         self.tie_block(&message, o.head)?;
+        self.uncaught_exit(o.head)?;
         let does = self.does_something();
         let frame = self.frames.pop().expect("the block's frame");
         if !does {
@@ -1975,6 +2035,7 @@ impl<'a> Lowerer<'a> {
             }
             self.socket = false;
             self.tie_block(&node, head)?;
+            self.uncaught_exit(head)?;
             let does = self.does_something();
             let unanswered = matches!(self.cur().kind, FrameKind::Route { responded: None, .. } | FrameKind::Message { responded: None, .. } | FrameKind::Close);
             if unanswered && self.calls_alone() {
@@ -2031,6 +2092,7 @@ impl<'a> Lowerer<'a> {
             self.stmt(s)?;
         }
         self.tie_block(&node, a.head)?;
+        self.uncaught_exit(a.head)?;
         let does = self.does_something();
         if let FrameKind::Action { responded: None, .. } = &self.cur().kind
             && self.calls_alone()
@@ -2866,8 +2928,25 @@ impl<'a> Lowerer<'a> {
         if let Some((ty, value)) = literal_param(b) {
             return self.node_with("default", &[("value".into(), value), ("type".into(), ty.into())], &[("value", a)], span);
         }
+        // A left side that failed gives nothing too, but ends the line before the right side
+        // runs, as a throw does in JavaScript: `await pay(x) ?? await pay(y)` makes no second
+        // call where the first failed. What the right side does is chained past the left's
+        // failure as the next line's would be (2f, where an awaited action is the first such
+        // left side that does something).
+        let past = match &a {
+            Val::Out { id, .. } if self.uncaught_step(id) => {
+                let id = id.clone();
+                self.chain_past(&[id], span)?;
+                Some(self.cur().uncaught.len())
+            }
+            _ => None,
+        };
         let since = self.cur().branch_fns.len();
         let v = self.branch(b)?;
+        if let Some(depth) = past {
+            let placed: Vec<String> = self.cur().branch_fns[since..].to_vec();
+            self.frame().past_failure.extend(placed.into_iter().map(|id| (id, depth)));
+        }
         self.taken_without(since, &a, b.span)?;
         self.node_with("coalesce", &[], &[("a", a), ("b", v)], span)
     }

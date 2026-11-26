@@ -836,10 +836,37 @@ pub fn given_nothing(name: &str) -> Option<&'static str> {
 /// connect"), each one an entry here. Every other answer is a value, as today.
 pub const REQUEST_FAILS: &[&str] = &[];
 
-/// The kinds of a call's or a start's `{error, message}` answer (holon's calls.rs `failure`) that
-/// are failures. None yet: which ones (and whether `waiting` is among them) is the owner's to
-/// decide, each one an entry here. Every other answer is a value, as today.
-pub const CALL_FAILS: &[&str] = &[];
+/// The kinds of a call's `{error, message}` answer (holon's calls.rs `failure`) that are failures:
+/// `failed`, the action ran and failed (a line of it failed outside a `try`, or its run failed
+/// before it could settle), as an awaited async function that throws rejects in JavaScript (S2
+/// 2f). The other kinds (`waiting`, `refused`, `not_found`, …) are the owner's to decide, each one
+/// an entry here; every other answer is a value, as today.
+pub const CALL_FAILS: &[&str] = &["failed"];
+
+/// The kinds of a start's answer that are failures: none. A start isn't awaited where it is made
+/// (`const h = pay(x)`): in JavaScript a promise that rejects there doesn't stop the caller, so
+/// the starter goes on, its value the start's answer as before. What `await h` then does, and what
+/// a failed start leaves for `h.run`, are not designed yet (S2 2f).
+pub const START_FAILS: &[&str] = &[];
+
+/// The table of answer kinds that are failures for call `leaf` (one of [`CALLS`]): a request's
+/// ([`REQUEST_FAILS`]), a start's ([`START_FAILS`]) or a call's ([`CALL_FAILS`]).
+pub fn call_fails(leaf: &str) -> &'static [&'static str] {
+    match leaf {
+        _ if leaf.starts_with("http_") => REQUEST_FAILS,
+        "flow_start" => START_FAILS,
+        _ => CALL_FAILS,
+    }
+}
+
+/// Whether leaf `name` is a step that can fail once it runs (S2): a pure one handed nothing or
+/// what it can't read ([`FAILS_WHEN_REACHED`]), or a call one of whose answers is a failure (its
+/// table, [`call_fails`], lists one). Outside a `try` such a step ends its handler's lines where
+/// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
+/// every answer as its value: no line ends at it.
+pub fn fails_once_run(name: &str) -> bool {
+    given_nothing(name).is_some() || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+}
 
 /// The kinds of a call's failure decided by what the call was given rather than by the far side
 /// (a header the request can't carry, a body past the limit): where one is listed, a call fed a

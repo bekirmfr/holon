@@ -254,7 +254,10 @@ pub fn run_line(entry: &Value) -> String {
     if let Some(by) = s("by") {
         line.push_str(&format!(", sent by {by}"));
     }
-    if let Some(e) = s("error") {
+    // A line of its handler that failed outside a `try` (S2, 2f) says why as the run's error does;
+    // where that is withheld (a secret's to say), nothing is said of it.
+    let uncaught = s("uncaught").filter(|u| !u.starts_with("‹withheld"));
+    if let Some(e) = s("error").or(uncaught) {
         line.push_str(&format!(" — failed: {e}"));
     } else if entry.get("failed").and_then(Value::as_bool) == Some(true) {
         line.push_str(" — failed");
@@ -759,6 +762,11 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
     }
     if let Some(e) = entry.get("error").and_then(Value::as_str) {
         out.push(format!("failed: {e}"));
+    }
+    // A line that failed outside a `try` (S2, 2f): what ran before it stands. Withheld, it says
+    // nothing, failed or not: whether it failed is a secret's to say.
+    if let Some(e) = entry.get("uncaught").and_then(Value::as_str).filter(|u| !u.starts_with("‹withheld")) {
+        out.push(format!("failed outside a try: {e}"));
     }
     // A held step took no part in the run: its line has no step of it.
     let line_of: HashMap<&str, u32> = lines.iter().filter(|(id, _)| !not_run.contains(id)).map(|(id, l)| (id.as_str(), *l)).collect();

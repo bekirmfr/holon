@@ -550,7 +550,7 @@ fn gave_nothing(kind: &NodeKind, outs: &[Slot]) -> bool {
 /// the answer as its value otherwise.
 fn answered(fails: Fails, unit: &Unit, name: &str, outs: Slots) -> Slots {
     let value = outs.into_iter().next().unwrap_or(Slot::Absent);
-    let table = if crate::CALLS.contains(&name) && name.starts_with("http_") { crate::REQUEST_FAILS } else { crate::CALL_FAILS };
+    let table = crate::catalog::call_fails(name);
     match &value {
         Slot::Value(answer) => match crate::catalog::call_failure(name, answer, table) {
             Some(failure) => fails.slots(unit, Slot::Absent, Some(failure)),
@@ -3561,9 +3561,9 @@ mod tests {
     }
 
     /// A call that can fail fails only on an answer whose kind its table lists (`REQUEST_FAILS`,
-    /// `CALL_FAILS`); with the tables empty, as they are until the owner fills them, every answer
-    /// is its value, a status-0 one included, as before S2. Its failure names the kind in fixed
-    /// words, and a pending answer leaves it pending.
+    /// `CALL_FAILS`); every other answer is its value, a status-0 one included while
+    /// `REQUEST_FAILS` is empty, and a call's only listed kind is `failed` (2f). Its failure names
+    /// the kind in fixed words, and a pending answer leaves it pending.
     #[test]
     fn a_call_fails_only_on_an_answer_its_table_lists() {
         let rec = |fields: &[(&str, Value)]| Value::Record(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
@@ -3575,7 +3575,17 @@ mod tests {
         let call = rec(&[("error", Value::Text("refused".into())), ("message", Value::Text("not granted".into()))]);
         assert_eq!(crate::call_failure("flow_call", &call, &["refused"]), Some(crate::failure("Error", "the call failed (refused)")));
         assert_eq!(crate::call_failure("flow_call", &rec(&[("answer", num(1.0))]), &["refused"]), None);
-        assert!(crate::REQUEST_FAILS.is_empty() && crate::CALL_FAILS.is_empty(), "filled: answers below that are failures now");
+        // 2f: a call's `failed` (the action ran and failed) is its first entry; a start's table
+        // stays empty, as a promise not awaited stops nobody.
+        assert!(crate::REQUEST_FAILS.is_empty() && crate::CALL_FAILS == ["failed"] && crate::catalog::START_FAILS.is_empty(), "filled: answers below that are failures now");
+        for leaf in ["flow_call", "flow_start"] {
+            for kind in ["failed", "waiting", "refused", "not_found", "not_running", "no_action", "too_deep"] {
+                let answer = rec(&[("error", Value::Text(kind.into())), ("message", Value::Text("why".into())), ("run", num(3.0))]);
+                let table = if leaf == "flow_start" { crate::catalog::START_FAILS } else { crate::CALL_FAILS };
+                let want = (leaf == "flow_call" && kind == "failed").then(|| crate::failure("Error", "the call failed (failed)"));
+                assert_eq!(crate::call_failure(leaf, &answer, table), want, "{leaf} answered {kind}");
+            }
+        }
 
         // Asked through the evaluator, with the tables as they are: the answer, and no failure.
         struct Says(Value);

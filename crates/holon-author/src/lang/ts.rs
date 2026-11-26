@@ -2989,7 +2989,8 @@ impl<'s, 't> Reader<'s, 't> {
         // JavaScript's catch runs on whatever threw (S2 2e). One bound to a tested name says it
         // already, and is left as it was.
         let defs = &self.defs;
-        let fails = |x: &Expr| can_fail_here(x, defs, &self.failing);
+        let calls = self.call_nouns();
+        let fails = |x: &Expr| can_fail_here(x, defs, &self.failing, &calls);
         // Said: reached from a tested name's value only through what is nothing when it is given
         // nothing (`said`). A function's steps (a lambda's) are its own, not the block's
         // (lower.rs `caught` reads the block's alone).
@@ -3212,11 +3213,18 @@ impl<'s, 't> Reader<'s, 't> {
     /// Whether a function's `body` holds a step that can fail anywhere ([`can_fail_here`]), its
     /// failure maybe the function's (lower.rs gives such a function its `failed` output): a call
     /// of one is a step that can fail.
+    /// The nouns another flow's imported actions are called by (`await charge(x)` is a method of
+    /// `billing`'s, lower.rs `call_noun`).
+    fn call_nouns(&self) -> HashSet<String> {
+        self.imports.values().filter_map(|n| if let Noun::Action { flow, .. } = n { Some(super::lower::call_noun(flow)) } else { None }).collect()
+    }
+
     fn body_fails(&self, body: &[Stmt]) -> bool {
         let mut body = body.to_vec();
         let mut fails = false;
+        let calls = self.call_nouns();
         each_expr(&mut body, &mut |x| {
-            fails |= can_fail_here(x, &self.defs, &self.failing);
+            fails |= can_fail_here(x, &self.defs, &self.failing, &calls);
             !fails
         });
         fails
@@ -3260,7 +3268,11 @@ impl<'s, 't> Reader<'s, 't> {
                 // Its message only where the throw is reached, as nothing reads it to choose.
                 let ExprKind::Leaf { args, .. } = &mut failed.kind else { unreachable!("a leaf") };
                 args[0].value = self.guarded(args[0].value.clone());
-                stmts.push(Stmt { kind: StmtKind::Expr(failed), span: at, after: None });
+                // And reached only there: a `fail` reached with no message fails all the same
+                // (`new Error(undefined)`), so tied to the block alone it failed every run, the
+                // throw's `if` taken or not, and nothing below it ran (found by 2f's grid check
+                // that a run failed only where its text threw).
+                stmts.push(Stmt { kind: StmtKind::Expr(failed), span: at, after: self.trigger(at) });
                 Answer::Nothing
             }
             _ => {
@@ -7069,10 +7081,12 @@ fn nests_past(e: &Expr, levels: usize) -> bool {
 }
 
 /// Whether `x` is a step that can fail: a leaf that can (core's `FAILS_WHEN_REACHED`, a throw's
-/// `fail` among them), or a call of a function of the flow's with one in it (`failing`; one not
-/// read yet may).
-fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String, bool>) -> bool {
+/// `fail` among them), a call of a function of the flow's with one in it (`failing`; one not
+/// read yet may), or another flow's action awaited (`calls`, the nouns its imports are called
+/// by: core's `CALL_FAILS`, S2 2f).
+fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String, bool>, calls: &HashSet<String>) -> bool {
     match &x.kind {
+        ExprKind::Method { receiver, .. } if calls.contains(&receiver.text) => holon_core::fails_once_run("flow_call"),
         ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
         ExprKind::Call { callee, .. } => {
             holon_core::given_nothing(super::lower::alias(&callee.text)).is_some() || (matches!(defs.get(&callee.text), Some(Def::Holon { .. })) && failing.get(&callee.text).copied().unwrap_or(true))
@@ -7091,8 +7105,9 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
 fn said_in(e: &Expr, fails: &dyn Fn(&Expr) -> bool, leaf: &dyn Fn(&str) -> Option<&'static str>, said: &mut HashSet<*const Expr>) {
     // A step's value is nothing where it failed; a function's may not be (`return 1` below a
     // line that failed), so its failure is said by nothing but itself.
+    // Another flow's action awaited (S2 2f) gives nothing where it failed, as a leaf does.
     let step = match &e.kind {
-        ExprKind::Leaf { .. } => true,
+        ExprKind::Leaf { .. } | ExprKind::Method { .. } => true,
         ExprKind::Call { callee, .. } => leaf(&callee.text).is_some(),
         _ => false,
     };

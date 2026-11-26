@@ -284,9 +284,10 @@ fn cases() -> Vec<Case> {
                 // a flow goes on today, owed under its debt).
                 // A throw's message goes to the run's log wherever the throw is reached (`boom`).
                 let read = read.replace("throw new Error(\"boom\")", "{ boom(); throw new Error(\"boom\") }");
+                // Each ends the run as a failed one, saying why (S2 2f): JavaScript's own throw,
+                // and the parse's, by a word its failure says.
                 let read = match *shape {
-                    "after a throw, no try" => read.replace("throw new Error(\"no\")", "return"),
-                    "after a failure, no try" => read.replace("const parsed = JSON.parse(req.body)\n", "const parsed = PARSED(req.body)\nif (parsed === undefined) return\n"),
+                    "after a failure, no try" => read.replace("const parsed = JSON.parse(req.body)\n", "const parsed = PARSED(req.body)\nif (parsed === undefined) throw new Error(\"JSON.parse\")\n"),
                     _ => read,
                 };
                 out.push(Case { shape, mark, condition, body: fill(condition), read: neither(&read) });
@@ -645,6 +646,10 @@ thread_local! {
 struct Did {
     marks: String,
     threw: bool,
+    /// As a flow reads it: a `throw` nothing caught ended it, so its run failed (S2 2f).
+    boomed: bool,
+    /// Its words, which the failed run's record says.
+    said: String,
 }
 
 /// What JavaScript does with each of `handlers` on each of `requests` (of `REQUESTS`), as written
@@ -724,11 +729,12 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
         return ok ? "parsed" : "kept";
       }},
     }};
-    let threw = false;
-    // As a flow reads it, a throw outside a try ends the handler as a return of nothing.
-    try {{ make(env)(req) }} catch (e) {{ threw = !(asFlow && String(e).includes("boom")) }}
+    let threw = false, boomed = false, said = "";
+    // As a flow reads it, a throw outside a try ends the handler as a return of nothing, and its
+    // run is a failed one, saying why (S2 2f): the grid's own throws, each by its words.
+    try {{ make(env)(req) }} catch (e) {{ boomed = asFlow && ["boom", "no", "JSON.parse"].includes(e && e.message); said = boomed ? e.message : ""; threw = !boomed }}
     for (const k of Object.keys(state)) fx.push(k);
-    return {{ marks: fx.sort().join(""), threw }};
+    return {{ marks: fx.sort().join(""), threw, boomed, said }};
   }};
   return handlers.map(([written, read]) => requests.map((req) => [run(written, req, false), run(read, req, true)]));
 }}"#,
@@ -751,8 +757,8 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
     let Some(Value::List(per_handler)) = answer.get("value") else { panic!("JavaScript failed: {answer:?}") };
     let did = |v: &Value| {
         let Value::Record(r) = v else { panic!("{v:?}") };
-        let (Some(Value::Text(marks)), Some(Value::Boolean(threw))) = (r.get("marks"), r.get("threw")) else { panic!("{r:?}") };
-        Did { marks: marks.clone(), threw: *threw }
+        let (Some(Value::Text(marks)), Some(Value::Boolean(threw)), Some(Value::Boolean(boomed)), Some(Value::Text(said))) = (r.get("marks"), r.get("threw"), r.get("boomed"), r.get("said")) else { panic!("{r:?}") };
+        Did { marks: marks.clone(), threw: *threw, boomed: *boomed, said: said.clone() }
     };
     let list = |v: &Value| -> Vec<Value> {
         let Value::List(items) = v else { panic!("{v:?}") };
@@ -763,7 +769,8 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
 
 /// The marks the run of `POST /r<i>` left, read from what the log gained: what the run performed,
 /// the requests it sent, and the runs of `ping` it started.
-fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usize), body: &str, seen: &mut Option<u64>) -> String {
+fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usize), body: &str, seen: &mut Option<u64>, failed: &mut Option<String>) -> String {
+    *failed = None;
     run_one(state, slug, block, at, body);
     let after = seen.map(|seq| format!("after={seq}&")).unwrap_or_default();
     let read = || body_json(route(state, &req("GET", &format!("/deployments/{slug}/log?{after}limit=50"), vec![])));
@@ -786,6 +793,10 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
         // clock's request.
         if !matches!(e["kind"].as_str(), Some("request" | "tick" | "queue" | "file" | "mail" | "feed" | "websocket")) || e["route"] == "POST /set" {
             continue;
+        }
+        // Why a line of it failed outside a `try`, where one did (S2 2f).
+        if let Some(why) = e["uncaught"].as_str() {
+            *failed = Some(why.to_string());
         }
         for p in e["performed"].as_array().into_iter().flatten() {
             match p["capability"].as_str().unwrap_or("") {
@@ -881,6 +892,12 @@ const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
     // and mails is refused everywhere: "state.set(f, …)'s answer is used, which TypeScript can't
     // say".
     ("the printer can't write back a function that writes state and then sends, queues and mails", None, |c| matches!(c.mark, "fa" | "fa2")),
+    // Found by S2 2f (2026-11-26), when another flow's action called (`k`) became the grid's first
+    // effect that can fail: `if (c) throw new Error("no")` above a line that can fail outside a
+    // `try` is written with that line above the throw's guard, which then reads as held past the
+    // line's failure. Any step that can fail does the same (`JSON.parse(req.body)` in its place,
+    // checked by hand); a throw tied to a step's failure in a try is written in its try (2e).
+    ("the printer writes a line that can fail above an if's throw", None, |c| c.shape == "after a throw, no try" && c.mark == "k"),
 ];
 
 /// The debt a run that differs is owed under, by its case and request and the difference, mark by
@@ -1395,9 +1412,26 @@ fn grid(block: Block) {
                             for (&r, (written, read)) in requests.iter().zip(said) {
                                 let request = REQUESTS[r];
                                 let at = || format!("{}{} | {} | {} | request {r}, {request}", if *alone { "[read alone] " } else { "" }, case.shape, case.mark, case.condition);
-                                let did = flow_does(state, &slug, block, (*i, j, w), request, &mut seen);
+                                let mut failed = None;
+                                let did = flow_does(state, &slug, block, (*i, j, w), request, &mut seen, &mut failed);
                                 t.runs += 1;
                                 assert!(!read.threw, "as a flow reads it, nothing throws: {} | {} | {request}", case.shape, case.condition);
+                                // A handler other than a route's whose throw nothing caught is a
+                                // failed run, its record saying why; one that didn't throw isn't
+                                // (S2 2f). A route's answers its 500 instead.
+                                if block != Block::Route {
+                                    let said = match (&failed, read.boomed) {
+                                        (Some(why), true) if why.contains(&read.said) => None,
+                                        (None, false) => None,
+                                        (Some(why), true) => Some(format!("failed, but its record says {why:?}")),
+                                        (Some(why), false) => Some(format!("didn't throw, but its run failed: {why:?}")),
+                                        (None, true) => Some("threw, but its run isn't a failed one".to_string()),
+                                    };
+                                    if let Some(said) = said {
+                                        t.wrong.push(format!("{} | {said}", at()));
+                                        continue;
+                                    }
+                                }
                                 // Each run is counted under one heading: as JavaScript (the flow
                                 // does what the text and its reading both do), by a flow's own
                                 // rule (it does what the reading does, which isn't what the text

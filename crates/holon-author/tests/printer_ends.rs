@@ -193,5 +193,6 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "error-reasons, quantity-73 (onto request-64)",
     "refund-review, store_write-38 (onto await-20)",
     // 2b.
-    "trading-bot, collection_put-156 (onto guard-163)",
+    // (Its steps renumbered by one at 2f: an action above it ends its failure in a step of its own.)
+    "trading-bot, collection_put-157 (onto guard-164)",
 ];

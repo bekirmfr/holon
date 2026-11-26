@@ -31,6 +31,7 @@ fn full_entry() -> LogEntry {
         rounds: vec![LoggedRound { exchanges: vec![LoggedExchange { path: vec![0], request: v(), response: v(), start_us: 0.0, end_us: 1.0 }] }],
         response_body: t(),
         error: t(),
+        uncaught: t(),
         claims: vec![LoggedClaim { key: "·".into(), waited_ms: 0.0, overtaken: false, held_ms: None }],
         ..LogEntry::default()
     }

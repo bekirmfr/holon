@@ -9,10 +9,13 @@
 //! unrecorded handler, which its own log doesn't hold, is named as one (`unrecorded: not in its
 //! log`).
 //!
-//! The answer is `{answer, run}` when it ran (`answer` absent for an action that only writes),
-//! and `{error, message}` when it didn't: `refused`, `not_found`, `not_running`, `no_action`,
-//! `waiting` (the action parked at an `await`: its run goes on when the event arrives, `run`
-//! says which), `failed` and `too_deep`. A call is a permission (`RunsAction("billing/charge")`),
+//! The answer is `{answer, run}` when it ran (`answer` absent for an action that only writes,
+//! or whose return gave nothing), and `{error, message}` when it didn't: `refused`, `not_found`,
+//! `not_running`, `no_action`, `waiting` (the action parked at an `await`: its run goes on when
+//! the event arrives, `run` says which), `failed` and `too_deep`. `failed` (the action's line
+//! failed outside a try, or it answered a status of its own, or the host could not run it) is a
+//! failure of the call: the call leaf's `failed` output (`holon_core::CALL_FAILS`), which a try
+//! catches and which, uncaught, fails the caller in turn (a route answers 500). A call is a permission (`RunsAction("billing/charge")`),
 //! checked when it is made, so revoking it refuses the next call at once.
 //!
 //! A start (`flow_start`, `start: true` in what it asks) is a call that doesn't wait for the run
@@ -148,6 +151,9 @@ impl Caller<'_> {
             return Value::Record(waiting);
         }
         match (ran.error, ran.why) {
+            // An action that answered nothing (its `return` gave no value, 2f) is answered as one
+            // that only writes: its run, no answer.
+            (None, None) if !(200..300).contains(&ran.status) => Value::Record(run.map(|n| ("run".to_string(), n)).into_iter().collect()),
             (None, _) if (200..300).contains(&ran.status) => {
                 let mut answered = BTreeMap::new();
                 answered.extend(ran.answer.map(|a| ("answer".to_string(), a)));

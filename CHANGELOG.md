@@ -80,6 +80,37 @@
   caller that went on past it, now answers 500 and stops. Flows with a `throw` get a new
   fingerprint.
 
+- **An action whose line fails is a failed run, and fails whoever awaited it.** In
+  `export const pay = action((input) => { const p = JSON.parse(input.text); ++state.n; return p })`,
+  text that isn't JSON used to end the run with nothing to answer, a 404, and a route that ran
+  `const paid = await pay(req.json)` went on as if `pay` had answered nothing. Now the run is listed
+  as failed with the line's words (`SyntaxError: JSON.parse: the text is not valid JSON`), in
+  `holon runs`, in `holon explain` and in the editor's run list; a person who runs the action gets
+  500 with those words; and `await pay(…)` fails where it is awaited, as an awaited promise that
+  rejects does in JavaScript: the lines below it don't run, and a route answers 500
+  `{"error":"the call failed (failed)"}`. A `try` around the call catches it, and `catch (e)`
+  gives `Error` and `the call failed (failed)`: the caller learns that the action failed, not
+  why, which only the action's own run says. In `await pay(a) ?? await pay(b)`, a first call
+  that fails ends the line there, so the second isn't made, as in JavaScript. A start that isn't awaited (`pay(req.json)` alone)
+  isn't stopped by it: the lines after it run and the route answers as written, and the action's
+  run is listed as failed
+  (in JavaScript the rejection is unhandled, which Node treats as an error of the process). An action that answers a status of its own
+  outside 2xx, or that the server could not run to the end, is a failure of the call too. An
+  action whose return gives nothing (it returns a field that isn't there) is not a failure: the
+  call answers `{run}`, as an async function that returns `undefined` resolves. A clock, queue,
+  file, mail, feed or socket handler whose line fails is listed as failed with its reason the same
+  way, and does nothing else differently. In such a handler, `if (c) throw new Error("no")` fails
+  the run only where `c` holds, and the lines below it run where it doesn't. Where a secret decides whether the line fails, the
+  failure's words are withheld (`‹withheld: computed from a secret›`) in every run of that handler,
+  failed or not, and the run isn't marked failed in the list, so two runs that differ only in the
+  secret read the same.
+  Who notices: a flow that awaits another flow's action that can fail (the `shop` sample awaiting
+  `billing` gets a new fingerprint, and answers as before); someone reading the list of runs,
+  where handlers that failed now say so; and a flow whose action ends on a failing line
+  (`trading-bot`'s `reconcile`, which reads an answer that didn't come, is now a failed run).
+  Flows that await an action, and actions and handlers with a line that can fail, get a new
+  fingerprint.
+
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you
   moved boxes on the canvas by hand, where each one is goes with it, compressed. The server

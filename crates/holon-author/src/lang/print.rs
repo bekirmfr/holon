@@ -369,12 +369,10 @@ struct Group<'g> {
     /// S2: the steps that can fail whose failure nothing answers (`failed` read by nothing): in a
     /// handler or a function, where one outside a `try` ends its lines (lower.rs `chain_past`),
     /// each is written in a `try` of its own, `let p` and `try { p = JSON.parse(t) } catch {}`,
-    /// where it must be: a function's failure leaves by its `failed` output, so one read by
-    /// nothing was caught; in a handler, the lowering links a step's failure only where a line
-    /// below ties to it (lower.rs `link`), so one read by nothing is written as it is unless
-    /// something that does something reads its value (`sunk`), which a line below would tie.
+    /// where it must be: every handler and function reads each failure outside a `try` (a route's
+    /// answer, a function's `failed` output, another handler's `uncaught` step, 2f), so one read
+    /// by nothing was caught.
     caught: HashSet<String>,
-    sunk: HashSet<String>,
     chain: Chain,
     /// S2 2e: the steps that can fail whose failure is read (what `catch (e)` binds, lower.rs
     /// `caught`): each written in a `try` of its own, its failure given a name in the catch,
@@ -447,24 +445,7 @@ impl<'g> Group<'g> {
                 }
             }
         }
-        // What a step that does something (a sink) reads, however far down.
-        let sunk: HashSet<String> = caught
-            .iter()
-            .filter(|c| {
-                let mut seen: HashSet<&str> = HashSet::new();
-                let mut todo: Vec<&str> = vec![c.as_str()];
-                while let Some(id) = todo.pop() {
-                    for (_, to) in edges.iter().filter(|(from, _)| from == id) {
-                        if seen.insert(to.as_str()) {
-                            todo.push(to.as_str());
-                        }
-                    }
-                }
-                nodes.iter().any(|n| seen.contains(n.id.as_str()) && n.data.inputs.iter().any(|p| p.name == TRIGGER))
-            })
-            .cloned()
-            .collect();
-        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, sunk, chain, read_failure }
+        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, chain, read_failure }
     }
 
     fn node(&self, id: &str) -> &'g Node {
@@ -696,6 +677,11 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         }
         failures.extend(found);
     }
+    // What answers a handler's uncaught failure: a route's respond, through its `failed`, or
+    // another handler's `uncaught` node (lower.rs `uncaught_exit`, 2f), which the text writes as
+    // nothing: it goes, and the failures it takes are on no line.
+    let takes_failure = |to: &str, input: &str| input == "failed" && by_id.get(to).is_some_and(|n| n.is_template("respond") || n.is_template("uncaught"));
+    gone.extend(nodes.iter().filter(|n| n.is_template("uncaught")).map(|n| n.id.clone()));
     // Only those the respond takes or the function's `failed` output gives: one read otherwise
     // is what a `catch (e)` binds (lower.rs `caught`, 2e), written as the text reads it.
     let answered = |id: &str| -> bool {
@@ -705,7 +691,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
                 return true;
             }
             for (_, to, input) in wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if *f == id)) {
-                if input == "failed" && by_id.get(to.as_str()).is_some_and(|n| n.is_template("respond")) {
+                if takes_failure(to, input) {
                     return true;
                 }
                 if failures.contains(to) && seen.insert(to.clone()) {
@@ -739,7 +725,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         beside.push((f.clone(), answer.clone()));
     }
     gone.extend(failures);
-    let answers_failure = |(_, to, input): &BlockWire| input == "failed" && by_id.get(to.as_str()).is_some_and(|n| n.is_template("respond"));
+    let answers_failure = |(_, to, input): &BlockWire| takes_failure(to, input);
     let tied_by_chain: Vec<String> = wires.iter().filter(|(s, _, i)| i == TRIGGER && chained(s)).map(|(_, to, _)| to.clone()).collect();
     let touches_gone = |(src, to, _): &BlockWire| gone.contains(to) || matches!(src, Src::Node { id, .. } if gone.contains(id));
     let kept: Vec<BlockWire> = wires.iter().filter(|w| !tie(&w.0, &w.2) && !touches_gone(w) && !answers_failure(w)).cloned().collect();
@@ -767,7 +753,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             }
             for (s, to, input) in &wires {
                 if matches!(s, Src::Node { id: f, output: o } if *f == id && *o == output) {
-                    if input == "failed" && by_id.get(to.as_str()).is_some_and(|n| n.is_template("respond")) {
+                    if takes_failure(to, input) {
                         return true;
                     }
                     if leaf(to, "coalesce") && seen.insert(to.clone()) {
@@ -828,7 +814,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
 /// by its `failed` output (lower.rs `uncaught_step`, 2b).
 fn fails_on_reach(n: &Node) -> bool {
     match &n.data.body {
-        PlacedBody::Primitive => holon_core::given_nothing(&n.data.name).is_some(),
+        // Or a call one of whose answers is a failure (2f: another flow's action, awaited).
+        PlacedBody::Primitive => holon_core::fails_once_run(&n.data.name),
         PlacedBody::Composite { .. } => n.data.outputs.iter().any(|o| o.name == holon_core::FAILED),
         _ => false,
     }
@@ -1445,7 +1432,7 @@ fn unwritable(nodes: &[&Node], incoming: &HashMap<(String, String), Src>, reques
             // So is the chain an `if`'s tie holds past such a failure, `when(chain, test)`: the
             // lowering never leaves a guard's value unwired otherwise.
             let chained_tie = n.data.name == "guard" && p.name == "value" && incoming.contains_key(&(n.id.clone(), "cond".to_string()));
-            if !(optional || chained_tie || p.name == TRIGGER || (n.is_template("respond") && (p.name == "body" || p.name == "failed")) || incoming.contains_key(&(n.id.clone(), p.name.clone()))) {
+            if !(optional || chained_tie || p.name == TRIGGER || (n.is_template("respond") && (p.name == "body" || p.name == "failed")) || n.is_template("uncaught") || incoming.contains_key(&(n.id.clone(), p.name.clone()))) {
                 return Some(format!("the input {} of {} isn't wired: TypeScript passes every input a node needs, so wire it", p.name, n.data.name));
             }
         }
@@ -2964,38 +2951,11 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     /// (`Group::in_arm`) is written in its branch, inline, and the statement it is in gets the
     /// `try` (`binding`).
     fn uncaught_here(&self, node: &Node) -> bool {
-        // One whose failure is read is in a `try` of its own wherever it is (2e).
-        (self.kind != Kind::Lambda && self.g.read_failure.contains(&node.id))
-            || self.g.caught.contains(&node.id)
-            && match self.kind {
-                Kind::Lambda => false,
-                // A route's answer reads every failure outside a `try` (lower.rs `respond`).
-                Kind::Function | Kind::Route => true,
-                // Elsewhere one outside a `try` with nothing tied below it is linked to nothing
-                // (lower.rs `link`), as a caught one: written as it is where every step that does
-                // something is made from it, as it would read back the same; else in a `try`, or
-                // a line below it doing something would read back past it.
-                // A throw's `fail` below is such a line too (2e): it is tied where it is reached.
-                _ => self.g.sunk.contains(&node.id) || self.g.nodes.iter().any(|n| n.id != node.id && (!fails_on_reach(n) || n.data.name == "fail") && n.data.inputs.iter().any(|p| p.name == TRIGGER) && !self.reaches(&node.id, &n.id)),
-            }
-    }
-
-    /// Whether what `from` makes goes, by steps of the block however far, into `to`.
-    fn reaches(&self, from: &str, to: &str) -> bool {
-        let (mut todo, mut seen) = (vec![from.to_string()], HashSet::new());
-        while let Some(id) = todo.pop() {
-            for ((t, _), src) in &self.g.incoming {
-                if matches!(src, Src::Node { id: f, .. } if *f == id) {
-                    if t == to {
-                        return true;
-                    }
-                    if seen.insert(t.clone()) {
-                        todo.push(t.clone());
-                    }
-                }
-            }
-        }
-        false
+        // One whose failure is read is in a `try` of its own wherever it is (2e). Every
+        // handler's and function's lines read each failure outside a `try`: a route's answer
+        // (lower.rs `respond`), a function's `failed` output, another handler's `uncaught` node
+        // (2f, lower.rs `uncaught_exit`). One nothing reads was caught. A lambda's are neither.
+        self.kind != Kind::Lambda && (self.g.read_failure.contains(&node.id) || self.g.caught.contains(&node.id))
     }
 
     /// The output that is the failure of `steps` together, as a `try` holding them gives it: one
@@ -3949,7 +3909,14 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             pieces_wait(&what, &failing)
         };
         while i < stmts.len() {
-            let t = ties(&stmts[i]);
+            let mut t = ties(&stmts[i]);
+            // A line tied past steps that can fail on the same line, to their right: what
+            // `a ?? b` falls back to past `a` (lower.rs `fallback`, 2f), which JavaScript runs left
+            // to right. It says its ties as the line's first; the read back is checked whole.
+            let own = steps(&stmts[i]).len();
+            if t.len() > 1 && t.first() == Some(&past.len()) && t.last().is_some_and(|&k| k <= past.len() + own) {
+                t = BTreeSet::from([past.len()]);
+            }
             let first_off = all(&stmts[i]).into_iter().find(|id| chain.tie_at.get(id).is_some_and(|&k| k != past.len()));
             match (t.len(), t.iter().next().copied()) {
                 (0, _) => {}
@@ -7037,7 +7004,13 @@ export const t = action((input) => {
             let (_, lines) = print_lines(Some(name), &first.doc, &mut MapResolver::new(), &Names::new(), &first.names).unwrap_or_else(|e| panic!("{name}: {e}"));
             // An answer the text leaves out has no line: a route of calls alone answering 204
             // (`answer`'s `nothing && calls_alone`, the fan-out sample's).
-            let left_out = |n: &Node| n.data.name == "respond" && n.param("status") == "204" && !first.doc.edges.iter().any(|w| w.target == n.id && w.target_handle.as_deref() == Some("body"));
+            // And the end a handler other than a route's gives its failure outside a `try` (S2 2f,
+            // lower.rs `uncaught_exit`): no statement writes it, the failing line is its own, and
+            // the run's record says what failed (explain's "failed outside a try").
+            let left_out = |n: &Node| {
+                (n.data.name == "respond" && n.param("status") == "204" && !first.doc.edges.iter().any(|w| w.target == n.id && w.target_handle.as_deref() == Some("body")))
+                    || n.is_template("uncaught")
+            };
             // A wait's hold, which the text writes by order alone, is on no line, and must not
             // be: on the wait's line it would stand for what the wait gave (`wait_holds`).
             let holds = crate::lang::lower::wait_holds(&first.doc, &first.names);

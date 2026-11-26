@@ -1633,3 +1633,7 @@ A queue handler: a run for each message that comes to the queue an admin bound t
 ### `action`
 
 An action: a run by hand, by the name set on the node, with input, what was sent (a JSON value; {} when nothing). A respond it wires to gives the answer. Everything wired to it is that run: its writes and calls out are tied to it. Beside a flow's routes, it shares their state.
+
+### `uncaught`
+
+A handler's uncaught failure, for a handler that answers no request (a clock, a file, a mail, a feed, a queue, a websocket's block, an action): the first failure no try caught, {name, message}. Where it arrives the run is a failed run, with its name and message as why; an action answers 500 with the message, and a flow that awaited it gets a failure. Placed by the text, for the handler's lines that can fail outside a try.

@@ -2133,14 +2133,23 @@ pub(crate) fn run_action(
     entry.request = Some(SValue::from_core(&input));
     entry.by = by.map(String::from);
     let answer_json = action_json(answer.as_ref());
-    entry.response_body = Some(if run.withholds_output(0) { crate::taint::WITHHELD.to_string() } else { answer_json.clone().unwrap_or_default() });
+    // A line of it that failed outside a `try` (2f): it doesn't answer its `return`, and its
+    // record says why, `{"error": "Name: message"}`, as a route's 500 does; withheld in every run
+    // where whether it failed is a secret's to say (`FiredRun::uncaught_tied`).
+    let reason = run.uncaught_said();
+    entry.response_body = Some(match &reason {
+        Some(r) if r == crate::taint::WITHHELD => r.clone(),
+        Some(r) => serde_json::json!({ "error": r }).to_string(),
+        None if run.withholds_output(0) => crate::taint::WITHHELD.to_string(),
+        None => answer_json.clone().unwrap_or_default(),
+    });
     match durable::park_if_waiting(deployments, store, slug, &action.handler, "trigger", Some(action.label.clone()), action.log, &inputs, &sourced, &run, &waits) {
         Ok(names) => entry.parked = names,
         Err(e) => entry.error = Some(e),
     }
     // A run that waits has no answer yet, which isn't a failure (its log entry says it waits).
-    let failed = run.error.is_some() || entry.error.is_some() || (status >= 500 && entry.parked.is_empty());
-    record_trigger(deployments, slug, failed);
+    let failed = run.error.is_some() || entry.error.is_some() || (status >= 500 && entry.parked.is_empty()) || entry.says_uncaught();
+    record_trigger(deployments, slug, failed || run.failed_uncaught());
     // A failed one says so in its entry (an unrecorded action's tally takes it from there).
     if failed {
         entry.status = Some(status.max(500));
@@ -2177,6 +2186,20 @@ pub(crate) fn run_action(
         };
         return ran(500, serde_json::json!({ "error": message }), None, false, Some(message), Some("failed"));
     }
+    // A line of it failed outside a `try` (2f): it failed, as an awaited async function that
+    // throws rejects, so a flow that awaited it gets a failure (core's `CALL_FAILS`), and whoever
+    // ran it is answered 500 with why, as a route's caller is. A flow's call is told only that it
+    // failed and where its log says why: the other flow's record keeps its words, not the caller's.
+    if run.failed_uncaught() {
+        let message = match seq {
+            Some(seq) => format!("the action failed: its run log says why (entry {seq})"),
+            None => "the action failed; its runs aren't logged (it is unrecorded)".to_string(),
+        };
+        let said = reason.filter(|r| r != crate::taint::WITHHELD).unwrap_or_else(|| message.clone());
+        let mut reply = serde_json::json!({ "error": said });
+        Redactor::of(&vault).json(&mut reply);
+        return ran(500, reply, None, false, Some(message), Some("failed"));
+    }
     // One that waits, not saved, isn't answered as waiting: after a restart it isn't.
     if let Err(e) = saved {
         let message = format!("the action's run waits, but {e}: after a restart it isn't waiting");
@@ -2199,7 +2222,11 @@ pub(crate) fn run_action(
     Redactor::tokens(&waits.tokens).json(&mut reply);
     // What a flow's call is answered with: the reply's answer, as it was redacted.
     let said = reply.get("answer").filter(|a| !a.is_null()).and_then(|a| holon_core::parse_json(&a.to_string()));
-    let message = (!(200..300).contains(&status)).then(|| format!("the action answered {status}"));
+    // An action whose `return` gave nothing answers 404 to whoever ran it, and to a flow's call it
+    // answered nothing (2f): an async function that returns `undefined` resolves, it doesn't
+    // reject, so the call has no answer and no failure, as one that only writes.
+    let nothing = status == 404 && said.is_none();
+    let message = (!(200..300).contains(&status) && !nothing).then(|| format!("the action answered {status}"));
     let why = message.as_ref().map(|_| "failed");
     ran(status, reply, said, false, message, why)
 }

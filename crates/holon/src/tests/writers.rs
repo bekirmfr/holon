@@ -181,7 +181,13 @@ fn a_file_that_fails_tells_whoever_asked_neither_where_nor_why() {
     ];
     for (who, answer) in unsynced {
         let (code, text) = answer();
-        assert!(text.contains(crate::recorder::UNSYNCED), "{who} ({code}): {text}");
+        // A flow that awaited the action fails there (S2 2f, core's `CALL_FAILS`): its route,
+        // which catches nothing, answers 500 that the call failed; why is in its run's record.
+        if who == "a flow calling the action" {
+            assert_eq!((code, text.as_str()), (500, r#"{"error":"the call failed (failed)"}"#), "{who}");
+        } else {
+            assert!(text.contains(crate::recorder::UNSYNCED), "{who} ({code}): {text}");
+        }
         neither_where_nor_why(who, &text, &dir, &["a sync a test failed"]);
     }
     state.deployments.lock().unwrap()[&kept].log.with(|l| l.fail_syncs = false);

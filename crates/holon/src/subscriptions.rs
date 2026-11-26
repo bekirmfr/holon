@@ -700,7 +700,7 @@ fn fire_one_feed(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
         l.said(slug);
     }
     println!("feed event [{slug}] {label}: {} effect(s) performed", run.performed.len());
-    record_trigger(deployments, slug, false);
+    record_trigger(deployments, slug, run.failed_uncaught());
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
         let _ = persist_deployments(deployments_path, deployments);

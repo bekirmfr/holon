@@ -13252,8 +13252,9 @@
   [0, 33, 3] ·
   [0, 33, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 33] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | ·
+  [0, 36] ·
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
 == trading-bot · action approval · input 1
   [0, 0] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
   [0, 1] ·
@@ -13282,8 +13283,9 @@
   [0, 33, 3] ·
   [0, 33, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 33] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | ·
+  [0, 36] ·
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
 == trading-bot · action approval · input 2
   [0, 0] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
   [0, 1] ·
@@ -13312,8 +13314,9 @@
   [0, 33, 3] ·
   [0, 33, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 33] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | ·
+  [0, 36] ·
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
 == trading-bot · action place · input 0
   [0, 15] Text("/orders")
   [0, 16] Text("POST")
@@ -13385,8 +13388,9 @@
   [0, 59, 3] ·
   [0, 59, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 59] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
+  [0, 61] ·
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
 == trading-bot · action place · input 1
   [0, 15] Text("/orders")
   [0, 16] Text("POST")
@@ -13458,8 +13462,9 @@
   [0, 59, 3] ·
   [0, 59, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 59] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
+  [0, 61] ·
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
 == trading-bot · action place · input 2
   [0, 15] Text("/orders")
   [0, 16] Text("POST")
@@ -13531,8 +13536,9 @@
   [0, 59, 3] ·
   [0, 59, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 59] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
+  [0, 61] ·
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | · | ·
 == trading-bot · action reconcile · input 0
   [0, 1] Text("/orders")
   [0, 2] Text("GET")
@@ -13570,8 +13576,9 @@
   [0, 13, 3] ·
   [0, 13, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 13] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 14] Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
 == trading-bot · action reconcile · input 1
   [0, 1] Text("/orders")
   [0, 2] Text("GET")
@@ -13609,8 +13616,9 @@
   [0, 13, 3] ·
   [0, 13, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 13] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 14] Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
 == trading-bot · action reconcile · input 2
   [0, 1] Text("/orders")
   [0, 2] Text("GET")
@@ -13648,8 +13656,9 @@
   [0, 13, 3] ·
   [0, 13, 4] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
   [0, 13] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
-  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | ·
-  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 14] Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | Record({"message": Text("JSON.parse: nothing to read"), "name": Text("SyntaxError")})
 == bluesky-mentions · PUT /watch · input 0
   [0, 3] Text("word")
   [0, 4] Record({})
@@ -15497,22 +15506,33 @@
   [0, 4] ·
   [0, 5] ·
   [0, 6] · | ·
-  [0, 7] ·
-  [0, 8] Record({})
-  [0, 9] ·
   [0, 10] ·
-  [0, 11] ·
+  [0, 11] Record({})
   [0, 12] ·
   [0, 13] ·
   [0, 14] ·
   [0, 15] ·
-  [0, 16, 0] Record({})
-  [0, 16, 1] Number(201.0)
-  [0, 16, 2] Record({"status": Number(201.0)})
-  [0, 16, 3] ·
-  [0, 16, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
-  [0, 16] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
-  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | · | ·
+  [0, 16] ·
+  [0, 7] Boolean(false)
+  [0, 8] Boolean(true)
+  [0, 9] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/orders"), … #1957cbdc54144298
+  [0, 17] ·
+  [0, 18] ·
+  [0, 19, 8] Record({})
+  [0, 19, 9] Number(500.0)
+  [0, 19, 10] Record({"status": Number(500.0)})
+  [0, 19, 6] Record({})
+  [0, 19, 5] ·
+  [0, 19, 7] ·
+  [0, 19, 11] ·
+  [0, 19, 0] Record({})
+  [0, 19, 1] Number(201.0)
+  [0, 19, 2] Record({"status": Number(201.0)})
+  [0, 19, 3] ·
+  [0, 19, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0, 19, 12] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0, 19] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | · | · | ·
   => Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | ·
 == shop · POST /orders · input 1
   [0, 1] Record({})
@@ -15527,22 +15547,33 @@
   [0, 4] Number(5.0)
   [0, 5] Record({"amount": Number(5.0), "id": Text("x")})
   [0, 6] · | ·
-  [0, 7] Text("x")
-  [0, 8] Record({})
-  [0, 9] Number(5.0)
-  [0, 10] Record({"amount": Number(5.0)})
-  [0, 11] ·
-  [0, 12] ·
-  [0, 13] ·
+  [0, 10] Text("x")
+  [0, 11] Record({})
+  [0, 12] Number(5.0)
+  [0, 13] Record({"amount": Number(5.0)})
   [0, 14] ·
   [0, 15] ·
-  [0, 16, 0] Record({})
-  [0, 16, 1] Number(201.0)
-  [0, 16, 2] Record({"status": Number(201.0)})
-  [0, 16, 3] ·
-  [0, 16, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
-  [0, 16] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
-  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | · | ·
+  [0, 16] ·
+  [0, 7] Boolean(false)
+  [0, 8] Boolean(true)
+  [0, 9] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #0756e7c5f52a12a8
+  [0, 17] ·
+  [0, 18] ·
+  [0, 19, 8] Record({})
+  [0, 19, 9] Number(500.0)
+  [0, 19, 10] Record({"status": Number(500.0)})
+  [0, 19, 6] Record({})
+  [0, 19, 5] ·
+  [0, 19, 7] ·
+  [0, 19, 11] ·
+  [0, 19, 0] Record({})
+  [0, 19, 1] Number(201.0)
+  [0, 19, 2] Record({"status": Number(201.0)})
+  [0, 19, 3] ·
+  [0, 19, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0, 19, 12] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0, 19] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | · | · | ·
   => Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | ·
 == shop · POST /orders · input 2
   [0, 1] Record({})
@@ -15557,22 +15588,33 @@
   [0, 4] ·
   [0, 5] ·
   [0, 6] · | ·
-  [0, 7] ·
-  [0, 8] Record({})
-  [0, 9] ·
   [0, 10] ·
-  [0, 11] ·
+  [0, 11] Record({})
   [0, 12] ·
   [0, 13] ·
   [0, 14] ·
   [0, 15] ·
-  [0, 16, 0] Record({})
-  [0, 16, 1] Number(201.0)
-  [0, 16, 2] Record({"status": Number(201.0)})
-  [0, 16, 3] ·
-  [0, 16, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
-  [0, 16] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
-  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | · | ·
+  [0, 16] ·
+  [0, 7] Boolean(false)
+  [0, 8] Boolean(true)
+  [0, 9] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #0d1ee3a89cfb69d7
+  [0, 17] ·
+  [0, 18] ·
+  [0, 19, 8] Record({})
+  [0, 19, 9] Number(500.0)
+  [0, 19, 10] Record({"status": Number(500.0)})
+  [0, 19, 6] Record({})
+  [0, 19, 5] ·
+  [0, 19, 7] ·
+  [0, 19, 11] ·
+  [0, 19, 0] Record({})
+  [0, 19, 1] Number(201.0)
+  [0, 19, 2] Record({"status": Number(201.0)})
+  [0, 19, 3] ·
+  [0, 19, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0, 19, 12] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0, 19] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)})
+  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | · | · | ·
   => Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(502.0)}) | ·
 == shop · DELETE /orders/:id · input 0
   [0, 1] Record({})
@@ -15585,13 +15627,24 @@
   [0, 2] Text("tea")
   [0, 3] Record({"id": Text("tea")})
   [0, 4] · | ·
-  [0, 5] Text("tea")
-  [0, 6] Effect { sink: "collection_delete:orders", payload: Text("tea") }
-  [0, 7, 0] Record({})
-  [0, 7, 1] Number(204.0)
-  [0, 7, 2] Record({"status": Number(204.0)})
-  [0, 7] Record({"status": Number(204.0)})
-  [0] Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") } | ·
+  [0, 8] Text("tea")
+  [0, 5] Boolean(false)
+  [0, 6] Boolean(true)
+  [0, 7] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("DELETE"), "params": Record({"id": Text("tea")}), "path"… #dcd1837e1e6a451d
+  [0, 9] Effect { sink: "collection_delete:orders", payload: Text("tea") }
+  [0, 10, 6] Record({})
+  [0, 10, 7] Number(500.0)
+  [0, 10, 8] Record({"status": Number(500.0)})
+  [0, 10, 4] Record({})
+  [0, 10, 3] ·
+  [0, 10, 5] ·
+  [0, 10, 9] ·
+  [0, 10, 0] Record({})
+  [0, 10, 1] Number(204.0)
+  [0, 10, 2] Record({"status": Number(204.0)})
+  [0, 10, 10] Record({"status": Number(204.0)})
+  [0, 10] Record({"status": Number(204.0)})
+  [0] Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") } | · | ·
   => Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") }
 == shop · DELETE /orders/:id · input 1
   [0, 1] Record({})
@@ -15604,13 +15657,24 @@
   [0, 2] Text("tea")
   [0, 3] Record({"id": Text("tea")})
   [0, 4] · | ·
-  [0, 5] Text("tea")
-  [0, 6] Effect { sink: "collection_delete:orders", payload: Text("tea") }
-  [0, 7, 0] Record({})
-  [0, 7, 1] Number(204.0)
-  [0, 7, 2] Record({"status": Number(204.0)})
-  [0, 7] Record({"status": Number(204.0)})
-  [0] Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") } | ·
+  [0, 8] Text("tea")
+  [0, 5] Boolean(false)
+  [0, 6] Boolean(true)
+  [0, 7] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #2c7f9a642039f20a
+  [0, 9] Effect { sink: "collection_delete:orders", payload: Text("tea") }
+  [0, 10, 6] Record({})
+  [0, 10, 7] Number(500.0)
+  [0, 10, 8] Record({"status": Number(500.0)})
+  [0, 10, 4] Record({})
+  [0, 10, 3] ·
+  [0, 10, 5] ·
+  [0, 10, 9] ·
+  [0, 10, 0] Record({})
+  [0, 10, 1] Number(204.0)
+  [0, 10, 2] Record({"status": Number(204.0)})
+  [0, 10, 10] Record({"status": Number(204.0)})
+  [0, 10] Record({"status": Number(204.0)})
+  [0] Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") } | · | ·
   => Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") }
 == shop · DELETE /orders/:id · input 2
   [0, 1] Record({})
@@ -15623,13 +15687,24 @@
   [0, 2] Text("tea")
   [0, 3] Record({"id": Text("tea")})
   [0, 4] · | ·
-  [0, 5] Text("tea")
-  [0, 6] Effect { sink: "collection_delete:orders", payload: Text("tea") }
-  [0, 7, 0] Record({})
-  [0, 7, 1] Number(204.0)
-  [0, 7, 2] Record({"status": Number(204.0)})
-  [0, 7] Record({"status": Number(204.0)})
-  [0] Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") } | ·
+  [0, 8] Text("tea")
+  [0, 5] Boolean(false)
+  [0, 6] Boolean(true)
+  [0, 7] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #f94cd32627ca67bf
+  [0, 9] Effect { sink: "collection_delete:orders", payload: Text("tea") }
+  [0, 10, 6] Record({})
+  [0, 10, 7] Number(500.0)
+  [0, 10, 8] Record({"status": Number(500.0)})
+  [0, 10, 4] Record({})
+  [0, 10, 3] ·
+  [0, 10, 5] ·
+  [0, 10, 9] ·
+  [0, 10, 0] Record({})
+  [0, 10, 1] Number(204.0)
+  [0, 10, 2] Record({"status": Number(204.0)})
+  [0, 10, 10] Record({"status": Number(204.0)})
+  [0, 10] Record({"status": Number(204.0)})
+  [0] Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") } | · | ·
   => Record({"status": Number(204.0)}) | Effect { sink: "collection_delete:orders", payload: Text("tea") }
 == shop · GET /orders/:id · input 0
   [0, 0, 0] Record({"id": Text("tea")})

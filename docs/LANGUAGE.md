@@ -3020,6 +3020,51 @@ route.post("/", (req) => {
 `runs --run` shows where it stopped: the parse's line gives the failure, `{ message: "JSON.parse:
 the text is not valid JSON", name: "SyntaxError" }`, and each line below it says it didn't run.
 
+**A handler other than a route's that fails.** A clock's, a queue's, a file's, a mail's, a feed's or
+a socket's run whose line fails outside a try is a failed run: `holon runs` lists it as failed with
+why (`— failed: SyntaxError: JSON.parse: the text is not valid JSON`), and so do `explain` and the
+editor's run list. Nothing else changes for it: a queue's message is not tried again for it, as a
+run that ended at a `return` isn't.
+
+**An action that fails** doesn't answer its `return`: its run is a failed one, with why, and
+whoever ran it is answered 500 with why (`{"error": "SyntaxError: …"}`), as a route's caller is. A
+flow that calls it does as JavaScript does with an async function that throws:
+
+```ts
+import { pay } from "flow:payments"
+
+route.post("/awaited", async (req) => {
+  const paid = await pay(req.json) // fails here, as the action did: a 500 where nothing catches it
+  return paid
+})
+
+route.post("/caught", async (req) => {
+  try {
+    const paid = await pay(req.json)
+    return paid.answer
+  } catch (e) {
+    return e.message // "the call failed (failed)": why is in the action's own log
+  }
+})
+
+route.post("/started", (req) => {
+  const h = pay(req.json) // not awaited: the route goes on, as an unhandled rejection doesn't
+  return "started"        // stop its caller; the action's run is listed as failed
+})
+```
+
+The caller is told that the action failed, not why: why is in the other flow's own log, under its
+grants. A call that fails ends its line where it is, as a throw does: in
+`await pay(a) ?? await pay(b)`, the second call is made only where the first gave nothing and
+didn't fail. An action whose `return` gives nothing is no failure: a call to it answers no value, as one
+to an action that only writes does (`await` on an async function that returns `undefined`
+resolves).
+
+Where whether the handler failed is a secret's to decide (a step handed a secret, as below), its
+record says neither that it failed nor why, in every run, failed or not (`‹withheld: computed from
+a secret›`), and it isn't listed as failed: listing it would say which secret the run had. An
+action's caller still sees its 500, as a route's sees its own.
+
 **A step a secret can make fail.** In a route, a step that can fail outside a try ends the handler
 where it fails, as above, and the route answers 500 with the step's fixed words. When the step is
 handed a secret, or what was computed from one, whether it failed is

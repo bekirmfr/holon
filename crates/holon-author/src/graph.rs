@@ -177,6 +177,11 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     let doc = &lowered.doc;
     let mut place: HashMap<&str, (usize, Option<usize>)> = HashMap::new();
     for n in &doc.nodes {
+        // The end a handler gives its failure outside a `try` (S2 2f) is no statement's, and not
+        // what starts its runs: it is placed below, with the failing line.
+        if n.is_template("uncaught") {
+            continue;
+        }
         let Some(span) = lowered.spans.get(&n.id) else { continue };
         let p = span.start;
         let found = all.iter().enumerate().find_map(|(b, block)| {
@@ -189,6 +194,18 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             inside(p, block.span).then_some((b, None))
         });
         if let Some(at) = found {
+            place.insert(n.id.as_str(), at);
+        }
+    }
+    // The end a handler gives its failure outside a `try` is on the row of the line whose failure
+    // it is: the first that can fail, where several can (their `coalesce`, first first).
+    for n in doc.nodes.iter().filter(|n| n.is_template("uncaught")) {
+        let into = |id: &str, input: Option<&str>| doc.edges.iter().find(|w| w.target == id && input.is_none_or(|i| w.input() == i)).map(|w| w.source.as_str());
+        let mut from = into(&n.id, None);
+        while let Some(id) = from.filter(|id| doc.nodes.iter().any(|m| m.id == *id && m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce")) {
+            from = into(id, Some("a"));
+        }
+        if let Some(at) = from.and_then(|id| place.get(id).copied()) {
             place.insert(n.id.as_str(), at);
         }
     }
