@@ -27,6 +27,20 @@ use holon_author::lang::{compile, print, ts};
 /// end fails here, or by exhausting memory before it.
 const BOUND: Duration = Duration::from_secs(60);
 
+/// How many times each canvas is printed: each print seeds its maps afresh, so a print that
+/// depends on a map's order differs across them (S2 2h: one in 20 prints of the canvas of
+/// `STEADY`'s first text gave its text, the rest a refusal).
+const TIMES: usize = 8;
+
+/// Texts whose canvas one print walked in a map's order (S2 2h), printed `TIMES` times with the
+/// others. A `?:` whose arm awaits another flow's action, its test a step that can fail: the
+/// call's value and its failure are both read, and which read the printer took for its one use
+/// (print.rs `lands_in_a_branch`) was the map's to say.
+const STEADY: &[(&str, &str)] = &[(
+    "an arm awaiting a call, its test a step that can fail",
+    "import { flow, route } from \"holon\"\nimport { pay } from \"flow:payments\"\n\nflow(\"till\", { port: 19701 })\n\nroute.post(\"/d\", async (req) => {\n  const got = (JSON.parse(req.body) ?? true) ? await pay({ text: \"3\" }) : \"no\"\n  return \"d\"\n})\n",
+)];
+
 /// A step a person moves, with what it moves onto: the trigger's source node and output.
 type Move = (String, (String, Option<String>));
 
@@ -115,14 +129,25 @@ fn the_printer_ends_on_every_rewired_canvas() {
     let mut files: Vec<_> = std::fs::read_dir(&dir).expect("tests/agree").filter_map(|e| e.ok()).map(|e| e.path()).collect();
     files.sort();
     texts.extend(files.iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(p).expect("a case").replace("\r\n", "\n"))));
+    texts.extend(STEADY.iter().map(|(name, text)| (name.to_string(), text.to_string())));
     let (mut prints, mut written, mut refused) = (0, 0, 0);
     let (mut wrong, mut texts_of): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     // Those refused because their text would read as another flow (print.rs same_flow).
     let mut read_back: Vec<String> = Vec::new();
+    // Canvases printed differently in the same process (`TIMES` prints each).
+    let mut unsteady: Vec<String> = Vec::new();
     for (name, text) in &texts {
         let l = ts::compile(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // The way in, too: the same text gives the same steps every time it is read.
+        let doc = serde_json::to_string(&l.doc).expect("a document");
+        let differ = (1..TIMES).filter(|_| ts::compile(text).ok().map(|again| serde_json::to_string(&again.doc).expect("a document")) != Some(doc.clone())).count();
+        if differ > 0 {
+            unsteady.push(format!("{name}: read {TIMES} times, {differ} gave other steps than the first"));
+        }
         let steps = movable(&l.doc);
-        let mut shapes: Vec<Vec<&Move>> = steps.iter().map(|s| vec![s]).collect();
+        // The canvas as the text made it, and each rewired.
+        let mut shapes: Vec<Vec<&Move>> = vec![vec![]];
+        shapes.extend(steps.iter().map(|s| vec![s]));
         for i in 0..steps.len() {
             for j in [i + 1, i + 2] {
                 if j < steps.len() {
@@ -132,25 +157,37 @@ fn the_printer_ends_on_every_rewired_canvas() {
         }
         for shape in shapes {
             let canvas = moved(&l.doc, &shape);
-            let what = shape.iter().map(|(id, (to, _))| format!("{id} (onto {to})")).collect::<Vec<_>>().join(" and ");
+            let what = if shape.is_empty() { "nothing".to_string() } else { shape.iter().map(|(id, (to, _))| format!("{id} (onto {to})")).collect::<Vec<_>>().join(" and ") };
             let (tx, rx) = mpsc::channel();
             let (doc, names, flow) = (canvas.clone(), l.names.clone(), l.name.clone());
             std::thread::Builder::new()
                 .stack_size(64 << 20)
                 .spawn(move || {
-                    let _ = tx.send(print(flow.as_deref(), &doc, &mut holon_core::MapResolver::new(), &Default::default(), &names));
+                    // Each print's maps are seeded afresh (std's `RandomState`), so a print that
+                    // walks one in its own order gives another text or refusal across these.
+                    let all: Vec<Result<String, String>> = (0..TIMES).map(|_| print(flow.as_deref(), &doc, &mut holon_core::MapResolver::new(), &Default::default(), &names)).collect();
+                    let _ = tx.send(all);
                 })
                 .expect("a thread");
             prints += 1;
-            match rx.recv_timeout(BOUND) {
+            let first = match rx.recv_timeout(BOUND * TIMES as u32) {
                 Err(_) => panic!("{name}, {what} moved: the print didn't end within {BOUND:?}"),
-                Ok(Err(e)) => {
+                Ok(all) => {
+                    let differ = all.iter().filter(|r| **r != all[0]).count();
+                    if differ > 0 {
+                        unsteady.push(format!("{name}, {what} moved: {differ} of {TIMES} prints differ from the first ({:.160})", format!("{:?}", all[0])));
+                    }
+                    all.into_iter().next().expect("TIMES > 0")
+                }
+            };
+            match first {
+                Err(e) => {
                     refused += 1;
                     if e.contains("run another flow than the canvas shows") {
                         read_back.push(format!("{name}, {what}"));
                     }
                 }
-                Ok(Ok(out)) => {
+                Ok(out) => {
                     written += 1;
                     // A text it gives is the canvas's flow: read back, the same unit.
                     let back = compile(&out).ok().map(|b| unit_of(&b.doc));
@@ -162,8 +199,10 @@ fn the_printer_ends_on_every_rewired_canvas() {
             }
         }
     }
-    println!("{prints} prints of rewired canvases: {written} written, {refused} refused ({} as reading back as another flow), {} another flow", read_back.len(), wrong.len());
+    println!("{prints} prints of rewired canvases: {written} written, {refused} refused ({} as reading back as another flow), {} another flow, {} unsteady", read_back.len(), wrong.len(), unsteady.len());
     assert!(prints > 100, "too few shapes to hold anything: {prints}");
+    // The same canvas gives the same text, or the same refusal, every time it is printed.
+    assert!(unsteady.is_empty(), "{} canvases print differently each time:\n{}", unsteady.len(), unsteady.join("\n"));
     // No text is another flow: the printer refuses one that would read back so.
     assert!(wrong.is_empty(), "{}\n\n{} texts read as another flow", texts_of.join("\n\n"), wrong.len());
     // The refusals for it are counted by name: a new one is a print the printer used to write

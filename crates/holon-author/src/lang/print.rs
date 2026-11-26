@@ -460,9 +460,23 @@ impl<'g> Group<'g> {
         node.data.outputs.iter().map(|o| self.consumed(&node.id, &o.name)).sum()
     }
 
-    /// Who reads `id`'s outputs: each consumer's node and input.
+    /// Who reads `id`'s outputs: each consumer's node and input, in the order of their names
+    /// (`incoming` is a map, walked in no order of its own: a print that took the first of these
+    /// as it came gave another text or a refusal from one print to the next, S2 2h).
     fn uses(&self, id: &str) -> Vec<(&String, &String)> {
-        self.incoming.iter().filter(|(_, src)| matches!(src, Src::Node { id: s, .. } if s == id)).map(|((to, input), _)| (to, input)).collect()
+        self.reads(id, |_| true)
+    }
+
+    /// Who reads `id`'s value: [`Self::uses`] but for its failure, which only a `catch`, the
+    /// chain or what answers it reads (S2), never where the value is written.
+    fn value_uses(&self, id: &str) -> Vec<(&String, &String)> {
+        self.reads(id, |output| output != holon_core::FAILED)
+    }
+
+    fn reads(&self, id: &str, of: impl Fn(&str) -> bool) -> Vec<(&String, &String)> {
+        let mut out: Vec<(&String, &String)> = self.incoming.iter().filter(|(_, src)| matches!(src, Src::Node { id: s, output } if s == id && of(output))).map(|((to, input), _)| (to, input)).collect();
+        out.sort();
+        out
     }
 }
 
@@ -630,7 +644,9 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     }
     gone.extend(last_of.keys().cloned());
     // Each such list is on the line of the step that read it (`place_beside`).
+    // In the order of their names, not the map's (S2 2h).
     let mut beside: Beside = last_of.keys().map(|l| (l.clone(), wires.iter().find(|(s, _, _)| matches!(s, Src::Node { id, .. } if id == l)).map(|(_, to, _)| to.clone()))).collect();
+    beside.sort();
     let mut arm_ties: Vec<(String, String)> = arm_gone.into_iter().collect();
     arm_ties.sort();
     beside.extend(arm_ties.into_iter().map(|(id, call)| (id, Some(call))));
@@ -3063,9 +3079,11 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     }
 
     /// Whether `node`'s one use, followed through the nodes that print inline, is a branch of a
-    /// choice: a `guard`'s value or what a `coalesce` falls back to.
+    /// choice: a `guard`'s value or what a `coalesce` falls back to. Its value's use: a call that
+    /// can fail (2f, another flow's action awaited) has its failure read too, by the chain or what
+    /// answers it, which says nothing of where its value is written.
     fn lands_in_a_branch(&self, node: &Node) -> bool {
-        let Some((to, input)) = self.g.uses(&node.id).into_iter().next() else { return false };
+        let Some((to, input)) = self.g.value_uses(&node.id).into_iter().next() else { return false };
         let next = self.g.node(to);
         match (next.data.name.as_str(), input.as_str()) {
             ("guard", "value") | ("coalesce", "b") => true,

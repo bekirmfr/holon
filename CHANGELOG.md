@@ -120,6 +120,16 @@
   Who notices: someone reading a run's steps, which no longer show a parse the flow never asked
   for. Every route and websocket block that doesn't read the parsed body gets a new fingerprint.
 
+- **The same flow is now taken or refused the same way every time.** A line like
+  `const got = (JSON.parse(req.body) ?? true) ? await pay({ text: "3" }) : "no"`, where `pay` is
+  another flow's action, was taken by `holon check` and `holon deploy` about one time in five, and
+  refused the other times with "flow_call runs whether or not json_parse before it fails…",
+  because the step that writes a flow back as text looked at the call's uses in no fixed order.
+  Now it looks at them in a fixed order, and at where the call's value goes, not where its
+  failure goes: such a line is always refused, with that message. Who notices: someone who
+  awaits another flow's action in an arm of a `?:` whose test can fail; write the call on a line
+  of its own above it. Nothing else that was taken is refused now.
+
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you
   moved boxes on the canvas by hand, where each one is goes with it, compressed. The server
