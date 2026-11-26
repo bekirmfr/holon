@@ -9,7 +9,6 @@ import { BOUNDARY, buildPreimage, Evaluator, type WEdge, type WEncapSpec, type W
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { encapErrorNodeIndices, isWEncapError } from "./diagnostics";
 import { isTemplate, startsIt, templateDefaults, templateInterface } from "./templates";
-import { unitFor } from "./canvasUnits";
 import { defaultBoundaryValue } from "./BoundaryField";
 import type { EndpointDraft, LogWord } from "./endpoint";
 import { restoreDocument } from "./docUnits";
@@ -168,7 +167,9 @@ export function projectCanvas(
     // Child index = position in `nodes` — arbitrary, because core canonicalizes child order, so a
     // cosmetic reorder cannot move the hash (I5). `id`/`position` are dropped here.
     const indexOf = new Map(nodes.map((n, i) => [n.id, i]));
-    const children = nodes.map((n) => unitFor(n, ev));
+    // Each node's unit as holon-author's group_of makes it: a route's request parses its body
+    // only where a wire reads its `json` (templates.rs `reads_json`), as the deployed flow's does.
+    const children = groupOf(nodes, edges, ev).children;
 
     // Canvas wire → core edge by index. from_port is the named output's position in the source's
     // interface, to_port the named input's position in the target's.

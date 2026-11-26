@@ -20490,6 +20490,52 @@ fn a_call_that_cant_be_made_says_why() {
     assert_eq!(error("g"), None, "granted back");
 }
 
+/// What arrives is parsed as JSON only for a handler that reads its parsed form (`req.json`, a
+/// websocket message's `json`), as JavaScript's `await req.json()` throws only where it is
+/// called: one that never reads it, sent text that isn't JSON, has no parse in its run and no
+/// failure's words in its record; one that reads it has both (S2 2g, the record-collision
+/// reading's option C: a parse on every request left the same fixed words in every run's record,
+/// where a secret's own parse could give them too). Each kind of handler that parses, both ways.
+#[test]
+fn what_arrives_is_parsed_only_where_its_handler_reads_it() {
+    use tungstenite::client::IntoClientRequest;
+    let mut state = claims_state("");
+    state.listeners = Some(Mutex::new(BTreeMap::new()));
+    let port = free_port();
+    let text = format!(
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"parses\", {{ port: {port} }})\n\nroute.post(\"/plain\", (req) => {{\n  ++state.p\n  return \"ok\"\n}})\n\nroute.post(\"/reads\", (req) => {{\n  const n = req.json ?? \"none\"\n  return \"ok\"\n}})\n\nroute.websocket(\"/plain\", {{\n  message: (m) => {{\n    ++state.m\n    return \"ok\"\n  }},\n}})\n\nroute.websocket(\"/reads\", {{\n  message: (m) => {{\n    const n = m.json ?? \"none\"\n    return \"ok\"\n  }},\n}})\n"
+    );
+    let slug = deploy_plain_text(&state, &text);
+    sync_listeners(&state);
+    for path in ["/plain", "/reads"] {
+        let (status, body, _) = data_call(&state, &slug, "POST", path, "not json");
+        assert_eq!((status, body.as_str()), (200, "ok"), "POST {path}");
+        // Its listener's loop is spawned by sync_listeners, and accepts once it runs.
+        let mut stream = None;
+        eventually("the flow's port listens", || {
+            stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok();
+            stream.is_some()
+        });
+        let stream = stream.unwrap();
+        stream.set_read_timeout(Some(EVENTUALLY)).unwrap();
+        let (mut ws, _) = tungstenite::client(format!("ws://127.0.0.1:{port}{path}").into_client_request().unwrap(), stream).unwrap_or_else(|e| panic!("{path}: {e}"));
+        ws.send(tungstenite::Message::text("not json")).unwrap();
+        assert!(matches!(ws.read(), Ok(tungstenite::Message::Text(t)) if t.contains("ok")), "the message to {path}");
+        drop(ws.close(None));
+    }
+    eventually("four runs logged", || log_entries(&state, &slug).len() == 4);
+    let entries = log_entries(&state, &slug);
+    let mut seen = Vec::new();
+    for e in &entries {
+        let label = e["route"].as_str().unwrap_or_default().to_string();
+        let parsed = e.to_string().contains("not valid JSON");
+        assert_eq!(parsed, label.contains("/reads"), "{label}: a failed parse in its record is {parsed}: {e}");
+        seen.push((e["kind"].as_str().unwrap_or_default().to_string(), label.contains("/reads")));
+    }
+    seen.sort();
+    assert_eq!(seen, [("request".to_string(), false), ("request".to_string(), true), ("websocket".to_string(), false), ("websocket".to_string(), true)], "{entries:?}");
+}
+
 /// An action whose line fails outside a `try` (S2 2f) doesn't answer its `return`: its run is a
 /// failed one, its record saying why, and whoever ran it is answered 500 with why, as a route's
 /// caller is. A flow that awaited it fails there as an awaited async function that throws does:

@@ -193,13 +193,13 @@ pub fn instance_of(hash: &Hash, unit: &Unit, store: &MapResolver) -> Option<(&'s
 pub fn describe(name: &str) -> Option<&'static str> {
     Some(match name {
         "request" => {
-            "A route: answers requests with the method and path set on the node (path params like :id). Gives the whole request, and its params, query, headers, raw body, and body parsed as JSON. With a respond it wires to, one route of the flow's server."
+            "A route: answers requests with the method and path set on the node (path params like :id). Gives the whole request, and its params, query, headers, raw body, and body parsed as JSON (parsed only when something reads it, so a body that isn't JSON is a failed parse only in a route that reads it). With a respond it wires to, one route of the flow's server."
         }
         "respond" => {
             "Answers the route's request: body as the response, with the status set on the node (a record or list is sent as JSON). When body didn't arrive, it answers the missing status instead (404 unless set) with an error."
         }
         "websocket" => {
-            "A websocket's block: a run when a browser opens a WebSocket on the path set on the node (on: open), for each text message it sends (on: message), or when the connection ends (on: close). Gives its record (open: the opening request, with conn, the connection's id; message: {conn, params, query, text}; close: {conn, params, query, code, reason}), its params and query, and a message's text parsed as JSON. Open answers as a route does: a subscription accepts and subscribes, a status of 300 or more refuses. A message's respond goes back on its connection. Everything wired to it is that run."
+            "A websocket's block: a run when a browser opens a WebSocket on the path set on the node (on: open), for each text message it sends (on: message), or when the connection ends (on: close). Gives its record (open: the opening request, with conn, the connection's id; message: {conn, params, query, text}; close: {conn, params, query, code, reason}), its params and query, and a message's text parsed as JSON (only when something reads it). Open answers as a route does: a subscription accepts and subscribes, a status of 300 or more refuses. A message's respond goes back on its connection. Everything wired to it is that run."
         }
         "every" => {
             "A clock: a run every seconds set on the node, with now, the time of the tick. Everything wired to it is that run: its writes and calls out are tied to it. Beside a flow's routes, it shares their state."
@@ -356,6 +356,26 @@ fn composite(children: Vec<Hash>, edges: Vec<Edge>, inputs: Vec<Port>, outputs: 
 /// genesis catalog's interface with the given params, so it hashes exactly like the same leaf
 /// dropped from the palette. An error message for params the template can't build from.
 pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<Unit, String> {
+    build_reading(name, params, true, store)
+}
+
+/// The templates that parse what arrives as JSON for the flow (a route's body, a websocket's
+/// message): each gives it on its `json` output.
+pub const PARSE_JSON: &[&str] = &["request", "websocket"];
+
+/// Whether the flow reads the parsed form of what a [`PARSE_JSON`] node `id` gives: a wire leaves
+/// its `json` output.
+pub fn reads_json(id: &str, wires: &[crate::canvas::Wire]) -> bool {
+    wires.iter().any(|w| w.source == id && w.source_handle.as_deref() == Some("json"))
+}
+
+/// [`build`], where a [`PARSE_JSON`] template parses what arrives only when `reads_json`: as
+/// JavaScript's `await req.json()` throws where it is called and nowhere else, a body that isn't
+/// JSON is a failed parse only in a flow that reads it. One that never reads it has no parse, its
+/// `json` given nothing, so its runs record no parse of the body at all (a parse reached on every
+/// request left the same fixed failure words in every run's record, where a secret's own parse
+/// could give them too: S2, the record-collision reading's option C).
+pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mut MapResolver) -> Result<Unit, String> {
     let iface = interface(name, params).ok_or_else(|| format!("\"{name}\" is not a template"))?;
     let ports = |ps: Vec<WPort>| ps.into_iter().map(WPort::into_core).collect::<Result<Vec<_>, _>>();
     let (inputs, outputs) = (ports(iface.inputs)?, ports(iface.outputs)?);
@@ -364,41 +384,43 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
     match name {
         "request" => {
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
-            let children = vec![
+            let mut children = vec![
                 leaf("field", vec![frozen("name", "params")])?,
                 leaf("field", vec![frozen("name", "query")])?,
                 leaf("field", vec![frozen("name", "headers")])?,
                 leaf("field", vec![frozen("name", "body")])?,
-                leaf("json_parse", vec![])?,
             ];
-            let edges = vec![
+            let mut edges = vec![
                 e(B, 0, 0, 0),
                 e(B, 0, 1, 0),
                 e(B, 0, 2, 0),
                 e(B, 0, 3, 0),
-                e(3, 0, 4, 0),
-                e(B, 0, 4, 1), // the parse is reached where the request is
                 e(B, 0, B, 0), // request: the record itself
                 e(0, 0, B, 1),
                 e(1, 0, B, 2),
                 e(2, 0, B, 3),
                 e(3, 0, B, 4),
-                e(4, 0, B, 5),
             ];
+            // The body parsed, where the flow reads it: reached where the request is.
+            if reads_json {
+                children.push(leaf("json_parse", vec![])?);
+                edges.extend([e(3, 0, 4, 0), e(B, 0, 4, 1), e(4, 0, B, 5)]);
+            }
             Ok(composite(children, edges, inputs, outputs))
         }
 
-        // The record, its params and query, and a message's text parsed: the block's unit feeds it.
+        // The record, its params and query, and a message's text parsed where the block reads it:
+        // the block's unit feeds it.
         "websocket" => {
             socket_block(params)?;
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
-            let children = vec![
-                leaf("field", vec![frozen("name", "params")])?,
-                leaf("field", vec![frozen("name", "query")])?,
-                leaf("field", vec![frozen("name", "text")])?,
-                leaf("json_parse", vec![])?,
-            ];
-            let edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, 3, 1), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2), e(3, 0, B, 3)];
+            let mut children = vec![leaf("field", vec![frozen("name", "params")])?, leaf("field", vec![frozen("name", "query")])?];
+            let mut edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2)];
+            if reads_json {
+                children.push(leaf("field", vec![frozen("name", "text")])?);
+                children.push(leaf("json_parse", vec![])?);
+                edges.extend([e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, 3, 1), e(3, 0, B, 3)]);
+            }
             Ok(composite(children, edges, inputs, outputs))
         }
 

@@ -181,10 +181,12 @@ pub(super) fn grid_size() -> GridSize {
 }
 
 /// The requests (of `REQUESTS`, from 0) the small set runs the route's grid on: none of the
-/// conditions holding, and a body that isn't JSON. Between them every kind of finding the full set
-/// shows, shows (measured 2026-11-23); the full set checks so every time it runs, on its own runs
-/// on these requests, and fails naming a kind they lose.
-const SMALL_REQUESTS: &[usize] = &[1, 7];
+/// conditions holding, fields of other kinds than the conditions take (`"c":"yes"`, where "a
+/// function right of && or || is called by its kind" shows, S2 2g), and a body that isn't JSON.
+/// Between them every kind of finding the full set shows, shows (measured 2026-11-23, and again
+/// 2026-11-26); the full set checks so every time it runs, on its own runs on these requests, and
+/// fails naming a kind they lose.
+const SMALL_REQUESTS: &[usize] = &[1, 3, 7];
 
 /// The requests (of `REQUESTS`) `block`'s grid runs at `size`.
 fn grid_requests(block: Block, size: GridSize) -> Vec<usize> {
@@ -849,15 +851,32 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
     marks.concat()
 }
 
+/// Found by the full grids (S2 2g, 2026-11-26), older than S2: on d6d0fdab, before S2's first
+/// step, the same twelve runs of every handler kind's grid, and twelve site runs read as made
+/// where not reached. `const got = x && f()` (or `x || f()`), `x` neither true nor false (`"yes"`,
+/// `0`), `f` one of the grid's functions the language takes there: the run calls `f` as
+/// JavaScript does (C3 ties the right side to `is_truthy(x)`), but the grid's rule for `&&` and
+/// `||` as a value (`ANDL`, `ORL`: Booleans only, anything else nothing and nothing called) and
+/// reached's definition (`lang/reached.rs`) both read the right side as not run. No run differs
+/// from JavaScript, so it has no row in `reached.rs` (whose rows are each a run that differs): the
+/// difference is between the run and the two readings of it, owned by text-means-javascript S3
+/// (operators on kinds that don't fit), which says what `&&` on such a value is.
+pub(super) const A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT: Debt = Debt {
+    name: "a function right of && or || is called as JavaScript calls it",
+    says: "where the left of a && or || used as a value is neither true nor false (\"yes\", 0), the function on the right is called as JavaScript calls it, where the grid's rule for && and || as values and reached's definition read it as not called",
+};
+
 /// Where a flow doesn't yet do what it reads as, and why: debts, each to be paid by a change to
 /// the language and then struck from here. A difference outside these fails the test, and so does
 /// one of these that no longer differs anywhere. The debts are reached's (`reached.rs`, one smallest
-/// flow each). (S and the started half, what a failed try's functions and starts kept against its
-/// promise, were struck by C7: a try keeps what it did, as JavaScript's does.)
+/// flow each), but the one above, whose runs do as JavaScript. (S and the started half, what a
+/// failed try's functions and starts kept against its promise, were struck by C7: a try keeps what
+/// it did, as JavaScript's does.)
 const DEBTS: &[&Debt] = &[
     &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
     &A_READ_IS_ASKED_PAST_A_RETURN,
     &AN_UNUSED_READ_IS_NOT_ASKED,
+    &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT,
 ];
 
 /// Where the compiler refuses a handler with a fault of its own (a graph that can't run), known and
@@ -903,7 +922,7 @@ const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
 /// The debt a run that differs is owed under, by its case and request and the difference, mark by
 /// mark: what the flow made that it reads as not making (`made`), and what it didn't make that it
 /// reads as making (`missed`). Each debt names one difference; any other fails.
-fn debt(case: &Case, _request: &str, made: &str, missed: &str) -> Option<Vec<&'static Debt>> {
+fn debt(case: &Case, request: &str, made: &str, missed: &str) -> Option<Vec<&'static Debt>> {
     let (mut made, mut missed) = (made.to_string(), missed.to_string());
     let mut owed: Vec<&'static Debt> = Vec::new();
     // Each debt that applies to the cell explains the marks of its kinds the flow made or missed.
@@ -925,6 +944,11 @@ fn debt(case: &Case, _request: &str, made: &str, missed: &str) -> Option<Vec<&'s
     // Its folder's kind, seen by C1's site runs alone (`v`, `a_grids_sites_are_reached_as_its_debts_say`).
     explain(mark == "u", &A_READ_IS_ASKED_PAST_A_RETURN, "v", "");
     explain(true, &AN_UNUSED_READ_IS_NOT_ASKED, "", "n");
+    // A function the language takes right of `&&` / `||` as a value, the left neither true nor
+    // false (requests 3 and 4): called, as JavaScript calls it, where the grid's rule for the value
+    // calls nothing; what it does is made (its write, put, send, start, request).
+    let neither = REQUESTS[3..=4].contains(&request);
+    explain(matches!(shape, "after &&" | "after ||") && matches!(mark, "g" | "fr" | "ft" | "fu" | "fy" | "fe") && case.condition == "req.json.c" && neither, &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT, "gscfp", "");
     (made.is_empty() && missed.is_empty() && !owed.is_empty()).then_some(owed)
 }
 

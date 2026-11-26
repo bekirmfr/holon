@@ -110,6 +110,15 @@
   (`trading-bot`'s `reconcile`, which reads an answer that didn't come, is now a failed run).
   Flows that await an action, and actions and handlers with a line that can fail, get a new
   fingerprint.
+- **A request's body is parsed only by a route that reads it.** `route.get("/hit", () => "hit")`,
+  sent a request with no body, used to parse that empty body as JSON anyway, and its run's steps
+  held a failed parse, `SyntaxError: JSON.parse: the text is not valid JSON`, though nothing in the
+  route reads `req.json`. Now the body is parsed only in a route that reads `req.json`, as
+  JavaScript's `await req.json()` throws only where it is called: a route that never reads it has
+  no parse in its runs, whatever is sent. The same for a websocket's `message` block: its text is
+  parsed only where the block reads `m.json`. What a route or a block answers doesn't change.
+  Who notices: someone reading a run's steps, which no longer show a parse the flow never asked
+  for. Every route and websocket block that doesn't read the parsed body gets a new fingerprint.
 
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you

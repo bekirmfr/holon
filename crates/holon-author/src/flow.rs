@@ -52,7 +52,15 @@ pub fn unit_for(node: &Node, store: &mut MapResolver) -> Result<Hash, String> {
 /// output.
 pub fn group_of(group: &[&Node], wires: &[Wire], store: &mut MapResolver) -> Result<(Vec<Hash>, Vec<Edge>), String> {
     let index: HashMap<&str, usize> = group.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
-    let children = group.iter().map(|n| unit_for(n, store)).collect::<Result<Vec<_>, _>>()?;
+    // A route's body, a websocket's message: parsed only where the flow reads it (`reads_json`).
+    let each = |n: &Node, store: &mut MapResolver| match &n.data.body {
+        PlacedBody::Template if templates::PARSE_JSON.contains(&n.data.name.as_str()) => {
+            let unit = templates::build_reading(&n.data.name, &n.data.params, templates::reads_json(&n.id, wires), store).map_err(|e| format!("{}: {e}", n.data.name))?;
+            put(store, unit)
+        }
+        _ => unit_for(n, store),
+    };
+    let children = group.iter().map(|n| each(n, store)).collect::<Result<Vec<_>, _>>()?;
     let mut edges = Vec::new();
     for w in wires {
         let (Some(&from), Some(&to)) = (index.get(w.source.as_str()), index.get(w.target.as_str())) else { continue };
