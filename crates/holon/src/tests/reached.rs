@@ -82,6 +82,14 @@ pub(super) const A_READ_IS_ASKED_PAST_A_RETURN: Debt = Debt {
     name: "a read is asked where its statement isn't reached",
     says: "a collection read in a send's content is asked below a return that answered, though the send is held; so is a folder's file read for an upload under an if that doesn't hold (C1's site runs, 2026-11-23)",
 };
+/// New in S2 2b (2026-11-26): a write whose value didn't arrive is not made, where JavaScript
+/// writes `undefined`. Shown by a `finally` writing what its `try` failed to make (the canvas
+/// piece of piece-examples.md's example 2, written back as its text). Not a reached difference:
+/// what a missing value is belongs to the stages that say it (text-means-javascript S3, S5).
+pub(super) const A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE: Debt = Debt {
+    name: "a write of a value that isn't there is not made",
+    says: "a state write whose value didn't arrive (a finally writing what its try failed to parse) writes nothing, where JavaScript writes undefined there",
+};
 // B, "a line after a failure outside a try still runs", struck by S2 (2a, 2026-11-25): in a route,
 // a step that can fail outside a `try` ends the route where it fails, as JavaScript's throw does,
 // and the route answers 500 (row 11 does as JavaScript does; the grids' 15 site runs and 30 runs
@@ -98,6 +106,7 @@ pub(super) const DEBTS: &[&Debt] = &[
     &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
+    &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
 ];
 
 /// How a row stands today.
@@ -422,6 +431,15 @@ fn rows() -> Vec<Row> {
             answer: true,
             javascript: "answers \"bad\"",
             today: Today::WaitsForTheOwner(OWN_LINE_FAILURE_RUNS_THE_CATCH, "answers \"end\""),
+            long: None,
+        },
+        Row {
+            name: "a finally that writes what its try failed to make",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-28\", { port: 19650 })\n\nroute.post(\"/go\", (req) => {\n  let p\n  try {\n    p = JSON.parse(req.json.text)\n  } finally {\n    state.got = p\n  }\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers 500; writes got = undefined",
+            today: Today::Differs(&A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE, "answers 500"),
             long: None,
         },
     ]
@@ -797,49 +815,98 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A canvas's shape the text can't write yet, owed by name (S2 step 2a, 2026-11-25): past a step
-/// that can fail outside a `try`, the lines below are reached only where it didn't fail, and the
-/// text says that by line order alone. A doing step the canvas ties to the handler's start beside
-/// such a step (made whether or not it fails) has no line to go on, but for one: since 2b a `try`
-/// with a `finally` and no catch runs its `finally` whether the `try` failed or not, as
-/// JavaScript's does, so such a step after the failing ones is written in a `finally`. What is
-/// left (a statement tied on both sides of a failure) waits for the piece rule of S2 step 7.
+/// A canvas's shape the text can't write, owed by name (S2 step 2a, 2026-11-25): past a step that
+/// can fail outside a `try`, the lines below are reached only where it didn't fail, and the text
+/// says that by line order alone. A doing step the canvas ties beside such a step (made whether or
+/// not it fails) has no line to go on, and waits for the piece rule of S2 step 7, which the owner
+/// decides on examples first. Two such shapes are not pieces but texts, whose graph the printer
+/// writes back as they are written (2b2, 2026-11-26): a `try` with a `finally` and no catch, the
+/// `finally`'s lines beside the failure; and in a function a doing line above a step that can fail.
 pub(super) const INDEPENDENT_PIECES_WAIT: &str = "independent pieces wait for the piece rule (S2 step 7, Promise.allSettled)";
 
-/// **Guards:** a send the canvas wires to the request beside a `JSON.parse` whose failure answers
-/// the route is written as a `try` with the send in its `finally` (S2 2b), which reads back as
-/// itself and runs as JavaScript runs it: the send is made whether or not the parse fails, and
-/// the route answers the failure where it fails. The text it came from, with the send on the line
-/// below the parse, still writes back.
-///
-/// **Why:** written below the parse, the send would read back tied past it, a flow other than the
-/// canvas's.
-///
-/// **If it fails:** a refusal naming [`INDEPENDENT_PIECES_WAIT`] means the `finally` writing
-/// went; another text means the printer writes the piece another way: read whether it is still
-/// the canvas's flow.
-#[test]
-fn a_canvas_piece_beside_a_failure_is_written_in_a_finally() {
-    use holon_author::lang::{print, ts};
-    let text = "import { flow, route } from \"holon\"\nimport audit from \"channel:audit\"\n\nflow(\"pieces\", { port: 19644 })\n\nroute.post(\"/go\", (req) => {\n  const p = JSON.parse(req.json.text)\n  audit.send({ after: 1 })\n  return \"end\"\n})\n";
-    assert!(holon_author::lang::compile(text).is_ok(), "the text's own graph writes back");
-    let l = ts::compile(text).expect("read");
-    let into = |to: &str, input: &str| l.doc.edges.iter().find(|w| w.target == to && w.input() == input).map(|w| (w.source.clone(), w.source_handle.clone())).expect("wired");
-    let parse = l.doc.nodes.iter().find(|n| n.data.name == "json_parse").expect("the parse");
-    let send = l.doc.nodes.iter().find(|n| n.data.name == "channel_send").expect("the send");
-    // The send tied where the parse is, the request: made whether or not the parse fails.
-    let (from, handle) = into(&parse.id, "trigger");
+/// The flow unit a document deploys as.
+fn unit_of(doc: &holon_author::builder::FlowDocument) -> String {
+    let mut store = holon_core::MapResolver::new();
+    holon_author::text::restore(doc, &mut store, &holon_author::composites::Names::new());
+    let port = doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
+    holon_author::flow::flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| format!("{h:?}")).expect("the flow builds")
+}
+
+/// A wire a person moves: `(to, i, from, j)` moves the trigger of the `i`-th node named `to` onto
+/// what the `j`-th named `from` is triggered by.
+type Rewire<'a> = (&'a str, usize, &'a str, usize);
+
+/// `text` read, then rewired as a person moves a wire, by each of `moves` ([`Rewire`]).
+fn rewired(text: &str, moves: &[Rewire]) ->(holon_author::lang::Lowered, holon_author::builder::FlowDocument) {
+    let l = holon_author::lang::ts::compile(text).expect("read");
     let mut canvas = l.doc.clone();
-    for w in canvas.edges.iter_mut().filter(|w| w.target == send.id && w.input() == "trigger") {
-        w.source = from.clone();
-        w.source_handle = handle.clone();
+    for (to, i, from, j) in moves {
+        let nth = |name: &str, k: usize| canvas.nodes.iter().filter(|n| n.data.name == name).nth(k).unwrap_or_else(|| panic!("no {name} #{k}")).id.clone();
+        let (t, f) = (nth(to, *i), nth(from, *j));
+        let (src, handle) = canvas.edges.iter().find(|w| w.target == f && w.input() == "trigger").map(|w| (w.source.clone(), w.source_handle.clone())).expect("its trigger");
+        for w in canvas.edges.iter_mut().filter(|w| w.target == t && w.input() == "trigger") {
+            w.source = src.clone();
+            w.source_handle = handle.clone();
+        }
     }
-    let written = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).unwrap_or_else(|e| panic!("refused (naming the piece rule's debt: {}): {e}", e.contains(INDEPENDENT_PIECES_WAIT)));
-    println!("{written}");
+    (l, canvas)
+}
+
+/// **Guards:** a doing step the canvas wires beside a step that can fail, where no JavaScript text
+/// makes that graph, is refused in the piece rule's words ([`INDEPENDENT_PIECES_WAIT`]), never
+/// written as another flow nor printed without end: two independent pieces (a parse and its send,
+/// twice, side by side), a piece beside a parse inside an `if` (its hold past the parse left read
+/// by nothing), and an action's send moved beside its parse (the link it was tied to left read by
+/// nothing). And the one shape that is a text an author writes, a send beside a parse in a route,
+/// is written as that text, `try { … } finally { send }`, which is the canvas's own flow, prints
+/// the same twice and runs as JavaScript runs it.
+///
+/// **Why:** the owner decides the piece rule on examples first (piece-examples, 2026-11-26): the
+/// printer writes a piece only where the text forces it. Before 2b2 the second shape looped the
+/// printer until memory ran out, and the third was refused as "the input value of has_value
+/// isn't wired".
+///
+/// **If it fails:** a refusal in other words means a shape lost its sentence; a text for a refused
+/// shape means a piece is written that no text makes (read whether it is the canvas's flow); a text
+/// other than the `finally` for the first means the forced writing changed.
+#[test]
+fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
+    use holon_author::lang::print;
+    let head = "import { action, flow, route } from \"holon\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { port: 19644 })\n\n";
+    let refused: [(&str, String, &[Rewire]); 3] = [
+        (
+            "two independent pieces",
+            format!("{head}route.post(\"/go\", (req) => {{\n  const a = JSON.parse(req.json.a)\n  audit.send({{ a }})\n  const b = JSON.parse(req.json.b)\n  other.send({{ b }})\n  return \"end\"\n}})\n"),
+            &[("json_parse", 1, "json_parse", 0), ("channel_send", 0, "json_parse", 0), ("channel_send", 1, "json_parse", 0)],
+        ),
+        (
+            "a piece beside a parse inside an if",
+            format!("{head}route.post(\"/go\", (req) => {{\n  if (req.json.go) {{\n    const p = JSON.parse(req.json.text)\n    audit.send({{ after: 1 }})\n  }}\n  return \"end\"\n}})\n"),
+            &[("channel_send", 0, "json_parse", 0)],
+        ),
+        (
+            "an action's send beside its parse",
+            format!("{head}export const pay = action((input) => {{\n  const p = JSON.parse(input.text)\n  audit.send({{ after: 1 }})\n  return \"done\"\n}})\n"),
+            &[("channel_send", 0, "json_parse", 0)],
+        ),
+    ];
+    for (name, text, moves) in &refused {
+        assert!(holon_author::lang::compile(text).is_ok(), "{name}: the text's own graph writes back");
+        let (l, canvas) = rewired(text, moves);
+        match print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names) {
+            Err(e) => assert!(e.contains(INDEPENDENT_PIECES_WAIT), "{name}: refused in other words: {e}"),
+            Ok(written) => panic!("{name}: written, where no text makes it:\n{written}"),
+        }
+    }
+    let text = format!("{head}route.post(\"/go\", (req) => {{\n  const p = JSON.parse(req.json.text)\n  audit.send({{ after: 1 }})\n  return \"end\"\n}})\n");
+    // The send tied where the parse is, the request: made whether or not the parse fails.
+    let (l, canvas) = rewired(&text, &[("channel_send", 0, "json_parse", 0)]);
+    let written = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).unwrap_or_else(|e| panic!("refused: {e}"));
     assert!(written.contains("} finally {\n    audit.send({ after: 1 })"), "{written}");
     assert!(holon_author::lang::compile(&written).is_ok(), "the finally writes back: {:?}", holon_author::lang::compile(&written).err());
-    // Read again, it is the canvas's flow: written again, the same text.
-    let again = ts::compile(&written).expect("read again");
+    // Read again, it is the canvas's flow, and written again, the same text.
+    let again = holon_author::lang::ts::compile(&written).expect("read again");
+    assert_eq!(unit_of(&again.doc), unit_of(&canvas), "the text is another flow than the canvas's:\n{written}");
     let rewritten = print(Some("pieces"), &again.doc, &mut holon_core::MapResolver::new(), &Default::default(), &again.names).expect("written again");
     assert_eq!(written, rewritten);
     // And it runs as JavaScript runs it.
@@ -884,6 +951,7 @@ const COLUMNS: &[(&str, Column)] = &[
     (A_REVIVERS_NOTHING_IS_NULL.name, Column::ListOrder),
     (A_FOLD_STOPS_AT_NOTHING.name, Column::ListOrder),
     (A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING.name, Column::Value),
+    (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),
 ];
 
 /// The rows whose difference site runs don't read yet, by name, and why. The list only shrinks:
