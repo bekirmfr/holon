@@ -26,17 +26,11 @@ import httpbin from "host:httpbin.dev"
 
 flow("basic-auth", { port: 8201 })
 
-// Calls the API with a Basic header built from the secret. base64 fails on a character past
-// Latin-1, as JavaScript's btoa throws; outside a try, the lines below it would run only where it
-// didn't, which the secret decides, and the log would withhold the run (and the deploy ask to
-// approve its answer) instead of marking it. In a try of its own, the lines after it run either
-// way.
+// Calls the API with a Basic header built from the secret.
 route.get("/call", async () => {
-  let basic
-  try {
-    basic = base64(`holon:${api_password}`)
-  } catch {}
-  const called = await httpbin.get("/headers", { headers: { authorization: `Basic ${basic}` } })
+  const called = await httpbin.get("/headers", {
+    headers: { authorization: `Basic ${base64(`holon:${api_password}`)}` },
+  })
   return { status: called.status }
 })
 

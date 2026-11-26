@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **What a secret only steers is kept, and said.** In
+  `if (text_length(k) > 10) { ++state.long }`, or below `const t = base64(k)` (which fails on a
+  character past Latin-1), the write used to be refused, and `holon check` said "would write its
+  state "long" as the secret "k" decides: the host refuses it". The same held for a send, a mail,
+  a start of another flow's action, and a write of a text a test chose
+  (`state.mode = k.startsWith("live_") ? "live" : "test"`). Now each is made and kept, as it is in
+  JavaScript, because it carries nothing of the secret; `holon check`, the canvas and the deploy
+  (beside what it may do) say so instead: "may write its state "long" as the secret "k" decides:
+  it carries nothing of the secret, and whoever reads what the run did sees which way it went".
+  A value computed from the secret is hidden as before: the test's true or false answered,
+  written or logged, a part of the secret, its length. A run whose test of the secret only steers
+  (`k.startsWith("live_")`, negated, with `&&` or `||`, or returned by a function) is whole: its
+  true or false, its steps and its answer are in its record, and `holon verify` runs it again; one
+  that also computes a number from the secret (`text_length(k)`) still withholds that number in
+  its record, as before, since no mark stands for a number. A handler that fails where the secret decides (a step's fixed words, or a throw whose
+  words the author wrote) is listed as failed with its reason, and a route's 500 and its reason
+  are in the record. An answer the secret reaches or only chooses still asks its approval at
+  deploy. The `basic-auth` sample builds its header in place again, without a `try`.
+  Who notices: a flow that writes, sends or starts something under a test of a secret or below a
+  step a secret can make fail; that is now made, and the state, the records and the other flow's
+  log show which way the secret went. Anyone who reads them should be someone the flow's owner
+  means to tell that.
+
 - **A canvas is written as text only when that text runs as the canvas does.** Rewire a step on
   the canvas so that no line of text can say it (for example, in the `cache-aside` sample, wire
   the `JSON.parse` of the fetched id straight from the request, out of the branch that fetches
@@ -24,13 +47,11 @@
   The same holds for every step that can fail (`csv_parse`, `xml_parse`, `base64`, `uri_decode`,
   `gunzip`, `unzip`, the JWT and PGP steps). Writes above the failing line are kept. A step in an
   `if` that isn't entered doesn't fail, and a `try { … } catch { … }` around it catches the failure
-  as before. When the step is handed a secret, whether it fails is the secret's to decide: a write
-  below it isn't kept, as one under an `if` on the secret isn't, and `holon check` says so, naming
-  the step; the answer then asks its own approval at deploy, and the log withholds it. Put the step
-  in a `try` of its own (`let b; try { b = base64(k) } catch {}`) and the lines after the `try`
-  run either way. The `payment-batch` sample's `POST /status` now reads its XML in a `try`, so a
-  body that isn't XML still answers its 400; `basic-auth` builds its header in one, so its runs
-  stay marked and checked by `holon verify`. `idempotent` reads the processor's answer inside the
+  as before. When the step is handed a secret, the secret decides whether it fails: the lines
+  below it run where it didn't, and what they write, send or start is kept and made, as for any
+  line, and `holon check` says the secret steers it (see "What a secret only steers is kept, and
+  said"). The `payment-batch` sample's `POST /status` now reads its XML in a `try`, so a
+  body that isn't XML still answers its 400. `idempotent` reads the processor's answer inside the
   `if` that called it, and `statement-archive` reads an archived statement in a `try`, so a replay
   and a delivery not archived answer as before.
   Who notices: a route with a step that can fail outside a `try`, and lines below it that write,
@@ -100,10 +121,11 @@
   call answers `{run}`, as an async function that returns `undefined` resolves. A clock, queue,
   file, mail, feed or socket handler whose line fails is listed as failed with its reason the same
   way, and does nothing else differently. In such a handler, `if (c) throw new Error("no")` fails
-  the run only where `c` holds, and the lines below it run where it doesn't. Where a secret decides whether the line fails, the
-  failure's words are withheld (`‹withheld: computed from a secret›`) in every run of that handler,
-  failed or not, and the run isn't marked failed in the list, so two runs that differ only in the
-  secret read the same.
+  the run only where `c` holds, and the lines below it run where it doesn't. Where a secret only
+  decides whether the line fails, the run is listed as failed with its words all the same; where
+  the thrown text is built from a secret (`throw new Error("bad " + k)`), the failure's words are
+  withheld (`‹withheld: computed from a secret›`) in every run of that handler, failed or not, and
+  the run isn't marked failed in the list.
   Who notices: a flow that awaits another flow's action that can fail (the `shop` sample awaiting
   `billing` gets a new fingerprint, and answers as before); someone reading the list of runs,
   where handlers that failed now say so; and a flow whose action ends on a failing line

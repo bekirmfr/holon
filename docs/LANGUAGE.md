@@ -3060,41 +3060,54 @@ didn't fail. An action whose `return` gives nothing is no failure: a call to it 
 to an action that only writes does (`await` on an async function that returns `undefined`
 resolves).
 
-Where whether the handler failed is a secret's to decide (a step handed a secret, as below), its
-record says neither that it failed nor why, in every run, failed or not (`‹withheld: computed from
-a secret›`), and it isn't listed as failed: listing it would say which secret the run had. An
-action's caller still sees its 500, as a route's sees its own.
+Where a secret only decides whether the handler failed (a step handed a secret fails with its
+fixed words, as below, or `if (k.startsWith("x")) throw new Error("no")`), the run is listed as
+failed, with its reason, as any is. A message built from the secret (`throw new Error("bad " +
+k)`) is a value computed from it: its record says neither that it failed nor why, in every run
+(`‹withheld: computed from a secret›`). An action's caller sees its 500 either way, as a route's
+sees its own.
 
 **A step a secret can make fail.** In a route, a step that can fail outside a try ends the handler
 where it fails, as above, and the route answers 500 with the step's fixed words. When the step is
-handed a secret, or what was computed from one, whether it failed is
-the secret's to decide, as an `if` on the secret is: a state, collection or channel write below it
-is refused, as one under such an `if` is, and `holon check` says so, naming the step above it
-("would write its state "e" only where base64 above it didn't fail, which the secret "blob"
-decides: the host refuses it (written above base64, it is kept)"). The run's answer is then the
-secret's to choose too: the deploy asks to approve sending it, and the record withholds it rather
-than marking it, so `holon verify` doesn't run it again. A write above the step is kept. Put the
-step in a `try` of its own and the lines after the `try` run either way, so their writes are kept;
-the try block's own lines below the step stay the secret's to decide:
+handed a secret, or what was computed from one, the secret decides whether it fails, as it decides
+an `if` on a test of it. Holon hides a value computed from a secret, not what that value steers:
+the lines below the step run where it didn't fail, as in JavaScript, and what they write, send or
+start is kept, made and recorded like any other line's, since it carries nothing of the secret.
+Whoever reads the state, the record or the other flow's log can tell which way the run went, so
+`holon check` (and the deploy, beside what it may do) says so, one line for each such step:
+
+```
+with its secrets:
+  GET /encoded, line 10: may write its state "encoded" only where base64 above it didn't fail, which the secret "password" decides: it carries nothing of the secret, and whoever reads what the run did sees which way it went
+  GET /encoded, line 11: answers its caller with the secret "password" (approved apart, at deploy)
+```
 
 ```ts
+import { base64, flow, route } from "holon"
+import state from "state"
+import password from "secret:password"
+
+flow("enc", { port: 18998 })
+
 route.get("/encoded", () => {
   ++state.calls // kept: above the step
-  let basic
-  try {
-    basic = base64(`user:${password}`)
-    ++state.encoded // refused: the secret decides whether this line runs
-  } catch {}
-  ++state.after // kept: runs either way
+  const basic = base64(`user:${password}`)
+  ++state.encoded // kept where base64 didn't fail: the secret steers it, check says so
   return { basic }
 })
 ```
 
-JavaScript runs it the same way: `btoa` throws on a character past Latin-1, the lines after it in
-the `try` don't run, and those after the `try` do, with `basic` left `undefined`. Holon refuses the
-two writes the secret decides only because keeping them would keep, in the state, whether the
-secret has such a character (a test runs this with two secrets and finds the same state after
-each). The `basic-auth` sample writes its header this way, so its runs stay marked and checked.
+JavaScript runs it the same way: `btoa` throws on a character past Latin-1, and the lines after it
+don't run. The run's answer is marked in its record, as every text computed from a secret is, and
+`holon verify` runs it again; where the step failed, the record holds the 500 and its fixed words.
+Which way the secret steered stands in the record: a true or false computed from a secret that
+only steers (a condition, `!`, `&&`, `||`, a function's result used so) is kept as it is, and the
+run stays whole. Anything else made of the secret is a value and is hidden as before: answered,
+written or logged, a test's true or false is withheld, refused or withheld, and a number made of
+it (`text_length(k)`) has no mark, even where only its comparison steers, so that run's record
+withholds it (what the comparison steered is kept all the same). Whether a route may
+answer its caller is a question of its own: an answer a secret reaches or only chooses (`return
+k.startsWith("live_") ? "live" : "test"`) still asks the deploy to approve answering it.
 
 Where this differs from JavaScript, Holon's meaning holds, and each follows from a failure being an
 absence:

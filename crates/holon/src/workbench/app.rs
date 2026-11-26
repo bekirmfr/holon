@@ -2662,6 +2662,10 @@ fn deploy_review(slug: &str, plan: &agent::Plan, staged: &Staged, now: Option<&s
     if !plan.routes.is_empty() {
         review.hunks.push(Hunk::new("Its routes", vec![(Tone::Dim, plan.routes.len().to_string())], review::rows(' ', plan.routes.iter().cloned()), true));
     }
+    // What a secret only steers, as `holon check` states it (S2 2i): no approval of its own.
+    if !plan.steered.is_empty() {
+        review.hunks.push(Hunk::new("As a secret steers it", vec![(Tone::Dim, plan.steered.len().to_string())], review::rows(' ', plan.steered.iter().cloned()), true));
+    }
     review.foot.push(match staged.needs.len() {
         0 => (Tone::Good, "Nothing new to approve: its grant covers all of this.".into()),
         n => (Tone::Warn, format!("You approve the {n} marked +, as you, by deploying it.")),

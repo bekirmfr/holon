@@ -512,6 +512,9 @@ pub struct SecretLine {
     pub node: String,
     /// What it does there with the secret, as [`crate::describe`] says it.
     pub line: String,
+    /// Whether the secret only steers it there (S2 2i): a write, a send, a start or an answer
+    /// made as it decides, which the deploy states beside what it may do.
+    pub steered: bool,
 }
 
 /// Each thing the flow does with a secret, handler by handler in the order they derive, and
@@ -557,9 +560,9 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
         }
     }
     let mut lines: Vec<SecretLine> = Vec::new();
-    let mut mark = |label: &str, nodes: &[String], child: u32, line: String| {
+    let mut mark = |label: &str, nodes: &[String], child: u32, line: String, steered: bool| {
         if let Some(id) = nodes.get(child as usize).filter(|id| !id.is_empty()) {
-            let said = SecretLine { handler: label.to_string(), node: id.clone(), line };
+            let said = SecretLine { handler: label.to_string(), node: id.clone(), line, steered };
             if !lines.contains(&said) {
                 lines.push(said);
             }
@@ -584,37 +587,41 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
                         _ => None,
                     };
                     let line = match past {
-                        Some(step) if holon_core::taint::refuses_a_secret(sink) => crate::describe::describe_secret_sink_past(&name, sink, &step),
+                        Some(step) => crate::describe::describe_secret_sink_past(&name, sink, &step),
                         _ => crate::describe::describe_secret_sink(&name, sink, reach),
                     };
-                    mark(label, trace, child, line);
+                    mark(label, trace, child, line, reach == holon_core::taint::Reach::Decided);
                 }
             }
             // What is answered to it: the token a token exchange answers, an API's echo.
             for (path, sink) in holon_core::taint::SecretFed::answers_of_within(handler, &*store, &name, &visits).sinks() {
                 if let Some(&child) = path.first() {
-                    mark(label, trace, child, crate::describe::describe_answer_sink(&name, sink));
+                    mark(label, trace, child, crate::describe::describe_answer_sink(&name, sink), false);
                 }
             }
             // What is made with it: a hash, a signature.
             let made = holon_core::taint::SecretFed::made_of_within(handler, &*store, &name, &visits);
             for (path, sink) in made.sinks() {
                 if let Some(&child) = path.first() {
-                    mark(label, trace, child, crate::describe::describe_made_sink(&name, sink));
+                    mark(label, trace, child, crate::describe::describe_made_sink(&name, sink), false);
                 }
             }
             if let (true, UnitBody::Composite { edges, .. }) = (*answers, &handler.body) {
                 let answered = holon_core::taint::SecretFed::answers_of_within(handler, &*store, &name, &visits);
                 for e in edges.iter().filter(|e| e.to_child == holon_core::BOUNDARY && e.to_port == response && e.from_child != holon_core::BOUNDARY) {
-                    let reaches = |fed: &holon_core::taint::SecretFed| fed.output(&[e.from_child], e.from_port as usize) > holon_core::taint::Taint::Clean;
-                    if reaches(&fed) {
-                        mark(label, trace, e.from_child, crate::describe::describe_secret_answer(&name));
+                    let given = |fed: &holon_core::taint::SecretFed| fed.output(&[e.from_child], e.from_port as usize);
+                    let reaches = |fed: &holon_core::taint::SecretFed| given(fed) > holon_core::taint::Taint::Clean;
+                    // An answer the secret only steers is stated so (S2 2i); asked of all the same.
+                    match given(&fed) {
+                        holon_core::taint::Taint::Steered => mark(label, trace, e.from_child, crate::describe::describe_steered_answer(&name), true),
+                        t if t.carries() => mark(label, trace, e.from_child, crate::describe::describe_secret_answer(&name), false),
+                        _ => {}
                     }
                     if reaches(&answered) {
-                        mark(label, trace, e.from_child, crate::describe::describe_answer_answered(&name));
+                        mark(label, trace, e.from_child, crate::describe::describe_answer_answered(&name), false);
                     }
                     if reaches(&made) {
-                        mark(label, trace, e.from_child, crate::describe::describe_made_answered(&name));
+                        mark(label, trace, e.from_child, crate::describe::describe_made_answered(&name), false);
                     }
                 }
             }

@@ -876,7 +876,9 @@ fn run_attempt(
     // for, so this is whatever the run's record marks.
     let failed_at = waits.failed_at.take();
     let failed_read = waits.failed.take().map(|why| match failed_at {
-        Some(at) if secret_fed.fed(&at) > taint::Taint::Clean => {
+        // (A read handed only what a secret steered, a key a branch chose, asked by nothing of
+        // the secret's: why is kept, S2 2i.)
+        Some(at) if secret_fed.fed(&at).carries() => {
             let read_failed = [folders::READ_FAILED, databases::READ_FAILED].into_iter().find(|p| why.starts_with(p)).unwrap_or_default();
             format!("{read_failed}{}", taint::WITHHELD)
         }
@@ -1881,7 +1883,7 @@ impl FiredRun {
     /// record doesn't mark every value the run computed from one. Where it does, the read is
     /// kept, redacted of those values.
     pub(crate) fn withholds_read(&self, path: &[u32]) -> bool {
-        !self.born.whole && self.secret_fed.fed(path) > taint::Taint::Clean
+        !self.born.whole && self.secret_fed.fed(path).carries()
     }
 
     /// [`FiredRun::withholds_output`], for what input `port` of the node at `path` was handed.
@@ -1922,11 +1924,12 @@ impl FiredRun {
         }
     }
 
-    /// Whether whether its handler's line failed is the secret's to say: its uncaught failure
-    /// (`uncaught_at`) may be decided by a secret, or computed from one. Then its record says it
-    /// in no run, failed or not, as the pair-of-runs rule asks (two runs that differ only in a
-    /// secret read the same): `uncaught` and the output both say [`taint::WITHHELD`] in every run
-    /// of the handler, and its line isn't listed as failed.
+    /// Whether its handler's uncaught failure (`uncaught_at`) is the secret's to hide: its message
+    /// is computed from one (`throw new Error("bad " + k)`). Then its record says it in no run,
+    /// failed or not: `uncaught` and the output both say [`taint::WITHHELD`] in every run of the
+    /// handler, and its line isn't listed as failed. One a secret only decides (a step of it
+    /// failing, fixed words; `if (test) throw new Error("no")`) is steered (S2 2i, the light way):
+    /// listed as failed, with its reason, as `holon check` states it.
     pub(crate) fn uncaught_tied(&self) -> bool {
         self.uncaught_at.is_some_and(|port| self.secret_fed.derives_output(port))
     }

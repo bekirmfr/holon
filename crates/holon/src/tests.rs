@@ -30,6 +30,8 @@ mod expiring;
 mod meanwhile;
 /// A removed slug's keys forgotten, or its files deleted, and a deploy of it again don't interleave.
 mod slug_meanwhile;
+/// What a value computed from a secret only steers is kept; what uses it as a value isn't (S2 2i).
+mod steering;
 mod scopes;
 mod never_keep;
 mod tried_again;
@@ -433,13 +435,11 @@ fn a_clock_runs_history_never_shows_a_secret() {
     assert!(!history.contains(value), "the history leaks it: {history}");
     assert!(history.contains("‹secret:api_key v1 #"), "{history}");
     assert!(!history.contains("c2tfbGl2ZV9rZXB0") && history.contains(secrets::DERIVED_MARK), "{history}");
-    // What it computed is marked, not withheld; only whether `base64` failed outside a `try` is,
-    // the clock's last output (S2 2f): the secret decides it, in every run.
+    // What it computed is marked, not withheld; and whether `base64` failed outside a `try`, the
+    // clock's last output (S2 2f), which the secret only steers, is shown too (2i: it didn't).
     let ticks = body_json(route(&state, &req("GET", "/deployments/leak/history", vec![])));
     let outputs = ticks["ticks"][0]["outputs"].as_array().unwrap();
-    let (exit, rest) = outputs.split_last().unwrap();
-    assert_eq!(exit["value"], crate::taint::WITHHELD, "{history}");
-    assert!(!serde_json::to_string(rest).unwrap().contains("‹withheld"), "{history}");
+    assert!(!serde_json::to_string(outputs).unwrap().contains("‹withheld"), "{history}");
     let current = body_json(route(&state, &req("GET", "/deployments/leak/state", vec![])));
     assert!(current["state"].get("encoded").is_none(), "the derived write was refused: {current}");
     assert!(state.deployments.lock().unwrap()["leak"].history[0].outputs.iter().flatten().all(|o| !format!("{o:?}").contains(value)), "not kept either");
@@ -814,10 +814,9 @@ fn a_flow_writes_log_lines_beside_its_runs_and_not_in_them() {
 #[test]
 fn a_log_line_never_shows_a_secret() {
     let state = test_state();
-    // `base64` can fail, so a line below it outside a `try` runs only where it didn't, which the
-    // secret decides (S2): that line is then withheld too. The encoding is in a `try` of its own,
-    // as an author keeping such a line writes it, so "done" is a line from nothing secret.
-    let text = "import { action, base64, flow } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"leaky\")\n\nexport const run = action(() => {\n  console.log(\"the key is\", api_key)\n  let encoded\n  try {\n    encoded = base64(api_key)\n  } catch {}\n  console.warn(\"encoded\", encoded)\n  console.debug(\"done\")\n})\n";
+    // `base64` can fail, so a line below it runs only where it didn't, which the secret steers
+    // (S2 2i): "done" carries nothing of it, and is written.
+    let text = "import { action, base64, flow } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"leaky\")\n\nexport const run = action(() => {\n  console.log(\"the key is\", api_key)\n  const encoded = base64(api_key)\n  console.warn(\"encoded\", encoded)\n  console.debug(\"done\")\n})\n";
     let plan = holon_author::agent::plan(text).unwrap_or_else(|e| panic!("{e}"));
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -11563,12 +11562,11 @@ fn the_preview_says_where_each_secret_is_sent() {
 /// its mark, its output and its response body alike. Verify skips such a run rather than calling
 /// it changed: run again, it would make the writes the server refused.
 ///
-/// S2 (2026-11-25, the owner's strict way): `base64` can fail, so a line below it runs only where
-/// it didn't, which the secret decides. /go computes it in a `try` of its own, as an author
-/// keeping such a value writes it, and the lines after the try run either way: the class above.
-/// /past doesn't: a clean write below the step isn't kept either (`below`), as one under an `if`
-/// the secret decides isn't, while one above it is (`above`); and its answer, whether it is the
-/// route's or the failure's 500 being the secret's to decide, is withheld whole, not marked.
+/// S2: `base64` can fail, so a line below it runs only where it didn't, which the secret decides.
+/// Since 2i (the light way: "hide a value computed from a secret, not what that value steers")
+/// that steers the line and carries nothing of the secret: /go's clean write below it is kept,
+/// and /past's (`below`) as its write above (`above`); /past's answer is in its record as it was
+/// answered, and verify runs it again (2a held both the other way: refused and withheld).
 #[test]
 fn what_is_computed_from_a_secret_is_neither_kept_nor_logged() {
     let state = claims_state("");
@@ -11581,10 +11579,7 @@ import news from "channel:news"
 flow("derived", { port: 18144 })
 
 route.post("/go", (req) => {
-  let token
-  try {
-    token = `${req.body}:${base64(api_key)}`
-  } catch {}
+  const token = `${req.body}:${base64(api_key)}`
   state.token = token
   kept["k"] = token
   news.send({ t: token })
@@ -11609,7 +11604,7 @@ route.post("/past", (req) => {
 
     let current = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/state"), vec![])));
     assert!(current["state"].get("token").is_none(), "the derived write was refused: {current}");
-    assert_eq!(current["state"]["plain"]["value"], "hello", "the clean one after the try is kept: {current}");
+    assert_eq!(current["state"]["plain"]["value"], "hello", "the clean one below the step is kept: {current}");
     let items = route(&state, &req("GET", &format!("/deployments/{slug}/collections/kept"), vec![]));
     assert!(items.status_code == 404 || body_json(items)["items"].as_array().unwrap().is_empty(), "nothing put in the collection");
 
@@ -11628,21 +11623,20 @@ route.post("/past", (req) => {
     assert_eq!((status, body.as_str()), (200, "done"), "the caller gets its answer");
     let current = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/state"), vec![])));
     assert_eq!(current["state"]["above"]["value"], "hello", "the clean write above the step is kept: {current}");
-    assert!(current["state"].get("below").is_none(), "the clean one below it isn't: {current}");
+    assert_eq!(current["state"]["below"]["value"], "hello", "and the one below it, which the secret only steers: {current}");
     let entries = log_entries(&state, &slug);
     let past = entries.last().unwrap();
     let performed: Vec<&str> = past["performed"].as_array().unwrap().iter().map(|p| p["capability"].as_str().unwrap()).collect();
-    assert_eq!(performed, [r#"StateWrite("above")"#], "{past}");
-    assert_eq!(past["response_body"], "‹withheld: computed from a secret›", "{past}");
+    assert_eq!(performed, [r#"StateWrite("above")"#, r#"StateWrite("below")"#], "{past}");
+    assert_eq!(past["response_body"], "done", "{past}");
     let log = String::from_utf8(body_bytes(route(&state, &req("GET", &format!("/deployments/{slug}/log"), vec![])))).unwrap();
     assert!(!log.contains("c2tfbGl2ZV9kZXJp"), "base64 of the key: {log}");
 
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
     let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
     match &report.reruns[..] {
-        [(0, verify::Rerun::Skipped(go)), (1, verify::Rerun::Skipped(past))] => {
+        [(0, verify::Rerun::Skipped(go)), (1, verify::Rerun::Matched)] => {
             assert!(go.contains("which the server refuses"), "{go}");
-            assert!(past.contains("computed a true or false from the secret api_key"), "{past}");
         }
         other => panic!("{other:?}\n{}", verify::describe(&report, None)),
     }
@@ -11692,19 +11686,20 @@ fn differs(a: &serde_json::Value, b: &serde_json::Value, at: String, out: &mut V
 }
 
 /// **Guards:** whether a handler other than a route's failed outside a `try` (S2 2f), where a
-/// secret decides it, is said in no run's record: the failed mark and its reason are record
-/// additions, withheld under the strict tie exactly as a route's 500 reason is. An action and a
-/// clock whose `btoa` of the secret fails on one secret (a character past Latin-1) and not on the
-/// other are each run with both: the two records read the same, but for the marks' prints and the
-/// hashes its entry lists, each says its failure `‹withheld›`, and neither is listed as failed.
+/// secret only decides it (its step's fixed words), is said in its record: an action and a clock
+/// whose `btoa` of the secret fails on one secret (a character past Latin-1) and not on the other
+/// are each run with both. With the one it fails on, each is listed as failed, its reason in its
+/// record; with the other, neither is, and the action's answer is marked, not withheld.
 ///
-/// **Why:** a failed run is listed as one, with why; where that is the secret's to say, listing it
-/// would say which of two secrets the run had.
+/// **Why:** S2 2i (the light way, ruling B: fixed failure words are steering). Until it, 2a's
+/// strict tie withheld the failure in every run and listed none as failed (this test was
+/// `whether_a_handler_failed_is_withheld_where_a_secret_decides_it`): a failed run is listed as
+/// one, with why, and a step's fixed words carry nothing of the secret.
 ///
-/// **If it fails:** a place named differs between the two runs: the failure, or what follows from
-/// it, reached the record in the clear.
+/// **If it fails:** a failure a secret only decided is withheld or not listed, or one is listed
+/// where nothing failed.
 #[test]
-fn whether_a_handler_failed_is_withheld_where_a_secret_decides_it() {
+fn whether_a_handler_failed_is_shown_where_a_secret_only_decides_it() {
     let state = claims_state("");
     let text = "import { action, every, flow } from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\n\nflow(\"tied\")\n\nexport const go = action((input) => {\n  const h = btoa(k)\n  return { h }\n})\n\nevery(\"1s\", () => {\n  state.ticked = true\n  const h = btoa(k)\n})\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
@@ -11714,31 +11709,33 @@ fn whether_a_handler_failed_is_withheld_where_a_secret_decides_it() {
     assert_eq!(set("live_alpha-key"), 200);
     assert_eq!(tick().status_code, 200);
     let mut runs = Vec::new();
-    for secret in ["live_alpha-key", "test_\u{fc}nicode-key"] {
+    // (`\u{2713}`, a check mark: past Latin-1, where `btoa` fails; `\u{fc}` is inside it.)
+    for secret in ["live_alpha-key", "test_\u{2713}nicode-key"] {
         assert_eq!(set(secret), 200);
         route(&state, &req("POST", &format!("/trigger/{slug}/go"), b"{}".to_vec()));
         assert_eq!(tick().status_code, 200);
         let entries = log_entries(&state, &slug);
         runs.push(entries[entries.len() - 2..].to_vec());
     }
+    // (The steer-difference assertion, "the two records read the same", is dropped: S2 2i.)
     let mut wrong = Vec::new();
     for (one, other) in runs[0].iter().zip(&runs[1]) {
-        let mut at = Vec::new();
-        differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
-        if !at.is_empty() {
-            wrong.push(format!("{}: two secrets, two records:\n  {}", one["kind"], at.join("\n  ")));
+        // The first secret's runs didn't fail; the second's did, its reason kept.
+        if !one["uncaught"].is_null() {
+            wrong.push(format!("{}: listed a failure where nothing failed: {one}", one["kind"]));
         }
-        for e in [one, other] {
-            if e["uncaught"] != crate::taint::WITHHELD {
-                wrong.push(format!("{}: its failure isn't withheld: {e}", e["kind"]));
-            }
+        match other["uncaught"].as_str() {
+            Some(why) if why != crate::taint::WITHHELD && !why.is_empty() => {}
+            _ => wrong.push(format!("{}: its failure isn't in its record: {other}", other["kind"])),
+        }
+        if one["kind"] == "action" && !one.to_string().contains(secrets::DERIVED_MARK) {
+            wrong.push(format!("the action's answer isn't marked: {one}"));
         }
     }
     let heads = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/log/heads"), vec![])));
-    for head in heads["entries"].as_array().unwrap() {
-        if head["failed"] != false {
-            wrong.push(format!("listed as failed: {head}"));
-        }
+    let failed = heads["entries"].as_array().unwrap().iter().filter(|h| h["failed"] == true).count();
+    if failed != 2 {
+        wrong.push(format!("listed as failed: {failed} of the runs, not the second secret's two: {heads}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -11753,8 +11750,8 @@ fn whether_a_handler_failed_is_withheld_where_a_secret_decides_it() {
 /// read the same, but for the marks' prints and the hashes and commitments its entry lists:
 /// which of two secrets a run had can't be told from anything else in it. A branch a secret
 /// chooses (the row "ternary") shows in the run's steps, as the owner decided (whoever approves
-/// the flow reads what it chooses by, and reading a run's steps is a grant of its own), and in
-/// nothing else of its record. Where every computed value is a text of six characters or more,
+/// the flow reads what it chooses by, and reading a run's steps is a grant of its own), and since
+/// S2 2i wherever what it chose goes (what a secret only steers is kept). Where every computed value is a text of six characters or more,
 /// the record shows a mark for each and `holon verify` runs the run again; where one isn't, it
 /// withholds what follows and says why.
 ///
@@ -11833,36 +11830,34 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
     let (large, tight, alikes) = (|_: &str| large.clone(), |_: &str| tight.clone(), |_: &str| alikes.clone());
     // And a body past what a record keeps of a step, whatever the secret.
     let sized = |_: &str| "x".repeat(20 * 1024);
-    // S2 (2a, 2026-11-25): `btoa` can fail, on a character past Latin-1, so a line below it runs
-    // only where it didn't, which the secret decides: the run's answer is then withheld, not
-    // marked, and the check doesn't run it again (the row "past"). Each row whose mark is what
-    // it holds computes its `btoa` in a `try` of its own, as an author keeping such a value
-    // writes it: the lines after the try run either way.
+    // S2: `btoa` can fail, on a character past Latin-1, so a line below it runs only where it
+    // didn't, which the secret steers (2i: kept, marked, and run again, the row "past"; 2a had
+    // withheld it, and these rows computed their `btoa` in a `try` of their own).
     let rows: Vec<(&str, &str, Sent, bool)> = vec![
         ("past", "const h = btoa(k)
-  return { h }", nothing, false),
-        ("basic", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.get(\"/a\", { headers: { authorization: `Basic ${b}` } })\n  return { status: got.status }", nothing, true),
+  return { h }", nothing, true),
+        ("basic", "const b = btoa(`user:${k}`)\n  const got = await host.get(\"/a\", { headers: { authorization: `Basic ${b}` } })\n  return { status: got.status }", nothing, true),
         (
             "mixed",
-            "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.get(\"/a\", {\n    headers: { accept: \"application/json\", authorization: `Basic ${b}`, \"x-n\": \"1\" },\n  })\n  return { status: got.status }",
+            "const b = btoa(`user:${k}`)\n  const got = await host.get(\"/a\", {\n    headers: { accept: \"application/json\", authorization: `Basic ${b}`, \"x-n\": \"1\" },\n  })\n  return { status: got.status }",
             nothing,
             true,
         ),
-        ("body", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, n: 1 }) })\n  return { status: got.status }", nothing, true),
-        ("answer", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  return { header: `Basic ${b}` }", nothing, true),
-        ("twice", "let b\n  try {\n    b = `${btoa(k)}.${btoa(btoa(k))}`\n  } catch {}\n  const got = await host.post(\"/a\", { body: b })\n  return { status: got.status }", nothing, true),
-        ("check", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const ok = secure_equals(req.body, b)\n  return (ok ? { ok } : undefined) ?? status(401)", &|k: &str| holon_core::bytes_text(k.as_bytes(), "base64").unwrap(), true),
+        ("body", "const b = btoa(k)\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, n: 1 }) })\n  return { status: got.status }", nothing, true),
+        ("answer", "const b = btoa(k)\n  return { header: `Basic ${b}` }", nothing, true),
+        ("twice", "const b = `${btoa(k)}.${btoa(btoa(k))}`\n  const got = await host.post(\"/a\", { body: b })\n  return { status: got.status }", nothing, true),
+        ("check", "const b = btoa(k)\n  const ok = secure_equals(req.body, b)\n  return (ok ? { ok } : undefined) ?? status(401)", &|k: &str| holon_core::bytes_text(k.as_bytes(), "base64").unwrap(), true),
         // Asked across rounds on marks (a call fed one is asked again, R61): a value computed
         // from the secret after a call's answer; a second call fed a mark and the first's
         // answer; a database read by a value computed from it (its line's reads answer it).
-        ("after", "const got = await host.get(\"/a\")\n  let b\n  try {\n    b = btoa(`${k}:${got.status}`)\n  } catch {}\n  return { h: b }", nothing, true),
+        ("after", "const got = await host.get(\"/a\")\n  const b = btoa(`${k}:${got.status}`)\n  return { h: b }", nothing, true),
         (
             "both",
-            "const got = await host.get(\"/a\")\n  let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const again = await host.post(\"/a\", { headers: { authorization: `Basic ${b}` }, body: String(got.status) })\n  return { status: again.status }",
+            "const got = await host.get(\"/a\")\n  const b = btoa(k)\n  const again = await host.post(\"/a\", { headers: { authorization: `Basic ${b}` }, body: String(got.status) })\n  return { status: again.status }",
             nothing,
             true,
         ),
-        ("database", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const row = keys.one(\"select count(*) as n from tokens where k = $1\", b)\n  return { n: row.n }", nothing, true),
+        ("database", "const b = btoa(k)\n  const row = keys.one(\"select count(*) as n from tokens where k = $1\", b)\n  return { n: row.n }", nothing, true),
         ("number", "const got = await host.get(\"/a\", { headers: { \"x-n\": String(k.length) } })\n  return { status: got.status }", nothing, false),
         ("bool", "const got = await host.get(\"/a\", { headers: { \"x-live\": String(k.startsWith(\"live_\")) } })\n  return { status: got.status }", nothing, false),
         ("short", "const got = await host.get(\"/a\", { headers: { \"x-start\": k.slice(0, 3) } })\n  return { status: got.status }", nothing, false),
@@ -11897,14 +11892,14 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
             nothing,
             false,
         ),
-        ("large", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &large, true),
-        ("tight", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &tight, true),
-        ("lookalike", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &alikes, true),
-        ("cvcsized", "let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &cvcsized, true),
+        ("large", "const b = btoa(k)\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &large, true),
+        ("tight", "const b = btoa(k)\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &tight, true),
+        ("lookalike", "const b = btoa(k)\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &alikes, true),
+        ("cvcsized", "const b = btoa(k)\n  const big = { k: b, pad: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(big) })\n  return { status: got.status }", &cvcsized, true),
         // A value computed from it beside a file's text the log keeps by its hash: the step that
         // gives the two isn't kept, as the file is the log's already, and the check computes it
         // on the marks.
-        ("filed", "const text = notes[\"five\"]\n  let b\n  try {\n    b = btoa(k)\n  } catch {}\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, text }) })\n  return { status: got.status }", nothing, true),
+        ("filed", "const text = notes[\"five\"]\n  const b = btoa(k)\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, text }) })\n  return { status: got.status }", nothing, true),
         // The same text and the secret in a value a leaf computes (trimmed): the step that gives
         // it carries the file and isn't kept, and the check can't compute it on a mark, so the
         // record withholds (R66).
@@ -11914,13 +11909,13 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
         // holds the two only moves them, isn't kept, and the check builds it again on the marks
         // (R66). A credential in a header beside such a body isn't this: the two reach the call
         // apart, no step holds both, and the record is whole before R66 as after.
-        ("header", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.post(\"/a\", { headers: { authorization: `Basic ${b}` }, body: req.body })\n  return { status: got.status }", &sized, true),
-        ("sized","let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, data: req.body }) })\n  return { status: got.status }", &sized, true),
-        ("joined", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const got = await host.post(\"/a\", { body: `${b}:${req.body}` })\n  return { status: got.status }", &sized, true),
+        ("header", "const b = btoa(`user:${k}`)\n  const got = await host.post(\"/a\", { headers: { authorization: `Basic ${b}` }, body: req.body })\n  return { status: got.status }", &sized, true),
+        ("sized","const b = btoa(`user:${k}`)\n  const got = await host.post(\"/a\", { body: JSON.stringify({ auth: b, data: req.body }) })\n  return { status: got.status }", &sized, true),
+        ("joined", "const b = btoa(`user:${k}`)\n  const got = await host.post(\"/a\", { body: `${b}:${req.body}` })\n  return { status: got.status }", &sized, true),
         // A body that is a record keyed by a value computed from it, past what a record keeps of
         // a step: the steps that build and write it only move it, and the check builds them again
         // on the mark, a key of one (R66).
-        ("keyed", "let b\n  try {\n    b = btoa(`user:${k}`)\n  } catch {}\n  const sent = { [b]: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(sent) })\n  return { status: got.status }", &sized, true),
+        ("keyed", "const b = btoa(`user:${k}`)\n  const sent = { [b]: req.body }\n  const got = await host.post(\"/a\", { body: JSON.stringify(sent) })\n  return { status: got.status }", &sized, true),
         // A text computed from it that holds a value the flow never keeps, under its key (a form
         // with the caller's CVC, signed): no hash of it is listed, since one would be the CVC a
         // thousand tries away for whoever holds the key; the run's record withholds what it
@@ -11960,12 +11955,14 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
         let mut at = Vec::new();
         differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
         // A branch a secret chose shows in the run's steps (the branch's own, and the clean
-        // constants they give), and nowhere else.
+        // constants they give). Since S2 2i what it steers is kept wherever it goes (here the
+        // header the branch chose, in the request): the steer-difference assertion, "nowhere
+        // else", is dropped; what it computes (the true or false) is held as before.
         if *path == "ternary" {
             if !at.iter().any(|d| d.starts_with(".timeline")) {
                 wrong.push(format!("{path}: its steps don't show the branch it took"));
             }
-            at.retain(|d| !d.starts_with(".timeline"));
+            at.clear();
         }
         // R65, a known limit the owner chose to keep: the step that gave the whole of the first
         // secret is written with its mark, where the second's part is a computed value's. Where
@@ -11991,8 +11988,8 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
             match (marked, rerun) {
                 (true, verify::Rerun::Matched) => {}
                 (false, verify::Rerun::Skipped(why)) if why.ends_with(verify::MARK_STANDS_FOR) || why.contains("inside a function applied to each item") => {}
-                // Past a step the secret can make fail: whether it failed is a true or false.
-                (false, verify::Rerun::Skipped(why)) if *path == "past" && why.contains("computed a true or false from the secret") => {}
+                // A true or false that only steers stands in the record (S2 2i): run again.
+                (false, verify::Rerun::Matched) if *path == "ternary" => {}
                 // The bytes of a mark, read back, are the mark: the check computes the step the
                 // record withholds, and what it sends is withheld the same way before the two
                 // are compared.
@@ -12034,30 +12031,31 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
     assert!(report.ok(), "{said}");
 }
 
-/// **Guards:** whether a step the secret can make fail failed is the secret's, and nothing kept
-/// says it. Each route turns a fact of the secret (longer than 10 characters or not) into a step
-/// that fails or doesn't, or a branch, and writes a clean counter where the secret decides
-/// whether the line runs: below a step it can make fail (`/chain`, `/enc`), under an `if` it
-/// decides (`/write`), inside the `try` around such a step (`/tried`'s `inside`). Run with a secret
-/// of 10 characters and one of 34, none of those counters is ever kept, with either: the state
-/// two secrets leave reads the same. A write above the step (`/above`) and one after the `try`
-/// (`/tried`'s `after`) run with either, so they are kept, with either. And each pair of runs
-/// reads the same in the record but where a secret's `if` already makes two differ (`/chosen`,
-/// `/write`): `/chain` answers its failure's 500 with the short secret and its own answer with
-/// the long one (the caller has what the deploy approved), and the record withholds both answers
-/// alike, the failure's reason with them.
+/// **Guards:** what a secret only steers is kept, and `holon check` says so; what is computed
+/// from it is kept nowhere. Each route turns a fact of the secret (longer than 10 characters or
+/// not) into a step that fails or doesn't, or a branch, and writes a clean counter where the
+/// secret decides whether the line runs: below a step it can make fail (`/chain`, `/enc`), under
+/// an `if` it decides (`/write`), inside the `try` around such a step (`/tried`'s `inside`). Run
+/// with a secret of 10 characters and one of 34, each counter is kept where its line ran: `/write`
+/// and `/chain` with the long secret only (the two states differ by them, as check says they
+/// may), `/enc` and `/tried` with both (neither secret fails `base64`). A write above the step
+/// (`/above`) and one after the `try` (`/tried`'s `after`) run with either, kept with either. A
+/// value computed from the secret (`/value`, the length test itself written) is kept with
+/// neither. Each pair of runs reads the same in the record but where the secret steered it:
+/// `/chain` answers its failure's 500 with the short secret and its own answer with the long one,
+/// `/chosen` its own 500, and the record keeps each answer as the caller had it.
 ///
-/// **Why:** S2 (2a, 2026-11-25, the owner's strict way). A failure ends the lines below it, as
-/// JavaScript's throw does. Were a clean write below a secret-fed step kept, it would be kept
-/// only where the step didn't fail, and the state would carry one bit of the secret per call:
-/// `/chain` with the length test is the smallest such leak, `/enc` the plainest (`base64` fails
-/// on a character past Latin-1).
+/// **Why:** S2 2i (the light way, the owner's line "hide a value computed from a secret, not what
+/// that value steers"). Until it, 2a's strict tie refused every write a secret's step or test
+/// decided (this test was `whether_a_step_the_secret_can_make_fail_failed_is_kept_nowhere`, every
+/// counter 0): what a branch does carries nothing of the secret, and the person approving the
+/// flow is told the secret steers it.
 ///
-/// **If it fails:** a counter the secret decides was kept (the state now says something of the
-/// secret), or one it doesn't decide was refused (a write above a step, or after a try, lost),
-/// or the two `/chain` runs' records differ where the caller's answer does.
+/// **If it fails:** a counter the secret steers was refused, or check no longer says it is
+/// steered; a value computed from the secret was kept; or the record no longer keeps what the
+/// caller was answered.
 #[test]
-fn whether_a_step_the_secret_can_make_fail_failed_is_kept_nowhere() {
+fn what_a_secret_steers_is_kept_and_stated_and_what_it_computes_nowhere() {
     let text = r#"import { base64, flow, route, status, text_length } from "holon"
 import state from "state"
 import blob from "secret:blob"
@@ -12105,12 +12103,31 @@ route.get("/chosen", () => {
   }
   return status(500, { error: "too short" })
 })
+
+route.get("/value", () => {
+  state.v = text_length(blob) > 10
+  return "done"
+})
 "#;
-    let paths = ["/write", "/chain", "/enc", "/above", "/tried", "/chosen"];
+    // What check says of each counter the secret steers, and of the value it computes.
+    let checked = holon_author::commands::check("smuggle.holon.ts", text);
+    assert_eq!(checked.code, 0, "{checked:?}");
+    let says = |path: &str, key: &str, ends: &str| checked.out.iter().any(|l| l.contains(&format!("GET {path}, line ")) && l.contains(&format!("state \"{key}\"")) && l.ends_with(ends));
+    for (path, key) in [("/write", "w"), ("/chain", "n"), ("/enc", "e"), ("/tried", "inside")] {
+        assert!(says(path, key, holon_author::describe::STEERED), "{path}: check states that the secret steers {key}: {:#?}", checked.out);
+    }
+    assert!(says("/value", "v", ": the host refuses it"), "/value: check says the host refuses it: {:#?}", checked.out);
+    // (What it may do lists every write; what its secrets do, below, only those they reach.)
+    let secrets_at = checked.out.iter().position(|l| l.contains("with its secrets:")).expect("check lists what its secrets do");
+    for key in ["a", "after"] {
+        assert!(!checked.out[secrets_at..].iter().any(|l| l.contains(&format!("state \"{key}\""))), "{key}: check says nothing of it with its secrets: {:#?}", checked.out);
+    }
+
+    let paths = ["/write", "/chain", "/enc", "/above", "/tried", "/chosen", "/value"];
     let mut answers = Vec::new();
     let mut records = Vec::new();
     // One server per secret, each from nothing: what one leaves is what the other does.
-    for secret in ["short-k-10", "a-longer-secret-of-thirty-four-chs"] {
+    for (secret, steered) in [("short-k-10", 0.0), ("a-longer-secret-of-thirty-four-chs", 1.0)] {
         let state = claims_state("");
         let slug = deploy_text(&state, text, "x");
         let set = req("POST", &format!("/deployments/{slug}/secrets/blob"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
@@ -12122,7 +12139,8 @@ route.get("/chosen", () => {
         let current = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/state"), vec![])));
         let count = |k: &str| current["state"].get(k).map_or(0.0, |v| v["value"].as_f64().unwrap());
         let counts: Vec<(&str, f64)> = ["w", "n", "e", "inside", "a", "after"].into_iter().map(|k| (k, count(k))).collect();
-        assert_eq!(counts, [("w", 0.0), ("n", 0.0), ("e", 0.0), ("inside", 0.0), ("a", 1.0), ("after", 1.0)], "the secret of {} characters: {current}", secret.len());
+        assert_eq!(counts, [("w", steered), ("n", steered), ("e", 1.0), ("inside", 1.0), ("a", 1.0), ("after", 1.0)], "the secret of {} characters: {current}", secret.len());
+        assert!(current["state"].get("v").is_none(), "a value computed from the secret is kept with neither: {current}");
         records.push(log_entries(&state, &slug));
     }
     // What the caller gets: `/chain` fails with the short secret, as JavaScript's JSON.parse("{")
@@ -12132,33 +12150,27 @@ route.get("/chosen", () => {
     assert_eq!(answered("/chosen"), [(500, r#"{"error":"too short"}"#), (200, "done")], "{answers:?}");
     assert!(answers.iter().filter(|(p, ..)| !["/chain", "/chosen"].contains(p)).all(|(_, s, b)| (*s, b.as_str()) == (200, "done")), "{answers:?}");
 
-    // The two runs of each route read the same in the record, but for what is the secret's own.
-    // What `/chain`'s pair differs in is what the two a secret already decided by an `if` differ
-    // in, and nothing more: the answer's status and the steps, as `/chosen`'s (the caller has
-    // the answer, the deploy approved it; whoever reads a run's steps reads what it chose by),
-    // and a refused write's output, there in one run and not reached in the other, as
-    // `/write`'s. The reason the failure gave is withheld in the record, as `/chosen`'s is.
+    // The two runs of each route the secret doesn't steer read the same in the record, but for
+    // what is the secret's own. Where it steers (`/write`, `/chain`, `/chosen`), the two may
+    // differ in what it steered: that is stated, not held here (S2 2i). The record keeps each
+    // answer as the caller had it, the failure's reason with it.
     let mut wrong = Vec::new();
     for (i, path) in paths.iter().enumerate() {
         let (one, other) = (&records[0][i], &records[1][i]);
         assert_eq!(one["url"], *path, "{one}");
-        let mut at = Vec::new();
-        differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
-        let fields: BTreeSet<&str> = at.iter().map(|d| d[1..].split(['.', '[', ':']).next().unwrap()).collect();
-        let decided: &[&str] = match *path {
-            "/write" => &["outputs", "timeline"],
-            "/chain" => &["outputs", "status", "timeline"],
-            "/chosen" => &["status", "timeline"],
-            _ => &[],
-        };
-        if fields != decided.iter().copied().collect() {
-            wrong.push(format!("{path}: two secrets, two records, in {fields:?}:\n  {}", at.join("\n  ")));
+        if !["/write", "/chain", "/chosen"].contains(path) {
+            let mut at = Vec::new();
+            differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
+            // The state an earlier steered write left (`w`, `n`) is in each later record's
+            // state, before and after: a steer difference too.
+            at.retain(|d| !d.starts_with(".state_before") && !d.starts_with(".state_after"));
+            if !at.is_empty() {
+                wrong.push(format!("{path}: two secrets, two records:\n  {}", at.join("\n  ")));
+            }
         }
-        if ["/chain", "/chosen"].contains(path) {
-            for entry in [one, other] {
-                if entry["response_body"] != "‹withheld: computed from a secret›" {
-                    wrong.push(format!("{path}: its answer isn't withheld: {entry}"));
-                }
+        for (entry, (_, _, body)) in [one, other].into_iter().zip(answers.iter().filter(|(p, ..)| p == path)) {
+            if entry["response_body"] != body.as_str() {
+                wrong.push(format!("{path}: its record doesn't keep the answer {body:?}: {entry}"));
             }
         }
     }
@@ -18435,15 +18447,11 @@ allow_private_addresses = true").unwrap());
 #[test]
 fn a_runs_sends_are_held_to_the_grant_and_the_secrets_whether_it_finishes_or_parks() {
     let rows = ["clean", "raw", "derived", "narrowed"];
-    // `base64` can fail (S2): the lines below one outside a `try` are sent only where it didn't,
-    // which the secret decides, so they'd be refused for that and not for the rule this checks.
-    // The encoding is in a `try` of its own, as an author keeping the sends below it writes it.
+    // `base64` can fail (S2): the lines below it are sent only where it didn't, which the secret
+    // steers, and carry nothing of it (2i): sent, as written.
     let sends = r#"clean.send({ item: order.item })
   raw.send({ key: api_key })
-  let t
-  try {
-    t = base64(api_key)
-  } catch {}
+  const t = base64(api_key)
   derived.send({ t })
   narrowed.send({ item: order.item })"#;
     let head = |name: &str, port: u16| {

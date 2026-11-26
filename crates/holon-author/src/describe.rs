@@ -172,15 +172,18 @@ pub fn describe_item_sending(item: &str, sent: &BTreeMap<String, BTreeSet<String
 /// What a sink does with the secret `secret` that reaches it as `reach` says, as the canvas marks
 /// it: "sends the secret "k" to https://api.example.com". One of the kinds the host refuses a
 /// secret to says so, by core's one list (`refuses_a_secret`, the host refuses by it too): one
-/// given the secret "would keep" it, "would mail" it or "would hand" it "to another flow"; one
-/// it only decides (a write in a `try` block the secret can fail) "would" do what it does "as the
-/// secret decides".
+/// given the secret "would keep" it, "would mail" it or "would hand" it "to another flow". One
+/// the secret only steers (whether it runs, or what a branch hands it: a write under
+/// `if (test)`, `state.x = test ? "a" : "b"`) of any kind is made, and stated ([`STEERED`],
+/// S2 2i, the light way).
 pub fn describe_secret_sink(secret: &str, sink: &holon_core::Capability, reach: holon_core::taint::Reach) -> String {
     use holon_core::Capability::*;
     let what = describe_item(&holon_core::consent_name(sink));
+    if reach == holon_core::taint::Reach::Decided {
+        return format!("may {what} as the secret \"{secret}\" decides: {STEERED}");
+    }
     if holon_core::taint::refuses_a_secret(sink) {
         return match (reach, sink) {
-            (holon_core::taint::Reach::Decided, _) => format!("would {what} as the secret \"{secret}\" decides: the host refuses it"),
             (_, MailSend(_)) => format!("would mail the secret \"{secret}\" ({what}): the host refuses it"),
             (_, RunsAction(_)) => format!("would hand the secret \"{secret}\" to another flow ({what}): the host refuses it"),
             _ => format!("would keep the secret \"{secret}\" ({what}): the host refuses it"),
@@ -196,12 +199,26 @@ pub fn describe_secret_sink(secret: &str, sink: &holon_core::Capability, reach: 
     }
 }
 
-/// What a sink the host refuses a secret to says where it sits below `step`, a step the secret
-/// can make fail (S2): it runs only where the step didn't fail, so whether it runs is the secret's
-/// to decide, and the host doesn't keep it. Written above the step, it would be kept.
+/// What `holon check`, the canvas and the deploy say of what a secret only steers: it carries
+/// nothing of the secret, so it is made and kept as any step is, and which way the run went is
+/// there for whoever reads it (S2 2i, the light way: "hide a value computed from a secret, not
+/// what that value steers").
+pub const STEERED: &str = "it carries nothing of the secret, and whoever reads what the run did sees which way it went";
+
+/// What a sink says where it sits below `step`, a step the secret can make fail (S2): it runs
+/// only where the step didn't fail, so whether it runs is the secret's to decide. Made, and
+/// stated ([`STEERED`], S2 2i).
 pub fn describe_secret_sink_past(secret: &str, sink: &holon_core::Capability, step: &str) -> String {
     let what = describe_item(&holon_core::consent_name(sink));
-    format!("would {what} only where {step} above it didn't fail, which the secret \"{secret}\" decides: the host refuses it (written above {step}, it is kept)")
+    format!("may {what} only where {step} above it didn't fail, which the secret \"{secret}\" decides: {STEERED}")
+}
+
+/// A route's answer the secret `secret` only steers (`k.startsWith("a") ? "yes" : "no"`), as the
+/// canvas marks the node that makes it: the caller learns of the secret by which answer comes, so
+/// it is approved apart as one that carries it (core's `answered_secrets`, ruling B), and the
+/// record keeps it.
+pub fn describe_steered_answer(secret: &str) -> String {
+    format!("answers its caller as the secret \"{secret}\" decides (approved apart, at deploy): {STEERED}")
 }
 
 /// What a route says of answering its caller with what is answered to the secret `secret`, as

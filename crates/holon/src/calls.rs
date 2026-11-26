@@ -115,11 +115,11 @@ impl Caller<'_> {
         if depth > self.permit.durable.max_call_depth {
             return failure("too_deep", format!("a chain of calls may be {} long (max_call_depth)", self.permit.durable.max_call_depth));
         }
-        // What it sends, and whether it is made at all: a start in a `try` block a secret can
-        // fail, made only when it doesn't, says which way it went in the other flow's log.
-        // By the rule check says it by (`taint::refuses`).
+        // What it sends: by the rule check says it by (`taint::refuses`). Whether it is made at
+        // all, a start a secret only steers (in a `try` block a secret can fail, under
+        // `if (test)`), is made, as check states it (S2 2i, the light way).
         if secrets::secret_in(input, self.vault).is_some() || taint::refuses(self.fed, &Capability::RunsAction(format!("{flow}/{action}")), Some(path)) {
-            return failure("refused", "a secret, or what is computed from one, can't be sent to another flow, nor decide whether one is run");
+            return failure("refused", "a secret, or what is computed from one, can't be sent to another flow");
         }
         // A value this flow never keeps, under its key, isn't handed to another flow, whose log
         // and writes would keep it (never_keep.rs). Its own action's run is its own, redacted so.

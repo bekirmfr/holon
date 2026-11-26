@@ -25,7 +25,7 @@
 //! one is always asked.)
 
 use crate::recorder::{NodeTiming, Skipped};
-use crate::taint::{SecretFed, Taint};
+use crate::taint::SecretFed;
 use crate::wire::SValue;
 use holon_core::absence::{self, Level, Look, Seen, Truth};
 use holon_core::{capabilities_of, Capability, Resolver, Type, Unit, UnitBody, CALLS};
@@ -148,8 +148,16 @@ impl<R: Resolver> Steps<'_, R> {
     /// from one, or a read of the flow's own data keyed by one (a collection's item, a file).
     fn withheld(&self, path: &[u32]) -> bool {
         self.fed.derives(path)
-            || (self.fed.fed(path) > Taint::Clean
+            || (self.fed.fed(path).carries()
                 && unit_at(self.root, self.resolver, path).is_some_and(|u| matches!(&u.body, UnitBody::Primitive { name } if name.starts_with("collection_") || name.starts_with("file_"))))
+    }
+
+    /// Whether output `port` of the step at `path` is a true or false computed from a secret that
+    /// only steers (core's `SecretFed::steers_only`), or no value: the record keeps it as which
+    /// way the run went (`secrets::born`), so it is read as a clean one is (S2 2i).
+    fn steered(&self, path: &[u32], port: u32) -> bool {
+        self.fed.steers_only(path, port as usize)
+            && self.at.get(path).and_then(|t| t.outputs.as_ref()).is_some_and(|o| matches!(o.get(port as usize), Some(Some(SValue::Boolean(_)) | None)))
     }
 
     /// Whether the root's step at `at` gave output `port` (an effect made, to the host), read
@@ -162,7 +170,7 @@ impl<R: Resolver> Steps<'_, R> {
 
 impl<R: Resolver> Seen for Steps<'_, R> {
     fn gave(&self, path: &[u32], port: u32) -> Look {
-        if self.withheld(path) {
+        if self.withheld(path) && !self.steered(path, port) {
             return Look::Withheld;
         }
         match self.at.get(path).and_then(|t| t.outputs.as_ref()) {
@@ -172,7 +180,7 @@ impl<R: Resolver> Seen for Steps<'_, R> {
         }
     }
     fn truth(&self, path: &[u32], port: u32) -> Truth {
-        if self.withheld(path) {
+        if self.withheld(path) && !self.steered(path, port) {
             return Truth::Withheld;
         }
         match self.at.get(path).and_then(|t| t.outputs.as_ref()) {

@@ -38,6 +38,10 @@ pub struct Plan {
     /// Where each secret it reads is sent (core's `sent_secrets`): secret → hosts. Said beside the
     /// secret's item ([`describe_sending`]).
     pub sent: BTreeMap<String, BTreeSet<String>>,
+    /// What a secret only steers, each as `holon check` states it, under its handler ("POST /pay:
+    /// may write its state "x" as the secret "k" decides: …", S2 2i): no approval of its own, said
+    /// after what it may do.
+    pub steered: Vec<String>,
 }
 
 /// The text compiled into a [`Plan`]; or its mistakes, as `holon check` prints them.
@@ -67,7 +71,14 @@ pub fn plan(source: &str) -> Result<Plan, String> {
     may.extend(holon_core::module_limits_of(&root, &store).iter().map(|(name, n)| format!("Limit({name}={n})")));
     may.sort();
     let sent = holon_core::sent_secrets(&root, &store);
-    let units = closure_of(&[hash], &store).iter().filter_map(|h| store.resolve(h).and_then(|u| encode_preimage(u).ok())).collect();
+    let mut steered: Vec<String> = Vec::new();
+    for s in crate::flow::secret_lines(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit()).into_iter().filter(|s| s.steered) {
+        let line = if s.handler.is_empty() { s.line } else { format!("{}: {}", s.handler, s.line) };
+        if !steered.contains(&line) {
+            steered.push(line);
+        }
+    }
+    let units =closure_of(&[hash], &store).iter().filter_map(|h| store.resolve(h).and_then(|u| encode_preimage(u).ok())).collect();
     let mut document = serde_json::to_value(&c.doc).map_err(|e| e.to_string())?;
     document["trace"] = json!(trace);
     if !c.names.is_empty() {
@@ -84,6 +95,7 @@ pub fn plan(source: &str) -> Result<Plan, String> {
         browsers: settings.browsers.clone(),
         may,
         sent,
+        steered,
     })
 }
 

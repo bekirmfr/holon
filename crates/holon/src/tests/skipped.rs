@@ -164,6 +164,11 @@ const SECRET_PLACES: &[(&str, &str)] = &[
     ("a row", "if ({T}) {\nnotes[\"k\"] = req.json.v\n}"),
 ];
 
+/// The places of [`SECRET_PLACES`] where what the secret gives isn't only steering (S2 2i): a
+/// reply that sent it back, and a test of it inside a list's function (not followed, a value).
+/// Every other place only steers: what it chose is made, and the two runs differ by it.
+const NOT_STEERED: &[&str] = &["a write of what a reply sent back", "under map"];
+
 /// The flow of [`SECRET_PLACES`], one route each, `/p<i>`: `{T}` true for a secret that starts
 /// `live_`, `{S}` there for such a one; `far` a host that answers with what it is sent.
 fn places_flow(far: &str) -> String {
@@ -186,37 +191,31 @@ fn places_flow(far: &str) -> String {
 /// named with the decision that allows it, still compared. A difference that is one of these is
 /// said, not failed; the test fails on any other, and on one of these that no pair shows any more
 /// (the record changed: take it out, so the list can't outlive what it allows).
+// (Until S2 2i a first entry allowed "a refused effect's output": the write a secret chose,
+// refused and withheld in one run and not reached in the other. A write a secret only steers is
+// made now, and its places' differences are steering's, left out above.)
 const ALLOWED: &[(&str, &str)] = &[
-    (
-        "a refused effect's output",
-        "the route's effect output is the refused write's (withheld) in one run and null where the write wasn't reached: allowed by the owner's decision of 2026-11-15 (a run's steps show which way a choice went, a secret's included; a grant on who reads them, not scrubbing), R125 closed on SV's reading: the refused write's step is entered and timed and the unreached one is not in the timeline, so the steps already tell the two apart to the same readers, and only holders of the grant on a run's steps (run.steps) read its outputs",
-    ),
     (
         "an echoed reply's length",
         "a far side that sends the secret back answers with a content-length, and the record keeps a far side's headers as they came, so the reply says how long the secret is: a known limit kept by the owner's choice (R69, 2026-11-17: the log stays as it is, the docs say so, and who may read a run's details is what is controlled; tests::a_far_sides_spelling_says_whether_a_secret_has_a_letter_past_ascii)",
     ),
 ];
 
-/// Which of [`ALLOWED`] the difference `d` (as `differs` words it) is: a run's output, withheld in
-/// one run and absent in the other; or a value in a recorded reply that reads as each secret's
-/// length (`lengths`), as text, and nothing else.
+/// Which of [`ALLOWED`] the difference `d` (as `differs` words it) is: a value in a recorded
+/// reply that reads as each secret's length (`lengths`), as text, and nothing else.
 fn allowed(d: &str, lengths: (usize, usize)) -> Option<usize> {
-    let withheld_or_none = d.starts_with(".outputs[") && d.contains("‹withheld: computed from a secret›") && (d.ends_with("| null") || d.contains(": null |"));
     let length = d.starts_with(".rounds[") && d.contains(".response.") && d.ends_with(&format!(": \"{}\" | \"{}\"", lengths.0, lengths.1));
-    if withheld_or_none {
-        Some(0)
-    } else {
-        length.then_some(1)
-    }
+    length.then_some(0)
 }
 
 /// **Guards:** two runs that differ only in something computed from a secret (which way a test
 /// on it went, whether a value computed from it arrived), with everything clean the same, leave
 /// records that read the same but for their steps (which show which way a choice went, as the
-/// owner decided) and the differences `ALLOWED` names: their `skipped` field for field, in the
-/// same order. Each place the walk can meet such a step, and a write the
-/// host refuses for a reply that sent the secret back (`SECRET_PLACES`), with each request, run
-/// with one secret and then another.
+/// owner decided), the differences `ALLOWED` names, and, where the secret only steers (S2 2i:
+/// every place but `NOT_STEERED`), what it steered: the effects made, their notes and the state.
+/// Each place the walk can meet such a step, and a write the host refuses for a reply that sent
+/// the secret back (`SECRET_PLACES`), with each request, run with one secret and then another,
+/// one server each.
 /// **Why:** otherwise a run's record answers yes or no about the secret, one guess a run: the
 /// walk read whether a step computed from a secret gave anything before it asked whether it may,
 /// and a write a secret decided read "refused" where it was made and the host refused it, and
@@ -226,14 +225,17 @@ fn allowed(d: &str, lengths: (usize, usize)) -> Option<usize> {
 /// said otherwise than its absence.
 #[test]
 fn a_runs_skipped_effects_read_the_same_whatever_its_secret() {
-    let state = claims_state("");
     let far = echoing_server(false);
-    let slug = deploy_text(&state, &places_flow(&far), &far);
+    let text = places_flow(&far);
     let bodies = [r#"{}"#, r#"{"v":"y","c":true}"#, r#"{"c":false}"#, r#"{"v":"y"}"#];
     let secrets = ["live_alpha-key", "test_bravo-another-secret-value-22"];
-    let mut seen = None;
     let mut records: Vec<Vec<serde_json::Value>> = Vec::new();
+    // One server per secret, each from nothing: what a steered write left with one secret isn't
+    // in the other's state.
     for secret in secrets {
+        let state = claims_state("");
+        let slug = deploy_text(&state, &text, &far);
+        let mut seen = None;
         let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
         assert_eq!(route(&state, &set).status_code, 200);
         gained(&state, &slug, &mut seen);
@@ -258,6 +260,14 @@ fn a_runs_skipped_effects_read_the_same_whatever_its_secret() {
         differs(&but_marks(one), &but_marks(other), String::new(), &mut at);
         // The steps show which way a choice went, as the owner decided.
         at.retain(|d| !d.starts_with(".timeline"));
+        // Where the secret only steers, what it steered is made with one secret and not the
+        // other, and said (S2 2i): the effect, what was made, the note of one not made, the
+        // answer. And the state each server holds by then is what the steered writes of the
+        // places before left, at every place.
+        at.retain(|d| !d.starts_with(".state_before") && !d.starts_with(".state_after"));
+        if !NOT_STEERED.contains(&place) {
+            at.retain(|d| ![".outputs", ".performed", ".skipped", ".response_body", ".status"].iter().any(|f| d.starts_with(f)));
+        }
         // A difference `ALLOWED` names is said with the decision that allows it, not failed.
         at.retain(|d| match allowed(d, lengths) {
             Some(k) => {

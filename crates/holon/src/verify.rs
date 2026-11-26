@@ -121,6 +121,11 @@ fn left_out(root: &holon_core::Unit, resolver: &impl Resolver, entry: &LogEntry,
     (!unrecorded.is_empty()).then(|| "it computed with a secret or a resume token at a node the log keeps no outputs for (too large, or too deep)".into())
 }
 
+/// Whether output `port` of `unit` is declared a true or false.
+fn port_is_boolean(unit: &holon_core::Unit, port: usize) -> bool {
+    unit.outputs.get(port).is_some_and(|p| p.ty == holon_core::Type::Boolean)
+}
+
 /// Why the log withheld what `entry`'s run computed from a secret, so that it isn't run again:
 /// which leaf, from which secret, and why no mark stands for what it gave. The leaf is one that
 /// computes something of its own from a secret (`SecretFed::computes`) and ran; one whose output
@@ -143,7 +148,9 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
     };
     // What a leaf's declared output says it gives, where that is no text.
     let gives = |unit: &holon_core::Unit, path: &[u32]| {
-        unit.outputs.iter().enumerate().filter(|(port, _)| fed.output(path, *port).is_derived() && !fed.is_failure(path, *port)).find_map(|(_, port)| match &port.ty {
+        // (A true or false that only steers stands in the record: not why, S2 2i.)
+        let steers = |port: usize| port_is_boolean(unit, port) && fed.steers_only(path, port);
+        unit.outputs.iter().enumerate().filter(|(port, _)| fed.output(path, *port).is_derived() && !fed.is_failure(path, *port) && !steers(*port)).find_map(|(_, port)| match &port.ty {
             holon_core::Type::Number => Some("a number"),
             holon_core::Type::Boolean => Some("a true or false"),
             holon_core::Type::List(_) | holon_core::Type::Product(_) => Some("a list"),
