@@ -22,7 +22,7 @@
 //! a list's function hands out what it makes (core's `did`) and its list call is tied as any step
 //! that does something, so the grid compares what each made where the text says.
 
-use super::reached::{Debt, A_FOLD_STOPS_AT_NOTHING, A_REVIVERS_NOTHING_IS_NULL};
+use super::reached::{Debt, A_FOLD_STOPS_AT_NOTHING};
 use super::*;
 
 /// The items a list holds, and a request holding them, `bad` no JSON for a try block to fail on.
@@ -339,9 +339,10 @@ fn flow_does(state: &AppState, slug: &str, i: usize, seen: &mut Option<u64>) -> 
 /// The debts a list handler that differs is owed under, each matched by the one difference it
 /// names; any other difference fails.
 // "a list's function goes on past an item that fails" was struck by S2 3 (2026-11-27): the
-// method applies no item after the one whose function failed.
+// method applies no item after the one whose function failed. "a reviver's nothing is null" was
+// struck by S2 3a (2026-11-27): a JSON.parse reviver or JSON.stringify replacer that fails on an
+// item fails the parse or the stringify there, as a list method does.
 const LIST_DEBTS: &[&Debt] = &[
-    &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
 ];
 
@@ -367,10 +368,9 @@ fn without_a_comparators_calls(case: &ListCase, made: &str) -> String {
 
 /// The debts (`LIST_DEBTS`) a differing list handler is owed under, kind by kind: each kind that
 /// differs must be explained by one, or the handler is wrong (None).
-fn list_debt(case: &ListCase, made: &str, answer: &str, js: &JsDid) -> Option<Vec<&'static Debt>> {
+fn list_debt(case: &ListCase, made: &str, js: &JsDid) -> Option<Vec<&'static Debt>> {
     let (ours, theirs) = (per_kind(made), per_kind(&js.made));
     let kinds: BTreeSet<&str> = ours.keys().chain(theirs.keys()).copied().collect();
-    let fails = case.form.starts_with("fails at");
     let mut owed: Vec<&'static Debt> = Vec::new();
     let mut owe = |d: &'static Debt| {
         if !owed.iter().any(|o| o.name == d.name) {
@@ -384,10 +384,7 @@ fn list_debt(case: &ListCase, made: &str, answer: &str, js: &JsDid) -> Option<Ve
             continue;
         }
         // The flow went on from where JavaScript stopped: JavaScript's items, then more.
-        let goes_on = o.len() > t.len() && o.starts_with(t);
-        if fails && goes_on && case.method.starts_with("JSON.") && answer.contains("null") {
-            owe(&A_REVIVERS_NOTHING_IS_NULL);
-        } else if case.method.starts_with("reduce") && case.form == "in the arrow" && kind == "s" && o.len() == 1 && t.starts_with(o) {
+        if case.method.starts_with("reduce") && case.form == "in the arrow" && kind == "s" && o.len() == 1 && t.starts_with(o) {
             owe(&A_FOLD_STOPS_AT_NOTHING);
         } else {
             return None;
@@ -515,7 +512,7 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
             continue;
         }
         let js = &JsDid { made: javascript, threw: js.threw, answer: js.answer.clone() };
-        match list_debt(case, &made, answer, js) {
+        match list_debt(case, &made, js) {
             Some(owing) => {
                 owed_runs += 1;
                 owing.iter().for_each(|d| *owed.entry(d.name).or_default() += 1);

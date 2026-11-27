@@ -172,6 +172,11 @@ pub fn call_outputs(unit: &Unit, store: &impl Resolver) -> Vec<String> {
     let mut out = Vec::new();
     for e in edges.iter().filter(|e| e.to_child == BOUNDARY && e.from_child != BOUNDARY) {
         let Some(child) = children.get(e.from_child as usize).and_then(|h| store.resolve(h)) else { continue };
+        // A call's failure (`failed`: a request that got no answer, S2 3a; a function's uncaught
+        // one) is no answer of it: the function gives it on as its own `failed`, once.
+        if child.outputs.get(e.from_port as usize).is_some_and(|p| p.name == holon_core::FAILED) {
+            continue;
+        }
         let answers = match &child.body {
             // A list method whose function does something is made as a call is (core's
             // `default_spec`): its answer, and what it hands out.

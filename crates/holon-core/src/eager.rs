@@ -20,15 +20,25 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
         // function makes.
         UnitBody::Primitive { name } if crate::PASSES_EXTRA.contains(&name.as_str()) => {
             let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
-            // Its function's first failure, where it is placed with `failed` (eval.rs's `Did`).
-            let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED).filter(|_| name != "json_parse");
+            // Its function's first failure, where it is placed with `failed` (eval.rs's `Did`); a
+            // `json_parse`'s own (a text that isn't JSON) first, and a JSON leaf whose function
+            // failed makes no value (eval.rs's `json_out`).
+            let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
             MADE.with(|m| m.borrow_mut().push((did_at.is_some() || failed_at.is_some()).then(Made::default)));
             let answer = primitive(name, unit, inputs, resolver);
             let made = MADE.with(|m| m.borrow_mut().pop()).flatten();
             let mut outs = failing(name, unit, inputs, answer);
             if let Some(mut made) = made {
                 if let Some(at) = failed_at {
-                    outs[at] = made.failure.take();
+                    match made.failure.take() {
+                        Some(f) if name.starts_with("json_") => {
+                            outs[at] = Some(f);
+                            outs[0] = None;
+                        }
+                        Some(f) => outs[at] = Some(f),
+                        None if name == "json_parse" => {}
+                        None => outs[at] = None,
+                    }
                 }
                 if let Some(at) = did_at {
                     outs[at] = (!made.items.is_empty()).then_some(Value::List(made.items));

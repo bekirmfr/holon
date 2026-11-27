@@ -620,7 +620,14 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         // a leaf's call (a start, a request), which the text writes in its branch. A function
         // placed in a handler's branch keeps its tie, written as the `if` it is made in (`ifs`).
         let call = n.data.body == PlacedBody::Primitive && (CALLS.contains(&n.data.name.as_str()) || holon_core::given_nothing(&n.data.name).is_some());
-        if !leaf(g, "guard") || feeds(g) != 1 || !into(g, "value").is_some_and(|v| own_trigger(v) || (call && (tie(v, TRIGGER) || waits(v)))) {
+        // Past several waits, what they gave is their list (ts.rs `Reader::waited`), read off
+        // the last wait below.
+        let waits_listed = |v: &Src| {
+            let Src::Node { id, .. } = v else { return false };
+            let items: Vec<&Src> = wires.iter().filter(|(_, to, _)| to == id).map(|(s, _, _)| s).collect();
+            leaf(id, "list") && items.len() >= 2 && items.iter().all(|s| waits(s))
+        };
+        if !leaf(g, "guard") || feeds(g) != 1 || !into(g, "value").is_some_and(|v| own_trigger(v) || (call && (tie(v, TRIGGER) || waits(v) || waits_listed(v)))) {
             continue;
         }
         let Some(Src::Node { id: taken, .. }) = into(g, "cond") else { continue };
@@ -669,7 +676,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     for n in &nodes {
         let Some(items) = listed(&n.id) else { continue };
         let reads: Vec<&BlockWire> = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).collect();
-        if !reads.is_empty() && reads.iter().all(|(_, to, input)| input == TRIGGER || tests_lists(to)) {
+        // A branch's tie read it too (`arm_gone`), gone with it.
+        if !reads.is_empty() && reads.iter().all(|(_, to, input)| input == TRIGGER || tests_lists(to) || gone.contains(to)) && reads.iter().any(|(_, to, _)| !gone.contains(to)) {
             last_of.insert(n.id.clone(), items.last().expect("two or more").clone());
         }
     }
@@ -1523,6 +1531,95 @@ struct Stmt {
     branch: Option<String>,
     /// The `let` declared before that `if` for the value it gives inside.
     declares: Option<String>,
+    /// A call on its own line that can fail, whose failure nothing reads (S2 3a): it was made in
+    /// a `try` with a step that can fail beside it, and is written in that step's `try`
+    /// ([`join_tries`]). A request alone in a `try` reads as one whose catch never runs.
+    joins_a_try: bool,
+}
+
+/// Each statement of `stmts` that [`Stmt::joins_a_try`] written into the `try` below it, at its
+/// start, or else the one above it, at its end: in the order made, and on that `try`'s lines. One
+/// with no `try` beside it is written in one of its own.
+fn join_tries(stmts: Vec<Stmt>) -> Vec<Stmt> {
+    // Where a `try`'s block starts in `s`: after `try {`, which follows only the `let`s declaring
+    // what its block gives (`let parsed` above `try { parsed = … }`).
+    fn try_open(s: &Stmt) -> Option<usize> {
+        if s.joins_a_try {
+            return None;
+        }
+        let mut at = 0;
+        loop {
+            let rest = &s.text[at..];
+            if rest.starts_with("try {\n") {
+                return Some(at + "try {\n".len());
+            }
+            let line = rest.split('\n').next().unwrap_or("");
+            if !line.starts_with("let ") || line.len() == rest.len() {
+                return None;
+            }
+            at += line.len() + 1;
+        }
+    }
+    fn is_try(s: &Stmt) -> bool {
+        try_open(s).is_some()
+    }
+    // A statement's nodes and those of the statements in it (an `if`'s), as the `try` it joins
+    // holds them.
+    fn all_nodes(s: Stmt, into: &mut Vec<String>) {
+        into.extend(s.nodes);
+        for k in s.kids {
+            all_nodes(k, into);
+        }
+    }
+    // Those waiting, into the `try` above them (at its end), or each in one of its own.
+    fn above(out: &mut Vec<Stmt>, waiting: &mut Vec<Stmt>) {
+        for mut w in waiting.drain(..) {
+            match out.last_mut().filter(|l| is_try(l)) {
+                Some(last) => {
+                    let at = last.text.rfind("\n} catch").or_else(|| last.text.rfind("\n} finally")).unwrap_or(last.text.len());
+                    // An `if (has_value(x))` of calls, below the `try` that gives `x`: in that
+                    // `try`, below `x = …`, each is reached only where `x` came, which is that test
+                    // (ts.rs ties a line in a `try` past the steps above it that can fail).
+                    let gives = |x: &str| last.text[..at].lines().any(|l| l.trim_start().starts_with(&format!("{x} = ")));
+                    let text = match w.branch.as_deref().and_then(|t| t.strip_prefix("has_value(")?.strip_suffix(')')) {
+                        Some(x) if is_identifier(x) && gives(x) => w.kids.iter().map(|k| k.text.clone()).collect::<Vec<_>>().join("\n"),
+                        _ => w.text.clone(),
+                    };
+                    last.text.insert_str(at, &format!("\n{text}"));
+                    all_nodes(w, &mut last.nodes);
+                }
+                None => {
+                    w.text = format!("try {{\n{}\n}} catch {{}}", w.text);
+                    w.joins_a_try = false;
+                    out.push(w);
+                }
+            }
+        }
+    }
+    let mut out: Vec<Stmt> = Vec::with_capacity(stmts.len());
+    let mut waiting: Vec<Stmt> = Vec::new();
+    for mut s in stmts {
+        if s.joins_a_try {
+            waiting.push(s);
+            continue;
+        }
+        // A bare `let x` does nothing: those waiting may go below it, into the `try` after it.
+        if !waiting.is_empty() && s.text.starts_with("let ") && !s.text.contains(['=', '\n']) {
+            out.push(s);
+            continue;
+        }
+        if let Some(open) = try_open(&s).filter(|_| !waiting.is_empty()) {
+            let calls: Vec<String> = waiting.iter().map(|w| w.text.clone()).collect();
+            s.text = format!("{}{}\n{}", &s.text[..open], calls.join("\n"), &s.text[open..]);
+            for w in waiting.drain(..) {
+                all_nodes(w, &mut s.nodes);
+            }
+        }
+        above(&mut out, &mut waiting);
+        out.push(s);
+    }
+    above(&mut out, &mut waiting);
+    out
 }
 
 /// A top-level item after `flow(…)`: a function, a `js(…)`, a handler; with its trigger's node
@@ -3805,6 +3902,10 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     self.statement(text)
                 };
                 let mut s = self.arm_try(s);
+                // A call that can fail (a request, S2 3a) whose failure nothing reads was made in
+                // a `try`: written in one (`join_tries`). Bare, its failure would end the lines
+                // below it (lower.rs `chain_past`).
+                s.joins_a_try = self.caught(node);
                 self.after_of(node, &mut s)?;
                 stmts.push(s);
                 continue;
@@ -3847,7 +3948,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         for id in self.auto.clone() {
             stmts.push(autos.remove(&id).expect("written"));
         }
-        let mut out = self.chain_in_order(self.ifs(stmts))?;
+        let mut out = join_tries(self.chain_in_order(self.ifs(stmts))?);
         out.extend(answer);
         if self.kind == Kind::Function && self.awaits {
             return Err("a function computes: what it waits for (a request, another flow's action) is a handler's".into());
@@ -4212,7 +4313,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     [one] if !one.text.starts_with("const ") && !one.text.contains('\n') && one.text.len() + test.len() < 80 => format!("if ({test}) {}", one.text),
                     _ => format!("if ({test}) {{\n{}\n}}", group.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join("\n")),
                 };
-                out.push(Stmt { text, kids: group, ..Default::default() });
+                // Calls that can fail, each made in a `try` (`join_tries`): so is their `if`.
+                let joins_a_try = group.iter().all(|s| s.joins_a_try);
+                out.push(Stmt { text, kids: group, joins_a_try, branch: joins_a_try.then_some(test), ..Default::default() });
                 continue;
             }
             let Some(x) = stmts[i].after.clone() else {
@@ -4668,7 +4771,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             // An output both answers a call and is handed out (an Effect a function placed in a
             // branch makes) is counted once. A failure (`failed`) is no value: not counted, and
             // the outputs past it are found by place all the same.
-            let mut calls: BTreeSet<usize> = self.answers(n).into_iter().collect();
+            // A function whose request can fail gives that failure at `failed`, which answers the
+            // call too (builder.rs `call_outputs`): no value, not counted twice (S2 3a).
+            let mut calls: BTreeSet<usize> = self.answers(n).into_iter().filter(|&k| !is_failure(&n.data, k)).collect();
             calls.extend((1..n.data.outputs.len()).filter(|&k| !is_failure(&n.data, k) && self.handed(n, k)));
             outs.checked_sub(calls.len()) == Some(1) && !calls.contains(&0)
         }
@@ -6674,10 +6779,12 @@ export const t = action((input) => {
         // A function's request prints in the printer's form (§11): the same unit, not the same text.
         let text = reprinted(&reached);
         assert!(text.contains("return x === \"a\" ? response.status : 0\n}") && text.contains("return ask_result ?? 0\n}"), "returned as written, the call aside:\n{text}");
-        assert_eq!(outputs(&reached, "ask"), ["out", "called"], "ask's request leaves");
-        assert_eq!(outputs(&reached, "ask2"), ["out", "called"], "and ask2 gives it on");
-        assert_eq!(outputs(&in_branch, "ask"), ["out", "called"], "made in a branch where the branch is taken, read or not");
-        assert_eq!(outputs(&in_branch, "ask2"), ["out", "called"]);
+        // And the request's failure (S2 3a: a request can fail), which a function gives on as
+        // its own (`failed`, §6.5a), the caller's line ending there.
+        assert_eq!(outputs(&reached, "ask"), ["out", "called", "failed"], "ask's request leaves");
+        assert_eq!(outputs(&reached, "ask2"), ["out", "called", "failed"], "and ask2 gives it on");
+        assert_eq!(outputs(&in_branch, "ask"), ["out", "called", "failed"], "made in a branch where the branch is taken, read or not");
+        assert_eq!(outputs(&in_branch, "ask2"), ["out", "called", "failed"]);
         // Tied to the call of the function (lower.rs `holon`), it is written back as made in the
         // branch, and taken.
         assert!(compile(&in_branch).is_ok(), "{:?}", compile(&in_branch).err());
@@ -7103,10 +7210,23 @@ export const t = action((input) => {
             // And the end a handler other than a route's gives its failure outside a `try` (S2 2f,
             // lower.rs `uncaught_exit`): no statement writes it, the failing line is its own, and
             // the run's record says what failed (explain's "failed outside a try").
-            let left_out = |n: &Node| {
+            let end = |n: &Node| {
                 (n.data.name == "respond" && n.param("status") == "204" && !first.doc.edges.iter().any(|w| w.target == n.id && w.target_handle.as_deref() == Some("body")))
                     || n.is_template("uncaught")
             };
+            // And the `coalesce`s that join the failures such an end takes, where several steps
+            // can fail outside a `try` (lower.rs `uncaught_failure`): they go with it (above,
+            // "the failures it takes are on no line").
+            let by_id: HashMap<&str, &Node> = first.doc.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+            let joins_for_end = |n: &Node| {
+                let mut at = n;
+                while at.data.name == "coalesce" {
+                    let Some(next) = first.doc.edges.iter().find(|w| w.source == at.id).and_then(|w| by_id.get(w.target.as_str())) else { return false };
+                    at = next;
+                }
+                !std::ptr::eq(at, n) && end(at)
+            };
+            let left_out = |n: &Node| end(n) || joins_for_end(n);
             // A wait's hold, which the text writes by order alone, is on no line, and must not
             // be: on the wait's line it would stand for what the wait gave (`wait_holds`).
             let holds = crate::lang::lower::wait_holds(&first.doc, &first.names);

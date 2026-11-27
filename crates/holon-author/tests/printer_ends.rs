@@ -139,12 +139,13 @@ const PLACED: &[&str] = &[
     "every(\"1h\", () => {\n  const got = state.items.filter((t) => S(t).ok)\n  audit.send({ got })\n  state.ticked = 1\n})\n",
 ];
 
-/// The steps that can fail [`PLACED`] is written with: `S(x)` becomes each.
-const STEPS: &[(&str, &str)] = &[("JSON.parse", "JSON.parse(")];
+/// The steps that can fail [`PLACED`] is written with: `S(x)` becomes each. A request fails where
+/// it gets no answer (S2 3a), as `fetch` rejects: `api.get(x)`, its path `x`.
+const STEPS: &[(&str, &str)] = &[("JSON.parse", "JSON.parse("), ("a request", "api.get(")];
 
 #[test]
 fn the_printer_ends_on_every_rewired_canvas() {
-    let head = "import { action, event, every, flow, route } from \"holon\"\nimport state from \"state\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { port: 19700 })\n\n";
+    let head = "import { action, event, every, flow, route } from \"holon\"\nimport state from \"state\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\nimport api from \"host:httpbin.org\"\n\nflow(\"pieces\", { port: 19700 })\n\n";
     let mut texts: Vec<(String, String)> = holon_author::samples::samples().iter().map(|s| (s.name.to_string(), s.text.to_string())).collect();
     texts.extend(PIECES.iter().enumerate().map(|(i, p)| (format!("piece {}", i + 1), format!("{head}{p}"))));
     for (i, p) in PLACED.iter().enumerate() {
@@ -258,8 +259,8 @@ fn the_printer_ends_on_every_rewired_canvas() {
 /// struck.
 const READ_BACK_AS_ANOTHER: &[&str] = &[
     "cache-aside, http_request-4 (onto request-0)",
-    "cache-aside, json_parse-6 (onto request-0)",
-    "client-credentials, json_parse-29 (onto request-0)",
+    // (2d's "cache-aside, json_parse-6 (onto request-0)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
+    // (2d's "client-credentials, json_parse-29 (onto request-0)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // (2b's "http_request-19 (onto guard-22) and json_parse-29 (onto request-0)" struck by S2 3:
     // its steps renumbered by the new links, that move is no longer refused as another flow.)
     "early-answer-above-wait.holon.ts, channel_send-16 (onto await-3)",
@@ -271,10 +272,10 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // call or a write moved off that chain onto its handler's start is a piece beside a failure,
     // which no line of text says.
     "basic-auth, http_request-12 (onto request-0)",
-    "client-credentials, http_request-19 (onto request-0)",
-    "client-credentials, http_request-19 (onto request-0) and json_parse-29 (onto request-0)",
+    // (S2 3's "client-credentials, http_request-19 (onto request-0)", alone and with
+    // json_parse-29, struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     "loyalty, collection_put-37 (onto request-10)",
-    "trading-bot, collection_put-162 (onto action-101)",
+    // (S2 3's "trading-bot, collection_put-162 (onto action-101)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // S2 3, a list method's function that can fail (`csv_parse` in remittance-mail's flatMap, the
     // parse in placed 9's `read`): the method is a step that can fail, so the lines below it are
     // on its chain. A write moved off it onto the handler's start is a piece beside a failure,
@@ -285,4 +286,13 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "remittance-mail, collection_put-41 (onto guard-125) and collection_put-94 (onto on_mail-24)",
     "placed 9 with JSON.parse, store_write-14 (onto request-0)",
     "placed 9 with JSON.parse, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
+    // S2 3a, a request is a step that can fail (it got no answer, as `fetch` rejects): a parse of
+    // its answer, or a write below it, moved off its chain onto the route's start is a piece
+    // beside its failure, which no line of text says.
+    "proposal, json_parse-8 (onto request-0)",
+    "fetch-json, json_parse-7 (onto request-0)",
+    "client-credentials, json_parse-35 (onto request-0)",
+    "shared-key, json_parse-16 (onto request-0)",
+    "placed 9 with a request, store_write-14 (onto request-0)",
+    "placed 9 with a request, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
 ];

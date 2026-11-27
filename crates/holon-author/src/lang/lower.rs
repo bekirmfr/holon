@@ -4677,7 +4677,8 @@ export const calls = action(async () => {
 "#,
         )
         .doc;
-        assert_eq!(leaves(&d), ["action", "const", "collection_list", "resume_token", "const", "http_request", "list", "respond"]);
+        // A request can fail (S2 3a): outside a try, its failure is the run's (`uncaught`).
+        assert_eq!(leaves(&d), ["action", "const", "collection_list", "resume_token", "const", "http_request", "list", "respond", "uncaught"]);
         assert_eq!(d.nodes[2].param("limit"), "5");
         assert_eq!(d.nodes[3].param("await"), "paid");
         assert_eq!((d.nodes[5].param("method"), d.nodes[5].param("host")), ("GET", "h.example"));
@@ -6340,7 +6341,8 @@ on.file.created(inbox, async (f) => {
         .doc;
         let mut got = leaves(&d);
         got.retain(|l| l != "const" && l != "field");
-        assert_eq!(got, ["on_file", "file_handle", "http_upload"]);
+        // An upload is a request, which can fail (S2 3a): outside a try, the run's (`uncaught`).
+        assert_eq!(got, ["on_file", "file_handle", "http_upload", "uncaught"]);
         let on = d.nodes.iter().find(|n| n.data.name == "on_file").unwrap();
         assert_eq!(on.param("folder"), "inbox", "the handler names the folder it watches");
         let upload = d.nodes.iter().find(|n| n.data.name == "http_upload").unwrap();

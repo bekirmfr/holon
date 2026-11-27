@@ -12,8 +12,12 @@
 //! - HTTPS only, with certificate checks;
 //! - the request's limits: timeouts, request, response and header sizes, redirects.
 //!
-//! A request that breaks a rule or a limit, or fails, gets a response `{status: 0, error, message}`
-//! rather than failing the run: the flow decides what to do with it.
+//! A request that breaks a rule or a limit, or fails, gets no answer: the host gives
+//! `{status: 0, error, message}` ([`failure`]), and core reads that form as the request's
+//! failure (`holon_core::call_failure`): `fetch failed (error)`, as JavaScript's `fetch` rejects,
+//! which a `try` catches and which ends the handler outside one (S2 3a). Each `error` is a word
+//! of its own, written where it is made (`failure("dns", …)`); the transport's `message` stays in
+//! the run's record of the call, not in the failure.
 //!
 //! A body is text, or a file (`http_upload`): its bytes are read from the folder as they are sent,
 //! never held whole, and must still hash to what the run's handle says.
@@ -366,7 +370,8 @@ fn read_response(response: ureq::Response, limits: &Limits, forward: Option<&dyn
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return failure(if e.kind() == std::io::ErrorKind::TimedOut { "timeout" } else { "transport" }, e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return failure("timeout", e.to_string()),
+            Err(e) => return failure("transport", e.to_string()),
         }
     }
     if bytes.len() > limits.max_response_bytes {
@@ -869,6 +874,78 @@ mod tests {
         // A public IPv4 address inside 6to4 or IPv4-compatible is the public host.
         for ip in ["8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2002:0808:0808::1", "::8.8.8.8", "2001:4860:4860::8888"] {
             assert!(!is_private(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    /// The kinds of answer the host gives a request that got none, read off its own code: every
+    /// `failure("kind", …)` in this file, every `outbound::failure("kind", …)` in any other, and
+    /// the kinds `transport_failure` gives `error`. A `failure(` whose kind isn't written where
+    /// it is made fails the reading, so none is made where it can't be read.
+    fn kinds_the_host_makes() -> BTreeSet<String> {
+        let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        let written = |after: &str| after.strip_prefix('"').and_then(|a| a.split_once('"')).map(|(k, _)| k.to_string()).filter(|k| word(k));
+        let whole = include_str!("outbound.rs");
+        let own = &whole[..whole.find("#[cfg(test)]\nmod tests").expect("the tests' start")];
+        let transport = &own[own.find("fn transport_failure").unwrap()..];
+        let transport = &transport[..transport.find("\n}\n").unwrap()];
+        let mut kinds = BTreeSet::new();
+        for (at, _) in own.match_indices("failure(") {
+            // `fn failure(`, `transport_failure(`: not a failure made.
+            if own[..at].ends_with("fn ") || own[..at].ends_with('_') {
+                continue;
+            }
+            let after = &own[at + "failure(".len()..];
+            match written(after) {
+                Some(kind) => {
+                    kinds.insert(kind);
+                }
+                None => assert!(after.starts_with("error, transport_said(t))"), "a failure whose kind isn't written where it is made: {}", &own[at..(at + 80).min(own.len())]),
+            }
+        }
+        let named = &transport[transport.find("let error =").unwrap()..transport.find("failure(error").unwrap()];
+        kinds.extend(named.split('"').skip(1).step_by(2).filter(|p| word(p)).map(str::to_string));
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("outbound.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for (at, _) in text.match_indices("outbound::failure(") {
+                        let after = &text[at + "outbound::failure(".len()..];
+                        let kind = written(after).unwrap_or_else(|| panic!("{}: a failure whose kind isn't written where it is made: {}", path.display(), &after[..60.min(after.len())]));
+                        kinds.insert(kind);
+                    }
+                }
+            }
+        }
+        kinds
+    }
+
+    /// **Guards:** every answer the host gives a request that got none, of every kind it can make
+    /// (read off its code, [`kinds_the_host_makes`], so a kind added later is in), is that
+    /// request's failure in each request leaf: `fetch failed (kind)`, the same words whatever the
+    /// transport said; and an answer with a status is a value, whatever the status.
+    /// **Why:** S2 3a, the owner: "Yes, every one": a request that got no answer fails as
+    /// JavaScript's `fetch` rejects, whatever the reason.
+    /// **If it fails:** a kind is made without the `{status: 0, error}` form core reads
+    /// (`holon_core::call_failure`), or core reads the form otherwise.
+    #[test]
+    fn every_kind_of_request_that_got_no_answer_is_a_failure() {
+        let kinds = kinds_the_host_makes();
+        for known in ["dns", "connect", "timeout", "transport", "blocked_host", "blocked_address", "too_large", "blocked_secret", "changed", "blocked_file"] {
+            assert!(kinds.contains(known), "the reading of the code missed {known}: {kinds:?}");
+        }
+        for kind in &kinds {
+            for leaf in ["http_request", "http_upload", "http_stream"] {
+                let answer = failure(kind, "what the transport said, which the failure doesn't carry");
+                assert_eq!(holon_core::call_failure(leaf, &answer, &[]), Some(holon_core::failure("TypeError", &format!("fetch failed ({kind})"))), "{leaf} {kind}");
+            }
+        }
+        println!("{}", kinds.iter().map(|k| format!("{k}: fetch failed ({k})")).collect::<Vec<_>>().join("\n"));
+        for status in [200.0, 404.0, 502.0] {
+            let answered = Value::Record(BTreeMap::from([("status".to_string(), Value::Number(status)), ("error".to_string(), Value::Text("bad_gateway".into()))]));
+            assert_eq!(holon_core::call_failure("http_request", &answered, &[]), None, "an answer with a status is a value");
         }
     }
 }

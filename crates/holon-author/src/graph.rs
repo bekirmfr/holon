@@ -176,10 +176,27 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     // Each node to its block and statement (none: the block's trigger).
     let doc = &lowered.doc;
     let mut place: HashMap<&str, (usize, Option<usize>)> = HashMap::new();
+    let into = |id: &str, input: Option<&str>| doc.edges.iter().find(|w| w.target == id && input.is_none_or(|i| w.input() == i)).map(|w| w.source.as_str());
+    let is_coalesce = |id: &str| doc.nodes.iter().any(|m| m.id == id && m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce");
+    // Each `uncaught` end, with the `coalesce`s that join the failures it takes, the first first.
+    let ends: Vec<(&str, Vec<&str>, Option<&str>)> = doc
+        .nodes
+        .iter()
+        .filter(|n| n.is_template("uncaught"))
+        .map(|n| {
+            let (mut joins, mut from) = (Vec::new(), into(&n.id, None));
+            while let Some(id) = from.filter(|id| is_coalesce(id)) {
+                joins.push(id);
+                from = into(id, Some("a"));
+            }
+            (n.id.as_str(), joins, from)
+        })
+        .collect();
     for n in &doc.nodes {
         // The end a handler gives its failure outside a `try` (S2 2f) is no statement's, and not
-        // what starts its runs: it is placed below, with the failing line.
-        if n.is_template("uncaught") {
+        // what starts its runs: it is placed below, with the failing line, and so are the joins
+        // of its failures where several steps can fail (their span is the handler's).
+        if n.is_template("uncaught") || ends.iter().any(|(_, joins, _)| joins.contains(&n.id.as_str())) {
             continue;
         }
         let Some(span) = lowered.spans.get(&n.id) else { continue };
@@ -199,14 +216,12 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     }
     // The end a handler gives its failure outside a `try` is on the row of the line whose failure
     // it is: the first that can fail, where several can (their `coalesce`, first first).
-    for n in doc.nodes.iter().filter(|n| n.is_template("uncaught")) {
-        let into = |id: &str, input: Option<&str>| doc.edges.iter().find(|w| w.target == id && input.is_none_or(|i| w.input() == i)).map(|w| w.source.as_str());
-        let mut from = into(&n.id, None);
-        while let Some(id) = from.filter(|id| doc.nodes.iter().any(|m| m.id == *id && m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce")) {
-            from = into(id, Some("a"));
-        }
+    for (end, joins, from) in &ends {
         if let Some(at) = from.and_then(|id| place.get(id).copied()) {
-            place.insert(n.id.as_str(), at);
+            place.insert(end, at);
+            for join in joins {
+                place.insert(join, at);
+            }
         }
     }
     let name_of = |id: &str| lowered.names.get(id).cloned().unwrap_or_else(|| id.to_string());

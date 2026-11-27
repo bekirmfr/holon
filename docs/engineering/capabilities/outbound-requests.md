@@ -50,9 +50,13 @@ arrives, `stream: true`, or piped to a channel, `updates.pipe(api.post(…))`) (
   `body` is text. A file body is streamed from its folder, hashed as it goes, and must still match
   the handle (`changed`); a streamed 2xx answer goes to a `Forward` piece by piece while the whole
   is kept for the run.
-- **Failures are answers.** A request that breaks a rule or a limit, or fails, answers
+- **No answer is a failure.** A request that breaks a rule or a limit, or fails, answers
   `{status: 0, error, message}` (`failure`; `transport_failure` maps timeouts, `dns`, `connect`),
-  its message without the URL (`without_url`: a query may hold a secret). The flow decides. Only
+  its message without the URL (`without_url`: a query may hold a secret). Core reads that form
+  as the request's failure (`holon_core::call_failure`): `fetch failed (error)`, which a `try`
+  catches and which ends the handler outside one (S2 3a); the message stays in the run's record
+  of the call. `outbound::tests::every_kind_of_request_that_got_no_answer_is_a_failure` reads
+  every kind off the code. Only
   the run's own budgets fail the run: `RunError::RequestBudget` past `max_requests` (50),
   `RunError::TimeBudget` past `run_budget` (25 s for a request's run, 60 s for a clock's);
   then nothing is performed.

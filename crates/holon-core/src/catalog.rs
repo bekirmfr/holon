@@ -759,9 +759,9 @@ pub const FAILED: &str = "failed";
 /// in either, so a failure says the same whatever a secret made its input.
 ///
 /// A pure step fails where it was given every input and gave nothing (a text that isn't JSON, a
-/// token that doesn't verify): what JavaScript throws there. A call fails where the host's answer
-/// says one of the kinds its table lists ([`REQUEST_FAILS`], [`CALL_FAILS`]); every other answer
-/// is a value, as today.
+/// token that doesn't verify): what JavaScript throws there. A request fails where it got no
+/// answer, whatever the reason, and a call between flows where the host's answer says one of the
+/// kinds its table lists ([`CALL_FAILS`]): [`call_failure`]. Every other answer is a value.
 pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     ("json_parse", "SyntaxError", "JSON.parse: the text is not valid JSON"),
     ("csv_parse", "Error", "csv_parse: the text is not valid CSV"),
@@ -830,11 +830,11 @@ pub fn given_nothing(name: &str) -> Option<&'static str> {
     FAILS_WHEN_REACHED.iter().find(|(leaf, _)| *leaf == name).map(|&(_, message)| message)
 }
 
-/// The kinds of an outbound request's `{status: 0, error}` answer (outbound.rs `failure`) that
-/// are failures: the request gives its failure, not that answer. None yet: which ones is the
-/// owner's to decide (the text-means-JavaScript design, §8.1, "a request that cannot
-/// connect"), each one an entry here. Every other answer is a value, as today.
-pub const REQUEST_FAILS: &[&str] = &[];
+/// Whether leaf `name` is an outbound request (`http_request`, `http_upload`, `http_stream`): one
+/// that got no answer fails, by its answer's form ([`call_failure`]), whatever the reason.
+pub fn is_request(name: &str) -> bool {
+    matches!(name, "http_request" | "http_upload" | "http_stream")
+}
 
 /// The kinds of a call's `{error, message}` answer (holon's calls.rs `failure`) that are failures:
 /// `failed`, the action ran and failed (a line of it failed outside a `try`, or its run failed
@@ -849,11 +849,12 @@ pub const CALL_FAILS: &[&str] = &["failed"];
 /// a failed start leaves for `h.run`, are not designed yet (S2 2f).
 pub const START_FAILS: &[&str] = &[];
 
-/// The table of answer kinds that are failures for call `leaf` (one of [`CALLS`]): a request's
-/// ([`REQUEST_FAILS`]), a start's ([`START_FAILS`]) or a call's ([`CALL_FAILS`]).
+/// The table of answer kinds that are failures for a call between flows (`leaf`, one of
+/// [`CALLS`] but a request: [`is_request`]): a start's ([`START_FAILS`]) or a call's
+/// ([`CALL_FAILS`]). A request has none: it fails by its answer's form ([`call_failure`]).
 pub fn call_fails(leaf: &str) -> &'static [&'static str] {
     match leaf {
-        _ if leaf.starts_with("http_") => REQUEST_FAILS,
+        _ if is_request(leaf) => &[],
         "flow_start" => START_FAILS,
         _ => CALL_FAILS,
     }
@@ -865,7 +866,7 @@ pub fn call_fails(leaf: &str) -> &'static [&'static str] {
 /// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
 /// every answer as its value: no line ends at it.
 pub fn fails_once_run(name: &str) -> bool {
-    given_nothing(name).is_some() || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+    given_nothing(name).is_some() || is_request(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
 /// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]), or a
@@ -881,18 +882,26 @@ pub fn fails_with(name: &str, has_failed: bool) -> bool {
 /// the host lets out. None yet: the owner's to decide, each one an entry here.
 pub const DECIDED_BY_CONTENT: &[&str] = &[];
 
-/// The failure a call (`leaf`, one of [`CALLS`]) gives for the host's `answer`, if the answer is
-/// one its table lists (`fails`, [`REQUEST_FAILS`] or [`CALL_FAILS`]): `{name, message}`, the
-/// answer's kind in the message, which is one of the table's fixed words.
+/// The failure a call (`leaf`, one of [`CALLS`]) gives for the host's `answer`: `{name, message}`,
+/// the answer's kind in the message, in fixed words (`fetch failed (dns)`).
+///
+/// A request ([`is_request`]) fails by its answer's form: every answer the host gives a request
+/// that got no answer is `{status: 0, error, message}` (holon's outbound.rs `failure`), whatever
+/// the reason (it couldn't connect, the host wouldn't send it, the reply was too large), and
+/// that is a failure, as JavaScript's `fetch` rejects (the owner, 2026-11-26: "Yes, every one").
+/// Any answer with a status is a value, whatever the status. No list of kinds: one added later
+/// fails as these do. Its `message` (what the transport said) isn't in the failure: the kind is.
+///
+/// A call between flows fails on an answer whose kind its table lists (`fails`,
+/// [`CALL_FAILS`], [`START_FAILS`]).
 pub fn call_failure(leaf: &str, answer: &crate::Value, fails: &[&str]) -> Option<crate::Value> {
     use crate::Value;
     let (error, message) = can_fail(leaf)?;
     let Value::Record(r) = answer else { return None };
-    let http = matches!(leaf, "http_request" | "http_upload" | "http_stream");
-    if http && r.get("status") != Some(&Value::Number(0.0)) {
-        return None;
-    }
     let Some(Value::Text(kind)) = r.get("error") else { return None };
+    if is_request(leaf) {
+        return (r.get("status") == Some(&Value::Number(0.0))).then(|| failure(error, &format!("{message} ({kind})")));
+    }
     let kind = fails.iter().find(|k| **k == kind.as_str())?;
     Some(failure(error, &format!("{message} ({kind})")))
 }

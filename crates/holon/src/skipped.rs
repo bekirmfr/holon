@@ -118,8 +118,13 @@ fn effect_of(root: &Unit, resolver: &impl Resolver, at: &[u32], port: u32) -> Op
         unit = resolver.resolve(children.get(e.from_child as usize)?)?;
     }
     let UnitBody::Primitive { name } = &unit.body else { return None };
-    let effect = unit.outputs.get(port as usize).is_some_and(|p| p.ty == Type::Effect);
-    if !effect && !CALLS.contains(&name.as_str()) {
+    let output = unit.outputs.get(port as usize)?;
+    // A call's failure (`failed`, S2 3a: a request that got no answer) isn't the call: the call
+    // is held once, by its answer.
+    if output.name == holon_core::FAILED {
+        return None;
+    }
+    if output.ty != Type::Effect && !CALLS.contains(&name.as_str()) {
         return None;
     }
     let cap = capabilities_of(name, &unit.params)?.iter().find(|c| !c.is_sourced())?;

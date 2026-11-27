@@ -1580,7 +1580,7 @@ declare module "holon" {
   /**
    * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: GET, host: example.com}`
    *
-   * Calls the host set on the node (HTTPS) with the method, path, headers and body, and answers {status, headers, body}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
+   * Calls the host set on the node (HTTPS) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
    */
   export function http_request(...args: any[]): any
 

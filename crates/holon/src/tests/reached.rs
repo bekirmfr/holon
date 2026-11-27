@@ -40,11 +40,10 @@ pub(super) struct Debt {
 // fails as any step that can fail does (core's `Did::failure`, lower.rs `lambda`).
 // "a findLast starts and asks in the items' order" was struck by C3: each application asks at
 // the order it is made in.
-/// New in the list grid (2026-11-22): a reviver or replacer that gives nothing puts null there.
-pub(super) const A_REVIVERS_NOTHING_IS_NULL: Debt = Debt {
-    name: "a reviver's nothing is null",
-    says: "a JSON.parse reviver or JSON.stringify replacer whose function fails on an item puts null there and the whole succeeds, so a catch around it isn't reached and the items after it are called, where JavaScript throws",
-};
+// "a reviver's nothing is null" (new in the list grid 2026-11-22) was struck by S2 3a
+// (2026-11-27): a JSON.parse reviver or JSON.stringify replacer whose function fails on an item
+// gives that failure through the parse or the stringify, which calls it for no item after, and the
+// line fails as step A's list methods do (core's `json_out`, through `Did::failure`).
 /// New in the list grid (2026-11-22): a fold stops calling its function once the result so far
 /// is nothing.
 pub(super) const A_FOLD_STOPS_AT_NOTHING: Debt = Debt {
@@ -116,7 +115,6 @@ pub(super) const DEBTS: &[&Debt] = &[
     &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
     &A_READ_IS_ASKED_PAST_A_RETURN,
     &AN_UNUSED_READ_IS_NOT_ASKED,
-    &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
     &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
@@ -400,7 +398,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"text":"[\"a\",\"b\"]"}"#,
             answer: true,
             javascript: "answers \"bad\"",
-            today: Today::Differs(&A_REVIVERS_NOTHING_IS_NULL, "answers \"[null,1]\""),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -1064,7 +1062,6 @@ const COLUMNS: &[(&str, Column)] = &[
     (A_CHOICES_TEST_IS_READ_PAST_A_RETURN.name, Column::Reached),
     (A_READ_IS_ASKED_PAST_A_RETURN.name, Column::Reached),
     (AN_UNUSED_READ_IS_NOT_ASKED.name, Column::Reached),
-    (A_REVIVERS_NOTHING_IS_NULL.name, Column::ListOrder),
     (A_FOLD_STOPS_AT_NOTHING.name, Column::ListOrder),
     (A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING.name, Column::Value),
     (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),
@@ -1076,7 +1073,6 @@ const COLUMNS: &[(&str, Column)] = &[
 /// a row on it that shows its difference fails, to be taken off.
 const NOT_READ_YET: &[(&str, &str)] = &[
     ("a list's function that starts something and then fails, on the first item", "list order"),
-    ("a reviver that fails on an item, in a try", "list order: a function JSON.parse calls per item"),
     ("a reduce that adds a start's handle to a text", "list order"),
 ];
 

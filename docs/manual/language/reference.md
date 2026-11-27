@@ -666,7 +666,10 @@ Rules:
 - **`now` and a secret are the same within a run,** however often they are written.
 - **A file sent with `file:`** must be in a folder the flow reads, or be the new file that
   started the run. The server checks, before and as it sends, that the bytes still have the
-  handle's hash; if not, the call answers `{status: 0, error: "changed"}`.
+  handle's hash; if not, the call fails with `fetch failed (changed)`.
+- **A request that got no answer fails,** whatever the reason (`fetch failed (dns)`,
+  `(timeout)`, `(blocked_host)`, …), as JavaScript's `fetch` rejects: a `try` catches it, and
+  outside one the handler ends there. An answer with a status, any status, is a value.
 - **A call to another flow's action** goes out between rounds, as a request does, and its answer
   is kept in the run's log, so a retry, a replay and `holon verify` never make it again. The other
   flow runs its action as it would for a person, under its own grant and limits, and logs it as
@@ -1088,7 +1091,9 @@ misled, the compiler refuses instead.
   starts the action. In an `if`, a `try`, after a `return`
   between two waits or inside another expression a wait is refused. Two waits in a row still park together: the run waits
   at both from the start, lists them in the order written, and what follows the second waits for
-  both, whichever is answered first.
+  both, whichever is answered first. A wait with a request between it and the wait before is
+  reached once the request is answered, as JavaScript awaits in turn (a request can fail, so what
+  follows it waits for its answer): its token is handed out then, not as the run starts.
 - **People decide an approval.** `await approval(name, { people: 2 })` parks the run as an event
   does, but nothing the flow hands out resumes it: it has no token, and a route `{ resumes: name }`
   that names it is refused. People signed in to Holon decide it, and who is part of what the

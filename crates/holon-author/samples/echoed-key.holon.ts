@@ -6,8 +6,9 @@
 // its callers and https://postman-echo.com": the answer may go there, the key may not (the route
 // answers with what postman-echo said, so its callers are named too). The graph can't tell the
 // key inside the answer, but the host finds it by its value in the second request and doesn't
-// send it. That call answers {status: 0, error: "blocked_secret"}, naming the secret, never its
-// value; `holon verify` on an export checks every request that carried it went where it was shown.
+// send it. That call fails, as a fetch that got no answer does: the catch reads "fetch failed
+// (blocked_secret)", and the run's record names the secret, never its value; `holon verify` on an
+// export checks every request that carried it went where it was shown.
 //
 // And what the flow reads out of that echo is treated as the key too. /seen answers with the
 // reply's length, its status and the method it names ("GET"): a number or a text shorter than six
@@ -20,8 +21,7 @@
 //
 // Try it: deploy it, set the key, then
 //   curl http://127.0.0.1:8164/echo
-// answers {"echoed": 200, "passed": "blocked_secret", "message": "the secret \"demo_key\" isn't sent
-// to postman-echo.com: …"}. Then
+// answers {"echoed": 200, "passed": "fetch failed (blocked_secret)"}. Then
 //   curl http://127.0.0.1:8164/seen
 // answers {"status": 200, "length": …, "method": "GET"}, and
 //   curl -i http://127.0.0.1:8164/url
@@ -36,15 +36,17 @@ flow("echoed-key", { port: 8164 })
 // Sends the key to httpbin.dev, which echoes the headers, then posts that echo to postman-echo.
 route.get("/echo", async () => {
   const echoed = await httpbin.get("/anything", { headers: { "x-demo-key": demo_key } })
-  const passed = await postman_echo.post("/post", {
-    headers: { "content-type": "application/json" },
-    body: echoed.body,
-  })
-  return {
-    echoed: echoed.status,
-    passed: passed.error ?? passed.status,
-    message: passed.message ?? "",
+  let passed
+  try {
+    const sent = await postman_echo.post("/post", {
+      headers: { "content-type": "application/json" },
+      body: echoed.body,
+    })
+    passed = sent.status
+  } catch (e) {
+    passed = e.message
   }
+  return { echoed: echoed.status, passed }
 })
 
 // A number and a short text read out of the echo are answered as usual.

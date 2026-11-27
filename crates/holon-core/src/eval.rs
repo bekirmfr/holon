@@ -546,8 +546,8 @@ fn gave_nothing(kind: &NodeKind, outs: &[Slot]) -> bool {
 }
 
 /// A call's outputs for the host's answer, its first output (`outs`): its failure where the
-/// answer is one of the kinds its table lists ([`crate::REQUEST_FAILS`], [`crate::CALL_FAILS`]),
-/// the answer as its value otherwise.
+/// answer is one ([`crate::call_failure`]: a request that got no answer, a call's answer whose
+/// kind [`crate::CALL_FAILS`] lists), the answer as its value otherwise.
 fn answered(fails: Fails, unit: &Unit, name: &str, outs: Slots) -> Slots {
     let value = outs.into_iter().next().unwrap_or(Slot::Absent);
     let table = crate::catalog::call_fails(name);
@@ -3201,10 +3201,16 @@ impl Did {
 /// `did` one when it has one, each at its own output.
 fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mut Failed) -> Slot) -> Slots {
     let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
+    let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
     let mut did = Did::default();
     let mut failed = Failed::No;
-    let answer = run(did_at.map(|_| &mut did), &mut failed);
+    let answer = run((did_at.is_some() || failed_at.is_some()).then_some(&mut did), &mut failed);
     let pending = answer == Slot::Pending;
+    // Its function's first failure, where a line of it fails outside a `try`: the leaf's own, as
+    // JavaScript's reviver or replacer throws and `JSON.parse` or `JSON.stringify` with it, no
+    // value made (S2 3, as a list method's, [`handed_out`]). A text that isn't JSON fails first.
+    let thrown = if pending { None } else { did.failure.take() };
+    let answer = if thrown.is_some() { Slot::Absent } else { answer };
     let mut outs: Slots = match kind.fails {
         Some(fails) => fails.of_failed(unit, answer, failed),
         None => {
@@ -3213,6 +3219,9 @@ fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mu
             outs
         }
     };
+    if let (Some(at), Some(f)) = (failed_at, thrown) {
+        outs[at] = Slot::Value(f);
+    }
     if let Some(at) = did_at {
         outs[at] = match pending {
             true => Slot::Pending,
@@ -3607,24 +3616,32 @@ mod tests {
         assert!(held.iter().all(Option::is_none), "not reached: nothing, and no failure: {held:?}");
     }
 
-    /// A call that can fail fails only on an answer whose kind its table lists (`REQUEST_FAILS`,
-    /// `CALL_FAILS`); every other answer is its value, a status-0 one included while
-    /// `REQUEST_FAILS` is empty, and a call's only listed kind is `failed` (2f). Its failure names
-    /// the kind in fixed words, and a pending answer leaves it pending.
+    /// A request that got no answer fails, by its answer's form (`{status: 0, error}`), whatever
+    /// its kind: its failure names the kind in fixed words, without what the transport said. An
+    /// answer with a status is a value, whatever the status (S2 3a, the owner: "Yes, every
+    /// one"). A call between flows fails only on an answer whose kind its table lists
+    /// (`CALL_FAILS`: `failed`, 2f), and a start on none. A pending answer leaves it pending.
     #[test]
-    fn a_call_fails_only_on_an_answer_its_table_lists() {
+    fn a_request_with_no_answer_fails_and_a_call_on_what_its_table_lists() {
         let rec = |fields: &[(&str, Value)]| Value::Record(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
-        let refused = rec(&[("status", num(0.0)), ("error", Value::Text("connect".into())), ("message", Value::Text("connection refused".into()))]);
-        let answered = rec(&[("status", num(503.0)), ("body", Value::Text("down".into()))]);
-        assert_eq!(crate::call_failure("http_request", &refused, &["connect"]), Some(crate::failure("TypeError", "fetch failed (connect)")));
-        assert_eq!(crate::call_failure("http_request", &refused, &["dns"]), None, "a kind not listed is the answer");
-        assert_eq!(crate::call_failure("http_request", &answered, &["connect"]), None, "a response that arrived is a value, whatever its status");
+        let no_answer = |kind: &str| rec(&[("status", num(0.0)), ("error", Value::Text(kind.into())), ("message", Value::Text("what the transport said".into()))]);
+        for leaf in ["http_request", "http_upload", "http_stream"] {
+            assert!(crate::fails_once_run(leaf), "{leaf}");
+            // Any kind: those the host makes today and one it may make later.
+            for kind in ["connect", "dns", "timeout", "blocked_host", "too_large", "a_kind_added_later"] {
+                assert_eq!(crate::call_failure(leaf, &no_answer(kind), &[]), Some(crate::failure("TypeError", &format!("fetch failed ({kind})"))), "{leaf} {kind}");
+            }
+            for status in [100.0, 200.0, 404.0, 503.0] {
+                let answered = rec(&[("status", num(status)), ("body", Value::Text("down".into())), ("error", Value::Text("a field of the body".into()))]);
+                assert_eq!(crate::call_failure(leaf, &answered, &[]), None, "{leaf}: a response that arrived is a value, whatever its status");
+            }
+        }
         let call = rec(&[("error", Value::Text("refused".into())), ("message", Value::Text("not granted".into()))]);
         assert_eq!(crate::call_failure("flow_call", &call, &["refused"]), Some(crate::failure("Error", "the call failed (refused)")));
         assert_eq!(crate::call_failure("flow_call", &rec(&[("answer", num(1.0))]), &["refused"]), None);
         // 2f: a call's `failed` (the action ran and failed) is its first entry; a start's table
         // stays empty, as a promise not awaited stops nobody.
-        assert!(crate::REQUEST_FAILS.is_empty() && crate::CALL_FAILS == ["failed"] && crate::catalog::START_FAILS.is_empty(), "filled: answers below that are failures now");
+        assert!(crate::CALL_FAILS == ["failed"] && crate::catalog::START_FAILS.is_empty(), "filled: answers below that are failures now");
         for leaf in ["flow_call", "flow_start"] {
             for kind in ["failed", "waiting", "refused", "not_found", "not_running", "no_action", "too_deep"] {
                 let answer = rec(&[("error", Value::Text(kind.into())), ("message", Value::Text("why".into())), ("run", num(3.0))]);
@@ -3634,7 +3651,7 @@ mod tests {
             }
         }
 
-        // Asked through the evaluator, with the tables as they are: the answer, and no failure.
+        // Asked through the evaluator: no value, and the failure.
         struct Says(Value);
         impl Observer for Says {
             fn answer(&mut self, _path: &[u32], _request: &Value) -> Answer {
@@ -3657,8 +3674,11 @@ mod tests {
             inputs: vec![unit.inputs[0].clone(), unit.inputs[trigger as usize].clone()],
             outputs: unit.outputs.clone(),
         };
-        let outs = eval_observed(&root, &[Some(Value::Text("/x".into())), Some(Value::Boolean(true))], &r, &mut Says(refused.clone())).into_vec();
-        assert_eq!((outs[0].clone(), outs[failed].clone()), (Some(refused), None));
+        let outs = eval_observed(&root, &[Some(Value::Text("/x".into())), Some(Value::Boolean(true))], &r, &mut Says(no_answer("connect"))).into_vec();
+        assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(crate::failure("TypeError", "fetch failed (connect)"))));
+        let answered = rec(&[("status", num(503.0)), ("body", Value::Text("down".into()))]);
+        let outs = eval_observed(&root, &[Some(Value::Text("/x".into())), Some(Value::Boolean(true))], &r, &mut Says(answered.clone())).into_vec();
+        assert_eq!((outs[0].clone(), outs[failed].clone()), (Some(answered), None));
     }
 
     fn num(n: f64) -> Value { Value::Number(n) }

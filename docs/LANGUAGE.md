@@ -501,7 +501,9 @@ a `return` between two waits, or inside another expression is refused, as is an 
 whose `x` is there before the wait is answered (a read, `now`, `random`, what was sent). Two waits
 in a row still park together: the run waits at both from the start, asks for them in the order
 written (the order it lists them in), and what follows the second waits for both, whichever is
-answered first. A state key written before a wait and after it is written once, after it, with the
+answered first. A wait with a request (or another call awaited) written between it and the wait
+before is reached once that is answered, as JavaScript awaits in turn: a request can fail
+(§6.5a), so what follows it waits for its answer, a wait too. A state key written before a wait and after it is written once, after it, with the
 last value. `{ ...order, paid_via: … }` is `with_field` over an existing record (§5.5).
 
 `await approval("payout", { expires: "1d", people: 2 })` waits the same way, as
@@ -869,7 +871,7 @@ back; one its own runs wrote into the folder doesn't start it again (unless it c
 `file: h` in place of `body:` sends a file as the request's body, by handle:
 `http_upload{method, host}(path, headers, h)`. The server streams the bytes from the folder, never
 through the flow, checks before and as it sends that they still hash to the handle's hash (else
-the call answers `{status: 0, error: "changed"}`), and the run log keeps the request with the
+the call fails, `fetch failed (changed)`), and the run log keeps the request with the
 handle, never the bytes. The handle's folder must be one the deployment reads, or the one whose
 new file started the run.
 
@@ -2053,7 +2055,7 @@ Every catalog leaf is callable by its own name with this rule (`concat(a, b)`, `
 | `xs.join()`, `xs.concat(ys, x)` | `join(xs, ",")`; on a value not known to be a text, `extend` for a list written as one, `append` for a literal that isn't one, and refused for anything else, which could be either |
 | `Array.isArray(x)`, `Array.of(a, b)`, `Array.from(xs)`, `Array.from(xs, f)`, `Array.from({ length: n }, (_, i) => …)` | `is_list(x)`, `[a, b]`, `xs`, `map{fn: f}(xs)`, `range(n).map((i) => …)` (the item, JavaScript's undefined, read as absent) |
 | `JSON.parse(t)`, `JSON.stringify(x)` | `json_parse(t)`, `json_stringify(x)` |
-| `JSON.parse(t, (k, v) => …)`, `JSON.stringify(x, (k, v) => …)` | `json_parse{fn}(t)`, `json_stringify{fn}(x)`: the reviver applied bottom-up, the replacer top-down, as JavaScript's; what the function gives nothing for is left out of a record and `null` in a list |
+| `JSON.parse(t, (k, v) => …)`, `JSON.stringify(x, (k, v) => …)` | `json_parse{fn}(t)`, `json_stringify{fn}(x)`: the reviver applied bottom-up, the replacer top-down, as JavaScript's; what the function gives nothing for is left out of a record and `null` in a list; a step of the function that fails fails the parse or the stringify there, as a list method's (§5.9), its failure at the leaf's `failed` |
 | `JSON.stringify(x, ["id", "name"], 2)`, `JSON.stringify(x, null, "\t")` | `json_stringify{keys: "[\"id\",\"name\"]", indent: "  "}(x)`: the keys a list of texts written in place, the indent a number written in place (that many spaces, ten at most) or a text; `null` and `undefined` leave either out |
 | `Object.keys(r)`, `Object.getOwnPropertyNames(r)` | `keys(r)` |
 | `Object.values(r)`, `Object.entries(r)`, `Object.fromEntries(pairs)` | `values(r)`, `entries(r)` (the `[key, value]` pairs, in key order), `from_entries(pairs)` (a later pair for a key replacing the earlier, a key a text) |
@@ -2148,7 +2150,7 @@ Each form is exactly one leaf. This table is exhaustive; nothing else is sugared
 | `updates.send(e)` (`import updates from "channel:updates"`) | `channel_send{channel: updates}(e)` | send `e` to the channel's subscribers once the run is over |
 | `payouts.send({ data, group })` (`import payouts from "queue:payouts"`) | `queue_send{queue: payouts}({ data, group })` | send a message to the queue once the run is over and its writes have landed; `group` a FIFO queue's |
 | `return updates.subscribe({ from: "kept" })` | `channel_subscribe{channel: updates, from: kept}` as `respond`'s body | answer with the channel's packs, as server-sent events (`from: "new"`, the default: only those sent from now on) |
-| `await api.get(path, { headers: h, body: b })` (`import api from "host:api.example.com"`), and `post`, `put`, `patch`, `delete`, `head` | `http_request{method, host: api.example.com}(path, h, b)` | a call to that host: `{status, headers, body}` |
+| `await api.get(path, { headers: h, body: b })` (`import api from "host:api.example.com"`), and `post`, `put`, `patch`, `delete`, `head` | `http_request{method, host: api.example.com}(path, h, b)` | a call to that host: `{status, headers, body}`, whatever the status; one that got no answer fails, `fetch failed (dns)` (§6.5a) |
 | `await api.put(path, { headers: h, file: f })` (`f` a handle), any method | `http_upload{method, host}(path, h, f)` | a call sending the file's bytes, streamed by the server |
 | `await api.post(path, { headers: h, body: b, stream: true })`, any method | `http_stream{method, host}(path, h, b)` | a call whose answer is forwarded to the route's caller as it arrives (`respond(sent.body, { stream: true })`) |
 | `updates.pipe(api.post(path, { headers: h, body: b }))`, any method | `http_stream{method, host, pipe: updates}(path, h, b)` | a call whose answer goes to the channel's subscribers as it arrives, piece by piece |
@@ -3068,6 +3070,38 @@ grants. A call that fails ends its line where it is, as a throw does: in
 didn't fail. An action whose `return` gives nothing is no failure: a call to it answers no value, as one
 to an action that only writes does (`await` on an async function that returns `undefined`
 resolves).
+
+**A request that got no answer fails,** as JavaScript's `fetch` rejects, whatever the reason: the
+host's name doesn't resolve, nothing answers there, it takes too long, or the host won't send it
+(a host not granted, a private address, a body or a reply past the limits, a secret bound
+elsewhere). Outside a try the handler ends there, and a route answers 500 with the failure's
+words; in a try, `catch (e)` reads them:
+
+```ts
+import { flow, route, status } from "holon"
+import rates from "host:rates.example.com"
+
+flow("rates", { port: 8190 })
+
+route.get("/rate", async () => {
+  try {
+    const r = await rates.get("/latest")
+    return JSON.parse(r.body)
+  } catch (e) {
+    return status(502, { error: e.message }) // "fetch failed (dns)", "fetch failed (timeout)", …
+  }
+})
+```
+
+The words are fixed for each kind: `fetch failed (` and the kind, `dns`, `connect`, `timeout`,
+`transport`, `bad_url`, `bad_header`, `bad_request`, `too_large`, `too_many_redirects`,
+`blocked_host`, `blocked_scheme`, `blocked_address`, `blocked_redirect`, `blocked_secret`,
+`blocked_file`, `blocked_channel`, `revoked`, `changed` or `file`, then `)`; what the far side or
+the network said is in the run's record of the call, not in the failure. An answer with a status
+is a value, any status (a 404, a 503), as `fetch` resolves with it: read `r.status`. Until
+2026-11-26 a request that got no answer gave `{status: 0, error, message}` as its value, and a
+flow read `r.status === 0`. Calls between flows answer as before (`refused`, `too_deep`,
+`waiting`); only a call whose action failed is a failure.
 
 Where a secret only decides whether the handler failed (a step handed a secret fails with its
 fixed words, as below, or `if (k.startsWith("x")) throw new Error("no")`), the run is listed as

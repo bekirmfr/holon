@@ -33,19 +33,25 @@ flow("dexpaprika", { port: 8172 })
 // whole authorization value when one is set. Answers the API's status and JSON (its text when it
 // isn't JSON; 502 and why when the call got no answer).
 async function dexpaprika(path) {
-  const response = await dexpaprika_com.get(path, {
-    headers: { accept: "application/json", authorization: dexpaprika_key } ?? {
-      accept: "application/json",
-    },
-  })
-  // Its JSON, or, where the body isn't JSON (JSON.parse throws), its text, or why it got none.
+  // The call, or, where it got no answer (the fetch fails), 502 and why.
+  let response
+  try {
+    response = await dexpaprika_com.get(path, {
+      headers: { accept: "application/json", authorization: dexpaprika_key } ?? {
+        accept: "application/json",
+      },
+    })
+  } catch (e) {
+    response = { status: 502, body: JSON.stringify({ error: e.message }) }
+  }
+  // Its JSON, or, where the body isn't JSON (JSON.parse throws), its text.
   let body
   try {
     body = JSON.parse(response.body)
   } catch {
-    body = response.body ?? { error: response.error, message: response.message }
+    body = response.body
   }
-  const answer = { status: response.status === 0 ? 502 : response.status, body }
+  const answer = { status: response.status, body }
   return answer
 }
 
@@ -129,19 +135,25 @@ async function prices(network, given) {
 
 // The same on the pro host, which two token operations name as their own baseURL.
 async function dexpaprika_pro(path) {
-  const response = await api_pro.get(path, {
-    headers: { accept: "application/json", authorization: dexpaprika_key } ?? {
-      accept: "application/json",
-    },
-  })
-  // Its JSON, or, where the body isn't JSON (JSON.parse throws), its text, or why it got none.
+  // The call, or, where it got no answer (the fetch fails), 502 and why.
+  let response
+  try {
+    response = await api_pro.get(path, {
+      headers: { accept: "application/json", authorization: dexpaprika_key } ?? {
+        accept: "application/json",
+      },
+    })
+  } catch (e) {
+    response = { status: 502, body: JSON.stringify({ error: e.message }) }
+  }
+  // Its JSON, or, where the body isn't JSON (JSON.parse throws), its text.
   let body
   try {
     body = JSON.parse(response.body)
   } catch {
-    body = response.body ?? { error: response.error, message: response.message }
+    body = response.body
   }
-  const answer = { status: response.status === 0 ? 502 : response.status, body }
+  const answer = { status: response.status, body }
   return answer
 }
 

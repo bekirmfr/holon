@@ -213,8 +213,9 @@ of this is a permission of its own
 there so you see it when you approve, and when you update a flow whose version moves a key to
 another host. `holon check`, `holon deploy` and the editor's hover on a secret say the same.
 The host holds a run to it: a request that holds a secret's value bound for a host the secret
-isn't shown going to (a key a service echoed back, passed on elsewhere) isn't sent, and answers
-`{status: 0, error: "blocked_secret", message}` naming the secret. A secret is never handed to
+isn't shown going to (a key a service echoed back, passed on elsewhere) isn't sent, and fails
+with `fetch failed (blocked_secret)`, as a request that got no answer does; the run's record of
+the call names the secret. A secret is never handed to
 another flow: a call to a flow's action whose input holds one, or something computed from one,
 isn't made, and answers `{error: "refused", message}`. So no approval says "send it to the
 flow …". `holon verify` checks it from

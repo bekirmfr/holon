@@ -2,16 +2,42 @@
 
 ## Unreleased
 
+- **A request that gets no answer fails, as `fetch` does in JavaScript.** In
+  `const r = await rates.get("/latest"); return { status: r.status }`, a host whose name doesn't
+  resolve used to give the flow an answer, `{status: 0, error: "dns", message}`, and the route
+  answered 200 `{"status": 0}`. Now the request fails, whatever kept the answer away: the name
+  doesn't resolve, nothing answers, it takes too long, or Holon won't send it (a host not
+  granted, a private address, a body or a reply past the limits, a secret bound for another
+  host). Outside a `try` the handler ends at that line and a route answers 500
+  `{"error": "fetch failed (dns)"}`; inside one, `catch (e)` reads `e.message`,
+  `"fetch failed (dns)"`. The words are fixed for each kind, `fetch failed (` and the kind
+  (`dns`, `connect`, `timeout`, `blocked_host`, `too_large`, …), and what the network said stays
+  in the run's record of the call. An answer with a status is still a value, any status: a 404 or
+  a 503 is read from `r.status` as before. The `chess`, `dexpaprika` and `echoed-key` samples
+  now catch it where they used to read `status === 0` or `error`; in `restock`, a line whose
+  request gets no answer ends the order there, as `map` stops at a callback that throws: the
+  lines after it aren't asked and the route answers 500. Calls between flows answer as before.
+  Since a request can fail, what is written after it waits for its answer, a wait too: in an
+  action with `await event("go")`, then a request, then `await event("next")`, the run used to
+  wait at both from the start and hand out both tokens; now it waits at `go`, and reaches `next`,
+  with its token, once the request is answered, as JavaScript awaits in turn. Two waits in a row
+  still wait together. Who notices: a flow that reads `r.status === 0` or `r.error` after a
+  request; it now needs a `try` around the request, or its route answers 500 where it used to
+  answer its own way. And a flow that hands out the token of a wait written after a request when
+  the run starts: the token isn't there yet.
+
 - **A list method stops at the item whose function fails, and fails its line.** In
   `req.json.map((t) => JSON.parse(t).k)`, or `items.map((x) => go(x))` where `go` parses, an item
   whose parse failed used to give nothing there while the method went on to the items after it:
   a route returning the list answered 404, one that didn't read it answered 200, and what the
-  function did for each later item (a start of an action, a request, a write) was made too. Now it runs as JavaScript's throw goes
-  through `map`: no item after the one that failed is applied, what the items before it did is
-  kept, and the line holding the method fails as any step that can fail does, so the route
+  function did for each later item (a start of an action, a request, a write) was made too. Now
+  it runs as JavaScript's throw goes through `map`: no item after the one that failed is
+  applied, what the items before it did is kept, and the line holding the method fails as any step that can fail does, so the route
   answers 500 with the step's words (`{"error": "JSON.parse: the text is not valid JSON"}`), a
   clock's or a queue's run is a failed run, and a `try` around the line catches it. The same holds
-  for `filter`, `find`, `some`, `every`, `reduce`, `toSorted` and `Object.groupBy`'s function.
+  for `filter`, `find`, `some`, `every`, `reduce`, `toSorted` and `Object.groupBy`'s function,
+  and for `JSON.parse`'s reviver and `JSON.stringify`'s replacer, which used to leave `null`
+  where they failed and go on.
   On the canvas the method's step has an output `failed`, before `did`. A `try` around a line
   with such a method, or one in an `if` with a line below it, deploys; before, some such texts
   were refused at deploy as reading "as another flow". Who notices: a flow whose list function

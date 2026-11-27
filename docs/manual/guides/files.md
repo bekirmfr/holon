@@ -272,7 +272,7 @@ await files.put(`/upload/${log.name}`, { file: log })
 
 The server streams the bytes from the folder; they never pass through the flow, so a file of any
 size can be sent. Before and as it sends, it checks they still have the handle's hash; if the file
-changed, the call answers `{status: 0, error: "changed"}`. The run log keeps the request with the
+changed, the call fails with `fetch failed (changed)`, which a `try` catches. The run log keeps the request with the
 handle, never the bytes. The file must be in a folder the flow reads, or be the new file that
 started the run. Any method works: `await files.post(path, { file: h })` too.
 

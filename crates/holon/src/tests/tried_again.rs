@@ -202,28 +202,27 @@ route.get("/paid/:token", () => "ok", {{ resumes: "paid" }})
 /// before its wait, built from a row that changed while it waited, is made again with the new
 /// value: the resumed part's earlier part isn't one of its tries (R115's resume half isn't
 /// built). A row changed after it went on fails the run, the call made since held back, nothing
-/// kept; the call made before the wait goes out again first only where the run asks it in an
-/// earlier round than the one held back (on main nothing ties what follows an `await` to it, so
-/// both are asked at the resume's first round unless one needs the other's answer).
+/// kept; the call made before the wait goes out again first where the run asks it in an earlier
+/// round than the one held back. Since S2 3a it always is: a request can fail, so every step
+/// written after `/before` waits for its answer (that it didn't fail), `/slow` with it, and
+/// `/before` is asked a round ahead whether or not `/slow` reads its answer.
 ///
 /// **Why:** the guide's "Runs that wait" names each case; each sentence is a claim this test
 /// holds. A first draft expected `/before` again in the second row: the run showed one round
-/// held back whole, `/before` with it.
+/// held back whole, `/before` with it. That was before 3a, when nothing tied `/slow` to
+/// `/before` unless it read its answer; the second row now goes as the third.
 ///
-/// **If it fails:** a `/before` count of 1 in the first or third row means a resumed part holds
-/// back its earlier part's calls (the resume half, built: the guide's sentence goes). 2 in the
-/// second: either a round sends what it can before one is held back (a bug), or the event's
-/// `await` now waits for the awaited call above it, as TypeScript runs two awaits in turn (the
-/// wait work's host half, wait-order-lang; R7's tie of what follows a wait doesn't order the
-/// wait itself, PR 2026-11-19): then 2 is right, as in the third row. A `/slow` count of 2 is
-/// R115's double send back for a resumed part's own tries.
+/// **If it fails:** a `/before` count of 1 means a resumed part holds back its earlier part's
+/// calls (the resume half, built: the guide's sentence goes), or a step after a request no
+/// longer waits for it (3a's chain lost). A `/slow` count of 2 is R115's double send back for a
+/// resumed part's own tries.
 #[test]
 fn a_run_that_waits_sends_again_only_what_it_sent_before_its_wait() {
     // (why, the price changed while the run waits, or while its call after the wait is out;
     //  /slow needs /before's answer; /before's calls, held back, sales)
     for (why, while_out, needs_before, before, held, sales) in [
         ("changed while it waits: its call before the wait made again", false, false, 2, false, vec![7i64]),
-        ("changed while its call after the wait is out: held back, the round with it", true, false, 1, true, vec![]),
+        ("changed while its call after the wait is out: held back, the call before going out again first (3a: it waits for that one's answer)", true, false, 2, true, vec![]),
         ("the same, the call after needing the one before: that one goes out again first", true, true, 2, true, vec![]),
     ] {
         let (host, hits, gate) = gated_counting_server();

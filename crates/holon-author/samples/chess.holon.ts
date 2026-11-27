@@ -1025,7 +1025,7 @@ const choose = js(function pick(board, asked, move) {
       move: "",
       aside: say ? { agent: say, mood } : undefined,
     }
-  if (move !== "rules" && !asked.status && asked.error === "timeout")
+  if (move !== "rules" && !asked.status && asked.error === "fetch failed (timeout)")
     return { game: { ...board, waiting: { note: "its call timed out" } }, move: "" }
   const turn: Record<string, any> = { ply: (board.moves || []).length + 1 }
   if (move === "rules") {
@@ -1033,7 +1033,9 @@ const choose = js(function pick(board, asked, move) {
   } else if (!asked.status) {
     Object.assign(turn, {
       kept: "refused",
-      note: asked.error ? `the call failed: ${asked.error}` : "no call was made: is the key set?",
+      note: asked.error
+        ? `its call got no answer: ${asked.error}`
+        : "no call was made: is the key set?",
     })
   } else if (asked.status !== 200) {
     let why = ""
@@ -1166,7 +1168,7 @@ const hear = js(function heard(sent, line) {
     resting: true,
     agent:
       !sent.status && sent.error
-        ? `The Sphinx didn't answer in time (the call failed: ${sent.error}).`
+        ? `The Sphinx didn't answer in time (${sent.error}).`
         : !sent.status
           ? "The Sphinx is asleep: no call was made (is the key set?)."
           : sent.status === 429
@@ -1195,10 +1197,16 @@ route.get("/game", () => games["current"] ?? rules(opponent(""), ""))
 route.post("/move", async (req) => {
   const board = games["current"] ?? rules(opponent(""), "")
   const mine = rules(board, player(board, req.json.move))
-  const asked = await generativelanguage.post("/v1beta/interactions", {
-    headers: { "content-type": "application/json", "x-goog-api-key": gemini_api_key },
-    body: move_prompt(mine, req.json.move),
-  })
+  // Gemini's answer, or, where the call got no answer (the fetch fails), why, for choose.
+  let asked
+  try {
+    asked = await generativelanguage.post("/v1beta/interactions", {
+      headers: { "content-type": "application/json", "x-goog-api-key": gemini_api_key },
+      body: move_prompt(mine, req.json.move),
+    })
+  } catch (e) {
+    asked = { status: 0, error: e.message }
+  }
   const pick = choose(mine, asked ?? { status: 0 }, req.json.move)
   const theirs = rules(pick.game, pick.move)
   const kept = remember(games["chat"] ?? [], pick.aside, now)
@@ -1211,12 +1219,18 @@ route.post("/move", async (req) => {
 // and answered whole. It never touches the board.
 route.post("/chat", (req) => {
   const talk = games["chat"] ?? []
-  const sent = replies.pipe(
-    generativelanguage.post("/v1beta/interactions", {
-      headers: { "content-type": "application/json", "x-goog-api-key": gemini_api_key },
-      body: chat_prompt(games["current"] ?? rules(opponent(""), ""), talk, req.json.line),
-    }),
-  )
+  // The reply, or, where the call got no answer (the fetch fails), why, for hear.
+  let sent
+  try {
+    sent = replies.pipe(
+      generativelanguage.post("/v1beta/interactions", {
+        headers: { "content-type": "application/json", "x-goog-api-key": gemini_api_key },
+        body: chat_prompt(games["current"] ?? rules(opponent(""), ""), talk, req.json.line),
+      }),
+    )
+  } catch (e) {
+    sent = { status: 0, error: e.message }
+  }
   const kept = remember(talk, hear(sent ?? { status: 0 }, req.json.line), now)
   games["chat"] = kept.talk
   return { reply: kept.last.agent } ?? status(400)

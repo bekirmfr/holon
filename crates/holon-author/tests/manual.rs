@@ -407,6 +407,12 @@ export const hold = action(async (order) => {
 fn waiting_texts() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = samples::samples().iter().filter(|s| waits(s.text)).map(|s| (format!("sample {}", s.name), s.text.to_string())).collect();
     out.push(("every step after a wait".to_string(), EVERY_STEP_AFTER_A_WAIT.to_string()));
+    // The same, its two waits in a row: they park together (since S2 3a, the request between
+    // them in the first holds the second until it is answered, as JavaScript awaits in turn).
+    let next = "  const next = await event(\"next\", { expires: \"1d\" })\n";
+    let in_a_row = EVERY_STEP_AFTER_A_WAIT.replace(next, "").replace("  const go = await event(\"go\", { expires: \"1d\" })\n", &format!("  const go = await event(\"go\", {{ expires: \"1d\" }})\n{next}"));
+    assert_ne!(in_a_row, EVERY_STEP_AFTER_A_WAIT, "the fixture's waits moved");
+    out.push(("every step after two waits in a row".to_string(), in_a_row));
     out.push(("nothing of the wait after it".to_string(), NOTHING_OF_THE_WAIT_AFTER_IT.to_string()));
     out.push(("a return before the wait".to_string(), A_RETURN_BEFORE_THE_WAIT.to_string()));
     out.push(("an event then an approval".to_string(), AN_EVENT_THEN_AN_APPROVAL.to_string()));
@@ -649,7 +655,9 @@ fn run(b: &Built, action: &holon_core::Hash, stored: bool, input: Option<holon_c
     holon_core::eval_observed(&unit, &[input], store, watch).iter().map(Option::is_some).collect()
 }
 
-/// Guards: a run reaches every wait of its action at once, in the order they are written. Each
+/// Guards: a run reaches every wait of its action at once, in the order they are written, but a
+/// wait with another `await` above it since the wait before (a request: since S2 3a it can fail,
+/// so what follows waits for its answer), which is reached once that is answered. Each
 /// action of each text that waits, built as a server runs it and run with nothing delivered, asks
 /// for every wait its text has: two waits in a row park together, as the docs say ("the run waits
 /// at both from the start"); and it asks for them in the order written, which is the order a
@@ -690,9 +698,22 @@ fn a_run_reaches_every_wait_of_its_action_at_once_in_the_order_written() {
                 }
             }
         }
-        let written: BTreeSet<String> = b.waits.iter().cloned().collect();
+        // A wait with another `await` written above it since the wait before (a request, an
+        // action awaited, S2 3a) is reached once that is answered, as JavaScript awaits in turn:
+        // not at once.
+        let place = |w: &str| [format!("event(\"{w}\""), format!("approval(\"{w}\"")].iter().filter_map(|p| src.find(p.as_str())).min();
+        let mut behind = BTreeSet::new();
+        for pair in b.waits.windows(2) {
+            if let (Some(a), Some(z)) = (place(&pair[0]), place(&pair[1]))
+                && a < z
+                && src[a..z].matches("await ").count() > 1
+            {
+                behind.insert(pair[1].clone());
+            }
+        }
+        let written: BTreeSet<String> = b.waits.iter().filter(|w| !behind.contains(*w)).cloned().collect();
         if reached != written {
-            wrong.push(format!("{at}: written {written:?}, reached with nothing delivered {reached:?}"));
+            wrong.push(format!("{at}: written {written:?} (and behind another await {behind:?}), reached with nothing delivered {reached:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -415,7 +415,7 @@ static SAMPLES: &[Sample] = &[
         secrets: &[SampleSecret { name: "demo_key", what: "any made-up value (6 characters or more); it is sent to httpbin.dev", from: None }],
         optional: &[],
         browsers: None,
-        try_it: "deploy it, set the key in the flow's Settings, then curl http://127.0.0.1:8164/echo: the second call answers blocked_secret; /seen answers the echo's status, length and method, and /url (a longer text read from the echo) answers 500",
+        try_it: "deploy it, set the key in the flow's Settings, then curl http://127.0.0.1:8164/echo: the second call fails, and its catch answers \"fetch failed (blocked_secret)\"; /seen answers the echo's status, length and method, and /url (a longer text read from the echo) answers 500",
         text: include_str!("../samples/echoed-key.holon.ts"),
     },
     Sample {

@@ -645,8 +645,9 @@ fn deploy_needs_each_requested_host_acknowledged_by_name() {
 
 /// A deployed flow's outbound request goes through the round loop and the outbound rules: here the
 /// host is this machine (127.0.0.1), which no deployment may reach without an explicit grant, so
-/// the request is refused at perform time. The refusal is the node's response, which the action
-/// answers with, and the flow log records the round: the request, the response, and its node.
+/// the request is refused at perform time. The refusal is the node's response, so the request
+/// fails (S2 3a) and the action with it, and the flow log records the round: the request, the
+/// response, and its node.
 #[test]
 fn a_deployed_request_is_performed_between_rounds_and_logged() {
     let state = test_state();
@@ -656,7 +657,8 @@ fn a_deployed_request_is_performed_between_rounds_and_logged() {
     let ack = serde_json::json!({ "acknowledge": ["Action(\"call\")", format!("HttpRequest({host:?})")] });
     assert_eq!(deploy_json(&state, "caller", unit, ack).status_code, 200);
     let answered = body_json(run_action_named(&state, "caller", "call", serde_json::json!("/status")));
-    assert_eq!(answered["answer"]["error"], "blocked_address", "this machine is a private address: {answered}");
+    // A request refused fails as a fetch that got no answer does (S2 3a): uncaught, the run fails.
+    assert_eq!(answered["error"], "TypeError: fetch failed (blocked_address)", "this machine is a private address: {answered}");
 
     let entry = &log_entries(&state, "caller")[0];
     let exchange = &entry["rounds"][0]["exchanges"][0];
@@ -672,7 +674,8 @@ fn a_deployed_request_is_performed_between_rounds_and_logged() {
     assert_eq!(url(&exchange["request"]), format!("https://{host}/status"));
     let error = exchange["response"]["value"].as_array().unwrap().iter().find(|kv| kv[0] == "error").unwrap()[1]["value"].clone();
     assert_eq!(error, "blocked_address");
-    assert!(entry["error"].is_null(), "a refused request doesn't fail the run");
+    // The host's answer is still logged as given (above); the run fails by it, as its catch-less text says.
+    assert_eq!((&entry["status"], &entry["uncaught"]), (&serde_json::json!(500), &serde_json::json!("TypeError: fetch failed (blocked_address)")), "the run fails by the refused request: {entry}");
     assert!(entry["timeline"].as_array().unwrap().iter().any(|t| t["round"] == 1), "timings from both rounds");
     drop(listener);
 }
@@ -2868,7 +2871,7 @@ fn revoking_an_item_pauses_until_it_is_granted_back() {
 }
 
 /// Kept running instead: the deployment answers, and only what was revoked fails (an outbound
-/// call to a revoked host says `revoked`, not `blocked_host`).
+/// call to a revoked host says `revoked`, not `blocked_host`, and fails the run that makes it).
 #[test]
 fn a_revocation_can_keep_the_deployment_running_with_the_revoked_calls_failing() {
     let state = test_state();
@@ -2883,7 +2886,13 @@ fn a_revocation_can_keep_the_deployment_running_with_the_revoked_calls_failing()
     assert!(view["attention"].is_null());
     assert_eq!(view["grant"]["keep_running"], true);
 
-    assert_eq!(run_action_named(&state, "caller", "call", serde_json::json!("/status")).status_code, 200);
+    // The revoked call fails as a fetch that got no answer (S2 3a), and the run with it, uncaught;
+    // the deployment answers and runs on.
+    let ran = run_action_named(&state, "caller", "call", serde_json::json!("/status"));
+    assert_eq!(ran.status_code, 500);
+    let ran = body_json(ran);
+    assert!(ran["error"].as_str().is_some_and(|e| e.contains("fetch failed (revoked)")), "{ran}");
+    assert_eq!(state.deployments.lock().unwrap()["caller"].life.status, Status::Running);
     let log = body_json(route(&state, &req("GET", "/deployments/caller/log", vec![])));
     let exchange = &log["entries"][0]["rounds"][0]["exchanges"][0];
     let error = exchange["response"]["value"].as_array().unwrap().iter().find(|kv| kv[0] == "error").unwrap()[1]["value"].clone();
@@ -9154,7 +9163,7 @@ route.post(\"/sign\", (req) => {answer})
 /// can't be told, and its replay ends; one within it in each of its rounds is computed and
 /// compared. For steps (a function mapped over items with the key), for fuel (a `js()` function
 /// given the key) and for memory (the key joined to a kilobyte for each of many items), in a run
-/// of two rounds (an outbound call).
+/// of two rounds (an outbound call, which fails, in a try: S2 3a).
 /// Why: what `Fed` computes stands in for the node, so the round's budget never counts it.
 /// Without a budget of its own, a version that maps over many items with a secret, or loops in a
 /// js function given one, holds the server's replay for as long as it computes.
@@ -9169,7 +9178,7 @@ fn a_replay_computes_with_a_secret_on_a_budget_of_its_own() {
     // The key reaches each computing node from outside it (`k`), so the node is fed it.
     let signer = |n: &str| {
         format!(
-            "import {{ flow, hmac_sha256, js, range, route }} from \"holon\"\nimport signing_key from \"secret:signing_key\"\nimport host from \"host:127.0.0.1:9\"\n\nflow(\"signer\", {{ port: 18199 }})\n\nconst spin = js(function count(key, n) {{\n  let s = 0\n  for (let i = 0; i < n; i++) {{\n    s = s + 1\n  }}\n  return s\n}})\n\nroute.post(\"/sign\", async (req) => {{\n  const k = {{ key: signing_key }}\n  const got = (await host.get(\"/x\")).status ?? 0\n  return {{ got, n: {n} }}\n}})\n"
+            "import {{ flow, hmac_sha256, js, range, route }} from \"holon\"\nimport signing_key from \"secret:signing_key\"\nimport host from \"host:127.0.0.1:9\"\n\nflow(\"signer\", {{ port: 18199 }})\n\nconst spin = js(function count(key, n) {{\n  let s = 0\n  for (let i = 0; i < n; i++) {{\n    s = s + 1\n  }}\n  return s\n}})\n\nroute.post(\"/sign\", async (req) => {{\n  const k = {{ key: signing_key }}\n  let got\n  try {{\n    got = (await host.get(\"/x\")).status\n  }} catch (e) {{\n    got = 0\n  }}\n  return {{ got, n: {n} }}\n}})\n"
         )
     };
     deploy_text(&state, &signer("hmac_sha256(k.key, req.body)"), "127.0.0.1:9");
@@ -9434,7 +9443,7 @@ fn a_secret_is_found_in_every_spelling_json_gives_it() {
             "{routes}route.post(\"/deep\", async (req) => {{\n  const got = await shown.post(\"/a\", {{ body: `deep ${{{seven}}}` }})\n  return {{ status: got.status }}\n}})\n\nroute.post(\"/join\", async (req) => {{\n  const got = await shown.post(\"/a\", {{ body: `said ${{req.body}}` }})\n  return {{ status: got.status }}\n}})\n\nroute.post(\"/echo\", (req) => ({{ got: req.body }}))\n\n"
         );
         let text = format!(
-            "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport shown from \"host:{shown}\"\nimport other from \"host:{other}\"\nimport seen from \"collection:seen\"\n\nflow(\"spelled-{name}\", {{ port: {port} }})\n\n{routes}route.post(\"/pass\", async (req) => {{\n  const authed = await shown.post(\"/a\", {{ body: k }})\n  const got = await other.post(\"/b\", {{ body: req.body }})\n  return {{ authed: authed.status, passed: got.error ?? got.status }}\n}})\n\nroute.get(\"/read\", () => seen.list())\n"
+            "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport shown from \"host:{shown}\"\nimport other from \"host:{other}\"\nimport seen from \"collection:seen\"\n\nflow(\"spelled-{name}\", {{ port: {port} }})\n\n{routes}route.post(\"/pass\", async (req) => {{\n  const authed = await shown.post(\"/a\", {{ body: k }})\n  let passed\n  try {{\n    const got = await other.post(\"/b\", {{ body: req.body }})\n    passed = got.status\n  }} catch (e) {{\n    passed = e.message\n  }}\n  return {{ authed: authed.status, passed }}\n}})\n\nroute.get(\"/read\", () => seen.list())\n"
         );
         let slug = deploy_text_to(&state, &text, &[&shown, &other]);
         let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
@@ -9488,7 +9497,8 @@ fn a_secret_is_found_in_every_spelling_json_gives_it() {
         for (what, body) in &sent {
             let (status, answer, _) = data_call(&state, &slug, "POST", "/pass", body);
             let passed = serde_json::from_str::<serde_json::Value>(&answer).ok().map(|a| a["passed"].clone());
-            if status != 200 || passed != Some("blocked_secret".into()) {
+            // The refused request fails (S2 3a); the flow's catch answers its message.
+            if status != 200 || passed != Some("fetch failed (blocked_secret)".into()) {
                 wrong.push(format!("{name}, {what}: not refused the host: {status} {passed:?}"));
             }
             runs.push(what.clone());
@@ -10982,6 +10992,20 @@ route.post("/go", async () => {{
     assert!(!export.contains("c2tfbGl2ZV9iYXNp") && !export.contains("MIIabc") && !export.contains("pk_private_value_123"));
 }
 
+/// The message of the last request the host refused for a secret (`blocked_secret`), as the run's
+/// record keeps the host's answer: since S2 3a the flow reads only the failure's fixed words.
+fn refusal_said(entries: &[serde_json::Value]) -> String {
+    let field = |v: &serde_json::Value, name: &str| v["value"].as_array().and_then(|kv| kv.iter().find(|kv| kv[0] == name)).map(|kv| kv[1]["value"].clone());
+    entries
+        .iter()
+        .flat_map(|e| e["rounds"].as_array().cloned().unwrap_or_default())
+        .flat_map(|r| r["exchanges"].as_array().cloned().unwrap_or_default())
+        .filter(|x| field(&x["response"], "error") == Some(serde_json::json!("blocked_secret")))
+        .filter_map(|x| field(&x["response"], "message").and_then(|m| m.as_str().map(str::to_string)))
+        .next_back()
+        .unwrap_or_else(|| panic!("no refused request in the record: {entries:?}"))
+}
+
 /// A secret goes only where the flow's approval shows it going. The flow sends `token` to one host
 /// (its graph says so); a caller's body that holds the token's value, bound for another host, isn't
 /// sent: the graph can't follow a value that came in from outside, but the host finds it by its
@@ -11002,12 +11026,14 @@ flow("sends", {{ port: 18143 }})
 
 route.post("/go", async (req) => {{
   const authed = await shown.get("/api", {{ headers: {{ authorization: `Bearer ${{token}}` }} }})
-  const passed = await other.post("/relay", {{ body: req.body }})
-  return {{
-    authed: authed.status,
-    passed: passed.error ?? passed.status,
-    message: passed.message ?? "",
+  let passed
+  try {{
+    const sent = await other.post("/relay", {{ body: req.body }})
+    passed = sent.status
+  }} catch (e) {{
+    passed = e.message
   }}
+  return {{ authed: authed.status, passed }}
 }})
 "#
     );
@@ -11017,13 +11043,15 @@ route.post("/go", async (req) => {{
 
     // Something else passed on: sent.
     let (status, body, _) = data_call(&state, &slug, "POST", "/go", "hello");
-    assert_eq!((status, body.as_str()), (200, r#"{"authed":200,"message":"","passed":200}"#));
-    // The token's value passed on to the other host: not sent.
+    assert_eq!((status, body.as_str()), (200, r#"{"authed":200,"passed":200}"#));
+    // The token's value passed on to the other host: not sent. The request fails (S2 3a), its
+    // catch reading fixed words; the host's answer, with why, is the run's record's.
     let (status, body, _) = data_call(&state, &slug, "POST", "/go", "key=tok_live_sends_42");
     assert_eq!(status, 200, "{body}");
     let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(answer["passed"], "blocked_secret", "{body}");
-    let message = answer["message"].as_str().unwrap();
+    assert_eq!(answer["passed"], "fetch failed (blocked_secret)", "{body}");
+    let message = refusal_said(&log_entries(&state, &slug));
+    let message = message.as_str();
     assert!(message.contains(&format!("the secret \"token\" isn't sent to {other}")) && message.contains(&format!("https://{shown}")), "{message}");
     assert!(!message.contains("tok_live"), "{message}");
     assert_eq!((hits_of(&shown_hits, "/api"), hits_of(&other_hits, "/relay")), (2, 1), "the other host got only the first");
@@ -11339,8 +11367,14 @@ import api from "host:{host}"
 flow("{name}", {{ port: {port} }})
 
 route.get("/go", async () => {{
-  const called = await api.get("/api", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})
-  return {{ status: called.error ?? called.status, message: called.message ?? "" }}
+  let status
+  try {{
+    const called = await api.get("/api", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})
+    status = called.status
+  }} catch (e) {{
+    status = e.message
+  }}
+  return {{ status }}
 }})
 "#
         )
@@ -11349,7 +11383,7 @@ route.get("/go", async () => {{
     // Sent where the admin said: it deploys, and the run sends the server's value.
     let slug = deploy_text_to(&state, &flow("uses-shared", 18191, &shown), &[&shown]);
     let (status, body, _) = data_call(&state, &slug, "GET", "/go", "");
-    assert_eq!((status, body.as_str()), (200, r#"{"message":"","status":200}"#));
+    assert_eq!((status, body.as_str()), (200, r#"{"status":200}"#));
     assert_eq!(hits_of(&shown_hits, "/api"), 1);
     let listed = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/secrets"), vec![])));
     assert_eq!(listed["secrets"][0]["name"], "api_key");
@@ -11376,7 +11410,7 @@ route.get("/go", async () => {{
     let status = r.status_code;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body_bytes(r)));
     let (_, body, _) = data_call(&state, "sends-elsewhere", "GET", "/go", "");
-    assert_eq!(body, r#"{"message":"","status":200}"#, "its own goes where its approval shows");
+    assert_eq!(body, r#"{"status":200}"#, "its own goes where its approval shows");
     assert_eq!(hits_of(&other_hits, "/api"), 1);
 
     // Narrowed after deploy: the next request with the server's isn't sent.
@@ -11384,8 +11418,11 @@ route.get("/go", async () => {{
     assert_eq!(route(&state, &req("POST", "/admin/secrets/api_key/cap", serde_json::to_vec(&cap).unwrap())).status_code, 200);
     let (_, body, _) = data_call(&state, &slug, "GET", "/go", "");
     let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(answer["status"], "blocked_secret", "{body}");
-    assert!(answer["message"].as_str().unwrap().contains(&format!("the server's secret \"api_key\" isn't sent to {shown}: an admin said it may go only to nowhere")), "{body}");
+    // The request fails (S2 3a), its catch reading fixed words; why is the record's.
+    assert_eq!(answer["status"], "fetch failed (blocked_secret)", "{body}");
+    let said = refusal_said(&log_entries(&state, &slug));
+    assert!(said.contains(&format!("the server's secret \"api_key\" isn't sent to {shown}: an admin said it may go only to nowhere")), "{said}");
+    assert!(!said.contains("srv_live"), "{said}");
     assert_eq!(hits_of(&shown_hits, "/api"), 1, "not sent");
 
     // The admin's list says where it may go.
