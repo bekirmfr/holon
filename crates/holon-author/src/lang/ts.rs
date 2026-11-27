@@ -7085,6 +7085,28 @@ fn nests_past(e: &Expr, levels: usize) -> bool {
 /// read yet may), or another flow's action awaited (`calls`, the nouns its imports are called
 /// by: core's `CALL_FAILS`, S2 2f).
 fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String, bool>, calls: &HashSet<String>) -> bool {
+    // A list's method whose function can fail gives that failure on (core's `Did`, S2 3): a
+    // function written in place with a step that can fail in it, or one of the flow's by name.
+    let function_fails = |a: &Arg| match &a.value.kind {
+        ExprKind::Lambda { body, .. } => {
+            let mut body = (**body).clone();
+            let mut found = false;
+            walk(&mut body, &mut |y| {
+                found |= can_fail_here(y, defs, failing, calls);
+                !found
+            });
+            found
+        }
+        ExprKind::Name(n) => matches!(defs.get(n), Some(Def::Holon { .. })) && failing.get(n).copied().unwrap_or(true),
+        _ => false,
+    };
+    let list_method = match &x.kind {
+        ExprKind::TextOrList { args, .. } | ExprKind::Method { args, .. } | ExprKind::Leaf { args, .. } => args.iter().any(function_fails),
+        _ => false,
+    };
+    if list_method {
+        return true;
+    }
     match &x.kind {
         ExprKind::Method { receiver, .. } if calls.contains(&receiver.text) => holon_core::fails_once_run("flow_call"),
         ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),

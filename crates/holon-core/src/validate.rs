@@ -223,12 +223,22 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
             inputs = rest;
         }
         // Last, after its answer and its failure when it can fail (`json_parse`'s).
-        if outputs.len() > entry.outputs.len() {
+        if outputs.len() > entry.outputs.len() && outputs.last().is_some_and(|p| p.name == DID) {
             let (did, rest) = outputs.split_last().expect("longer than the catalog's");
-            if did.name != DID || did.ty != Type::Effect {
+            if did.ty != Type::Effect {
                 errors.push(mistake(format!("has output {} {:?}: {:?}, where one more is {DID:?}: Effect", rest.len(), did.name, did.ty)));
             }
             outputs = rest;
+        }
+        // A function a line of which can fail outside a `try` gives its failure on through the
+        // leaf, at an output `failed` after its answer (eval.rs `Did::failure`).
+        if outputs.len() == entry.outputs.len() + 1 && outputs.last().is_some_and(|p| p.name == crate::FAILED) && !entry.outputs.iter().any(|p| p.name == crate::FAILED) {
+            outputs = &outputs[..outputs.len() - 1];
+        }
+        if outputs.len() > entry.outputs.len() {
+            let extra = &outputs[entry.outputs.len()];
+            errors.push(mistake(format!("has output {} {:?}: {:?}, where one more is {DID:?}: Effect or {:?}", entry.outputs.len(), extra.name, extra.ty, crate::FAILED)));
+            outputs = &outputs[..entry.outputs.len()];
         }
     }
     for (which, have, want) in [("input", inputs, want_inputs), ("output", outputs, &entry.outputs[..])] {

@@ -425,26 +425,45 @@ impl<'g> Group<'g> {
         }
         // Kahn's order, ties by the nodes' own order.
         let index: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
-        let mut indeg = vec![0usize; nodes.len()];
-        let mut succ: Vec<Vec<usize>> = vec![vec![]; nodes.len()];
-        for (from, to) in &edges {
-            let (f, t) = (index[from.as_str()], index[to.as_str()]);
-            indeg[t] += 1;
-            succ[f].push(t);
-        }
-        let mut ready: Vec<usize> = (0..nodes.len()).filter(|&i| indeg[i] == 0).collect();
-        let mut order = Vec::new();
-        while !ready.is_empty() {
-            ready.sort_unstable_by(|a, b| b.cmp(a));
-            let i = ready.pop().unwrap();
-            order.push(nodes[i].id.clone());
-            for &s in &succ[i] {
-                indeg[s] -= 1;
-                if indeg[s] == 0 {
-                    ready.push(s);
+        let kahn = |edges: &[(String, String)]| {
+            let mut indeg = vec![0usize; nodes.len()];
+            let mut succ: Vec<Vec<usize>> = vec![vec![]; nodes.len()];
+            for (from, to) in edges {
+                let (f, t) = (index[from.as_str()], index[to.as_str()]);
+                indeg[t] += 1;
+                succ[f].push(t);
+            }
+            let mut ready: Vec<usize> = (0..nodes.len()).filter(|&i| indeg[i] == 0).collect();
+            let mut order = Vec::new();
+            while !ready.is_empty() {
+                ready.sort_unstable_by(|a, b| b.cmp(a));
+                let i = ready.pop().unwrap();
+                order.push(nodes[i].id.clone());
+                for &s in &succ[i] {
+                    indeg[s] -= 1;
+                    if indeg[s] == 0 {
+                        ready.push(s);
+                    }
+                }
+            }
+            order
+        };
+        // A step tied past the k-th step that can fail comes after the first k (`Chain`): the
+        // links that said so are gone with the chain, and the nodes' own order needn't say it (a
+        // list method in an `if` is placed after the `if`'s tie, below the lines after the `if`,
+        // S2 3). Where those edges would close a loop (a rewired canvas), the wires' order alone.
+        let mut chained = edges.clone();
+        for (id, &t) in &chain.tie_at {
+            for (step, &s) in &chain.step_at {
+                if s <= t && step != id && ids.contains(step.as_str()) && ids.contains(id.as_str()) {
+                    chained.push((step.clone(), id.clone()));
                 }
             }
         }
+        let order = match kahn(&chained) {
+            order if order.len() == nodes.len() => order,
+            _ => kahn(&edges),
+        };
         Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, chain, read_failure }
     }
 
@@ -843,7 +862,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
 fn fails_on_reach(n: &Node) -> bool {
     match &n.data.body {
         // Or a call one of whose answers is a failure (2f: another flow's action, awaited).
-        PlacedBody::Primitive => holon_core::fails_once_run(&n.data.name),
+        // Or a list's method whose function can fail, placed with `failed` (S2 3).
+        PlacedBody::Primitive => holon_core::fails_with(&n.data.name, n.data.outputs.iter().any(|o| o.name == holon_core::FAILED)),
         PlacedBody::Composite { .. } => n.data.outputs.iter().any(|o| o.name == holon_core::FAILED),
         _ => false,
     }
@@ -1695,7 +1715,7 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
 
 /// What [`written`] gives: the text, each step's line, and each action written with a row of
 /// returns above its first wait (its label and name).
-type Written = (String, BTreeMap<String, u32>, Vec<(String, String)>);
+pub type Written = (String, BTreeMap<String, u32>, Vec<(String, String)>);
 
 /// What [`print_lines`] writes, before the actions with a row of returns above their first wait
 /// (the third part) are read back ([`same_actions`]).
@@ -6025,7 +6045,9 @@ impl<'s> Printer<'s> {
         // after its answer, which the leaf hands out (lower.rs `handed_effects`): neither is
         // written.
         let triggered = unit.inputs.last().is_some_and(|p| p.name == TRIGGER);
-        let handed = unit.outputs.iter().skip(1).all(|p| p.ty == holon_core::Type::Effect);
+        // Nor its failure, which its leaf gives on (`failed`, S2 3): the text says it by the
+        // step in it that can fail.
+        let handed = unit.outputs.iter().skip(1).all(|p| p.ty == holon_core::Type::Effect || p.name == holon_core::FAILED);
         if is_js_node(self.store, &unit) || unit.outputs.is_empty() || !handed || unit.inputs.len() != own + captures.len() + usize::from(triggered) {
             return Ok(None);
         }
@@ -6105,7 +6127,8 @@ fn value_outputs(d: &crate::canvas::NodeData) -> usize {
 /// Whether output `k` of node `d` is its failure: the `failed` output of a leaf that can fail.
 fn is_failure(d: &crate::canvas::NodeData, k: usize) -> bool {
     let fails = match &d.body {
-        PlacedBody::Primitive => holon_core::can_fail(&d.name).is_some(),
+        // Or a list's method, its function's failure given on (S2 3).
+        PlacedBody::Primitive => holon_core::can_fail(&d.name).is_some() || PASSES_EXTRA.contains(&d.name.as_str()),
         // A function of the flow's: its uncaught failure (lower.rs `holon`, 2b).
         PlacedBody::Composite { .. } => true,
         _ => false,

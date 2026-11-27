@@ -105,7 +105,8 @@ fn fails_of(store: &impl Resolver, unit: &Unit) -> Vec<Option<usize>> {
             let failed = u.outputs.iter().position(|p| p.name == holon_core::FAILED)?;
             match &u.body {
                 // A call one of whose answers is a failure too (2f, core's `fails_once_run`).
-                UnitBody::Primitive { name } if holon_core::fails_once_run(name) => Some(failed),
+                // Or a list's method placed with `failed`, its function's failure (S2 3).
+                UnitBody::Primitive { name } if holon_core::fails_with(name, true) => Some(failed),
                 UnitBody::Composite { .. } => Some(failed),
                 _ => None,
             }

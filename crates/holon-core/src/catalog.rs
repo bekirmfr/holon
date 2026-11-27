@@ -868,6 +868,13 @@ pub fn fails_once_run(name: &str) -> bool {
     given_nothing(name).is_some() || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
+/// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]), or a
+/// list's method placed with an output `failed` (`has_failed`), which gives on its function's
+/// failure (eval.rs `Did`, S2 3).
+pub fn fails_with(name: &str, has_failed: bool) -> bool {
+    fails_once_run(name) || (has_failed && PASSES_EXTRA.contains(&name))
+}
+
 /// The kinds of a call's failure decided by what the call was given rather than by the far side
 /// (a header the request can't carry, a body past the limit): where one is listed, a call fed a
 /// secret gives a failure that is the secret's (taint.rs), so its failing or not decides nothing

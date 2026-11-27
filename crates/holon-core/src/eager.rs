@@ -20,12 +20,19 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
         // function makes.
         UnitBody::Primitive { name } if crate::PASSES_EXTRA.contains(&name.as_str()) => {
             let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
-            MADE.with(|m| m.borrow_mut().push(did_at.map(|_| Made::default())));
+            // Its function's first failure, where it is placed with `failed` (eval.rs's `Did`).
+            let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED).filter(|_| name != "json_parse");
+            MADE.with(|m| m.borrow_mut().push((did_at.is_some() || failed_at.is_some()).then(Made::default)));
             let answer = primitive(name, unit, inputs, resolver);
             let made = MADE.with(|m| m.borrow_mut().pop()).flatten();
             let mut outs = failing(name, unit, inputs, answer);
-            if let (Some(at), Some(made)) = (did_at, made) {
-                outs[at] = (!made.items.is_empty()).then_some(Value::List(made.items));
+            if let Some(mut made) = made {
+                if let Some(at) = failed_at {
+                    outs[at] = made.failure.take();
+                }
+                if let Some(at) = did_at {
+                    outs[at] = (!made.items.is_empty()).then_some(Value::List(made.items));
+                }
             }
             outs
         }
@@ -151,6 +158,8 @@ fn composite(children: &[Hash], edges: &[Edge], n_outputs: usize, inputs: &[Opti
 struct Made {
     items: Vec<Value>,
     stopped: bool,
+    /// The first failure an application gave at its function's `failed` output.
+    failure: Option<Value>,
 }
 
 thread_local! {
@@ -164,11 +173,17 @@ thread_local! {
 fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {
     let mut outs = eval_eager(unit, args, resolver);
     let ports: Vec<usize> = unit.outputs.iter().enumerate().skip(1).filter(|(_, p)| p.ty == crate::Type::Effect).map(|(i, _)| i).collect();
+    // A function that can fail: its failure taken, the first kept, nothing made after it.
+    let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
+    let failed = failed_at.and_then(|at| outs.get_mut(at).and_then(Option::take));
     let kept = MADE.with(|m| {
         let mut m = m.borrow_mut();
         let Some(Some(made)) = m.last_mut() else { return false };
+        if let Some(f) = failed {
+            made.failure.get_or_insert(f);
+        }
         if ports.is_empty() {
-            return false;
+            return failed_at.is_some();
         }
         if !made.stopped {
             made.items.extend(ports.iter().filter_map(|&p| outs.get_mut(p).and_then(Option::take)));

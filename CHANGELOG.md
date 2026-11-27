@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **A list method stops at the item whose function fails, and fails its line.** In
+  `req.json.map((t) => JSON.parse(t).k)`, or `items.map((x) => go(x))` where `go` parses, an item
+  whose parse failed used to give nothing there while the method went on to the items after it:
+  a route returning the list answered 404, one that didn't read it answered 200, and what the
+  function did for each later item (a start of an action, a request, a write) was made too. Now it runs as JavaScript's throw goes
+  through `map`: no item after the one that failed is applied, what the items before it did is
+  kept, and the line holding the method fails as any step that can fail does, so the route
+  answers 500 with the step's words (`{"error": "JSON.parse: the text is not valid JSON"}`), a
+  clock's or a queue's run is a failed run, and a `try` around the line catches it. The same holds
+  for `filter`, `find`, `some`, `every`, `reduce`, `toSorted` and `Object.groupBy`'s function.
+  On the canvas the method's step has an output `failed`, before `did`. A `try` around a line
+  with such a method, or one in an `if` with a line below it, deploys; before, some such texts
+  were refused at deploy as reading "as another flow". Who notices: a flow whose list function
+  can fail on some items: where it answered 404 or 200 for such a request, it answers 500,
+  and an action the function starts is started for the items up to the failing one only.
+
 - **A step that can fail inside an `if`, or above a branch that calls a function, deploys.**
   A route with `if (req.json.c) { const parsed = JSON.parse(req.json.text); ++state.w }`, or with
   `const got = req.json.c ? rec("a") : undefined` below a `JSON.parse`, used to be refused at

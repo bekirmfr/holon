@@ -427,7 +427,7 @@ impl FlowBuilder {
     /// A higher-order leaf whose function does something: the function's trigger taken last, for
     /// the block to tie, and what its applications make handed out at a second output (core's
     /// `DID`), for the handler to perform.
-    pub fn hands_out(&mut self, node: &str, trigger: bool, did: bool) -> Result<(), String> {
+    pub fn hands_out(&mut self, node: &str, trigger: bool, did: bool, fails: bool) -> Result<(), String> {
         let n = self.find(node)?;
         if !PASSES_EXTRA.contains(&n.data.name.as_str()) {
             return Err(format!("{} takes no function", n.data.name));
@@ -435,6 +435,10 @@ impl FlowBuilder {
         // One that takes its reach anyway (a `json_parse`) has its trigger already: one serves both.
         if trigger && n.data.inputs.last().is_none_or(|p| p.name != TRIGGER) {
             n.data.inputs.push(WPort { name: TRIGGER.into(), ty: WType::Any });
+        }
+        // Its function's failure, given on after its answer (S2 3), before `did`.
+        if fails && !n.data.outputs.iter().any(|p| p.name == holon_core::FAILED) {
+            n.data.outputs.push(WPort { name: holon_core::FAILED.into(), ty: WType::Any });
         }
         if did {
             n.data.outputs.push(WPort { name: DID.into(), ty: WType::Effect });

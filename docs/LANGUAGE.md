@@ -2564,12 +2564,17 @@ each item of an order). What it does is made once per item it is applied to, in 
 JavaScript calls the callback: from the first item; `find`, `findIndex`, `some` and `every` stop at
 the item that decides, `findLast` and `findLastIndex` go from the last, and an item whose function
 gives nothing (where JavaScript's callback would throw) stops the method there, so no item after it
-is applied. The writes, sends and log lines land in that order. The list call itself is reached as
+is applied. A step in the function that fails (`JSON.parse`, a function of the flow's that fails)
+fails the method at that item, as JavaScript's throw goes on through it: no item after it is
+applied, what the items before it did is kept, and the line holding the method fails as any step
+that can fail does, so a `try` around it catches it and, outside one, the handler ends there
+(§6.5a). The writes, sends and log lines land in that order. The list call itself is reached as
 any step that does something is: below a return that answered, in a branch not taken or an `if`
 not entered, nothing of it is made; bound to a name read only in a branch not taken, it is made,
 as JavaScript makes it. On the canvas the method's step takes a `trigger` input, tied as any such
-step's, and, when its function writes, sends or logs, a second output, `did`: its effects in the
-order made, which the host performs with the run's others. A function written in place whose answer is
+step's; when its function has a step that can fail outside a `try`, an output `failed`, the
+failure of the item it stopped at; and, when its function writes, sends or logs, a last output,
+`did`: its effects in the order made, which the host performs with the run's others. A function written in place whose answer is
 the write, send or log itself (`xs.map((x) => marks.put(x, x))`, where JavaScript keeps `undefined`
 for each item) is refused: the write goes in a function of the flow's, as a statement, which
 returns a value.
@@ -2998,8 +3003,9 @@ where it fails, as JavaScript's throw does: the lines below it run only where it
 those above it are kept. A line is read left to right, as JavaScript reads it: what the line itself
 does (`state.total = JSON.parse(text).n`, `audit.send(JSON.parse(text))`) is done only where its
 own step didn't fail; a call in an `if` or in a branch of `?:` below the step, only where the step
-didn't fail and the branch is taken. This holds in every handler (a route, a clock, a queue, a file, a mail, a
-feed, a socket, an action) and in a function. A route answers 500 with the step's fixed words
+didn't fail and the branch is taken. This holds in every handler (a route, a clock, a queue, a
+file, a mail, a feed, a socket, an action), in a function and in a list method's function
+(§5.9). A route answers 500 with the step's fixed words
 (`{"error": "JSON.parse: the text is not valid JSON"}`). A function's failure is its call's: the
 caller's lines below the call don't run, as JavaScript's exception goes on up, and a `try` with a
 catch around the call catches it. A `try` with a `finally` and no `catch` runs the `finally` and
@@ -3137,12 +3143,6 @@ refused:
 - **A field of a function's one value.** A function that returns one name (`const p = …; return
   p`) gives `p` itself, so a caller's `got.p` reads the whole value where JavaScript reads the
   field `p`; a function that returns `{ p: x }` gives `x` where JavaScript gives the record.
-- **Two lines that can fail, the second under an `if`, with a write after both** (`const p =
-  JSON.parse(a); if (go) { state.q = JSON.parse(t) }; state.done = true`) is refused at `holon
-  check` with "this flow's steps can't be written back as text"; give the second its own name
-  (`const q = JSON.parse(t); state.q = q`) and it is taken.
-- A step that can fail inside a list callback (`items.map((x) => JSON.parse(x))`) is not covered
-  by the rule above yet; it comes in a step of its own.
 
 ### 6.6 Reads at the start, writes at the end
 

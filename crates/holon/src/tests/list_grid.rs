@@ -22,7 +22,7 @@
 //! a list's function hands out what it makes (core's `did`) and its list call is tied as any step
 //! that does something, so the grid compares what each made where the text says.
 
-use super::reached::{Debt, A_FOLD_STOPS_AT_NOTHING, A_LISTS_FUNCTION_GOES_PAST_A_FAILURE, A_REVIVERS_NOTHING_IS_NULL};
+use super::reached::{Debt, A_FOLD_STOPS_AT_NOTHING, A_REVIVERS_NOTHING_IS_NULL};
 use super::*;
 
 /// The items a list holds, and a request holding them, `bad` no JSON for a try block to fail on.
@@ -338,8 +338,9 @@ fn flow_does(state: &AppState, slug: &str, i: usize, seen: &mut Option<u64>) -> 
 
 /// The debts a list handler that differs is owed under, each matched by the one difference it
 /// names; any other difference fails.
+// "a list's function goes on past an item that fails" was struck by S2 3 (2026-11-27): the
+// method applies no item after the one whose function failed.
 const LIST_DEBTS: &[&Debt] = &[
-    &A_LISTS_FUNCTION_GOES_PAST_A_FAILURE,
     &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
 ];
@@ -386,8 +387,6 @@ fn list_debt(case: &ListCase, made: &str, answer: &str, js: &JsDid) -> Option<Ve
         let goes_on = o.len() > t.len() && o.starts_with(t);
         if fails && goes_on && case.method.starts_with("JSON.") && answer.contains("null") {
             owe(&A_REVIVERS_NOTHING_IS_NULL);
-        } else if fails && goes_on {
-            owe(&A_LISTS_FUNCTION_GOES_PAST_A_FAILURE);
         } else if case.method.starts_with("reduce") && case.form == "in the arrow" && kind == "s" && o.len() == 1 && t.starts_with(o) {
             owe(&A_FOLD_STOPS_AT_NOTHING);
         } else {

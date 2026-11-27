@@ -99,7 +99,7 @@ pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
     let node = |id: &str| doc.nodes.iter().find(|n| n.id == id && n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str());
     let feeds = |id: &str| doc.edges.iter().filter(|w| w.source == id).count();
     let composite = |id: &str| doc.nodes.iter().any(|n| n.id == id && matches!(n.data.body, PlacedBody::Composite { .. }));
-    let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && (node(&w.source).is_some_and(holon_core::fails_once_run) || composite(&w.source)));
+    let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && (node(&w.source).is_some_and(|n| holon_core::fails_with(n, true)) || composite(&w.source)));
     let mut steps = HashSet::new();
     for g in doc.nodes.iter().filter(|n| node(&n.id) == Some("guard")) {
         let Some(not) = into(&g.id, "cond").map(|w| w.source.as_str()).filter(|n| node(n) == Some("not") && feeds(n) == 1) else { continue };
@@ -419,6 +419,10 @@ struct Frame {
     uncaught_at: Vec<Span>,
     /// What the block's lines are reached by before any such step: its trigger's value.
     reach: Option<Val>,
+    /// A function written in place: where it is written. A `try` around it catches nothing in it:
+    /// what fails in it leaves by its `failed`, which its list method gives on into that `try`
+    /// (S2 3), as JavaScript's callback throws through the method.
+    written_at: Option<Span>,
 }
 
 impl Frame {
@@ -443,6 +447,7 @@ impl Frame {
             uncaught: vec![],
             uncaught_at: vec![],
             reach: None,
+            written_at: None,
         }
     }
 }
@@ -1176,12 +1181,12 @@ impl<'a> Lowerer<'a> {
             && self.b.data(id).is_some_and(|d| match &d.body {
                 // A pure step, or a call one of whose answers is a failure (2f: another flow's
                 // action, awaited).
-                crate::canvas::PlacedBody::Primitive => holon_core::fails_once_run(&d.name),
+                crate::canvas::PlacedBody::Primitive => holon_core::fails_with(&d.name, d.outputs.iter().any(|o| o.name == FAILED)),
                 // A call of a function of the flow's with a failure of its own (2b).
                 crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
                 _ => false,
             })
-            && self.spans.get(id).is_some_and(|at| !self.tries.iter().any(|t| within(at, t)))
+            && self.spans.get(id).is_some_and(|at| !self.tries.iter().any(|t| within(at, t) && !self.cur().written_at.is_some_and(|w| within(&w, t))))
     }
 
     /// What `catch (e)` binds (ts.rs `caught`, S2 2e): the failure of the `try` block written at
@@ -1196,7 +1201,7 @@ impl<'a> Lowerer<'a> {
             .iter()
             .filter(|id| {
                 self.b.data(id).is_some_and(|d| match &d.body {
-                    crate::canvas::PlacedBody::Primitive => holon_core::fails_once_run(&d.name),
+                    crate::canvas::PlacedBody::Primitive => holon_core::fails_with(&d.name, d.outputs.iter().any(|o| o.name == FAILED)),
                     crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
                     _ => false,
                 }) && self.spans.get(*id).is_some_and(|s| within(s, &tried) && !inner.iter().any(|t| within(s, t)))
@@ -2479,6 +2484,11 @@ impl<'a> Lowerer<'a> {
         let name = format!("fn_{}", self.lambdas);
         self.b.begin_holon(&name);
         let mut frame = Frame::new(FrameKind::Lambda { captures: vec![] });
+        // S2 3: a step in it that can fail ends the function where it fails, and its failure
+        // leaves by an output of its own, `failed`, which its list method gives on (core's `Did`),
+        // as JavaScript's callback throws through the method. Its reach is its own trigger.
+        frame.reach = Some(Val::In(TRIGGER.into()));
+        frame.written_at = Some(span);
         for p in params {
             self.check_port_name(p)?;
             if frame.env.insert(p.text.clone(), Val::In(p.text.clone())).is_some() {
@@ -2515,6 +2525,13 @@ impl<'a> Lowerer<'a> {
         {
             v = Err(e);
         }
+        let mut failure: Option<Val> = None;
+        if v.is_ok() {
+            match self.uncaught_failure(span) {
+                Ok(f) => failure = f,
+                Err(e) => v = Err(e),
+            }
+        }
         let frame = self.frames.pop().expect("the function's frame");
         let v = v?;
         let Val::Out { id, outputs, port, .. } = &v else {
@@ -2546,8 +2563,14 @@ impl<'a> Lowerer<'a> {
         let mut wiring_out = vec![(id.clone(), output.clone(), "out".to_string())];
         self.handed_effects((id, &output), &mut outputs, &mut wiring_out);
         let effects = outputs.len() > 1;
+        let fails = failure.is_some();
+        if let Some(Val::Out { id, outputs: outs, port, .. }) = &failure {
+            let output = outs.get(*port).map(|o| o.name.clone()).unwrap_or_else(|| "out".into());
+            wiring_out.push((id.clone(), output, FAILED.into()));
+            outputs.push(HolonPort { name: FAILED.into(), unit: None });
+        }
         let h = self.b.end_holon_exact(&name, &inputs, &outputs, &wiring_in, &wiring_out).or_else(|e| err(span, e))?;
-        Ok(Applied { hash: h.hash, takes, captured: captures.into_iter().map(|(_, v)| v).collect(), trigger, effects })
+        Ok(Applied { hash: h.hash, takes, captured: captures.into_iter().map(|(_, v)| v).collect(), trigger, effects, fails })
     }
 
     // ── expressions ──────────────────────────────────────────────────────────────────────────
@@ -3689,9 +3712,9 @@ impl<'a> Lowerer<'a> {
             self.placed += 1;
         }
         if let Some((f, _)) = &function
-            && (f.trigger || f.effects)
+            && (f.trigger || f.effects || f.fails)
         {
-            self.b.hands_out(&id, f.trigger, f.effects).or_else(|e| err(span, e))?;
+            self.b.hands_out(&id, f.trigger, f.effects, f.fails).or_else(|e| err(span, e))?;
             if f.trigger && self.cur().branches > 0 {
                 self.frame().branch_fns.push(id.clone());
             }
@@ -3712,8 +3735,10 @@ impl<'a> Lowerer<'a> {
                 let takes = h.inputs.len() - usize::from(trigger);
                 let calls = self.b.call_outputs_of(&h.hash);
                 let effects = h.outputs.iter().any(|p| p.ty == WType::Effect);
-                if h.outputs.iter().filter(|p| p.ty != WType::Effect && !calls.contains(&p.name)).count() < 2 {
-                    return Ok(Applied { hash: h.hash, takes, captured: vec![], trigger, effects });
+                // Its failure (`failed`, 2b) is no value: given on by the list method.
+                let fails = h.outputs.iter().any(|p| p.name == FAILED);
+                if h.outputs.iter().filter(|p| p.ty != WType::Effect && !calls.contains(&p.name) && p.name != FAILED).count() < 2 {
+                    return Ok(Applied { hash: h.hash, takes, captured: vec![], trigger, effects, fails });
                 }
                 // `map` and `fold` read a function's one answer: one returning `{ a, b }` is
                 // placed in a function of the same inputs that answers the record of them.
@@ -3736,8 +3761,13 @@ impl<'a> Lowerer<'a> {
                 let mut outputs = vec![HolonPort { name: "out".into(), unit: None }];
                 let mut wiring_out = vec![(rec.clone(), output.clone(), "out".to_string())];
                 self.handed_effects((&rec, &output), &mut outputs, &mut wiring_out);
+                let effects = outputs.len() > 1;
+                if fails {
+                    wiring_out.push((id.clone(), FAILED.into(), FAILED.into()));
+                    outputs.push(HolonPort { name: FAILED.into(), unit: None });
+                }
                 let wrapped = self.b.end_holon_exact(&name, &inputs, &outputs, &frame.wiring_in, &wiring_out).or_else(|err_| err(e.span, err_))?;
-                Ok(Applied { hash: wrapped.hash, takes, captured: vec![], trigger, effects: outputs.len() > 1 })
+                Ok(Applied { hash: wrapped.hash, takes, captured: vec![], trigger, effects, fails })
             }
             ExprKind::Name(n) => err(e.span, format!("\"{n}\" is not a holon: fn: takes a holon's name or fn(…) -> …")),
             ExprKind::Lambda { params, body } => self.lambda(params, body, e.span),
@@ -3756,6 +3786,8 @@ struct Applied {
     captured: Vec<Val>,
     trigger: bool,
     effects: bool,
+    /// Whether a line of it can fail outside a `try`: its failure leaves by `failed` (S2 3).
+    fails: bool,
 }
 
 /// A `match` pattern's value, for telling two patterns apart: `1` and `1.0` are one number, and

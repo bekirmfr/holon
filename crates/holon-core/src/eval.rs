@@ -3106,14 +3106,29 @@ fn apply<'r>(unit: &Ready<'r>, args: &mut Args<'_>, resolver: &'r impl Resolver,
 /// output (or absent, as [`eval_one`]). A step ([`Observer::step`]), as a node is.
 fn at_item(k: usize, asks: &mut Asks, path: &mut Vec<u32>, eval: impl FnOnce(&mut Asks, &mut Vec<u32>) -> Slots) -> Slot {
     let Ok(k) = u32::try_from(k) else { return Slot::Absent };
+    // Past an application that failed, none is made, whichever way the leaf walks its items: as
+    // JavaScript's callback throws there, and the list method with it (S2 3).
+    if asks.fx.as_deref().is_some_and(|fx| fx.failure.is_some()) {
+        return Slot::Absent;
+    }
+    if asks.waiting {
+        return Slot::Pending;
+    }
     if !asks.step() {
         return Slot::Absent;
     }
     path.push(k);
     let mut outs = eval(asks, path);
     path.pop();
+    // Its failure not known yet: given none so far while something of it waits (a start, a
+    // request its line below waits on), it may still come.
+    asks.waiting = asks.fx.as_deref().and_then(|fx| fx.failed_at).is_some_and(|at| !matches!(outs.get(at as usize), Some(Slot::Value(_))) && outs.iter().any(|o| matches!(o, Slot::Pending)));
+    // A function whose line fails outside a `try` gives its failure at its `failed` output: the
+    // leaf keeps the first, and applies nothing after it, as JavaScript's callback throws there
+    // and the list method with it (S2 3, [`Did::failure`]).
+    let failed = asks.fx.as_deref_mut().is_some_and(|fx| fx.failed(&mut outs));
     let answer = at_answer(asks, &mut outs);
-    asks.stopped |= asks.stops && matches!(answer, Slot::Absent);
+    asks.stopped |= failed || (asks.stops && matches!(answer, Slot::Absent));
     answer
 }
 
@@ -3137,6 +3152,8 @@ fn at_answer(asks: &mut Asks, outs: &mut Slots) -> Slot {
             answer
         }
         _ if outs.len() == 1 => outs.pop().unwrap(),
+        // A function that can fail: its first output is its answer, its failure taken already.
+        Some(fx) if fx.failed_at.is_some() => std::mem::replace(&mut outs[0], Slot::Absent),
         // A function that does something: its first output is its answer, the others the answers
         // of the calls it makes (a start's handle, a request's response), made where they are.
         _ if asks.stops && !outs.is_empty() => std::mem::replace(&mut outs[0], Slot::Absent),
@@ -3155,12 +3172,25 @@ pub(crate) struct Did {
     /// The function's Effect outputs, after its answer.
     ports: SmallVec<[u32; 4]>,
     stopped: bool,
+    /// The function's [`crate::FAILED`] output, where a line of it can fail outside a `try`.
+    failed_at: Option<u32>,
+    /// The first failure an application gave there: the leaf's own, at its `failed` output.
+    failure: Option<Value>,
 }
 
 impl Did {
     /// Kept from the outputs of `unit`, the function applied.
     fn of(&mut self, unit: &Unit) {
         self.ports = unit.outputs.iter().enumerate().skip(1).filter(|(_, p)| p.ty == crate::Type::Effect).map(|(i, _)| i as u32).collect();
+        self.failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED).map(|i| i as u32);
+    }
+
+    /// Whether the application whose outputs are `outs` failed: its failure taken, the first kept.
+    fn failed(&mut self, outs: &mut Slots) -> bool {
+        let Some(at) = self.failed_at else { return false };
+        let Some(Slot::Value(v)) = outs.get_mut(at as usize).map(|s| std::mem::replace(s, Slot::Absent)) else { return false };
+        self.failure.get_or_insert(v);
+        true
     }
 }
 
@@ -3199,13 +3229,25 @@ fn handed_out(unit: &Unit, run: impl FnOnce(Option<&mut Did>) -> Slot) -> Slots 
     }
     let mut did = Did::default();
     let answer = run(Some(&mut did));
-    let made = match &answer {
-        Slot::Pending => Slot::Pending,
-        _ if did.made.is_empty() => Slot::Absent,
-        _ => Slot::Value(Value::List(did.made)),
-    };
-    let mut outs: Slots = smallvec![answer, made];
-    outs.resize(unit.outputs.len(), Slot::Absent);
+    let pending = answer == Slot::Pending;
+    // Its answer first; what its function made at `did`, and its failure at `failed`, each where
+    // it is placed with one (the failure after the answer, `did` last, as a `json_parse`'s).
+    let mut outs: Slots = smallvec![Slot::Absent; unit.outputs.len()];
+    if let Some(at) = unit.outputs.iter().position(|p| p.name == crate::FAILED) {
+        outs[at] = match (pending, did.failure.take()) {
+            (true, _) => Slot::Pending,
+            (false, Some(f)) => Slot::Value(f),
+            (false, None) => Slot::Absent,
+        };
+    }
+    if let Some(at) = unit.outputs.iter().position(|p| p.name == crate::DID) {
+        outs[at] = match pending {
+            true => Slot::Pending,
+            false if did.made.is_empty() => Slot::Absent,
+            false => Slot::Value(Value::List(did.made)),
+        };
+    }
+    outs[0] = answer;
     outs
 }
 
@@ -3231,6 +3273,11 @@ struct Asks<'a> {
     stops: bool,
     /// Whether an application of such a function gave nothing.
     stopped: bool,
+    /// Whether an application of a function that can fail waits, its failure not known yet: the
+    /// items after it aren't applied in this round, as JavaScript calls the callback on the next
+    /// item only once this one returned (S2 3). Each waits, its application not made, and is
+    /// applied in a later round once the one before it is known not to have failed.
+    waiting: bool,
 }
 
 /// The steps [`Asks`] takes from the observer outside at a time.
@@ -3239,7 +3286,7 @@ const STEPS_TAKEN: u32 = 256;
 impl<'a> Asks<'a> {
     fn new(outside: &'a mut dyn Observer) -> Asks<'a> {
         let at_most = outside.held_at_most();
-        Asks { outside, taken: 0, at_most, fx: None, stops: false, stopped: false }
+        Asks { outside, taken: 0, at_most, fx: None, stops: false, stopped: false, waiting: false }
     }
 
     /// The same, keeping what applications of `unit` make where the leaf hands it out ([`Did`]).

@@ -122,8 +122,9 @@ const PIECES: &[&str] = &[
 /// A step that can fail in each place a text can put one below another line or another such
 /// step, `S(…)` standing for the step: in an `if` with a line below it, inside the `if` and after;
 /// second, under an `if`, past a first; in a branch of `?:` past a first; past a wait, in a
-/// branch, with a wait after; in a function called under an `if`, with a line below the call.
-/// Each is written with every step of [`STEPS`] in `S`'s place, and each must print back as
+/// branch, with a wait after; in a function called under an `if`, with a line below the call; in
+/// a list method's function (S2 3), with a line below the method, inside a `try`, by a function
+/// of the flow's under an `if`, and in a clock's handler. Each is written with every step of [`STEPS`] in `S`'s place, and each must print back as
 /// written, rewired or not.
 const PLACED: &[&str] = &[
     "route.post(\"/go\", (req) => {\n  if (req.json.c !== undefined) {\n    const r = S(req.json.t)\n    state.f = r.status\n  }\n  state.after = 1\n  return \"end\"\n})\n",
@@ -132,6 +133,10 @@ const PLACED: &[&str] = &[
     "route.post(\"/go\", (req) => {\n  const r = req.json.gap > 0 ? S(req.json.t) : undefined\n  const got = (r.status === 200 ? JSON.parse(r.body) : undefined) ?? []\n  state.n = { n: got.map((t) => t.size).length }\n  return \"end\"\n})\n",
     "route.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nroute.post(\"/next/:token\", () => \"ok\", { resumes: \"next\" })\n\nexport const job = action(async (asked) => {\n  const go = await event(\"go\", { expires: \"1d\" })\n  const sent = S(asked.a)\n  const checked = asked.check ? S(asked.b) : undefined\n  const next = await event(\"next\", { expires: \"1d\" })\n  audit.send({ checked, next: next.method })\n  return { done: asked.id }\n})\n",
     "function ask(x) {\n  const r = S(x)\n  state.asked = r.status\n  return r.status\n}\n\nroute.post(\"/go\", (req) => {\n  let got = 0\n  if (req.json.c) {\n    got = ask(req.body)\n  }\n  state.got = got\n  return \"end\"\n})\n",
+    "route.post(\"/go\", (req) => {\n  const got = req.json.items.map((t) => S(t).k)\n  state.got = got\n  return \"end\"\n})\n",
+    "route.post(\"/go\", (req) => {\n  try {\n    const got = req.json.items.map((t) => S(t).k)\n    state.got = got\n  } catch {\n    state.bad = 1\n  }\n  return \"end\"\n})\n",
+    "function read(t) {\n  const p = S(t)\n  return p.k\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.c) {\n    state.got = req.json.items.map(read)\n  }\n  state.after = 1\n  return \"end\"\n})\n",
+    "every(\"1h\", () => {\n  const got = state.items.filter((t) => S(t).ok)\n  audit.send({ got })\n  state.ticked = 1\n})\n",
 ];
 
 /// The steps that can fail [`PLACED`] is written with: `S(x)` becomes each.
@@ -270,4 +275,14 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "client-credentials, http_request-19 (onto request-0) and json_parse-29 (onto request-0)",
     "loyalty, collection_put-37 (onto request-10)",
     "trading-bot, collection_put-162 (onto action-101)",
+    // S2 3, a list method's function that can fail (`csv_parse` in remittance-mail's flatMap, the
+    // parse in placed 9's `read`): the method is a step that can fail, so the lines below it are
+    // on its chain. A write moved off it onto the handler's start is a piece beside a failure,
+    // and the other branch's write moved onto it (guard-125, remittance-mail's link past its
+    // flatMap) is tied past a step its branch never reaches: no line of text says either.
+    "remittance-mail, collection_put-41 (onto guard-125)",
+    "remittance-mail, collection_put-41 (onto guard-125) and map-59 (onto const-61)",
+    "remittance-mail, collection_put-41 (onto guard-125) and collection_put-94 (onto on_mail-24)",
+    "placed 9 with JSON.parse, store_write-14 (onto request-0)",
+    "placed 9 with JSON.parse, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
 ];

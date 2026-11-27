@@ -10588,35 +10588,35 @@
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/batch"), "… #b40f3ad22fe889ca | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
   [0, 1] List([]) | ·
   [0, 2] List([])
-  [0, 150] Boolean(true)
+  [0, 151] Boolean(true)
   [0, 3] ·
   [0, 4] Number(1000.0)
   [0, 5] ·
-  [0, 151] Boolean(false)
-  [0, 182] Boolean(false)
-  [0, 183] Boolean(false)
-  [0, 184] Boolean(true)
-  [0, 185] Record({})
-  [0, 186] Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140, each IBAN as one… #2a64ae745e15ff33
-  [0, 187] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 188] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 192] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 193] Boolean(false)
-  [0, 194] Boolean(true)
-  [0, 195] Record({})
-  [0, 196] Record({})
-  [0, 203] Record({})
-  [0, 204] Boolean(false)
-  [0, 205] Boolean(true)
-  [0, 206] Number(400.0)
-  [0, 207] Number(400.0)
-  [0, 212] Number(400.0)
-  [0, 213, 0] Record({})
-  [0, 213, 1] Record({"status": Number(400.0)})
-  [0, 213, 2] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #b11f3bccc45911df
-  [0, 213, 3] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
-  [0, 213, 4] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
-  [0, 213] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 152] Boolean(false)
+  [0, 185] Boolean(false)
+  [0, 186] Boolean(false)
+  [0, 187] Boolean(true)
+  [0, 188] Record({})
+  [0, 189] Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140, each IBAN as one… #2a64ae745e15ff33
+  [0, 190] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 191] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 195] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 196] Boolean(false)
+  [0, 197] Boolean(true)
+  [0, 198] Record({})
+  [0, 199] Record({})
+  [0, 206] Record({})
+  [0, 207] Boolean(false)
+  [0, 208] Boolean(true)
+  [0, 209] Number(400.0)
+  [0, 210] Number(400.0)
+  [0, 215] Number(400.0)
+  [0, 216, 0] Record({})
+  [0, 216, 1] Record({"status": Number(400.0)})
+  [0, 216, 2] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #b11f3bccc45911df
+  [0, 216, 3] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 216, 4] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 216] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
   [0] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
   => Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
 == payment-batch · POST /batch · input 1
@@ -10627,31 +10627,31 @@
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #24e5440566d5fd60 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | ·
   [0, 1] · | Record({"message": Text("csv_parse: the text is not valid CSV"), "name": Text("Error")})
   [0, 2] ·
-  [0, 150] Boolean(false)
-  [0, 182] Boolean(false)
-  [0, 183] Boolean(false)
-  [0, 184] Boolean(true)
-  [0, 185] Record({})
-  [0, 186] Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140, each IBAN as one… #2a64ae745e15ff33
-  [0, 187] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 188] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 192] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 193] Boolean(false)
-  [0, 194] Boolean(true)
-  [0, 195] Record({})
-  [0, 196] Record({})
-  [0, 203] Record({})
-  [0, 204] Boolean(false)
-  [0, 205] Boolean(true)
-  [0, 206] Number(400.0)
-  [0, 207] Number(400.0)
-  [0, 212] Number(400.0)
-  [0, 213, 0] Record({})
-  [0, 213, 1] Record({"status": Number(400.0)})
-  [0, 213, 2] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #b11f3bccc45911df
-  [0, 213, 3] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
-  [0, 213, 4] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
-  [0, 213] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 151] Boolean(false)
+  [0, 185] Boolean(false)
+  [0, 186] Boolean(false)
+  [0, 187] Boolean(true)
+  [0, 188] Record({})
+  [0, 189] Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140, each IBAN as one… #2a64ae745e15ff33
+  [0, 190] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 191] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 195] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 196] Boolean(false)
+  [0, 197] Boolean(true)
+  [0, 198] Record({})
+  [0, 199] Record({})
+  [0, 206] Record({})
+  [0, 207] Boolean(false)
+  [0, 208] Boolean(true)
+  [0, 209] Number(400.0)
+  [0, 210] Number(400.0)
+  [0, 215] Number(400.0)
+  [0, 216, 0] Record({})
+  [0, 216, 1] Record({"status": Number(400.0)})
+  [0, 216, 2] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #b11f3bccc45911df
+  [0, 216, 3] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 216, 4] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 216] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
   [0] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
   => Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
 == payment-batch · POST /batch · input 2
@@ -10662,31 +10662,31 @@
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #658a5b4a2d5e930f | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | ·
   [0, 1] · | Record({"message": Text("csv_parse: the text is not valid CSV"), "name": Text("Error")})
   [0, 2] ·
-  [0, 150] Boolean(false)
-  [0, 182] Boolean(false)
-  [0, 183] Boolean(false)
-  [0, 184] Boolean(true)
-  [0, 185] Record({})
-  [0, 186] Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140, each IBAN as one… #2a64ae745e15ff33
-  [0, 187] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 188] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 192] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
-  [0, 193] Boolean(false)
-  [0, 194] Boolean(true)
-  [0, 195] Record({})
-  [0, 196] Record({})
-  [0, 203] Record({})
-  [0, 204] Boolean(false)
-  [0, 205] Boolean(true)
-  [0, 206] Number(400.0)
-  [0, 207] Number(400.0)
-  [0, 212] Number(400.0)
-  [0, 213, 0] Record({})
-  [0, 213, 1] Record({"status": Number(400.0)})
-  [0, 213, 2] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #b11f3bccc45911df
-  [0, 213, 3] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
-  [0, 213, 4] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
-  [0, 213] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 151] Boolean(false)
+  [0, 185] Boolean(false)
+  [0, 186] Boolean(false)
+  [0, 187] Boolean(true)
+  [0, 188] Record({})
+  [0, 189] Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140, each IBAN as one… #2a64ae745e15ff33
+  [0, 190] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 191] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 195] Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and reference of 1 to 140,… #6841beaff97a816b
+  [0, 196] Boolean(false)
+  [0, 197] Boolean(true)
+  [0, 198] Record({})
+  [0, 199] Record({})
+  [0, 206] Record({})
+  [0, 207] Boolean(false)
+  [0, 208] Boolean(true)
+  [0, 209] Number(400.0)
+  [0, 210] Number(400.0)
+  [0, 215] Number(400.0)
+  [0, 216, 0] Record({})
+  [0, 216, 1] Record({"status": Number(400.0)})
+  [0, 216, 2] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #b11f3bccc45911df
+  [0, 216, 3] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 216, 4] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
+  [0, 216] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
   [0] Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
   => Record({"body": Record({"error": Text("not a CSV of payouts a pain.001 takes: id,name,iban,amount,reference, each id of 1 to 35 characters, each name and refere… #182c8618edd7f4d3
 == payment-batch · POST /status · input 0

@@ -34,11 +34,10 @@ pub(super) struct Debt {
 // failed, a function's writes and starts with the rest, so neither is a difference any more.
 // L (what a list's function makes is dropped) was struck by C3: a list's function hands out
 // what it makes, once per item (core's `did`).
-/// G, new in the list grid (2026-11-22): a list's function goes on past an item that fails.
-pub(super) const A_LISTS_FUNCTION_GOES_PAST_A_FAILURE: Debt = Debt {
-    name: "a list's function goes on past an item that fails",
-    says: "map, filter, groupBy and the others call their function on the items after one whose function fails, and make its starts and requests there, where JavaScript stops at the item that throws",
-};
+// G (a list's function goes on past an item that fails, new in the list grid 2026-11-22) was
+// struck by S2 3 (2026-11-27): a list method's function whose line fails outside a `try` gives its
+// failure through the method, which applies no item after it, and the line holding the method
+// fails as any step that can fail does (core's `Did::failure`, lower.rs `lambda`).
 // "a findLast starts and asks in the items' order" was struck by C3: each application asks at
 // the order it is made in.
 /// New in the list grid (2026-11-22): a reviver or replacer that gives nothing puts null there.
@@ -109,15 +108,14 @@ pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
 // a step that can fail outside a `try` ends the route where it fails, as JavaScript's throw does,
 // and the route answers 500 (row 11 does as JavaScript does; the grids' 15 site runs and 30 runs
 // owed under it before are none). Since 2b (2026-11-26) a function's body, an action's and every
-// other handler's too, and a function's failure ends its caller (rows 24 to 27). A list method's
-// function, a lambda's, doesn't yet: "a list's function goes on past an item that fails" below.
+// other handler's too, and a function's failure ends its caller (rows 24 to 27). Since S2 3
+// (2026-11-27) a list method's function too, through the method (row 16).
 
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
     &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
     &A_READ_IS_ASKED_PAST_A_RETURN,
     &AN_UNUSED_READ_IS_NOT_ASKED,
-    &A_LISTS_FUNCTION_GOES_PAST_A_FAILURE,
     &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
@@ -384,7 +382,7 @@ fn rows() -> Vec<Row> {
             // question (B), so only what it does is compared.
             answer: false,
             javascript: "starts ping; writes pinged = 1",
-            today: Today::Differs(&A_LISTS_FUNCTION_GOES_PAST_A_FAILURE, "starts ping, ping; writes pinged = 1, pinged = 2"),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -1066,7 +1064,6 @@ const COLUMNS: &[(&str, Column)] = &[
     (A_CHOICES_TEST_IS_READ_PAST_A_RETURN.name, Column::Reached),
     (A_READ_IS_ASKED_PAST_A_RETURN.name, Column::Reached),
     (AN_UNUSED_READ_IS_NOT_ASKED.name, Column::Reached),
-    (A_LISTS_FUNCTION_GOES_PAST_A_FAILURE.name, Column::ListOrder),
     (A_REVIVERS_NOTHING_IS_NULL.name, Column::ListOrder),
     (A_FOLD_STOPS_AT_NOTHING.name, Column::ListOrder),
     (A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING.name, Column::Value),
