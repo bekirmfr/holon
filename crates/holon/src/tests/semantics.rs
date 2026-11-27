@@ -774,8 +774,11 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
 }
 
 /// The marks the run of `POST /r<i>` left, read from what the log gained: what the run performed,
-/// the requests it sent, and the runs of `ping` it started.
-fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usize), body: &str, seen: &mut Option<u64>, failed: &mut Option<String>) -> String {
+/// the requests it sent, and the runs of `ping` it started. Where its text logs a line
+/// (`line_expected`), that line is waited for.
+#[allow(clippy::too_many_arguments)]
+fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usize), body: &str, line_expected: bool, seen: &mut Option<u64>, failed: &mut Option<String>) -> String {
+    let lines_of = |seq: &serde_json::Value| body_json(route(state, &req("GET", &format!("/deployments/{slug}/logs?run={seq}"), vec![])));
     *failed = None;
     run_one(state, slug, block, at, body);
     let after = seen.map(|seq| format!("after={seq}&")).unwrap_or_default();
@@ -786,6 +789,14 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
         let ran = |g: &serde_json::Value| g["entries"].as_array().is_some_and(|e| e.iter().any(|e| e["kind"] == "websocket"));
         assert!(soon(|| ran(&read())), "a websocket message to /r{} of {slug} wasn't run", at.0);
         gained = read();
+        // Its console lines are written beside its record after the record is in the log
+        // (firing.rs `push`, `logs.write` past `log.with`), on that thread too: where its text
+        // logs a line, they are waited for, up to `soon`'s limit. One that never comes shows
+        // below as a mark missing.
+        if line_expected {
+            let seq = gained["entries"].as_array().and_then(|e| e.iter().find(|e| e["kind"] == "websocket")).map(|e| e["seq"].clone()).expect("its run");
+            let _ = soon(|| lines_of(&seq)["lines"].as_array().is_some_and(|l| !l.is_empty()));
+        }
         SOCKETS.with(|s| s.borrow_mut().drain(..).for_each(|mut ws| drop(ws.close(None))));
     }
     let entries = gained["entries"].as_array().unwrap();
@@ -842,7 +853,7 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
             marks.push("k");
         }
         // A line is no effect a run performed: it is kept beside the runs, under its run's seq.
-        let lines = body_json(route(state, &req("GET", &format!("/deployments/{slug}/logs?run={}", e["seq"]), vec![])));
+        let lines = lines_of(&e["seq"]);
         if lines["lines"].as_array().is_some_and(|l| !l.is_empty()) {
             marks.push("l");
         }
@@ -1439,7 +1450,7 @@ fn grid(block: Block) {
                                 let request = REQUESTS[r];
                                 let at = || format!("{}{} | {} | {} | request {r}, {request}", if *alone { "[read alone] " } else { "" }, case.shape, case.mark, case.condition);
                                 let mut failed = None;
-                                let did = flow_does(state, &slug, block, (*i, j, w), request, &mut seen, &mut failed);
+                                let did = flow_does(state, &slug, block, (*i, j, w), request, read.marks.contains('l'), &mut seen, &mut failed);
                                 t.runs += 1;
                                 assert!(!read.threw, "as a flow reads it, nothing throws: {} | {} | {request}", case.shape, case.condition);
                                 // A handler other than a route's whose throw nothing caught is a
