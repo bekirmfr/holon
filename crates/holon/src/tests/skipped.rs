@@ -33,7 +33,10 @@ const ORIGINS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("tied to a value not there", "if (req.json.v !== undefined) {\n{S}\n}\nreturn \"end\"", "req.json.v", r#"{}"#, None),
     ("a throw its own catch took", "try {\nif (req.json.n <= 0) throw new Error(\"no\")\n{S}\n} catch {\nreturn \"bad\"\n}\nreturn \"end\"", "req.json.n", r#"{"n":0}"#, None),
     ("a missing field in a try", "try {\nconst n = req.json.n + 1\n{S}\n} catch {\nreturn \"bad\"\n}\nreturn \"end\"", "n", r#"{}"#, Some("missing")),
-    ("a function that throws", "{S}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, Some("failed")),
+    // Outside a `try`, the line's doing is past the line's own step that can fail (S2 3), as
+    // JavaScript makes it: where the function throws, the effect isn't reached, as below a return.
+    ("a function that throws", "{S}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, None),
+    ("a function that throws in a try", "try {\n{S}\n} catch {\nreturn \"bad\"\n}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, Some("failed")),
     ("a map, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.map((i) => i.n)", r#"{"items":[{"m":1}]}"#, Some("missing")),
     ("a fold, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.reduce((a, i) => a + i.n, 0)", r#"{"items":[{"m":1}]}"#, Some("missing")),
     // A function given a value too large for the record to keep and a state read for the first

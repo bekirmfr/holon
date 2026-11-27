@@ -861,6 +861,17 @@ impl<'a> Lowerer<'a> {
     /// is taken (`branch_ties`), that tie on the call's own place in the text.
     fn tie(&mut self, v: &Val, id: &str, span: Span) -> R<()> {
         let v = match self.cur().branch_ties.get(id).cloned() {
+            // Past a step that can fail, the line's reach is a link of the chain (`link`): the
+            // branch is tied where it is taken over the block's own reach, held to the chain,
+            // outermost, `when(has_value(link), guard(taken, reach))`, as a line below the step
+            // that makes the call in an `if` is: so either text reads as the same steps (S2 3).
+            Some(taken) if matches!(v, Val::Out { id: l, .. } if self.cur().links.iter().any(|k| matches!(k, Val::Out { id, .. } if id == l))) && self.cur().reach.is_some() => {
+                let at = self.spans.get(id).copied().unwrap_or(span);
+                let reach = self.cur().reach.clone().expect("checked");
+                let arm = self.node_with("guard", &[], &[("cond", taken), ("value", reach)], at)?;
+                let has = self.node_with("has_value", &[], &[("value", v.clone())], at)?;
+                self.node_with("guard", &[], &[("cond", has), ("value", arm)], at)?
+            }
             Some(taken) => {
                 let at = self.spans.get(id).copied().unwrap_or(span);
                 self.node_with("guard", &[], &[("cond", taken), ("value", v.clone())], at)?
@@ -1118,11 +1129,23 @@ impl<'a> Lowerer<'a> {
             }
         }
         let before = self.cur().created.len();
+        // The line's own steps that can fail go on the chain right after those above it, unless
+        // it is in a `finally`, whose lines are past fewer (then they keep the line's depth).
+        let in_order = depth == self.cur().uncaught.len();
         self.stmt_tied(s, depth)?;
         let placed: Vec<String> = self.cur().created[before..].to_vec();
-        if depth > 0 {
-            for id in &placed {
-                self.frame().chained.entry(id.clone()).or_insert(depth);
+        // JavaScript reads a line left to right and stops at the part that fails: what the line
+        // does after a step of its own that can fail (a call it makes, a write of what it
+        // computed) is past that step too, as the next line's is. The steps are placed in the
+        // order the line reads them, so each is past those placed before it.
+        let mut own = 0;
+        for id in &placed {
+            let at = depth + own;
+            if at > 0 {
+                self.frame().chained.entry(id.clone()).or_insert(at);
+            }
+            if in_order && self.uncaught_step(id) && !self.cur().uncaught.iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
+                own += 1;
             }
         }
         self.chain_past(&placed, s.span)

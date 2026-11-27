@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A step that can fail inside an `if`, or above a branch that calls a function, deploys.**
+  A route with `if (req.json.c) { const parsed = JSON.parse(req.json.text); ++state.w }`, or with
+  `const got = req.json.c ? rec("a") : undefined` below a `JSON.parse`, used to be refused at
+  deploy: "written back from its steps, this text reads as another flow". Now it deploys and runs
+  as JavaScript runs it: where the text isn't JSON the route answers 500 and neither the write
+  nor the call is made; where it is, both are. A line is also read left to right: in
+  `state.total = JSON.parse(text).n` or `audit.send(JSON.parse(text))` the write or the send isn't
+  reached where that line's own parse fails, so the run's record no longer lists it as held for a
+  value that didn't arrive, as it lists nothing below a `return`. Who notices: an author whose
+  text put a step that can fail in one of these places, refused before; nothing that deployed
+  before answers differently.
+
 - **What a secret only steers is kept, and said.** In
   `if (text_length(k) > 10) { ++state.long }`, or below `const t = base64(k)` (which fails on a
   character past Latin-1), the write used to be refused, and `holon check` said "would write its

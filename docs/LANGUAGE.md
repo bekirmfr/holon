@@ -2995,7 +2995,10 @@ no value it tests says (`typeof JSON.parse(t)`, which is `"undefined"` where the
 **A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
 `xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps) ends the handler
 where it fails, as JavaScript's throw does: the lines below it run only where it didn't fail, and
-those above it are kept. This holds in every handler (a route, a clock, a queue, a file, a mail, a
+those above it are kept. A line is read left to right, as JavaScript reads it: what the line itself
+does (`state.total = JSON.parse(text).n`, `audit.send(JSON.parse(text))`) is done only where its
+own step didn't fail; a call in an `if` or in a branch of `?:` below the step, only where the step
+didn't fail and the branch is taken. This holds in every handler (a route, a clock, a queue, a file, a mail, a
 feed, a socket, an action) and in a function. A route answers 500 with the step's fixed words
 (`{"error": "JSON.parse: the text is not valid JSON"}`). A function's failure is its call's: the
 caller's lines below the call don't run, as JavaScript's exception goes on up, and a `try` with a

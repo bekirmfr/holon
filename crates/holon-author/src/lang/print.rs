@@ -513,11 +513,20 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             && (own_trigger(src)
                 || matches!(src, Src::Node { id, output } if (output == "request" && by_id.get(id.as_str()).is_some_and(|n| n.is_template("request") || n.is_template("websocket"))) || (output == "now" && by_id.get(id.as_str()).is_some_and(|n| n.is_template("every"))) || (output == "file" && by_id.get(id.as_str()).is_some_and(|n| n.is_template("on_file"))) || (output == "message" && by_id.get(id.as_str()).is_some_and(|n| n.is_template("on_mail") || n.is_template("on_queue"))) || (output == "event" && by_id.get(id.as_str()).is_some_and(|n| n.is_template("on_feed"))) || (output == "input" && by_id.get(id.as_str()).is_some_and(|n| n.is_template("action"))) || passes_trigger(id)))
     };
-    // A pass-through that feeds only ties goes, with the `true` it holds.
+    // A pass-through that feeds only ties goes, with the `true` it holds; so does one that feeds
+    // the chain's links too, `guard(!has_value(failed), t)` past a step that can fail in a
+    // function, whose reach is its trigger (lower.rs `link`): the text says the chain by order,
+    // and the links go with it.
+    let chain_link = |id: &str| {
+        by_id.get(id).is_some_and(|n| n.data.name == "guard")
+            && matches!(into(id, "cond"), Some(Src::Node { id: not, .. }) if by_id.get(not.as_str()).is_some_and(|n| n.data.name == "not")
+                && matches!(into(not, "v"), Some(Src::Node { id: has, .. }) if by_id.get(has.as_str()).is_some_and(|n| n.data.name == "has_value")
+                    && matches!(into(has, "value"), Some(Src::Node { output, .. }) if output == holon_core::FAILED)))
+    };
     let mut gone: HashSet<String> = HashSet::new();
     for n in &nodes {
         let feeds: Vec<&BlockWire> = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).collect();
-        if passes_trigger(&n.id) && !feeds.is_empty() && feeds.iter().all(|(_, _, input)| input == TRIGGER) {
+        if passes_trigger(&n.id) && !feeds.is_empty() && feeds.iter().all(|(_, to, input)| input == TRIGGER || (input == "value" && chain_link(to))) {
             gone.insert(n.id.clone());
             if let Some(Src::Node { id: c, .. }) = into(&n.id, "cond")
                 && wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if id == c)).count() == 1
@@ -580,6 +589,9 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     let mut in_arm: HashSet<String> = HashSet::new();
     // Each tie that goes, with the call it held: it is on that call's line (`place_beside`).
     let mut arm_gone: HashMap<String, String> = HashMap::new();
+    // (A step in a branch below a step that can fail is tied where the branch is taken over the
+    // block's reach, held to the chain, `when(has_value(link), guard(taken, reach))`, lower.rs
+    // `tie`: the hold goes in `without_chain_holds`, and the tie is the one below.)
     for n in &nodes {
         if !n.data.inputs.iter().any(|p| p.name == TRIGGER) {
             continue;
@@ -966,6 +978,13 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
             left.push((ids, step));
         }
     }
+    // A guard whose readers are triggers alone, its test not a `has_value` (a branch's tie).
+    let arm_tie = |id: &str| {
+        leaf(id, "guard")
+            && !matches!(into(id, "cond"), Some(Src::Node { id: c, .. }) if leaf(c, "has_value"))
+            && feeds(id) > 0
+            && wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if f == id)).all(|(_, _, i)| i == TRIGGER)
+    };
     let mut holds: HashMap<String, (Src, String, String)> = HashMap::new();
     for n in &nodes {
         if !leaf(&n.id, "guard") {
@@ -973,7 +992,11 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
         }
         let Some(Src::Node { id: has, .. }) = into(&n.id, "cond") else { continue };
         let Some(Src::Node { id: l, .. }) = into(has, "value") else { continue };
-        let all_triggers = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).all(|(_, _, i)| i == TRIGGER);
+        // Read by triggers, or as the reach of a branch's tie, `guard(taken, hold)`, which feeds
+        // triggers alone: a step in a branch below a step that can fail, past a wait (lower.rs
+        // `taken_when` over the held reach). The text says both by place: the branch, and the
+        // order.
+        let all_triggers = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).all(|(_, to, i)| i == TRIGGER || (i == "value" && arm_tie(to)));
         // One read by nothing isn't a hold the text made (`Chain::leftover`): it stays as it is.
         if leaf(has, "has_value") && feeds(has) == 1 && link(l) && all_triggers && feeds(&n.id) > 0
             && let Some(v) = into(&n.id, "value")
@@ -985,16 +1008,21 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
         return (nodes, wires, vec![], left);
     }
     let mut held: ChainHeld = Vec::new();
+    // What a branch's tie triggers: the steps the held reach stands for, through it.
+    let tied_by = |g: &str| -> Vec<String> { wires.iter().filter(|(s, _, i)| i == TRIGGER && matches!(s, Src::Node { id, .. } if id == g)).map(|(_, to, _)| to.clone()).collect() };
     let wires: Vec<BlockWire> = wires
-        .into_iter()
+        .iter()
         .filter(|(_, to, _)| !holds.contains_key(to) && !holds.values().any(|(_, has, _)| has == to))
-        .map(|(s, to, input)| match &s {
+        .map(|(s, to, input)| match s {
             Src::Node { id, .. } if holds.contains_key(id) => {
                 let (v, has, l) = &holds[id];
-                held.push((to.clone(), l.clone(), [id.clone(), has.clone()]));
-                (v.clone(), to, input)
+                let steps = if input == "value" && arm_tie(to) { tied_by(to) } else { vec![to.clone()] };
+                for step in steps {
+                    held.push((step, l.clone(), [id.clone(), has.clone()]));
+                }
+                (v.clone(), to.clone(), input.clone())
             }
-            _ => (s, to, input),
+            _ => (s.clone(), to.clone(), input.clone()),
         })
         .collect();
     (nodes, wires, held, left)
@@ -2935,16 +2963,17 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     }
 
     /// Whether `node` is a step on the chain (`Chain::step_at`) whose value goes, by steps that
-    /// fold into one expression with it, into a step tied past it: folded in, it would be on that
-    /// step's line, which the lowering reads as above the step (the canvas writes it on a line of
-    /// its own, with a name).
+    /// fold into one expression with it, into a step tied past a later one: folded in, it would be
+    /// on that step's line, above the later step (the canvas writes it on a line of its own, with
+    /// a name). One tied past it alone may take it on its line: the lowering reads a line's
+    /// doing past the line's own steps to its left (lower.rs `stmt`).
     fn read_past_itself(&self, node: &Node) -> bool {
         let Some(&k) = self.g.chain.step_at.get(&node.id) else { return false };
         let mut todo = vec![node.id.clone()];
         let mut seen: HashSet<String> = HashSet::new();
         while let Some(id) = todo.pop() {
             for (to, _) in self.g.uses(&id) {
-                if self.g.chain.tie_at.get(to).is_some_and(|&t| t >= k) {
+                if self.g.chain.tie_at.get(to).is_some_and(|&t| t > k) {
                     return true;
                 }
                 let n = self.g.node(to);
@@ -3929,16 +3958,22 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         while i < stmts.len() {
             let mut t = ties(&stmts[i]);
             // A line tied past steps that can fail on the same line, to their right: what
-            // `a ?? b` falls back to past `a` (lower.rs `fallback`, 2f), which JavaScript runs left
-            // to right. It says its ties as the line's first; the read back is checked whole.
+            // `a ?? b` falls back to past `a` (lower.rs `fallback`, 2f), and what a line does after
+            // a step of its own (lower.rs `stmt`), which JavaScript runs left to right. It says
+            // its ties as the line's first; the read back is checked whole.
             let own = steps(&stmts[i]).len();
-            if t.len() > 1 && t.first() == Some(&past.len()) && t.last().is_some_and(|&k| k <= past.len() + own) {
+            if own > 0 && !t.is_empty() && t.first().is_some_and(|&k| k >= past.len()) && t.last().is_some_and(|&k| k <= past.len() + own) {
                 t = BTreeSet::from([past.len()]);
             }
             let first_off = all(&stmts[i]).into_iter().find(|id| chain.tie_at.get(id).is_some_and(|&k| k != past.len()));
             match (t.len(), t.iter().next().copied()) {
                 (0, _) => {}
                 (1, Some(k)) if k == past.len() => {}
+                // A block (an `if`'s, a `try`'s) whose own lines say the chain in their order:
+                // each written after exactly the steps above it, the block's own included, as
+                // lower.rs `stmt` counts them line by line inside a block too. JavaScript runs a
+                // block's lines in order and stops at the one that fails.
+                _ if t.iter().all(|&k| k >= past.len()) && self.block_in_order(&stmts[i], past.len(), &step_at).is_some() => {}
                 (1, Some(k)) if k < past.len() && steps(&stmts[i]).is_empty() && self.made_before(&stmts[i], &out[past[k].1..]) && !self.reads_any(&stmts[i], &out[past[k].1..]) => {
                     // Read nothing of the statements from the one with step k + 1 on, and made
                     // before them: written above them, where its line says its tie, as its author
@@ -4014,6 +4049,26 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             i += 1;
         }
         Ok(out)
+    }
+
+    /// Whether the lines of `s`, a block or a line, say the chain in their order, starting past
+    /// `from` steps that can fail: each line tied past exactly the steps written above it (its
+    /// own on its line too, left to right, as [`Self::chain_in_order`] takes a line's), each step
+    /// at its place on the chain. The steps past `s`'s end, if so.
+    fn block_in_order(&self, s: &Stmt, from: usize, step_at: &HashMap<String, usize>) -> Option<usize> {
+        let chain = &self.g.chain;
+        let ties: BTreeSet<usize> = s.nodes.iter().filter_map(|id| chain.tie_at.get(id).copied()).collect();
+        let own: Vec<&String> = s.nodes.iter().filter(|id| step_at.contains_key(*id)).collect();
+        let ok_ties = ties.iter().all(|&k| k == from) || (ties.first().is_some_and(|&k| k >= from) && ties.last().is_some_and(|&k| k <= from + own.len()));
+        let ok_steps = own.iter().all(|id| step_at.get(*id).is_some_and(|&p| p > from && p <= from + own.len()));
+        if !ok_ties || !ok_steps {
+            return None;
+        }
+        let mut at = from + own.len();
+        for k in &s.kids {
+            at = self.block_in_order(k, at, step_at)?;
+        }
+        Some(at)
     }
 
     /// A new statement starts: nothing rendered into it yet.

@@ -248,6 +248,10 @@ const SHAPES: &[(&str, &str)] = &[
     ("in a try without a catch, a return above", "if ({C}) return \"stopped\"\ntry {\n{E}\n} finally {\n++state.o\n}\nreturn \"end\""),
     ("a branch of ?:, read only in a branch", "const got = {C} ? {V} : undefined\nreturn req.json.d ? got : \"no\""),
     ("a branch of ?: past a return", "if (req.json.d) return \"stopped\"\nconst got = {C} ? {V} : undefined\nreturn \"end\""),
+    // A step that can fail in each place a text forces an order past it (S2 3): in an `if`, a line
+    // below it there; and before a branch of `?:`, the branch's call below it.
+    ("after a failure in an if, no try", "if ({C}) {\nconst parsed = JSON.parse(req.body)\n{E}\n}\nreturn \"end\""),
+    ("a branch of ?: after a failure, no try", "const parsed = JSON.parse(req.body)\nconst got = {C} ? {V} : undefined\nreturn \"end\""),
 ];
 
 /// A handler of the grid: where it comes from, its body, and its body as a flow reads it.
@@ -289,7 +293,7 @@ fn cases() -> Vec<Case> {
                 // Each ends the run as a failed one, saying why (S2 2f): JavaScript's own throw,
                 // and the parse's, by a word its failure says.
                 let read = match *shape {
-                    "after a failure, no try" => read.replace("const parsed = JSON.parse(req.body)\n", "const parsed = PARSED(req.body)\nif (parsed === undefined) throw new Error(\"JSON.parse\")\n"),
+                    "after a failure, no try" | "after a failure in an if, no try" | "a branch of ?: after a failure, no try" => read.replace("const parsed = JSON.parse(req.body)\n", "const parsed = PARSED(req.body)\nif (parsed === undefined) throw new Error(\"JSON.parse\")\n"),
                     _ => read,
                 };
                 out.push(Case { shape, mark, condition, body: fill(condition), read: neither(&read) });
@@ -911,12 +915,10 @@ const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
     // and mails is refused everywhere: "state.set(f, …)'s answer is used, which TypeScript can't
     // say".
     ("the printer can't write back a function that writes state and then sends, queues and mails", None, |c| matches!(c.mark, "fa" | "fa2")),
-    // Found by S2 2f (2026-11-26), when another flow's action called (`k`) became the grid's first
-    // effect that can fail: `if (c) throw new Error("no")` above a line that can fail outside a
-    // `try` is written with that line above the throw's guard, which then reads as held past the
-    // line's failure. Any step that can fail does the same (`JSON.parse(req.body)` in its place,
-    // checked by hand); a throw tied to a step's failure in a try is written in its try (2e).
-    ("the printer writes a line that can fail above an if's throw", None, |c| c.shape == "after a throw, no try" && c.mark == "k"),
+    // Struck by S2 3 (2026-11-27): "the printer writes a line that can fail above an if's throw"
+    // (found by S2 2f, another flow's action called below `if (c) throw new Error("no")` outside a
+    // `try`). With a line's order tied by the lowering and written back by the printer as one
+    // rule, the route grid's round trip takes every such handler.
 ];
 
 /// The debt a run that differs is owed under, by its case and request and the difference, mark by

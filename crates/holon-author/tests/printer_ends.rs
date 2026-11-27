@@ -119,11 +119,34 @@ const PIECES: &[&str] = &[
     "function read(t) {\n  const p = JSON.parse(t)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  audit.send({ after: 1 })\n  const again = read(req.json.more)\n  other.send({ again })\n  return got\n})\n",
 ];
 
+/// A step that can fail in each place a text can put one below another line or another such
+/// step, `S(…)` standing for the step: in an `if` with a line below it, inside the `if` and after;
+/// second, under an `if`, past a first; in a branch of `?:` past a first; past a wait, in a
+/// branch, with a wait after; in a function called under an `if`, with a line below the call.
+/// Each is written with every step of [`STEPS`] in `S`'s place, and each must print back as
+/// written, rewired or not.
+const PLACED: &[&str] = &[
+    "route.post(\"/go\", (req) => {\n  if (req.json.c !== undefined) {\n    const r = S(req.json.t)\n    state.f = r.status\n  }\n  state.after = 1\n  return \"end\"\n})\n",
+    "route.post(\"/go\", (req) => {\n  let fresh\n  if (req.json.c !== undefined) {\n    const r = S(req.json.t)\n    fresh = { saw: JSON.parse(r.body).json }\n  }\n  state.f = fresh\n  return \"end\"\n})\n",
+    "route.post(\"/go\", (req) => {\n  const r = S(req.json.t)\n  if (r.status === 200) {\n    state.o = { id: JSON.parse(r.body).id }\n    state.w = 1\n  }\n  return \"end\"\n})\n",
+    "route.post(\"/go\", (req) => {\n  const r = req.json.gap > 0 ? S(req.json.t) : undefined\n  const got = (r.status === 200 ? JSON.parse(r.body) : undefined) ?? []\n  state.n = { n: got.map((t) => t.size).length }\n  return \"end\"\n})\n",
+    "route.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nroute.post(\"/next/:token\", () => \"ok\", { resumes: \"next\" })\n\nexport const job = action(async (asked) => {\n  const go = await event(\"go\", { expires: \"1d\" })\n  const sent = S(asked.a)\n  const checked = asked.check ? S(asked.b) : undefined\n  const next = await event(\"next\", { expires: \"1d\" })\n  audit.send({ checked, next: next.method })\n  return { done: asked.id }\n})\n",
+    "function ask(x) {\n  const r = S(x)\n  state.asked = r.status\n  return r.status\n}\n\nroute.post(\"/go\", (req) => {\n  let got = 0\n  if (req.json.c) {\n    got = ask(req.body)\n  }\n  state.got = got\n  return \"end\"\n})\n",
+];
+
+/// The steps that can fail [`PLACED`] is written with: `S(x)` becomes each.
+const STEPS: &[(&str, &str)] = &[("JSON.parse", "JSON.parse(")];
+
 #[test]
 fn the_printer_ends_on_every_rewired_canvas() {
-    let head = "import { action, every, flow, route } from \"holon\"\nimport state from \"state\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { port: 19700 })\n\n";
+    let head = "import { action, event, every, flow, route } from \"holon\"\nimport state from \"state\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { port: 19700 })\n\n";
     let mut texts: Vec<(String, String)> = holon_author::samples::samples().iter().map(|s| (s.name.to_string(), s.text.to_string())).collect();
     texts.extend(PIECES.iter().enumerate().map(|(i, p)| (format!("piece {}", i + 1), format!("{head}{p}"))));
+    for (i, p) in PLACED.iter().enumerate() {
+        for (name, call) in STEPS {
+            texts.push((format!("placed {} with {name}", i + 1), format!("{head}{}", p.replace("S(", call))));
+        }
+    }
     // And the round trip's own cases (tests/agree).
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/agree");
     let mut files: Vec<_> = std::fs::read_dir(&dir).expect("tests/agree").filter_map(|e| e.ok()).map(|e| e.path()).collect();
@@ -136,6 +159,8 @@ fn the_printer_ends_on_every_rewired_canvas() {
     let mut read_back: Vec<String> = Vec::new();
     // Canvases printed differently in the same process (`TIMES` prints each).
     let mut unsteady: Vec<String> = Vec::new();
+    // Texts whose own canvas, not rewired, the printer refused.
+    let mut as_written: Vec<String> = Vec::new();
     for (name, text) in &texts {
         let l = ts::compile(text).unwrap_or_else(|e| panic!("{name}: {e}"));
         // The way in, too: the same text gives the same steps every time it is read.
@@ -181,6 +206,10 @@ fn the_printer_ends_on_every_rewired_canvas() {
                 }
             };
             match first {
+                // The canvas as its text made it prints: a text the reader takes, the printer
+                // writes back (lang::compile refuses the rest, so a sample or a case here that
+                // compiles and is refused is the printer's to fix).
+                Err(e) if what == "nothing" => as_written.push(format!("{name}: {e}")),
                 Err(e) => {
                     refused += 1;
                     if e.contains("run another flow than the canvas shows") {
@@ -201,6 +230,7 @@ fn the_printer_ends_on_every_rewired_canvas() {
     }
     println!("{prints} prints of rewired canvases: {written} written, {refused} refused ({} as reading back as another flow), {} another flow, {} unsteady", read_back.len(), wrong.len(), unsteady.len());
     assert!(prints > 100, "too few shapes to hold anything: {prints}");
+    assert!(as_written.is_empty(), "{} texts' own canvases refused by the printer:\n{}", as_written.len(), as_written.join("\n"));
     // The same canvas gives the same text, or the same refusal, every time it is printed.
     assert!(unsteady.is_empty(), "{} canvases print differently each time:\n{}", unsteady.len(), unsteady.join("\n"));
     // No text is another flow: the printer refuses one that would read back so.
@@ -225,13 +255,19 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "cache-aside, http_request-4 (onto request-0)",
     "cache-aside, json_parse-6 (onto request-0)",
     "client-credentials, json_parse-29 (onto request-0)",
-    // 2b.
-    "client-credentials, http_request-19 (onto guard-22) and json_parse-29 (onto request-0)",
+    // (2b's "http_request-19 (onto guard-22) and json_parse-29 (onto request-0)" struck by S2 3:
+    // its steps renumbered by the new links, that move is no longer refused as another flow.)
     "early-answer-above-wait.holon.ts, channel_send-16 (onto await-3)",
     // 2e: its sample, a call of `quantity` moved onto its route's start.
     "error-reasons, quantity-73 (onto request-64)",
     "refund-review, store_write-38 (onto await-20)",
-    // 2b.
-    // (Its steps renumbered by one at 2f: an action above it ends its failure in a step of its own.)
-    "trading-bot, collection_put-157 (onto guard-164)",
+    // (2b's "trading-bot, collection_put-157 (onto guard-164)" struck by S2 3, as client-credentials' was.)
+    // S2 3: a line's doing is past the line's own steps that can fail (lower.rs `stmt`), so a
+    // call or a write moved off that chain onto its handler's start is a piece beside a failure,
+    // which no line of text says.
+    "basic-auth, http_request-12 (onto request-0)",
+    "client-credentials, http_request-19 (onto request-0)",
+    "client-credentials, http_request-19 (onto request-0) and json_parse-29 (onto request-0)",
+    "loyalty, collection_put-37 (onto request-10)",
+    "trading-bot, collection_put-162 (onto action-101)",
 ];

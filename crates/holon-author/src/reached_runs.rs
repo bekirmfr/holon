@@ -333,7 +333,24 @@ fn path_on(w: &Watched, site: &Site, ctx: &Context, run: &Run) -> Reached {
             None => return Reached::NotKnown(i),
         }
     }
+    // Its own line read left to right: a step inside what it does (its value, its arguments)
+    // that failed outside a `try` ends the line before it is done, as JavaScript's throw does
+    // (lower.rs `stmt`, a line's doing past its own steps).
+    if ended_inside(w, ctx, run, site.at) {
+        return Reached::No;
+    }
     Reached::Yes
+}
+
+/// [`ended`] for a step written inside `at` but not at it: what a site computes before it does.
+fn ended_inside(w: &Watched, ctx: &Context, run: &Run, at: Span) -> bool {
+    ctx.children.iter().enumerate().any(|(k, id)| {
+        let Some(f) = ctx.fails.get(k).copied().flatten() else { return false };
+        let Some(sp) = w.lowered.spans.get(id) else { return false };
+        let mut path = ctx.path.clone();
+        path.push(k as u32);
+        *sp != at && within(*sp, at) && !w.lowered.tries.iter().any(|t| within(*sp, *t)) && run.produced.get(&path).is_some_and(|outs| matches!(outs.get(f), Some(Slot::Value(_))))
+    })
 }
 
 /// The site's own steps in a context: its children written exactly where the site is, or (a
