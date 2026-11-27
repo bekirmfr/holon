@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A run that goes on after a wait and has to run again sends nothing twice.** An action that
+  reads a price, calls `/before` with it, waits for an event or an approval, then calls `/slow`
+  with it, runs again when the price changes while `/slow` is out. It used to send `/before` a
+  second time, with the new price, before it failed at `/slow`; now that try holds back the call
+  before the wait too, and the run fails at once, held back, keeping nothing, each far side asked
+  once. The same after a restart. A price that changes while the run waits still sends `/before`
+  again when the run goes on, with the new price, as before. Who notices: the far side of such a
+  call, asked once where it was asked twice; the run's answer and what it keeps are unchanged.
+
 - **A request that gets no answer fails, as `fetch` does in JavaScript.** In
   `const r = await rates.get("/latest"); return { status: r.status }`, a host whose name doesn't
   resolve used to give the flow an answer, `{status: 0, error: "dns", message}`, and the route

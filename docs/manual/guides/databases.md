@@ -332,8 +332,9 @@ and its requests answered from its record, not asked or sent again. A request, o
 from a row that changed is the exception. If the row changed while the run waited, one made
 before the wait is made again, with the new value. If it changed after the run went on, the run
 fails instead, as any run that runs again does
-([above](#calling-out-between-a-read-and-a-write)); one made before the wait may still go out
-again first, where the run makes it before it reaches the one that fails.
+([above](#calling-out-between-a-read-and-a-write)), and sends nothing again from a place it
+already sent from: neither the request after the wait nor the one before it goes out a second
+time.
 
 ```ts
 import { action, approval, flow, route, status } from "holon"

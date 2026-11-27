@@ -1874,8 +1874,10 @@ fn rerun(
     let fed = if given_one { taint::SecretFed::of(root, resolver) } else { taint::SecretFed::default() };
     let mut observer = Asserting::from_timeline(&entry.timeline, marks, entry.escaped, fed.clone());
     // Its earlier tries hold back a call they don't answer from a node they called out from, as
-    // the server's did (R115): a run that failed so fails so again.
-    let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, tried, marks);
+    // the server's did (R115): a run that failed so fails so again. A retry's earlier parts
+    // (before a wait) hold back theirs too (firing.rs).
+    let held_by: &[Round] = if entry.retries > 0 { &prior } else { tried };
+    let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, held_by, marks);
     // A node computed on its placeholders gives what the run gave, written with them; the log
     // recording other for it is a record that isn't the run's.
     if observer.belied {

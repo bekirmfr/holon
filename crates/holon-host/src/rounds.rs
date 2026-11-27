@@ -200,9 +200,10 @@ pub enum RunError {
     /// [`memory::set_process_cap`](holon_core::memory::set_process_cap)) as a round ran: every
     /// run's together, so the run fails, as for its own budget, and the server goes on.
     ServerMemory { cap: u64 },
-    /// A try after the first would send a call its earlier tries' record doesn't answer, from a
-    /// node one of them called out from (its path, item numbers out: [`node_path`]): held back,
-    /// not sent a second time with other contents, and the run fails, keeping nothing (R115).
+    /// A try after the first would send a call its record doesn't answer, from a node an earlier
+    /// try, or an earlier part of the run (before a wait), called out from (its path, item
+    /// numbers out: [`node_path`]): held back, not sent a second time with other contents, and
+    /// the run fails, keeping nothing (R115).
     HeldBack { node: Vec<u32> },
 }
 
@@ -220,7 +221,7 @@ impl RunError {
                 format!("{STEP_BUDGET}its share of the server's memory: the server held more than the {cap} bytes it may (--max-memory)")
             }
             RunError::HeldBack { node } => format!(
-                "{HELD_BACK}: the run ran again because something it read changed while it ran, and this try would call out from step {node:?} with a request no earlier try sent, where an earlier try had already called out; a call isn't sent twice with other contents, so the run fails and keeps nothing. A step that calls out for each item of a list is one step: a list that changed between the tries, even by growing at its end, fails the run too"
+                "{HELD_BACK}: the run ran again because something it read changed while it ran, and this try would call out from step {node:?} with a request no earlier try sent, where an earlier try, or the run before a wait, had already called out; a call isn't sent twice with other contents, so the run fails and keeps nothing. A step that calls out for each item of a list is one step: a list that changed between the tries, even by growing at its end, fails the run too"
             ),
         }
     }
@@ -321,10 +322,11 @@ impl Waits for NoWaits {
 /// `prior` holds the rounds of an earlier part of the same run (a resumed one), and of its earlier
 /// tries, whose requests are answered from it, not sent again: each asked by its node and the
 /// request as it was sent, or else its [`Keys`] key, the one it was sent with where it kept one.
-/// `tried` are the rounds among `prior` that are this part's earlier tries (none for a first
-/// try): a call they don't answer, asked from a node one of them sent a call from (its path, item
-/// numbers out, [`node_path`]), is held back, and the run fails, nothing more sent
-/// ([`RunError::HeldBack`]). A node they never called out from sends as any does.
+/// `tried` are the rounds among `prior` whose calls hold back (none for a first try; for a retry,
+/// its earlier tries' and, the server passes, its earlier parts'): a call the record doesn't
+/// answer, asked from a node one of them sent a call from (its path, item numbers out,
+/// [`node_path`]), is held back, and the run fails, nothing more sent ([`RunError::HeldBack`]). A
+/// node they never called out from sends as any does.
 /// The outcome's rounds are the new ones, each exchange with the key it was sent with.
 #[allow(clippy::too_many_arguments)]
 pub fn run_rounds(

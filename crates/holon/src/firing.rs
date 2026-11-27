@@ -306,7 +306,11 @@ fn fire_run(
     // keys it read and may write (claims.rs): one that finds them changed as it claims them runs
     // again having sent nothing, and its commit never lands under another run's claim. A call its
     // record doesn't answer, from a node an earlier try called out from (`sent`), isn't sent a
-    // second time with other contents: the run fails, keeping nothing (R115, `run_rounds`).
+    // second time with other contents: the run fails, keeping nothing (R115, `run_rounds`). Nor
+    // is one from a node its earlier parts called out from, before a wait (`base`): a run that
+    // goes on after a wait and has to run again never sends again from a place it already sent
+    // from. Its first try after the wait does, built from what changed while it waited (the
+    // resume design's stage 1 takes that one).
     let mut sent: Vec<Round> = Vec::new();
     let mut records = Vec::new();
     let prior = |sent: &[Round]| base.iter().chain(sent).cloned().collect::<Vec<Round>>();
@@ -325,7 +329,10 @@ fn fire_run(
                 (live.clone(), Some(cell.commits()))
             }
         };
-        let mut a = attempt(Some(start), &nonce, prior(&sent), &sent, waits, Some((cell, records, pinned.is_none())));
+        // A retry holds back what its earlier parts sent too; a first try what its own did (none).
+        let asked = prior(&sent);
+        let tried: &[Round] = if retries > 0 { &asked } else { &sent };
+        let mut a = attempt(Some(start), &nonce, asked.clone(), tried, waits, Some((cell, records, pinned.is_none())));
         a.run.commit = Some(recorder::Commit { cell: cell.id.clone(), after, n: None });
         sent.append(&mut a.run.rounds);
         a.run.rounds = sent.clone();
@@ -429,7 +436,9 @@ fn fire_run(
     let is_pinned = pinned.is_some();
     let after = (!is_pinned).then(|| cell.commits());
     let start = pinned.unwrap_or_else(|| live.clone());
-    let mut a = attempt(Some(start), &nonce, prior(&sent), &sent, waits, None);
+    // A retry: it holds back what its earlier parts sent too.
+    let asked = prior(&sent);
+    let mut a = attempt(Some(start), &nonce, asked.clone(), &asked, waits, None);
     a.run.commit = Some(recorder::Commit { cell: cell.id.clone(), after, n: None });
     sent.append(&mut a.run.rounds);
     a.run.rounds = sent;
