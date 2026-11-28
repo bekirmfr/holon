@@ -110,6 +110,12 @@ raw-window-handle = "0.6"
 # host's disks and memory (storage.rs), and the machine's memory (bounds.rs).
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_Storage_FileSystem", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
+[dev-dependencies]
+# The tests' far sides end each connection with a reset once the client has closed, so neither
+# side holds it in TIME_WAIT: a grid's thousands of calls a minute ran the machine out of ports
+# (tests.rs `gated_counting_server`).
+socket2 = "0.6"
+
 [features]
 # The built editor (editor/dist, from `npm run build` in editor/) compiled into the binary and
 # served at `/` (editor.rs): one file to install. Off by default, so a build needs no editor.

@@ -322,9 +322,9 @@ pub(crate) mod stand_in {
         pub(crate) fn start() -> StandIn {
             let inner = Arc::new(Inner::default());
             let shared = Arc::clone(&inner);
-            let server = rouille::Server::new("127.0.0.1:0", move |request| answer(&shared, request)).unwrap();
-            let host = server.server_addr().to_string();
-            std::thread::spawn(move || server.run());
+            // A connection a request, ended with no TIME_WAIT on either side: a grid's sends
+            // through it would hold the machine's outgoing ports (tests.rs `serve_closing`).
+            let host = crate::tests::serve_closing(move |request| answer(&shared, request));
             StandIn { host, inner }
         }
 

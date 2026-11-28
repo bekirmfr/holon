@@ -13,6 +13,17 @@ tiny_http = { path = "vendor/tiny_http" }
 inherits = "release"
 lto = "thin"
 
+# The grids' complete round (docs/engineering/themes/testing.md, section 5): release's speed with
+# the debug build's own checks kept (debug_assert, overflow), so a grid run here catches what one
+# run in debug catches. Built incrementally, as a fix loop rebuilds it.
+[profile.grids]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+incremental = true
+[profile.grids.package."*"]
+debug-assertions = false
+
 # The wasm interpreter runs js nodes (an engine compiled to wasm, run by wasmi): unoptimised, the
 # chess sample's rules take half a minute a call (a tenth of a second in release), past a run's
 # budget, so the debug server the e2e tests run optimises it a little (2 s). Level 3 here, beside

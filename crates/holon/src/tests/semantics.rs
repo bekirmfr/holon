@@ -451,6 +451,9 @@ const GRID_FOLDER: &str = "inbox";
 
 /// How many flows of a grid run side by side.
 pub(super) fn grid_workers() -> usize {
+    if let Some(n) = std::env::var("HOLON_GRID_WORKERS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| *n > 0) {
+        return n;
+    }
     std::thread::available_parallelism().map_or(4, |n| n.get().min(8))
 }
 
@@ -824,7 +827,17 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
             let seq = gained["entries"].as_array().and_then(|e| e.iter().find(|e| e["kind"] == "websocket")).map(|e| e["seq"].clone()).expect("its run");
             let _ = soon(|| lines_of(&seq)["lines"].as_array().is_some_and(|l| !l.is_empty()));
         }
-        SOCKETS.with(|s| s.borrow_mut().drain(..).for_each(|mut ws| drop(ws.close(None))));
+        // Closed as a websocket closes, the server's close read before the socket is let go with
+        // a reset: neither side keeps the connection in TIME_WAIT, as the grid's tens of
+        // thousands of messages would hold the machine's outgoing ports (tests.rs
+        // `close_without_time_wait`).
+        SOCKETS.with(|s| {
+            s.borrow_mut().drain(..).for_each(|mut ws| {
+                let _ = ws.close(None);
+                while ws.read().is_ok() {}
+                let _ = socket2::SockRef::from(ws.get_ref()).set_linger(Some(std::time::Duration::ZERO));
+            })
+        });
     }
     let entries = gained["entries"].as_array().unwrap();
     let mut marks: Vec<&str> = Vec::new();
@@ -1326,7 +1339,8 @@ fn grid(block: Block) {
     let workers = grid_workers();
     let sources: Vec<String> = if block.source().is_some() { (0..workers).flat_map(|w| (0..GRID_QUEUES).map(move |j| grid_source(block, w, j))).collect() } else { Vec::new() };
     let (state, secrets) = grid_state_with(&sink, &sqs, block, &sources);
-    let (host, _hits) = counting_server();
+    let (host, hits) = counting_server();
+    let started = std::time::Instant::now();
     // A clock's grid has no `every` function of the flow's (`fa`, `fa2`): `every` is the clock.
     // A clock's or a queue's run answers nobody: its returns are bare (`answers_nobody`).
     let all: Vec<Case> = cases()
@@ -1564,6 +1578,15 @@ fn grid(block: Block) {
     }
     let by_rule = shows.values().sum::<usize>();
     println!("{block:?}: {} handlers, {} the language takes, {runs} runs: {as_javascript} as JavaScript, {by_rule} by a flow's own rule, {owed_runs} owed, {} wrong", all.len(), taken.len(), wrong.len());
+    // The connections it opened to its far side, a call each (docs/engineering/themes/testing.md,
+    // section 5: the machine's ports), against the time it took.
+    let calls: usize = hits.lock().unwrap().values().sum();
+    let (mails, sends) = (sink.got.lock().unwrap().len(), sqs.asked().len());
+    let took = started.elapsed().as_secs_f64();
+    println!(
+        "{block:?}: the server's own connections out, in {took:.0} s: {calls} calls to its far side, {mails} mails, {sends} queue requests ({:.0} a second)",
+        (calls + mails + sends) as f64 / took.max(1.0)
+    );
     assert_eq!(as_javascript + by_rule + owed_runs + wrong.len(), runs, "each run is counted under one heading");
     for (condition, n) in &shows {
         println!("  {n:4} runs where `{condition}` had nothing to go on");

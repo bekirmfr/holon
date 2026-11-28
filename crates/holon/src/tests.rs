@@ -5477,16 +5477,25 @@ fn a_slow_run_holds_up_no_other_and_retries_without_resending() {
     assert!(report.reruns.iter().all(|(_, r)| *r == verify::Rerun::Matched), "{}", verify::describe(&report, None));
 }
 
-/// A port nothing listens on just now.
+/// A port nothing listens on just now, and never given before in this process. The probe is let
+/// go before the port is deployed on, and the OS hands a port let go to the next probe: two
+/// threads deploying at once (a websocket grid's workers) were given one port, and the second
+/// deploy was refused, "port … is already served" (the grids' fast round, 2026-11-28).
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static GIVEN: std::sync::LazyLock<Mutex<BTreeSet<u16>>> = std::sync::LazyLock::new(Default::default);
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if GIVEN.lock().unwrap().insert(port) {
+            return port;
+        }
+    }
 }
 
 /// One request read whole from `stream`, its head as sent and its body (by its Content-Length),
 /// for a server of the tests to read before it answers: a client may send its head and body in two
 /// writes, and a socket closed with the body unread is reset (on Windows), which can drop the
 /// answer before the client reads it. None: the connection ended before its head did.
-fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
+pub(crate) fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
     use std::io::Read;
     let mut got = Vec::new();
     let mut buf = [0u8; 8192];
@@ -10935,10 +10944,64 @@ fn gated_counting_server() -> (String, Hits, Arc<Gate>) {
                     _ => "fast",
                 };
                 let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                close_without_time_wait(stream);
             });
         }
     });
     (host, hits, gate)
+}
+
+/// A far side of the tests on loopback that answers each connection's one request with `answer`
+/// (a rouille handler, its request made from what was read), tells the client `Connection:
+/// close`, and ends it as [`close_without_time_wait`] does: its address.
+pub(crate) fn serve_closing(answer: impl Fn(&rouille::Request) -> rouille::Response + Send + Sync + 'static) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let answer = Arc::clone(&answer);
+            std::thread::spawn(move || {
+                let Some((head, body)) = read_request(&mut stream) else { return };
+                let mut lines = head.lines();
+                let mut first = lines.next().unwrap_or("").split_whitespace();
+                let (method, url) = (first.next().unwrap_or("GET").to_string(), first.next().unwrap_or("/").to_string());
+                let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
+                let response = answer(&rouille::Request::fake_http(method, url, headers, body));
+                let (mut reader, _) = response.data.into_reader_and_size();
+                let mut data = Vec::new();
+                let _ = reader.read_to_end(&mut data);
+                let mut out = format!("HTTP/1.1 {} X\r\n", response.status_code);
+                for (k, v) in &response.headers {
+                    if !k.eq_ignore_ascii_case("content-length") && !k.eq_ignore_ascii_case("connection") {
+                        out += &format!("{k}: {v}\r\n");
+                    }
+                }
+                out += &format!("Content-Length: {}\r\nConnection: close\r\n\r\n", data.len());
+                let mut bytes = out.into_bytes();
+                bytes.extend_from_slice(&data);
+                let _ = stream.write_all(&bytes);
+                close_without_time_wait(stream);
+            });
+        }
+    });
+    host
+}
+
+/// A far side's connection ended once its client has read the answer and closed, with a reset:
+/// neither side keeps it in TIME_WAIT. Closed plainly, the two closes cross and both sides keep
+/// it two minutes; a grid's calls (thousands a minute, the fast complete round) then held every
+/// one of the machine's 16,384 outgoing ports, and a call failed to connect, AddrInUse (os error
+/// 10048, 2026-11-28). The client closes first (it was told `Connection: close`), so the reset
+/// comes after every byte of the answer is read: none is lost.
+pub(crate) fn close_without_time_wait(mut stream: std::net::TcpStream) {
+    use std::io::Read;
+    let _ = stream.set_read_timeout(Some(EVENTUALLY));
+    let mut rest = [0u8; 512];
+    while matches!(stream.read(&mut rest), Ok(n) if n > 0) {}
+    let _ = socket2::SockRef::from(&stream).set_linger(Some(Duration::ZERO));
 }
 
 /// A secret computed into something else is kept out of the log as surely as its value is: a
