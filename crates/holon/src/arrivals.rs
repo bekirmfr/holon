@@ -415,11 +415,11 @@ fn fire_one_arrival(
         record_trigger(deployments, slug, true);
         return;
     };
-    let epoch_seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let epoch_seconds = crate::firing::clock_seconds();
     let extra_sourced = [
         (Capability::FileArrival(folder.to_string()), handle),
         (Capability::Clock, Value::Number(epoch_seconds as f64)),
-        (Capability::Random, Value::Bytes(rand::random::<[u8; 32]>().to_vec())),
+        (Capability::Random, crate::firing::random_bytes()),
     ];
     let started = started_now();
     let channels = deployments.lock().unwrap().get(slug).map(|d| Arc::clone(&d.channels));

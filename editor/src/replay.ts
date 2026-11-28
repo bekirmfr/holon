@@ -665,6 +665,9 @@ const asksHost = () => (asksHostLeaves ??= asksHostPrimitives());
  * node takes the recorded request; every other node is evaluated by `evalNode` on the values its
  * wires bring in (`null` for an unwired or absent input).
  */
+/** The output a step that can fail gives its failure on (core's `catalog::FAILED`). */
+const FAILED = "failed";
+
 export function replay(
   nodes: ReplayNode[],
   edges: ReplayEdge[],
@@ -711,7 +714,10 @@ export function replay(
   // unwired. Either way, a call (or a list method doing something) tied to a trigger: core makes
   // it when the trigger arrives, whatever reads its answer, even a branch not taken (core's
   // `made_when_tied`, as `default_spec` exposes it). Among them, the one the run evaluated first
-  // goes first, then canvas order.
+  // goes first, then canvas order. A step's `failed` left unwired doesn't make it one: no line
+  // reads that failure, and core makes the step only where its value is read (a `gunzip` in the
+  // branch of a `?:` not taken, in statement-archive's handler, which the replay ran and the run
+  // didn't).
   const wiredOut = (n: ReplayNode, port: string) => wires.some((w) => w.source === n.id && w.sourceHandle === port);
   const tiedCall = (n: ReplayNode) =>
     n.data.body.kind === "Primitive" && wires.some((w) => w.target === n.id && w.targetHandle === "trigger") && madeWhenTied(n.data.name, (frozen(n.data.params, "fn") ?? "") !== "");
@@ -721,7 +727,7 @@ export function replay(
       ? !wires.some((w) => w.source === n.id) ||
         (n.data.name === "respond" && n.data.body.kind === "Template") ||
         n.data.outputs.some((p) => p.ty === "Effect" && !wiredOut(n, p.name))
-      : n.data.outputs.length === 0 || n.data.outputs.some((p) => !wiredOut(n, p.name)));
+      : n.data.outputs.length === 0 || n.data.outputs.some((p) => p.name !== FAILED && !wiredOut(n, p.name)));
   const rank = (id: string) => {
     const i = executed.indexOf(id);
     return [i < 0 ? Infinity : i, group.findIndex((n) => n.id === id)];
@@ -807,8 +813,12 @@ export function replay(
       // is offline and exact, and shows the collection, folder or table as the run found it,
       // whatever it holds now. Which leaves are core's one list (`catalog::ASKS_HOST`), not one
       // kept here: a list kept here once lacked the database reads, and every run that read a
-      // table replayed as though it found nothing.
-      return { inputs, outputs: [responses.get(id) ?? null] };
+      // table replayed as though it found nothing. Every output of the leaf, not its first alone:
+      // one that can fail has `failed` beside its answer (S2), what the run recorded it gave there
+      // (nothing where it was answered); a replay that left it off differed from every run with no
+      // answer to compare (a file's, a clock's) that asked a host.
+      const noted = produced.get(id);
+      return { inputs, outputs: node.data.outputs.map((_, i) => (i === 0 ? (responses.get(id) ?? null) : (noted?.[i] ?? null))) };
     }
     // A route's request, or a websocket block's record, as the log keeps it.
     if ((name === "request" || name === "websocket") && node.data.body.kind === "Template") {
@@ -949,10 +959,28 @@ export function replayVerdict(entry: VerdictRun, run: Pick<Replay, "order" | "tr
   if (!waiting && respond && entry.outputs.length > 0) {
     // Compared whatever order a record's keys come in: an effect the answer carries (a
     // subscription's) is written by the log `payload` first, by the wasm `sink` first.
-    return stable(run.traces.get(respond)?.outputs[0] ?? null) === stable(entry.outputs[0]);
+    return valueKey(run.traces.get(respond)?.outputs[0] ?? null) === valueKey(entry.outputs[0]);
   }
   const ran = [...recorded].filter(([id]) => run.traces.has(id));
-  return ran.length > 0 ? ran.every(([id, outputs]) => stable(run.traces.get(id)!.outputs) === stable(outputs)) : null;
+  return ran.length > 0 ? ran.every(([id, outputs]) => valueKey(run.traces.get(id)!.outputs) === valueKey(outputs)) : null;
+}
+
+/** A value as compared with what a run recorded: whatever order a record's keys come in, and bytes
+ *  as the log writes them (padded base64), where the wasm gives a `Uint8Array`: a run whose step
+ *  gave bytes (file-checksums' slice of a file's head) read as differing from itself. */
+function valueKey(v: unknown): string {
+  const plain = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(plain);
+    if (x === null || typeof x !== "object") return x;
+    const o = x as Record<string, unknown>;
+    if (o.type === "Bytes" && o.value instanceof Uint8Array) {
+      let s = "";
+      for (const b of o.value) s += String.fromCharCode(b);
+      return { type: "Bytes", value: btoa(s) };
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, y]) => [k, plain(y)]));
+  };
+  return stable(plain(v));
 }
 
 /** What the Record tab says of a replay's verdict. Without one, which of its two reasons it is:

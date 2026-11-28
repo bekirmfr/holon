@@ -378,11 +378,11 @@ fn fire_one_mail(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
         record_trigger(deployments, slug, true);
         return;
     };
-    let epoch_seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let epoch_seconds = crate::firing::clock_seconds();
     let extra_sourced = [
         (Capability::MailArrival(handler.mail.clone()), message),
         (Capability::Clock, Value::Number(epoch_seconds as f64)),
-        (Capability::Random, Value::Bytes(rand::random::<[u8; 32]>().to_vec())),
+        (Capability::Random, crate::firing::random_bytes()),
     ];
     let started = started_now();
     let channels = deployments.lock().unwrap().get(slug.as_str()).map(|d| Arc::clone(&d.channels));
