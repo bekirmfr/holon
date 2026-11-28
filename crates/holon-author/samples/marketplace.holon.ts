@@ -2,14 +2,14 @@
 //
 // A marketplace for holons, itself a Holon flow. Publishing a listing (a holon's name, description,
 // ports, manifest and its units, by hash) takes the publish key; browsing and reading one are open
-// to any web page. A bad version is yanked, never edited. The editor publishes saved flows to it
-// and places what it lists, checking every unit against its hash.
+// to any web page. A bad version is yanked, never edited. The editor places what it lists,
+// checking every unit against its hash.
 //
 // Before it works, set its secret in the flow's Settings:
 //   publish_key   the key publishers send (Authorization: Bearer <key>) to publish or yank
 //
-// Try it: deploy it, set it as the editor's marketplace (flows page), publish one of your saved
-// flows that has no routes from the flows page, and place it from the palette's marketplace. Then
+// Try it: deploy it, set it as the editor's marketplace (Library, Marketplace), publish a listing
+// with the publish key (POST /listings), and place it from the palette's marketplace. Then
 //   curl http://127.0.0.1:8120/listings      lists them
 import { flow, route, secure_equals, status } from "holon"
 import publish_key from "secret:publish_key"

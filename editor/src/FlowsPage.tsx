@@ -3,13 +3,12 @@
 // changed, its state (a draft not deployed yet; live, paused or stopped; a version that waits;
 // waiting runs), what starts it, its last 24 hours, its p50, what it may do and its last run. A
 // deployed flow's row opens its page; a draft's opens it in the editor. A saved flow is also
-// opened, published, written as text and deleted from here.
+// opened, written as text and deleted from here.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Approval } from "./approvals";
 import { MayCount, StateChips, startsOn, SummaryCells, useSummary, versionWaiting } from "./FlowCells";
-import { holonIndex, type HolonUse } from "./holonUsage";
-import { deleteFlow, getFlow, listDeployments, listFlows, type DeploymentEntry, type FlowDocument, type FlowListEntry, type FlowRecord, type Summary } from "./server";
+import { deleteFlow, getFlow, listFlows, type DeploymentEntry, type FlowDocument, type FlowListEntry, type FlowRecord, type Summary } from "./server";
 import { openChoice } from "./tabs";
 import { useDialog } from "./Dialog";
 import { follow, format, type Route } from "./routes";
@@ -58,7 +57,6 @@ export function FlowsPage({
   onImport,
   exportOf,
   manifestOf,
-  marketplace,
 }: {
   /** The server's table (useDeployments), kept fresh by App. */
   deployments: DeploymentEntry[];
@@ -78,32 +76,23 @@ export function FlowsPage({
   exportOf: (name: string) => Promise<string>;
   /** A saved document's manifest items, derived as deploying it would (App). */
   manifestOf: (doc: FlowDocument) => { items: string[] };
-  /** The marketplace this browser publishes to ("" for none, set on the Library's Marketplace
-   *  tab), and publishing a saved flow to it (answers what happened). */
-  marketplace: { url: string; onPublish: (name: string) => Promise<string> };
 }) {
   const dialog = useDialog();
   // Deleting a saved flow (`DELETE /flows/<name>` asks flow.delete, of any flow).
   const can = useCan();
   const [flows, setFlows] = useState<FlowListEntry[]>([]);
   const [msg, setMsg] = useState("");
-  // What a publish answered.
-  const [note, setNote] = useState("");
   const [search, setSearch] = useState("");
   const [show, setShow] = useState<Show>("all");
-  // Which saved flows place which as a node (holonUsage.ts).
-  const [uses, setUses] = useState<Map<string, HolonUse[]>>(new Map());
   // Each deployed flow's last 24 hours, p50 and last run.
   const { summary } = useSummary(deployments.length);
   const say = (e: unknown) => setMsg(e instanceof Error ? e.message : String(e));
 
   const refresh = useCallback(() => {
     listFlows()
-      .then(async (f) => {
+      .then((f) => {
         setFlows(f);
         setMsg("");
-        const deployed = await listDeployments().catch(() => []);
-        setUses(await holonIndex(f, deployed, (name) => getFlow(name).then((r) => r.document)));
       })
       .catch(say);
   }, []);
@@ -200,7 +189,6 @@ export function FlowsPage({
         </div>
       </div>
       {(msg || error) && <div className="hl-flow__bad">{msg || error}</div>}
-      {note && <div className="hl-flow__said">{note}</div>}
       {rows.length === 0 && !msg ? (
         <p className="hl-flow__none">Nothing yet: start a new flow, or open a sample from the Library.</p>
       ) : (
@@ -225,7 +213,6 @@ export function FlowsPage({
                   row={r}
                   at={list.row(r.name)}
                   dirty={tabOf(r.name)?.dirty === true}
-                  uses={uses.get(r.name) ?? []}
                   waits={versionWaiting(approvals, r.name)}
                   summary={summary}
                   navigate={navigate}
@@ -235,12 +222,6 @@ export function FlowsPage({
                   onDownload={() => download(r.name)}
                   onDelete={() => remove(r.name)}
                   mayDelete={can.may("deleteSaved")}
-                  publish={
-                    marketplace.url
-                      ? () => marketplace.onPublish(r.name).then((m) => m && setNote(m))
-                      : null
-                  }
-                  publishTo={marketplace.url}
                 />
               ))}
               {shown.length === 0 && (
@@ -262,7 +243,6 @@ function FlowRow({
   row,
   at,
   dirty,
-  uses,
   waits,
   summary,
   navigate,
@@ -272,14 +252,11 @@ function FlowRow({
   onDownload,
   onDelete,
   mayDelete = true,
-  publish,
-  publishTo,
 }: {
   row: Row;
   /** What marks it selected from the keys (useListKeys). */
   at: ReturnType<ReturnType<typeof useListKeys>["row"]>;
   dirty: boolean;
-  uses: HolonUse[];
   /** The version of it that waits for a person, if one does. */
   waits: number | null;
   summary: Summary | null;
@@ -291,8 +268,6 @@ function FlowRow({
   onDelete: () => void;
   /** Whether whoever is signed in may delete it, or why not. */
   mayDelete?: Answer;
-  publish: (() => void) | null;
-  publishTo: string;
 }) {
   const { name, saved, deployed } = row;
   const to = placeOf(row);
@@ -307,8 +282,6 @@ function FlowRow({
           {saved && <div>saved {when(saved.saved_at_epoch_seconds)}{saved.saved_by ? ` by ${saved.saved_by}` : ""}</div>}
           {deployed && <div>deployed {when(deployed.deployed_at_epoch_seconds)}{deployed.deployed_by ? ` by ${deployed.deployed_by}` : ""}</div>}
         </div>
-        <UsedBy uses={uses.filter((u) => u.kind === "flow")} lead="placed in" title="saved flows that place this one as a node; each keeps the version it placed until updated (↻ on the node)" />
-        <UsedBy uses={uses.filter((u) => u.kind === "deployment")} lead="deployed in" title="deployments whose version places this one as a node; a redeploy takes the version its flow places" />
       </td>
       <td>
         <span className="hl-chips">
@@ -336,9 +309,6 @@ function FlowRow({
         )}
         {saved && (
           <>
-            <button className="hl-flow__button" disabled={!publish} title={publish ? `publish it to ${publishTo}, as it is saved now` : "set a marketplace first (Library, Marketplace)"} onClick={() => publish?.()}>
-              publish
-            </button>
             <button className="hl-flow__button" title="download it as text (.holon.ts): edit it anywhere, keep it in git, check it with `holon check`" onClick={onDownload}>
               .holon.ts
             </button>
@@ -349,23 +319,5 @@ function FlowRow({
         )}
       </td>
     </tr>
-  );
-}
-
-/** Who places a holon, of one kind (saved flows or deployments), and whether from an older save. */
-function UsedBy({ uses, lead, title }: { uses: HolonUse[]; lead: string; title: string }) {
-  if (uses.length === 0) return null;
-  return (
-    <div className="hl-flows__used" title={title}>
-      {lead}{" "}
-      {uses.map((u, i) => (
-        <span key={u.user}>
-          {i > 0 && ", "}
-          <span className="hl-flows__user">{u.user}</span>
-          {u.nodes > 1 && ` ×${u.nodes}`}
-          {!u.current && <span className="hl-flow__waiting"> (an older save)</span>}
-        </span>
-      ))}
-    </div>
   );
 }

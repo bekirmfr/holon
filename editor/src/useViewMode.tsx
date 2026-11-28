@@ -23,8 +23,7 @@ import {
   whyNotRun,
 } from "./replay";
 import { replayAsViewed } from "./viewReplay";
-import { printHolon } from "./holonText";
-import { getDeployedDocument, getRun, wholeRun, type DeploymentEntry, type FlowDocument, type LogEntry } from "./server";
+import { getDeployedDocument, getDeployedText, getRun, wholeRun, type DeploymentEntry, type FlowDocument, type LogEntry } from "./server";
 import { BottomPane, type InsideStep, type InspectorRun } from "./ViewPanes";
 import type { RunOnCanvas } from "./runRows";
 import { runNodes, type Drawn } from "./runNodes";
@@ -96,15 +95,14 @@ export function useViewMode(input: ViewModeInput) {
       stale = true;
     };
   }, [viewing, runUnit, viewUnit, ev, restoring, setNodes, setEdges, viewDoc, setViewTrace, setViewUnit]);
-  // A version's flow as text, for the diff of a restore's dry run: printed, and with the names
-  // its text gave its nodes when it was deployed from text, so two versions compare as they read.
+  // A version's flow as text, for the diff of a restore's dry run: the text it was deployed from,
+  // as kept, so two versions compare as they read.
   const codeText = useCallback(
     async (unit: string) => {
-      const doc = await getDeployedDocument(viewing ?? "", unit);
-      const plain = printHolon(viewing, doc, ev);
-      return { plain, named: doc.bindings ? printHolon(viewing, doc, ev, new Map(Object.entries(doc.bindings))) : undefined };
+      const { text } = await getDeployedText(viewing ?? "", unit);
+      return text;
     },
-    [viewing, ev],
+    [viewing],
   );
   const note = onOtherVersion
     ? versionNote || "loading the version it ran on…"

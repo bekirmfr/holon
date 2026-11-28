@@ -35,7 +35,7 @@ const version = (number: number, extra: Partial<VersionEntry> = {}): VersionEntr
   deployed_at: 0,
   current: false,
   restorable: true,
-  canvas: true,
+  text: true,
   state_kept: true,
   ...extra,
 });
@@ -108,23 +108,20 @@ describe("a restore's words", () => {
     expect(plain.approvals).toEqual([]);
   });
 
-  it("says when the version's canvas may not be its code, and when it has none", () => {
-    const code = (preview: { canvas?: boolean; canvas_checked?: boolean }) =>
+  it("says when the version keeps no text", () => {
+    const code = (preview: { text?: boolean }) =>
       restoreReport("prices", { label: "version 1" }, [{ point: { version: 1 }, what: { code: true, state: false }, preview: { code: 1, needs_approval: [], ...preview } }]).sections.find((x) => x.heading === "code")?.lines ?? [];
-    expect(code({ canvas: true, canvas_checked: true })).toEqual(['Version 1\'s code is deployed again, as a new version, checked against the grant "prices" has now.']);
-    expect(code({ canvas: true, canvas_checked: false })[1]).toBe("Version 1's canvas wasn't checked against its code when it was deployed: it may show other code than it runs.");
-    expect(code({ canvas: false, canvas_checked: false })[1]).toBe("Version 1 was deployed without a canvas: none is kept to show its code.");
+    expect(code({ text: true })).toEqual(['Version 1\'s code is deployed again, as a new version, checked against the grant "prices" has now.']);
+    expect(code({ text: false })[1]).toBe("Version 1 was deployed without its text: none is kept to show its code.");
     expect(code({}), "a server that doesn't say adds nothing").toHaveLength(1);
   });
 
-  it("says of a version's canvas whether it is kept, and checked against its code", async () => {
+  it("says of a version whether its text is kept", async () => {
     const { itemDetails } = await import("./HistoryPane");
     const target = { label: "version 1", code: null, state: null, why: { code: "it is the version deployed now", state: null } } as unknown as Parameters<typeof itemDetails>[1];
-    const canvas = (v: VersionEntry) => new Map(itemDetails({ kind: "version", key: "v1", at_ms: 0, version: v }, target)).get("canvas");
-    expect(canvas(version(1, { canvas: true, canvas_checked: true }))).toBe("kept");
-    expect(canvas(version(1, { canvas: true, canvas_checked: false }))).toBe("kept, not checked against its code when deployed: it may show other code than it runs");
-    expect(canvas(version(1, { canvas: true }))).toMatch(/^kept, not checked/);
-    expect(canvas(version(1, { canvas: false }))).toBe("none kept");
+    const text = (v: VersionEntry) => new Map(itemDetails({ kind: "version", key: "v1", at_ms: 0, version: v }, target)).get("text");
+    expect(text(version(1, { text: true }))).toBe("kept");
+    expect(text(version(1, { text: false }))).toBe("none kept");
   });
 
   it("says what it changes, a line each: the code, the grant, the state", () => {
@@ -162,10 +159,7 @@ describe("a restore's words", () => {
     const state = { from: "version 1", changed: ["total"], added: [], removed: ["seen"], runs_since: 1, effects_since: {}, values };
     const preview = { code: 1, items: ["Clock"], granted_now: ["Clock", "NetworkEgress"], withheld: [], state };
     const texts: Record<string, string> = { u1: "flow p\n  a = 1\n", u2: "flow p\n  a = 2\n" };
-    const diffs = await restoreDiffs([{ point: { version: 1 }, what: { code: true, state: true }, preview }], [version(2, { current: true }), version(1)], async (u) => ({
-      plain: texts[u],
-      named: texts[u],
-    }));
+    const diffs = await restoreDiffs([{ point: { version: 1 }, what: { code: true, state: true }, preview }], [version(2, { current: true }), version(1)], async (u) => texts[u]);
     expect(diffs.map((d) => [d.title, d.legend])).toEqual([
       ["code", "− version 2, deployed now   + version 1"],
       ["permissions", "− granted now, dropped   + added   kept"],
@@ -179,17 +173,6 @@ describe("a restore's words", () => {
       throw new Error("not kept");
     });
     expect(missing[0]).toMatchObject({ title: "code", lines: [], note: "The text can't be compared: not kept" });
-  });
-
-  it("compares two versions by their text's names only when both have them", async () => {
-    // Version 2 deployed from text (`fee`), version 1 from the canvas (no names: `c`).
-    const texts: Record<string, { plain: string; named?: string }> = {
-      u2: { plain: "c = 5\nrespond c", named: "fee = 5\nrespond fee" },
-      u1: { plain: "c = 0.5\nrespond c" },
-    };
-    const [code] = await restoreDiffs([{ point: { version: 1 }, what: { code: true, state: false }, preview: { code: 1 } }], [version(2, { current: true }), version(1)], async (u) => texts[u]);
-    expect(code.lines.map((l) => l.sign + l.text)).toEqual(["-c = 5", "+c = 0.5", " respond c"]);
-    expect(code.note).toBe("Printed without the text's names: version 1 was deployed from the canvas, which keeps none.");
   });
 
   it("says when a state diff leaves keys out", () => {
@@ -240,7 +223,7 @@ describe("a restore's words", () => {
     expect([d.title, d.legend]).toEqual(["file sheets/changes.txt", "− at run 4   + now on disk"]);
     expect(d.lines.map((l) => l.sign + l.text)).toEqual([" tea: 4", "+tea: 40", "+by hand"]);
     expect(d.note).toBe("A restore leaves it as it is now. Changed outside a run since run 7.");
-    const diffs = await restoreDiffs([{ point: { run: 4 }, what: { code: false, state: true }, preview: { code: null, state } }], [], async () => ({ plain: "" }));
+    const diffs = await restoreDiffs([{ point: { run: 4 }, what: { code: false, state: true }, preview: { code: null, state } }], [], async () => "");
     expect(diffs.map((x) => x.title)).toEqual(["state", "file sheets/changes.txt"]);
     // Its text then not in the log: by hash. No run wrote it before: unknown. Gone: all removed.
     expect(fileDiff({ ...sheet, then_text: null }, "run 4")).toMatchObject({ lines: [], note: expect.stringContaining("isn't in the log (no run read it): #aaaaaaaa then, #cccccccc now.") });

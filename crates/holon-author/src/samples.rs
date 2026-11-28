@@ -517,13 +517,13 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "marketplace",
         title: "Marketplace (built with Holon)",
-        description: "A marketplace for holons, itself a Holon flow: publishing a listing (a holon's name, description, ports, manifest and its units, by hash) takes the publish key; browsing and reading one are open to any web page; a bad version is yanked, never edited. The editor publishes saved flows to it and places what it lists, checking every unit against its hash.",
+        description: "A marketplace for holons, itself a Holon flow: publishing a listing (a holon's name, description, ports, manifest and its units, by hash) takes the publish key; browsing and reading one are open to any web page; a bad version is yanked, never edited. The editor places what it lists, checking every unit against its hash.",
         shows: &["marketplace", "web pages from other sites (CORS)", "collections", "secrets", "secure_equals", "guard", "with_field"],
         port: Some("8120"),
         secrets: &[SampleSecret { name: "publish_key", what: "the key publishers send (Authorization: Bearer <key>) to publish or yank", from: None }],
         optional: &[],
         browsers: Some("*"),
-        try_it: "set it as the editor's marketplace (flows page), publish a saved flow without routes from the flows page, and place it from the palette's marketplace; GET http://127.0.0.1:8120/listings lists them",
+        try_it: "set it as the editor's marketplace (Library, Marketplace), publish a listing with the publish key (POST http://127.0.0.1:8120/listings), and place it from the palette's marketplace; GET http://127.0.0.1:8120/listings lists them",
         text: include_str!("../samples/marketplace.holon.ts"),
     },
     Sample {

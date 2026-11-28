@@ -1,11 +1,9 @@
 // The marketplace as the editor drives it (marketplace.ts): its listings, read when the canvas
-// shows and after publishing; publishing a saved flow (asking for a description, who publishes,
-// and the publish key the first time); and placing a listing, after saying what it may do.
+// shows; placing a listing, after saying what it may do; and yanking one. Publishing a saved flow
+// isn't offered for now (Palette.tsx SAVED_NOT_PLACED): a listing is a saved flow placed as a node.
 
 import { useCallback, useEffect, useState } from "react";
-import { catalogOf, listListings, listingOf, marketplaceUrl, placeListing, publishKeyFor, publishListing, setPublishKey, yankListing, type Listing } from "./marketplace";
-import { getFlow } from "./server";
-import { signedIn } from "./signin";
+import { catalogOf, listListings, marketplaceUrl, placeListing, publishKeyFor, setPublishKey, yankListing, type Listing } from "./marketplace";
 import type { useDialog } from "./Dialog";
 import { describeItem, type Evaluator } from "./holon";
 import { saidAsText } from "./SecretSaid";
@@ -31,34 +29,6 @@ export function useMarketplace({ refreshOn, ev, dialog }: { refreshOn: unknown; 
   useEffect(() => {
     if (refreshOn !== null) refresh();
   }, [refreshOn, refresh]);
-
-  /** Publish the saved flow `name`; what happened, said. */
-  const publish = useCallback(
-    async (name: string): Promise<string> => {
-      const at = marketplaceUrl();
-      if (!at) return "set a marketplace first";
-      const description = await dialog.prompt(`Publish "${name}" to ${at}. What does it do (one line)?`);
-      if (!description) return "";
-      const publisher = signedIn()?.who ?? (await dialog.prompt("Publish as:"));
-      if (!publisher) return "";
-      let key = publishKeyFor(at);
-      if (!key) {
-        key = (await dialog.secret(`The marketplace's publish key (kept in this browser for ${at}):`, "off")) ?? "";
-        if (!key) return "";
-      }
-      const listing = listingOf(name, (await getFlow(name)).document, ev, { description, publisher });
-      if (typeof listing === "string") return `not published: ${listing}`;
-      try {
-        const done = await publishListing(at, key, listing);
-        setPublishKey(at, key);
-        refresh();
-        return `published "${name}" (${done.root.slice(0, 8)}) to the marketplace`;
-      } catch (e) {
-        return `not published: ${e instanceof Error ? e.message : String(e)}`;
-      }
-    },
-    [ev, dialog, refresh],
-  );
 
   /** The listing `id` as a node at `position`, once the person has seen what it may do; null
    *  when they decline, or why it can't be placed. */
@@ -96,5 +66,5 @@ export function useMarketplace({ refreshOn, ev, dialog }: { refreshOn: unknown; 
     [listings, dialog, refresh],
   );
 
-  return { url, listings, catalog: catalogOf(listings), error, refresh, publish, place, yank };
+  return { url, listings, catalog: catalogOf(listings), error, refresh, place, yank };
 }

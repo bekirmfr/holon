@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser } from "@playwright/test";
 import { expect, HOLON, PORTS, SERVER, test } from "./fixtures";
-import { enter, newFlow } from "./helpers";
+import { enter, expectSaved, newFlow } from "./helpers";
 
 test("a flow saved and never deployed waits under Deploys; reviewed, ticked and approved, it is deployed", async ({ page }) => {
   const name = `review-${Date.now().toString(36)}`;
@@ -25,7 +25,7 @@ test("a flow saved and never deployed waits under Deploys; reviewed, ticked and 
   await canvas.getByRole("button", { name: "save", exact: true }).dispatchEvent("click");
   await page.locator('[aria-modal="true"] input').fill(name);
   await enter(page);
-  await expect(page.getByRole("region", { name: "notices" })).toContainText("saved");
+  await expectSaved(page);
 
   // Approvals lists it, and the nav counts what waits.
   await page.getByRole("navigation", { name: "main" }).getByRole("link", { name: /^Approvals/ }).click();

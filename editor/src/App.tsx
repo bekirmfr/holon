@@ -39,14 +39,14 @@ import {
 } from "./holon";
 import { changesToDecide } from "./access";
 import { toDecide, yourSteps } from "./decisions";
-import { changeDeployment, deleteDeployment, forgetKeys, type Forgotten, getDeployedDocument, getFlow, getManifest, getPrefs, replayVersion, setPrefs, type FlowDocument, type FlowRecord } from "./server";
+import { changeDeployment, deleteDeployment, forgetKeys, type Forgotten, getDeployedText, getFlow, getManifest, getPrefs, replayVersion, setPrefs, type FlowDocument, type FlowRecord } from "./server";
 import { mayDiff } from "./mayItems";
 import type { MayHere } from "./mayHere";
 import { MayStrip } from "./MayStrip";
 import { RunStrip } from "./RunStrip";
 import { rowShows } from "./runRows";
 import { outputColor } from "./theme";
-import { Palette, DND_MIME, FLOW_PREFIX } from "./Palette";
+import { Palette, DND_MIME, FLOW_PREFIX, SAVED_NOT_PLACED } from "./Palette";
 import { PrimitiveNode, type PrimitiveNodeType } from "./PrimitiveNode";
 import { UnitTree } from "./UnitTree";
 import { Inspector } from "./ViewPanes";
@@ -62,8 +62,8 @@ import { templateNames } from "./templates";
 import { primitiveName, stageClosure, unitFor } from "./canvasUnits";
 import {
   deriveServer,
+  type DerivedServer,
   excludeProjectedOutput,
-  flowAsNode,
   nodeFromPalette,
   flowUnitHash,
   groupSelection,
@@ -415,26 +415,25 @@ function Canvas({
   }, [catalog]);
 
   // Saving it, the saved flows around it, and updating a holon placed from one (useSavedFlows.ts).
-  const { savedFlowTimes, savedFlows, onSave, updateHolon } = useSavedFlows({
+  // What the canvas derives is worked out below; a save reads it as of the last render.
+  const derivedNow = useRef<DerivedServer | null>(null);
+  const { savedFlows, onSave } = useSavedFlows({
     refreshOn: page === "canvas" ? savedKey : null,
     flowName,
     setFlowName,
     nodes,
     edges,
-    live,
     settings,
+    derived: () => derivedNow.current,
     source,
     getViewport,
     ev,
     dialog,
-    setNodes,
-    setEdges,
     setSavedKey,
     setSavedOnServer,
     savedAt: flow.savedAt,
     setSavedAt,
     notify: toast,
-    setError: setDeployError,
   });
   saveNow.current = onSave;
   // The marketplace: its listings in the palette, publishing from the flows page (useMarketplace.ts).
@@ -491,19 +490,10 @@ function Canvas({
         });
         return;
       }
-      // A saved flow, placed as one node (canvasOps.flowAsNode).
+      // A saved flow isn't placed as a node for now (Palette.tsx SAVED_NOT_PLACED): a drag from an
+      // older page's palette is answered so.
       if (name.startsWith(FLOW_PREFIX)) {
-        const flow = name.slice(FLOW_PREFIX.length);
-        const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-        getFlow(flow)
-          .then((rec) => {
-            const placed = flowAsNode(flow, rec.document, ev, `${flow}-${idRef.current++}`, position, rec.saved_at_epoch_seconds);
-            if (placed.ok) {
-              setDeployError("");
-              setNodes((ns) => ns.concat(placed.node));
-            } else setDeployError(placed.message);
-          })
-          .catch((err: unknown) => setDeployError(err instanceof Error ? err.message : String(err)));
+        setDeployError(SAVED_NOT_PLACED);
         return;
       }
       const node = nodeFromPalette(name, byName, variadic, `${name}-${idRef.current++}`, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
@@ -557,6 +547,7 @@ function Canvas({
     // live.current is read on purpose: canvasKey changes exactly when the structure does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  derivedNow.current = derived;
 
   // What the canvas's flow would ask for, by consent name (null while it doesn't derive): the
   // deploy settings offer each one but its trigger as something it can run without.
@@ -1111,7 +1102,7 @@ function Canvas({
     (id: string, trigger: { id: string; output: string }) => setEdges((es) => (es.some((e) => e.target === id && e.targetHandle === "trigger") ? es : es.concat(tieEdge(id, trigger)))),
     [setEdges],
   );
-  const nodeActions = useMemo(() => ({ updateHolon, expandComposite: expandNode, ungroup, tie }), [updateHolon, expandNode, ungroup, tie]);
+  const nodeActions = useMemo(() => ({ expandComposite: expandNode, ungroup, tie }), [expandNode, ungroup, tie]);
 
   const onExpand = useCallback(() => {
     const selected = nodes.filter((n) => n.selected);
@@ -1186,27 +1177,20 @@ function Canvas({
   // In view mode the run decorates them instead (useViewMode).
   const decoratedNodes = useMemo(() => {
     if (viewing) return view.viewNodes;
-    // A holon placed from a saved flow that has been saved since offers its update.
-    const outdated = (n: PrimitiveNodeType) => {
-      const src = n.data.source;
-      const latest = src ? savedFlowTimes.get(src.flow) : undefined;
-      return src !== undefined && latest !== undefined && latest > src.savedAt;
-    };
     // A sink nothing triggers, on a canvas with a trigger: flagged, a fix for each trigger.
     const untied = untiedSinks(nodes, edges);
     const triggers = untied.size > 0 ? triggersOf(nodes) : [];
     const marked = Object.keys(secretMarks).length > 0;
-    if (errorNodeIds.size === 0 && !nodes.some(outdated) && untied.size === 0 && !marked) return nodes;
+    if (errorNodeIds.size === 0 && untied.size === 0 && !marked) return nodes;
     return nodes.map((n) => {
       const flags = {
         ...(errorNodeIds.has(n.id) ? { error: true } : {}),
-        ...(outdated(n) ? { updateAvailable: true } : {}),
         ...(untied.has(n.id) ? { untied: triggers } : {}),
         ...(secretMarks[n.id] ? { secretSinks: secretMarks[n.id] } : {}),
       };
       return Object.keys(flags).length > 0 ? { ...n, data: { ...n.data, ...flags } } : n;
     });
-  }, [nodes, edges, errorNodeIds, viewing, view.viewNodes, savedFlowTimes, secretMarks]);
+  }, [nodes, edges, errorNodeIds, viewing, view.viewNodes, secretMarks]);
 
   // Trigger wires are drawn lighter than data wires (canvasOps.lighterTriggers).
   const decoratedEdges = useMemo(() => lighterTriggers(viewing ? view.viewEdges : edges, nodes), [viewing, view.viewEdges, edges, nodes]);
@@ -1360,11 +1344,9 @@ function Canvas({
     {/* The palette is the flow tab's, at the Nodes level: edit mode places nodes from it; view
         mode is read only. */}
     {!viewing && shown === "canvas" && canvasLevel.level === "nodes" && (
-      // A flow isn't offered inside itself.
       <Palette
         catalog={catalog}
         templates={templateNames()}
-        flows={savedFlows.filter((f) => f !== flowName)}
         market={{ url: market.url, error: market.error, entries: market.catalog }}
         docs={docs}
         open={paletteOpen}
@@ -1662,7 +1644,6 @@ function Canvas({
               onImport={openText}
               exportOf={async (name) => printHolon(name, (await getFlow(name)).document, ev)}
               manifestOf={manifestOfDocument}
-              marketplace={{ url: market.url, onPublish: market.publish }}
             />
           )}
           {shown === "approvals" && route.kind === "approvals" && (
@@ -1760,9 +1741,9 @@ function Canvas({
               waiting={approvals.approvals.filter((a) => a.slug === route.slug)}
               navigate={navigate}
               codeText={async (unit) => {
-                const doc = await getDeployedDocument(route.slug, unit);
-                const plain = printHolon(route.slug, doc, ev);
-                return { plain, named: doc.bindings ? printHolon(route.slug, doc, ev, new Map(Object.entries(doc.bindings))) : undefined };
+                // The text the version was deployed from, as kept: two versions compare as they read.
+                const { text } = await getDeployedText(route.slug, unit);
+                return text;
               }}
               onRestored={refreshDeployments}
               manifestOf={manifestOfDocument}
