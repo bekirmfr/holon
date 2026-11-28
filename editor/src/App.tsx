@@ -39,7 +39,7 @@ import {
 } from "./holon";
 import { changesToDecide } from "./access";
 import { toDecide, yourSteps } from "./decisions";
-import { changeDeployment, deleteDeployment, forgetKeys, type Forgotten, getDeployedDocument, getFlow, getManifest, getPrefs, replayVersion, setPrefs, type FlowDocument, type FlowRecord } from "./server";
+import { changeDeployment, deleteDeployment, forgetKeys, type Forgotten, getDeployedText, getFlow, getManifest, getPrefs, replayVersion, setPrefs, type FlowDocument, type FlowRecord } from "./server";
 import { mayDiff } from "./mayItems";
 import type { MayHere } from "./mayHere";
 import { MayStrip } from "./MayStrip";
@@ -1765,9 +1765,9 @@ function Canvas({
               waiting={approvals.approvals.filter((a) => a.slug === route.slug)}
               navigate={navigate}
               codeText={async (unit) => {
-                const doc = await getDeployedDocument(route.slug, unit);
-                const plain = printHolon(route.slug, doc, ev);
-                return { plain, named: doc.bindings ? printHolon(route.slug, doc, ev, new Map(Object.entries(doc.bindings))) : undefined };
+                // The text the version was deployed from, as kept: two versions compare as they read.
+                const { text } = await getDeployedText(route.slug, unit);
+                return text;
               }}
               onRestored={refreshDeployments}
               manifestOf={manifestOfDocument}

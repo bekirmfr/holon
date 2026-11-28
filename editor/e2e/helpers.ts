@@ -181,6 +181,14 @@ export function notices(page: Page): Locator {
   return page.getByRole("region", { name: "notices" });
 }
 
+/** That a save went through: the notices say "saved <time>", and none says "not saved". A check
+ *  for "saved" alone passes on "not saved: …" too, so a refused save went unseen until a later step
+ *  failed for another reason (#161). */
+export async function expectSaved(page: Page): Promise<void> {
+  await expect(notices(page)).toContainText(/(^|[^\w])saved \d/);
+  await expect(notices(page)).not.toContainText("not saved");
+}
+
 /** Answer the question open in the page with `key` (Enter, or an answer's letter), once it takes
  *  an answer. A question waits a moment after it shows, and after each key pressed while it waits,
  *  its answers disabled till then (Dialog.tsx's ARM_MS): the Enter or the letter someone was

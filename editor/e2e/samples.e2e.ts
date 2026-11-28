@@ -11,7 +11,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { dropWhole, expect, FOLDERS, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SAMPLES_RS, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, notices, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified, expectSaved } from "./helpers";
 
 const LEDGER_WATCH = "Ledger watch (a Postgres channel as a feed)";
 
@@ -336,7 +336,7 @@ test("the flows page says which saved flows place a flow as a node", async ({ pa
     await page.locator(".hl-canvas").getByRole("button", { name: "save", exact: true }).click();
     await ask.locator("input").fill(name);
     await enter(page);
-    await expect(page.getByRole("region", { name: "notices" })).toContainText("saved");
+    await expectSaved(page);
     await expect(page.locator(".hl-tab--active")).toContainText(name);
   };
   await saveWith(shout, "uppercase");
@@ -396,7 +396,7 @@ test("the marketplace, a Holon flow: publish a saved flow to it, place it from t
   await expect(flow.locator(".react-flow__node")).toHaveCount(1);
   await page.locator(".hl-canvas").getByRole("button", { name: "save", exact: true }).click();
   await answer(shout);
-  await expect(page.getByRole("region", { name: "notices" })).toContainText("saved");
+  await expectSaved(page);
 
   // Set the marketplace on the Library's tab, and publish from Flows.
   await page.goto("/#library.market");
@@ -449,7 +449,7 @@ test("a flow as text: exported as .holon.ts, checked by the command line, import
   await canvas.getByRole("button", { name: "save", exact: true }).dispatchEvent("click");
   await page.locator('[aria-modal="true"] input').fill(name);
   await enter(page);
-  await expect(page.getByRole("region", { name: "notices" })).toContainText("saved");
+  await expectSaved(page);
   await expect(page.locator(".hl-tab--active")).toContainText(name);
 
   // Exported from the flows page: the canvas printed as TypeScript.
@@ -630,14 +630,13 @@ test("price-rollback: an earlier version's code restored from its page's history
   await expect(dialog).toContainText("Nothing has changed yet: this is what it would do.");
   await expect(dialog).toContainText(`Version ${before}'s code is deployed again, as a new version`);
   // What it changes, a line each; its diff, a review in hunks: the text deployed now beside
-  // version before's (both printed plainly: the version before was deployed from the canvas, which
-  // keeps no names), and the grant.
+  // version before's, each as it was deployed (kept as its text), and the grant. The version before
+  // was deployed from the canvas, so its text is the canvas printed: no comments, and the fee is `c`.
   await expect(dialog.locator(".hl-dryrun__changes")).toContainText(`code: version ${before}'s is deployed again, as version ${now + 1}, in place of version ${now}`);
   const codeDiff = dialog.getByRole("region", { name: "code" });
-  await expect(codeDiff.getByRole("button").first()).toContainText("+1 · −1");
-  await expect(codeDiff.locator(".hl-review__row--del .hl-review__text")).toHaveText(["  const c = 5"]);
-  await expect(codeDiff.locator(".hl-review__row--add .hl-review__text")).toHaveText(["  const c = 0.5"]);
-  await expect(codeDiff).toContainText(`version ${before} was deployed from the canvas, which keeps none`);
+  await expect(codeDiff.locator(".hl-review__row--del .hl-review__text", { hasText: /^\s*const fee = 5$/ })).toHaveCount(1);
+  await expect(codeDiff.locator(".hl-review__row--add .hl-review__text", { hasText: /^\s*const c = 0\.5$/ })).toHaveCount(1);
+  await expect(codeDiff.locator(".hl-review__row--add .hl-review__text", { hasText: "//" })).toHaveCount(0);
   await expect(dialog.getByRole("region", { name: "permissions" })).toContainText('CollectionRead("prices")');
   await dialog.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(bottom.locator(".hl-history__note")).toHaveText(`restored: version ${before}'s code is deployed again, as version ${now + 1}`);
@@ -720,7 +719,7 @@ test("price-rules: a new version is replayed on its recent runs before it goes l
     await name.fill("price-rules");
     await enter(page);
   }
-  await expect(notices(page)).toContainText("saved");
+  await expectSaved(page);
   await page.getByRole("navigation", { name: "main" }).getByRole("link", { name: /^Approvals/ }).click();
   await page.getByRole("region", { name: "deploys" }).getByRole("row").filter({ hasText: "price-rules" }).getByRole("link", { name: "review price-rules" }).click();
   const card = page.getByRole("group", { name: "on recent runs" });

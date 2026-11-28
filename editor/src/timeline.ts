@@ -391,14 +391,11 @@ function grantDiff(preview: RestorePreview) {
   return setDiff(preview.granted_now, preview.items.filter((i) => !withheld.has(i)));
 }
 
-/** A version's flow as text: printed with the names its text gave its nodes (`named`), when it
- *  was deployed from text, and without (`plain`) always. */
-export type VersionText = { plain: string; named?: string };
-/** Print a version (its unit) as text. */
-export type CodeText = (unit: string) => Promise<VersionText>;
+/** A version's flow as text: the text it was deployed from, as the server keeps it. */
+export type CodeText = (unit: string) => Promise<string>;
 
 /** A restore's diff, part by part: the flow's text deployed now beside the restored version's
- *  (`codeText` prints a version's unit), the grant, and each state key it touches. */
+ *  (`codeText` reads a version's kept text), the grant, and each state key it touches. */
 export async function restoreDiffs(parts: (RestorePart & { preview: RestorePreview })[], versions: VersionEntry[], codeText: CodeText): Promise<Diff[]> {
   const diffs: Diff[] = [];
   const now = versions.find((v) => v.current);
@@ -409,14 +406,8 @@ export async function restoreDiffs(parts: (RestorePart & { preview: RestorePrevi
       try {
         if (!now || !then) throw new Error("the versions aren't listed");
         const [before, after] = await Promise.all([codeText(now.unit), codeText(then.unit)]);
-        // Names only when both have them: else a name the other lacks reads as a change.
-        const named = before.named !== undefined && after.named !== undefined;
-        const lines = lineDiff((named ? before.named! : before.plain).split("\n"), (named ? after.named! : after.plain).split("\n"));
-        const unnamed = [before.named === undefined && now.number, after.named === undefined && then.number].filter((n) => n !== false);
-        const notes = [
-          diffCounts(lines).added + diffCounts(lines).removed === 0 ? "The same text: only the version changes." : "",
-          !named ? `Printed without the text's names: version ${unnamed.join(" and version ")} ${unnamed.length > 1 ? "were" : "was"} deployed from the canvas, which keeps none.` : "",
-        ].filter(Boolean);
+        const lines = lineDiff(before.split("\n"), after.split("\n"));
+        const notes = [diffCounts(lines).added + diffCounts(lines).removed === 0 ? "The same text: only the version changes." : ""].filter(Boolean);
         diffs.push({ title: "code", legend, lines, note: notes.join(" ") || undefined });
       } catch (e) {
         diffs.push({ title: "code", legend, lines: [], note: `The text can't be compared: ${e instanceof Error ? e.message : String(e)}` });
