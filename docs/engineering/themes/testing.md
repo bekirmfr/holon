@@ -381,24 +381,24 @@ sets a grid's workers (default: the cores, at most 8).
 ### The machine's ports
 
 A connection a grid's run opens takes one of the machine's outgoing ports (16,384 here, from
-49152), and a connection closed the plain way keeps its port two minutes after (TIME_WAIT). The
-server's own calls out open a connection each (outbound.rs builds its client per call; the
-queue and mail senders likewise), so a grid's far sides would keep a port for each call: the
-full route grid's 84,000 runs make 4,640 calls, 2,631 queue requests and 2,630 mails (alone,
-in two minutes), and each grid prints its count. The grids' own requests to the server go in
-process and open none, but for the websocket grid's: a connection a message, 85,240 of them.
-Run fast, the nine grids held every port, a call failed to connect (os error 10048, `AddrInUse`,
-shown by a probe of the counting server: 6,497 of 43,000 calls in 20 s), and other work on the
-machine could not connect either. So every far side of the tests ends a connection with a reset
-once its client has closed (tests.rs `close_without_time_wait`, `serve_closing`; the SMTP sink;
-the websocket grid's client): no side keeps it in TIME_WAIT, and no answer is lost, since the
-client has read it whole before it closes. A grid then holds a port only while a connection is
-open: at most its workers times a run's calls at once to one host (6), plus a websocket each,
-some 900 for the nine grids at 16 workers, whatever the speed. Checked: the full route grid
-alone left no TIME_WAIT at its far sides' ports (sampled every 10 s), where before the change it
-left 8,400 and rising; all nine full grids together then left the machine at 113 to 2,205
-TIME_WAITs, nearly all other work's, and 622 once at a stand-in of their own as they began. A test that adds a far side of its own ends its connections
-the same way. The machine's TCP settings (port range, wait) are the owner's and are not changed.
+49152), and a connection closed the plain way keeps its port two minutes after (TIME_WAIT). A
+grid's runs talk to the tests' far sides (the counting server, the queue and mail stand-ins): the
+full route grid's 84,000 runs make 4,640 calls, 2,631 queue requests and 2,630 mails (alone, in
+two minutes), and each grid prints its count. The grids' own requests to the server go in process
+and open none, but for the websocket grid's: a connection a message, 85,240 of them. While the far
+sides closed the plain way, the nine grids run fast held every port, a call failed to connect (os
+error 10048, `AddrInUse`, shown by a probe of the counting server: 6,497 of 43,000 calls in 20 s),
+and other work on the machine could not connect either. So every far side of the tests ends a
+connection with a reset once its client has closed (tests.rs `close_without_time_wait`,
+`serve_closing`; the SMTP sink; the websocket grid's client): no side keeps it in TIME_WAIT, and no
+answer is lost, since the client has read it whole before it closes. A grid then holds a port only
+while a connection is open: at most its workers times a run's calls at once to one host (6), plus a
+websocket each, some 900 for the nine grids at 16 workers, whatever the speed. Checked: the full
+route grid alone left no TIME_WAIT at its far sides' ports (sampled every 10 s), where before the
+change it left 8,400 and rising; all nine full grids together then left the machine at 113 to 2,205
+TIME_WAITs, nearly all other work's, and 622 once at a stand-in of their own as they began. A test
+that adds a far side of its own ends its connections the same way. The tests leave the machine's
+TCP settings (port range, wait) as they are.
 
 ### The marks: what a group of tests holds true
 

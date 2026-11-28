@@ -1582,13 +1582,13 @@ fn grid(block: Block) {
     }
     let by_rule = shows.values().sum::<usize>();
     println!("{block:?}: {} handlers, {} the language takes, {runs} runs: {as_javascript} as JavaScript, {by_rule} by a flow's own rule, {owed_runs} owed, {} wrong", all.len(), taken.len(), wrong.len());
-    // The connections it opened to its far side, a call each (docs/engineering/themes/testing.md,
-    // section 5: the machine's ports), against the time it took.
+    // What it sent its far sides: calls, mails and queue requests (docs/engineering/themes/
+    // testing.md, section 5: the machine's ports), against the time it took.
     let calls: usize = hits.lock().unwrap().values().sum();
     let (mails, sends) = (sink.got.lock().unwrap().len(), sqs.asked().len());
     let took = started.elapsed().as_secs_f64();
     println!(
-        "{block:?}: the server's own connections out, in {took:.0} s: {calls} calls to its far side, {mails} mails, {sends} queue requests ({:.0} a second)",
+        "{block:?}: sent its far sides, in {took:.0} s: {calls} calls, {mails} mails, {sends} queue requests ({:.0} a second)",
         (calls + mails + sends) as f64 / took.max(1.0)
     );
     assert_eq!(as_javascript + by_rule + owed_runs + wrong.len(), runs, "each run is counted under one heading");

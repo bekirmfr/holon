@@ -4,12 +4,11 @@
 
 - **A file sent where the connection fails says the connection failed, not that the file
   changed.** In `await api.put("/up", { file: files.file("a.txt") })`, a host that refused the
-  connection, or a machine out of outgoing ports, made the call fail with `fetch failed (changed)`
-  and the record said "the file changed while it was sent", though nothing of the file was read
-  and it hadn't changed. Now it fails as any call that can't connect does: `fetch failed
-  (connect)`, the record saying what the connection met. A file that changes, or ends early,
-  while it is sent still fails as `changed`. Who notices: a flow that tells the two apart, and
-  whoever reads its runs; found by the grids' fast round, where it was 57 of the failed calls.
+  connection made the call fail with `fetch failed (changed)` and the record said "the file
+  changed while it was sent", though nothing of the file was read and it hadn't changed. Now it
+  fails as any call that can't connect does: `fetch failed (connect)`, the record saying what the
+  connection met. A file that changes, or ends early, while it is sent still fails as `changed`.
+  Who notices: a flow that tells the two apart, and whoever reads its runs.
 
 - **A read that can't be done fails its line, as a request with no answer does.** In
   `notes[req.query.k] = "seen"; return inbox[req.query.n] ?? "NOTHING"`, a file past the size limit
