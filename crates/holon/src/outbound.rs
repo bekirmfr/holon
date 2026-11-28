@@ -964,7 +964,7 @@ mod tests {
                     let text = std::fs::read_to_string(&path).unwrap();
                     for (at, _) in text.match_indices("outbound::failure(") {
                         let after = &text[at + "outbound::failure(".len()..];
-                        let kind = written(after).unwrap_or_else(|| panic!("{}: a failure whose kind isn't written where it is made: {}", path.display(), &after[..60.min(after.len())]));
+                        let kind = written(after).unwrap_or_else(|| panic!("{}: a failure whose kind isn't written where it is made: {}", path.display(), holon_author::first_chars(after, 60)));
                         kinds.insert(kind);
                     }
                 }
