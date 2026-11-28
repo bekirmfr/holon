@@ -265,6 +265,19 @@ struct Case {
     read: String,
 }
 
+/// A case's fields, as `HOLON_GRID_ONLY` names them (tests/only.rs).
+fn case_fields(c: &Case) -> Vec<(&'static str, String)> {
+    vec![("shape", c.shape.to_string()), ("mark", c.mark.to_string()), ("condition", c.condition.to_string())]
+}
+
+/// The keys of [`case_fields`].
+const CASE_KEYS: &[&str] = &["shape", "mark", "condition"];
+
+/// What reruns `c` alone, to end a line that names it.
+fn rerun(c: &Case) -> String {
+    super::only::Only::rerun(&[("shape", c.shape), ("mark", c.mark), ("condition", c.condition)])
+}
+
 fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (shape, template) in SHAPES {
@@ -401,6 +414,19 @@ impl Block {
         }
     }
 
+    /// Its grid's name, as a partial round says it.
+    fn grid_name(self) -> &'static str {
+        match self {
+            Block::Route => "route",
+            Block::Every => "clock",
+            Block::Queue => "queue",
+            Block::File => "file",
+            Block::Mail => "mail",
+            Block::Feed => "feed",
+            Block::Socket => "websocket",
+        }
+    }
+
     /// Whether its run answers nobody, so its returns are bare (`answers_nobody`).
     fn answers_nobody(self) -> bool {
         !matches!(self, Block::Route | Block::Socket)
@@ -424,7 +450,7 @@ fn grid_source(block: Block, w: usize, j: usize) -> String {
 const GRID_FOLDER: &str = "inbox";
 
 /// How many flows of a grid run side by side.
-fn grid_workers() -> usize {
+pub(super) fn grid_workers() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get().min(8))
 }
 
@@ -1209,13 +1235,14 @@ fn site_mark(does: &str, written: &str) -> char {
 fn a_grids_sites_are_reached_as_its_debts_say() {
     use holon_author::reached_runs::{answer_ok, given_on, site_runs, Handler, PastNothing, Verdict, Watched};
     let size = grid_size();
+    let only = super::only::Only::from_env("sites", CASE_KEYS);
     for block in [Block::Route, Block::Socket] {
         let requests = grid_requests(block, size);
         if requests.is_empty() {
             println!("{block:?}: run on no request at this size ({size:?})");
             continue;
         }
-        let all = cases();
+        let all = only.filter(cases(), case_fields);
         let workers = grid_workers();
         let indexed: Vec<(usize, &Case)> = all.iter().enumerate().collect();
         let (read, wrong, owed): (usize, Vec<String>, BTreeMap<&'static str, usize>) = thread::scope(|s| {
@@ -1234,7 +1261,7 @@ fn a_grids_sites_are_reached_as_its_debts_say() {
                             if !takes && !alone {
                                 continue;
                             }
-                            let w = Watched::of(&text).unwrap_or_else(|e| panic!("{} | {} | {}: {e}", case.shape, case.mark, case.condition));
+                            let w = Watched::of(&text).unwrap_or_else(|e| panic!("{} | {} | {}: {e}{}", case.shape, case.mark, case.condition, rerun(case)));
                             read += 1;
                             for &r in requests {
                                 let request = REQUESTS[r];
@@ -1267,7 +1294,7 @@ fn a_grids_sites_are_reached_as_its_debts_say() {
                                 }
                                 match debt(case, request, &made, &missed) {
                                     Some(debts) => debts.iter().for_each(|d| *owed.entry(d.name).or_default() += 1),
-                                    None => wrong.push(format!("{block:?} | {} | {} | {} | {request} | {} (made {made:?}, missed {missed:?})", case.shape, case.mark, case.condition, said.join("; "))),
+                                    None => wrong.push(format!("{block:?} | {} | {} | {} | {request} | {} (made {made:?}, missed {missed:?}){}", case.shape, case.mark, case.condition, said.join("; "), rerun(case))),
                                 }
                             }
                         }
@@ -1307,6 +1334,11 @@ fn grid(block: Block) {
         .filter(|c| block != Block::Every || !c.mark.starts_with("fa"))
         .map(|c| if !block.answers_nobody() { c } else { Case { body: answers_nobody(&c.body), read: answers_nobody(&c.read), ..c } })
         .collect();
+    // Some rows alone (`HOLON_GRID_ONLY`): each checked as in the whole grid, and what needs the
+    // whole grid skipped, said at the start and the end.
+    let only = super::only::Only::from_env(block.grid_name(), CASE_KEYS);
+    let all = only.filter(all, case_fields);
+    let whole = !only.partial();
     let flow_text =|name: &str, port: u16, host: &str, handlers: &[(usize, &Case)]| flow_text(name, port, host, handlers, block);
     // Each block's flows on ports of their own. Only a websocket's are listened on, each on a
     // port free as it is deployed.
@@ -1332,9 +1364,9 @@ fn grid(block: Block) {
     });
     let fault = |e: &String| e.contains("cycle") || e.contains("this statement makes none");
     let known = |c: &Case| KNOWN_FAULTS.iter().any(|(shape, mark, _)| c.shape == *shape && c.mark == *mark);
-    let faults: Vec<String> = checked.iter().filter_map(|((_, c), r)| r.as_ref().err().filter(|e| fault(e) && !known(c)).map(|e| format!("{} | {} | {} | {e}", c.shape, c.mark, c.condition))).collect();
+    let faults: Vec<String> = checked.iter().filter_map(|((_, c), r)| r.as_ref().err().filter(|e| fault(e) && !known(c)).map(|e| format!("{} | {} | {} | {e}{}", c.shape, c.mark, c.condition, rerun(c)))).collect();
     assert!(faults.is_empty(), "{} handlers compile to a graph that can't run:\n{}", faults.len(), faults.join("\n"));
-    for (shape, mark, why) in KNOWN_FAULTS.iter().filter(|_| block == Block::Route) {
+    for (shape, mark, why) in KNOWN_FAULTS.iter().filter(|_| block == Block::Route && whole) {
         let still = checked.iter().any(|((_, c), r)| c.shape == *shape && c.mark == *mark && r.as_ref().err().is_some_and(fault));
         assert!(still, "\"{shape}\" with {mark} compiles now: strike it from KNOWN_FAULTS ({why})");
     }
@@ -1351,7 +1383,7 @@ fn grid(block: Block) {
             read_alone.push((*i, c));
             match ROUND_TRIP_DEBTS.iter().find(|(_, owed_by, owes)| owed_by.is_none_or(|b| b == block) && owes(c)) {
                 Some((debt, ..)) => *round_trip_owed.entry(debt).or_default() += 1,
-                None => unowed.push(format!("{} | {} | {} | {}", c.shape, c.mark, c.condition, holon_author::lang::compile(&text).map(|_| ()).unwrap_err())),
+                None => unowed.push(format!("{} | {} | {} | {}{}", c.shape, c.mark, c.condition, holon_author::lang::compile(&text).map(|_| ()).unwrap_err(), rerun(c))),
             }
         }
     }
@@ -1368,14 +1400,14 @@ fn grid(block: Block) {
         println!("  {block:?}: {n:5} refused: {why}");
     }
     let taken: Vec<(usize, &Case)> = checked.into_iter().filter(|(_, r)| r.is_ok()).map(|(c, _)| c).collect();
-    assert!(!taken.is_empty(), "{block:?}: the language takes none of the grid's handlers");
+    assert!(!whole || !taken.is_empty(), "{block:?}: the language takes none of the grid's handlers");
     assert!(unowed.is_empty(), "{} handlers the canvas can't write back, under no debt:\n{}", unowed.len(), unowed.join("\n"));
     // A debt only this block's handlers owe is held here, at check, at either size.
-    for (debt, ..) in ROUND_TRIP_DEBTS.iter().filter(|(_, owed_by, _)| *owed_by == Some(block)) {
+    for (debt, ..) in ROUND_TRIP_DEBTS.iter().filter(|(_, owed_by, _)| *owed_by == Some(block) && whole) {
         assert!(round_trip_owed.contains_key(debt), "\"{debt}\": the canvas writes these back now: strike it from ROUND_TRIP_DEBTS");
     }
     // The grid is no smaller than it was.
-    assert!(taken.len() > 600, "{block:?}: {} handlers taken", taken.len());
+    assert!(!whole || taken.len() > 600, "{block:?}: {} handlers taken", taken.len());
     // At a size that runs none of this block's handlers, what is held is what is said at check.
     if requests.is_empty() {
         println!("{block:?}: {} handlers, {} the language takes, run on no request at this size ({size:?})", all.len(), taken.len());
@@ -1412,7 +1444,7 @@ fn grid(block: Block) {
     let flows: Vec<GridFlow> = taken.chunks(40).map(|c| (c, false)).chain(read_alone.chunks(40).map(|c| (c, true))).enumerate().map(|(n, (c, alone))| (n, c, alone)).collect();
     let tallies: Vec<Tally> = thread::scope(|s| {
         let running: Vec<_> = flows
-            .chunks(flows.len().div_ceil(workers))
+            .chunks(flows.len().div_ceil(workers).max(1))
             .enumerate()
             .map(|(w, part)| {
                 let (state, host, requests) = (&state, &host, &requests);
@@ -1461,7 +1493,7 @@ fn grid(block: Block) {
                                         (None, true) => Some("threw, but its run isn't a failed one".to_string()),
                                     };
                                     if let Some(said) = said {
-                                        t.wrong.push(format!("{} | {said}", at()));
+                                        t.wrong.push(format!("{} | {said}{}", at(), rerun(case)));
                                         continue;
                                     }
                                 }
@@ -1489,14 +1521,15 @@ fn grid(block: Block) {
                                         }
                                     }
                                     None => t.wrong.push(format!(
-                                        "{}{} | {} | {} | {request} | it reads as {:?} | the flow did {did:?} | javascript {:?}{}",
+                                        "{}{} | {} | {} | {request} | it reads as {:?} | the flow did {did:?} | javascript {:?}{}{}",
                                         if *alone { "[read alone] " } else { "" },
                                         case.shape,
                                         case.mark,
                                         case.condition,
                                         read.marks,
                                         written.marks,
-                                        if written.threw { " (threw)" } else { "" }
+                                        if written.threw { " (threw)" } else { "" },
+                                        rerun(case)
                                     )),
                                 }
                             }
@@ -1550,6 +1583,10 @@ fn grid(block: Block) {
     assert!(wrong.is_empty(), "{} runs don't do what their text says:
 {}", wrong.len(), wrong.join("
 "));
+    // Some rows alone: what needs the whole grid is not held (`only`'s banner says so).
+    if !whole {
+        return;
+    }
     // The grid is no smaller than it was, and most of it is plain JavaScript.
     assert!(runs > 5_000, "{block:?}: {runs} runs");
     // That most runs do as JavaScript is a claim about the whole grid's mix, held by the full set:

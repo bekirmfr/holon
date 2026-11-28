@@ -108,6 +108,22 @@ impl Case {
     }
 }
 
+impl Case {
+    /// What reruns this case alone, to end a line that names it.
+    fn rerun(&self) -> String {
+        let uses = if self.uses { "true" } else { "false" };
+        super::only::Only::rerun(&[("above", self.above), ("wait", self.wait.name), ("past", self.past), ("uses", uses), ("starter", self.starter)])
+    }
+}
+
+/// A case's fields, as `HOLON_GRID_ONLY` names them (tests/only.rs).
+fn wait_fields(c: &Case) -> Vec<(&'static str, String)> {
+    vec![("above", c.above.to_string()), ("wait", c.wait.name.to_string()), ("past", c.past.to_string()), ("uses", c.uses.to_string()), ("starter", c.starter.to_string())]
+}
+
+/// The keys of [`wait_fields`].
+const WAIT_KEYS: &[&str] = &["above", "wait", "past", "uses", "starter"];
+
 fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     for (above, _) in ABOVE {
@@ -475,8 +491,11 @@ fn an_action_that_waits_does_what_its_text_says() {
     let sqs = sqs::stand_in::StandIn::start();
     sqs.make("jobs");
     let (host, _hits) = counting_server();
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
-    let all = cases();
+    let workers = super::semantics::grid_workers();
+    // Some rows alone (`HOLON_GRID_ONLY`, tests/only.rs): what needs the whole grid is skipped.
+    let only = super::only::Only::from_env("waits", WAIT_KEYS);
+    let all = only.filter(cases(), wait_fields);
+    let whole = !only.partial();
     // What the language refuses is said at check: left out, and counted by its reason.
     let mut refusals: BTreeMap<String, usize> = BTreeMap::new();
     // A flow the reader takes and the round trip refuses (the canvas can't write it back as the
@@ -491,7 +510,7 @@ fn an_action_that_waits_does_what_its_text_says() {
                 taken.push((*case, true));
                 match ROUND_TRIP_DEBTS.iter().find(|(_, owes)| owes(case)) {
                     Some((debt, _)) => *round_trip_owed.entry(debt).or_default() += 1,
-                    None => unowed.push(format!("{} | {}", case.at(), e.lines().next().unwrap_or(""))),
+                    None => unowed.push(format!("{} | {}{}", case.at(), e.lines().next().unwrap_or(""), case.rerun())),
                 }
             }
             Err(e) => {
@@ -507,7 +526,7 @@ fn an_action_that_waits_does_what_its_text_says() {
         println!("  {n:5} flows the canvas can't write back, under \"{debt}\"");
     }
     assert!(unowed.is_empty(), "{} flows the canvas can't write back, under no debt:\n{}", unowed.len(), unowed.join("\n"));
-    for (debt, _) in ROUND_TRIP_DEBTS {
+    for (debt, _) in ROUND_TRIP_DEBTS.iter().filter(|_| whole) {
         assert!(round_trip_owed.contains_key(debt), "\"{debt}\": the canvas writes these back now: strike it from ROUND_TRIP_DEBTS");
     }
     #[derive(Default)]
@@ -554,7 +573,7 @@ fn an_action_that_waits_does_what_its_text_says() {
                                 }
                                 continue;
                             }
-                            t.wrong.push(format!("{} | the flow did: {did} | it reads as: {read} | JavaScript: {js}", at()));
+                            t.wrong.push(format!("{} | the flow did: {did} | it reads as: {read} | JavaScript: {js}{}", at(), case.rerun()));
                         }
                         assert_eq!(route(&state, &req("POST", &format!("/deployments/{slug}/stop"), vec![])).status_code, 200);
                         assert_eq!(route(&state, &req("DELETE", &format!("/deployments/{slug}"), vec![])).status_code, 200);
@@ -590,6 +609,9 @@ fn an_action_that_waits_does_what_its_text_says() {
         println!("  kind: {kind} | first at {at}");
     }
     assert!(all_t.wrong.is_empty(), "{} runs don't do what their text says:\n{}", all_t.wrong.len(), all_t.wrong.join("\n"));
+    if !whole {
+        return;
+    }
     // Every kind still shows: a rule that shows nowhere means the grid lost the run that showed it.
     let lost: Vec<String> = Kind::all().filter(|k| !all_t.seen.contains_key(k)).map(|kind| format!("{kind}: shows nowhere: strike it, or the grid lost the run that showed it")).collect();
     assert!(lost.is_empty(), "{} kinds of finding show nowhere:\n{}", lost.len(), lost.join("\n"));

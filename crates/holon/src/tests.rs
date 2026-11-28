@@ -68,6 +68,8 @@ mod list_grid;
 /// What an action that waits does, and what its caller is answered, against its text: the
 /// waits block of reached.
 mod waits;
+/// A grid's rows alone (`HOLON_GRID_ONLY`), for a fix loop: a partial round, said so.
+mod only;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.
 mod heavy;

@@ -317,3 +317,33 @@ Known, and not yet covered:
 10. The plan against the walk on generated graphs draws only `add`, `subtract`, `divide` and
     `guard`, with fixed inputs: nested composites, folds and maps, `coalesce`, text and drawn
     inputs (NaN, `-0`, absent) are held only by the samples (G4).
+
+## 5. Working on a grid
+
+A fix loop runs only what the change touches; the complete round runs before the commit.
+
+### Some rows alone: `HOLON_GRID_ONLY`
+
+The grids (the handler grid of each block in `semantics.rs`, its sites, the list grid, the waits
+grid) take `HOLON_GRID_ONLY="key=value;key=value"`: only the rows whose fields have those values
+run, each checked as in the whole grid. A row's fields:
+
+| Grid | Keys |
+|---|---|
+| handler grids, sites | `shape`, `mark`, `condition` |
+| list grid | `shape`, `method`, `form`, `kind` |
+| waits grid | `above`, `wait`, `past`, `uses`, `starter` |
+
+```
+HOLON_GRID_ONLY='shape=before a return;condition=notes[req.json.k] === "v"' \
+  cargo test -p holon --bin holon -- --ignored --exact --nocapture \
+  tests::semantics::a_clocks_handler_does_what_its_text_says
+```
+
+Each failing row ends with the value that reruns it alone (`[rerun alone: HOLON_GRID_ONLY='…']`).
+A key the grid doesn't have, or values no row has, fail at once. Such a run is a partial round:
+it says so in a banner at its start and its end, and skips what needs the whole grid (a debt or
+a known fault still seen somewhere, the grid's size, every kind of finding still shown). It fails
+under CI (`CI` set), so it never stands for a complete round there; a check script runs the
+grids with `env -u HOLON_GRID_ONLY`. The 35 clock rows above take 10 s; the nine full grids
+together took 65 minutes (debug, 2026-11-28).

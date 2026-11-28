@@ -146,6 +146,19 @@ fn arrow(form: &str, params: &str, answers: &str, kind: &str, statement: &str) -
     }
 }
 
+/// A list case's fields, as `HOLON_GRID_ONLY` names them (tests/only.rs).
+fn list_fields(c: &ListCase) -> Vec<(&'static str, String)> {
+    vec![("shape", c.shape.to_string()), ("method", c.method.to_string()), ("form", c.form.to_string()), ("kind", c.kind.to_string())]
+}
+
+/// The keys of [`list_fields`].
+const LIST_KEYS: &[&str] = &["shape", "method", "form", "kind"];
+
+/// What reruns `c` alone, to end a line that names it.
+fn list_rerun(c: &ListCase) -> String {
+    super::only::Only::rerun(&[("shape", c.shape), ("method", c.method), ("form", c.form), ("kind", c.kind)])
+}
+
 pub(super) fn list_cases() -> Vec<ListCase> {
     let mut all = Vec::new();
     for (shape, text) in SHAPES {
@@ -420,11 +433,14 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
     sqs.make("jobs");
     let (state, secrets) = super::semantics::grid_state(&sink, &sqs);
     let (host, _hits) = counting_server();
-    let all = list_cases();
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    // Some rows alone (`HOLON_GRID_ONLY`, tests/only.rs): what needs the whole grid is skipped.
+    let only = super::only::Only::from_env("list", LIST_KEYS);
+    let all = only.filter(list_cases(), list_fields);
+    let whole = !only.partial();
+    let workers = super::semantics::grid_workers();
     let mut wrong: Vec<String> = Vec::new();
     // The class, from core's own list: every leaf that takes a function is reached by a row.
-    for &leaf in holon_core::PASSES_EXTRA {
+    for &leaf in holon_core::PASSES_EXTRA.iter().filter(|_| whole) {
         if !all.iter().any(|c| c.leaf == leaf) {
             wrong.push(format!("{leaf} takes a function (PASSES_EXTRA) and no row reaches it: add the method that lowers to it to METHODS"));
         }
@@ -450,12 +466,12 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
             read_alone.push((*i, c));
             match ROUND_TRIP_DEBTS.iter().find(|(_, owes)| owes(c)) {
                 Some((debt, _)) => *round_trip_owed.entry(debt).or_default() += 1,
-                None => wrong.push(format!("{} | {} | {} | {} | the canvas can't write it back: {}", c.shape, c.method, c.form, c.kind, e.lines().next().unwrap_or(""))),
+                None => wrong.push(format!("{} | {} | {} | {} | the canvas can't write it back: {}{}", c.shape, c.method, c.form, c.kind, e.lines().next().unwrap_or(""), list_rerun(c))),
             }
             continue;
         }
         if e.contains("cycle") || e.contains("this statement makes none") {
-            wrong.push(format!("{} | {} | {} | {} | a graph that can't run: {e}", c.shape, c.method, c.form, c.kind));
+            wrong.push(format!("{} | {} | {} | {} | a graph that can't run: {e}{}", c.shape, c.method, c.form, c.kind, list_rerun(c)));
         }
         let first = e.lines().next().unwrap_or("");
         let why = first.strip_prefix("text:").and_then(|r| r.splitn(3, ':').nth(2)).map_or(first, str::trim_start).to_string();
@@ -518,14 +534,15 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
                 owing.iter().for_each(|d| *owed.entry(d.name).or_default() += 1);
             }
             None => wrong.push(format!(
-                "{}{} | {} | {} | {} | the flow made [{made}] answering {answer} | JavaScript makes [{}] answering {}",
+                "{}{} | {} | {} | {} | the flow made [{made}] answering {answer} | JavaScript makes [{}] answering {}{}",
                 if *alone { "[read alone] " } else { "" },
                 case.shape,
                 case.method,
                 case.form,
                 case.kind,
                 js.made,
-                js.answer
+                js.answer,
+                list_rerun(case)
             )),
         }
     }
@@ -548,6 +565,9 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
     }
     let _ = std::fs::remove_dir_all(&secrets);
     assert!(wrong.is_empty(), "{} list handlers don't make what their text says:\n{}", wrong.len(), wrong.join("\n"));
+    if !whole {
+        return;
+    }
     for (debt, _) in ROUND_TRIP_DEBTS {
         assert!(round_trip_owed.contains_key(debt), "\"{debt}\": the canvas writes these back now: strike it from ROUND_TRIP_DEBTS");
     }
