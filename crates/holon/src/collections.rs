@@ -53,6 +53,35 @@ pub(crate) struct Read {
     pub(crate) answer: Option<Value>,
     /// For a file read (folders.rs): its hash and size, and where its text is kept.
     pub(crate) file: Option<folders::Seen>,
+    /// Where the host couldn't do it, why: the read failed (S2 step 4), and gave no answer.
+    pub(crate) failed: Option<folders::ReadError>,
+}
+
+impl Read {
+    /// What it came to: its answer, or the kind of what kept it from it.
+    pub(crate) fn as_read(&self) -> Result<Option<Value>, &'static str> {
+        match &self.failed {
+            Some(f) => Err(f.kind),
+            None => Ok(self.answer.clone()),
+        }
+    }
+
+    /// Whether it is asked again as its run commits, to see it still comes to the same
+    /// ([`as_read`](Self::as_read)): one that gave a value, and one that failed by what the data or
+    /// the disk said (a query the database failed, a file that isn't text, the disk or the store
+    /// failing). One that failed by what the run or the server decided (a grant, a binding, a
+    /// name, a limit, the run's own count of reads) is decided again by them, not by the data:
+    /// asked again it would fail again, or, under a limit the run had spent, answer what the run
+    /// never saw. (Before S2 step 4 every failed read ran its run again, four times over.)
+    pub(crate) fn rechecked(&self) -> bool {
+        self.failed.as_ref().is_none_or(|f| matches!(f.kind, "query" | "not_text" | "io"))
+    }
+
+    /// Whether, asked again, it comes to what it came to: `now`, its answer now or the error it
+    /// meets now, compared by kind. One not [`rechecked`](Self::rechecked) holds.
+    pub(crate) fn same_now(&self, now: Result<Option<Value>, folders::ReadError>) -> bool {
+        !self.rechecked() || now.map_err(|e| e.kind) == self.as_read()
+    }
 }
 
 fn text<'v>(r: &'v BTreeMap<String, Value>, k: &str) -> Option<&'v str> {
@@ -64,35 +93,28 @@ fn text<'v>(r: &'v BTreeMap<String, Value>, k: &str) -> Option<&'v str> {
 
 impl Readable {
     /// The answer to `request` (`{collection, get}` or `{collection, list}`): absent for a missing
-    /// item, an ungranted collection or a malformed request; an empty record for a listing of a
-    /// collection that has no items yet.
-    pub(crate) fn answer(&self, request: &Value) -> Option<Value> {
-        let Value::Record(r) = request else { return None };
-        let name = text(r, "collection")?;
+    /// item or a malformed request; an empty record for a listing of a collection that has no
+    /// items yet. `Err`: a read it could not do (a collection not granted, a store that can't be
+    /// read), which fails the read (S2 step 4).
+    pub(crate) fn answer(&self, request: &Value) -> Result<Option<Value>, folders::ReadError> {
+        let Value::Record(r) = request else { return Ok(None) };
+        let Some(name) = text(r, "collection") else { return Ok(None) };
         if !self.granted.contains(name) {
-            eprintln!("holon: refused to read collection {name:?}: not granted to this deployment");
-            return None;
+            return Err(folders::ReadError::new("not_granted", format!("the collection {name:?} isn't granted to this deployment")));
         }
         if let Some(key) = text(r, "get") {
-            let root = self.roots.get(name)?;
-            return collection::get(&self.store, root, key).unwrap_or_else(|e| {
-                eprintln!("holon: collection {name:?} can't be read: {e:?}");
-                None
-            });
+            let Some(root) = self.roots.get(name) else { return Ok(None) };
+            return collection::get(&self.store, root, key).map_err(|e| folders::ReadError::new("io", format!("the collection {name:?} can't be read: {e:?}")));
         }
-        let Some(Value::Record(list)) = r.get("list") else { return None };
-        let Some(root) = self.roots.get(name) else { return Some(Value::Record(BTreeMap::new())) };
+        let Some(Value::Record(list)) = r.get("list") else { return Ok(None) };
+        let Some(root) = self.roots.get(name) else { return Ok(Some(Value::Record(BTreeMap::new()))) };
         let limit = match list.get("limit") {
             Some(Value::Number(n)) => *n as usize,
-            _ => return None,
+            _ => return Ok(None),
         };
-        match collection::list(&self.store, root, text(list, "prefix").unwrap_or(""), text(list, "after"), limit) {
-            Ok(items) => Some(Value::Record(items.into_iter().collect())),
-            Err(e) => {
-                eprintln!("holon: collection {name:?} can't be listed: {e:?}");
-                None
-            }
-        }
+        collection::list(&self.store, root, text(list, "prefix").unwrap_or(""), text(list, "after"), limit)
+            .map(|items| Some(Value::Record(items.into_iter().collect())))
+            .map_err(|e| folders::ReadError::new("io", format!("the collection {name:?} can't be listed: {e:?}")))
     }
 }
 

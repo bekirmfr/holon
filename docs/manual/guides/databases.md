@@ -432,8 +432,13 @@ and past `claim_wait_ms` (10 s) it is turned away with a 503 and does nothing.
 | `db_statement_ms` | time one statement may take | 5000 | 60000 |
 | `max_db_statements` | statements a run sends, reads and writes | 100 | 10000 |
 
-A read past a limit fails the run, and it writes nothing. A deployment that needs more asks for
-it, as with every limit ([Permissions](../reference/permissions.md#limits)).
+A read past a limit fails at its line, never cut short. So does any read that can't be done: SQL
+the server can't read, a table the database doesn't have, a database that can't be reached.
+Inside a `try`, `catch (e)` gets `e.message`, `"the database read failed (too_large)"` (or
+`query`, `connect`, `bad_query`, …); outside one, the handler stops there, what it did above that
+line stays done, and a route answers 500. The run log says why. A read that finds no row isn't a
+failure: `one` has no value and `query` gives `[]`. A deployment that needs more asks for it, as
+with every limit ([Permissions](../reference/permissions.md#limits)).
 
 ## What the run log keeps
 

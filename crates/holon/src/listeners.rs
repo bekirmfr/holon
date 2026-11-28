@@ -254,17 +254,11 @@ fn serve_flow(
     if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(crate::firing::PANICKED)) {
         answer = data::DataResponse::json_error(500, "the request's handler failed");
     }
-    // One whose file read failed (a name that leaves its folder, a file too big or not text) did
-    // nothing: it says so, not "not found". Why is in the run log, not told to the caller.
-    if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(folders::READ_FAILED)) {
-        answer = data::DataResponse::json_error(500, "a file this flow reads couldn't be read: its run log says why");
-    }
-    // One whose database read failed, or whose writes there didn't land, likewise; one whose
-    // statement didn't change the rows it expects is the data saying no: nothing it did was written.
+    // A read the host couldn't do fails its line (S2 step 4): uncaught, the route answers 500 with
+    // its failure, as for any other. One whose database writes didn't land did nothing it said:
+    // 500; one whose statement didn't change the rows it expects is the data saying no: nothing
+    // it did was written.
     let error = ran.as_ref().and_then(|r| r.error.as_deref());
-    if error.is_some_and(|e| e.starts_with(databases::READ_FAILED)) {
-        answer = data::DataResponse::json_error(500, "a database this flow reads couldn't be read: its run log says why");
-    }
     if error.is_some_and(|e| e.starts_with(databases::WRITE_FAILED)) {
         answer = data::DataResponse::json_error(500, "a database this flow writes couldn't be written: its run log says why");
     }

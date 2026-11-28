@@ -65,21 +65,10 @@ pub(super) const A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING: Debt = Debt {
 // P+R (a wait past a return that answered still waits) and its sibling (a wait past a test with
 // no value still waits) were struck by C6: a wait is a step that does something, tied to where its
 // line is reached, so a run that answered above it, or ended there, isn't parked.
-/// A: an arm's test is read before its statement is reached.
-pub(super) const A_CHOICES_TEST_IS_READ_PAST_A_RETURN: Debt = Debt {
-    name: "the arm's test is read before the statement's reached",
-    says: "a ?: whose test reads a collection asks that read below a return that answered",
-};
-/// New in the grid (2026-11-22): R's other side, a read left unasked where JavaScript asks it.
-pub(super) const AN_UNUSED_READ_IS_NOT_ASKED: Debt = Debt {
-    name: "a read nothing reached goes on to use isn't asked",
-    says: "a collection read whose value is read only in a branch not taken, or an if's test read where nothing in the if is made, is not asked, where JavaScript asks it",
-};
-/// R: a read is asked where its statement isn't reached.
-pub(super) const A_READ_IS_ASKED_PAST_A_RETURN: Debt = Debt {
-    name: "a read is asked where its statement isn't reached",
-    says: "a collection read in a send's content is asked below a return that answered, though the send is held; so is a folder's file read for an upload under an if that doesn't hold (C1's site runs, 2026-11-23)",
-};
+// A (an arm's test is read before its statement is reached), R (a read is asked where its
+// statement isn't reached) and R's other side (a read nothing reached goes on to use isn't asked)
+// were struck by S2 4 (2026-11-27): a read can fail, so it is a step tied to where its line is
+// reached, as a write or a start is, and asked there whether its value is used or not.
 /// New in S2 2b (2026-11-26): a write whose value didn't arrive is not made, where JavaScript
 /// writes `undefined`. Shown by a `finally` writing what its `try` failed to make (the canvas
 /// piece of piece-examples.md's example 2, written back as its text). Not a reached difference:
@@ -112,9 +101,6 @@ pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
 
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
-    &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
-    &A_READ_IS_ASKED_PAST_A_RETURN,
-    &AN_UNUSED_READ_IS_NOT_ASKED,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
     &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
@@ -258,7 +244,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"stop":true,"k":"a"}"#,
             answer: true,
             javascript: "answers \"stopped\"",
-            today: Today::Differs(&A_CHOICES_TEST_IS_READ_PAST_A_RETURN, "answers \"stopped\"; reads notes"),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -279,7 +265,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"stop":true}"#,
             answer: true,
             javascript: "answers \"stopped\"",
-            today: Today::Differs(&A_READ_IS_ASKED_PAST_A_RETURN, "answers \"stopped\"; reads notes"),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -369,7 +355,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"c":false}"#,
             answer: true,
             javascript: "answers \"no\"; reads notes",
-            today: Today::Differs(&AN_UNUSED_READ_IS_NOT_ASKED, "answers \"no\""),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -1059,9 +1045,6 @@ enum Column {
 
 /// Each debt's column.
 const COLUMNS: &[(&str, Column)] = &[
-    (A_CHOICES_TEST_IS_READ_PAST_A_RETURN.name, Column::Reached),
-    (A_READ_IS_ASKED_PAST_A_RETURN.name, Column::Reached),
-    (AN_UNUSED_READ_IS_NOT_ASKED.name, Column::Reached),
     (A_FOLD_STOPS_AT_NOTHING.name, Column::ListOrder),
     (A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING.name, Column::Value),
     (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),

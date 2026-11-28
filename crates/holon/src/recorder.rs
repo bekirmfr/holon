@@ -675,6 +675,18 @@ pub struct LoggedRead {
     /// file, but a database's rows (those are the database's). Nothing can answer it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
+    /// Where the host couldn't do the read: the kind (core's `READ_KINDS`), which its failure
+    /// says in fixed words, and why in the host's own (a file's name, a table, the engine's
+    /// words), withheld as its request is where a secret reached what it asked by (S2 step 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<LoggedReadFailed>,
+}
+
+/// Why a read failed, as its log entry keeps it ([`LoggedRead::failed`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LoggedReadFailed {
+    pub kind: String,
+    pub why: String,
 }
 
 /// A file a run read, as its log entry keeps it: what `holon verify` checks a supplied file by.

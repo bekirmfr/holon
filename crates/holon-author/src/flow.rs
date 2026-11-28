@@ -653,7 +653,7 @@ fn failable_above(handler: &Unit, store: &MapResolver, child: u32) -> Option<Str
             && let Some(has) = into(not.from_child, 0).filter(|e| leaf(e.from_child).as_deref() == Some("has_value"))
             && let Some(step) = into(has.from_child, 0)
             && let Some(name) = leaf(step.from_child)
-            && holon_core::given_nothing(&name).is_some()
+            && holon_core::reach_tied(&name)
             && unit(step.from_child).and_then(holon_core::failed_output) == Some(step.from_port as usize)
         {
             let (_, message) = holon_core::can_fail(&name)?;

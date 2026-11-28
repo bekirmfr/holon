@@ -336,10 +336,14 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     let reads = own
         .chain(earlier.iter().rev().flat_map(|e| e.reads.iter().map(|r| (r, e.escaped))))
         .map(|(read, escaped)| {
-            let answer = texts.answer(read, marks, escaped).map_err(|not| match not {
-                Rerun::Differs(why) | Rerun::Skipped(why) | Rerun::NothingRan(why) => why,
-                Rerun::Matched => String::new(),
-            });
+            // One the host couldn't do fails again, by its kind, as the run's did.
+            let answer = match &read.failed {
+                Some(failed) => Ok(Err(failed.kind.clone())),
+                None => texts.answer(read, marks, escaped).map(Ok).map_err(|not| match not {
+                    Rerun::Differs(why) | Rerun::Skipped(why) | Rerun::NothingRan(why) => why,
+                    Rerun::Matched => String::new(),
+                }),
+            };
             (marks.read(&read.request, escaped), answer)
         })
         .collect();
@@ -529,10 +533,15 @@ fn asked(request: &Value, plain_http: &BTreeSet<String>) -> String {
     }
 }
 
+/// What a read came to: its answer, or the kind of what kept the host from it (S2 step 4).
+type Came = Result<Option<Value>, String>;
+
 /// A replay's reads, events and tokens: a read answered by the run's read of the same request,
-/// wherever it is asked from; one the run never made, or whose answer isn't here, is missed.
+/// wherever it is asked from; one the run never made, or whose answer isn't here, is missed. Each
+/// read is what it came to (its answer, or the kind of what kept the host from it, S2 step 4), or
+/// why it is missed.
 struct ByRead<'a> {
-    reads: Vec<(Value, Result<Option<Value>, String>)>,
+    reads: Vec<(Value, Result<Came, String>)>,
     events: BTreeMap<String, Value>,
     marks: Marks,
     missed: Vec<String>,
@@ -550,16 +559,16 @@ impl Waits for ByRead<'_> {
             false => holon_host::Claim::Overtaken,
         }
     }
-    fn read(&mut self, _path: &[u32], request: &Value) -> Option<Value> {
+    fn read(&mut self, _path: &[u32], request: &Value) -> Result<Option<Value>, String> {
         match self.reads.iter().find(|(r, _)| r == request) {
-            Some((_, Ok(answer))) => answer.clone(),
+            Some((_, Ok(came_to))) => came_to.clone(),
             Some((_, Err(why))) => {
                 self.missed.push(why.clone());
-                None
+                Ok(None)
             }
             None => {
                 self.missed.push("it reads what the run didn't: what it would find can't be told offline".into());
-                None
+                Ok(None)
             }
         }
     }
@@ -681,7 +690,7 @@ mod tests {
             assert!(matches!(waits.claim(), holon_host::Claim::Held), "{row}: before it asks");
             sent.perform(&get(asks), &limits);
             if reads {
-                assert_eq!(waits.read(&[0], &get("a read the run didn't make")), None, "{row}");
+                assert_eq!(waits.read(&[0], &get("a read the run didn't make")), Ok(None), "{row}");
             }
             let missed = row != "answered";
             assert_eq!(matches!(waits.claim(), holon_host::Claim::Overtaken), missed, "{row}");

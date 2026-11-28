@@ -779,6 +779,19 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     ("http_stream", "TypeError", "fetch failed"),
     ("flow_call", "Error", "the call failed"),
     ("flow_start", "Error", "the start failed"),
+    // A read the host could not do ([`READS`], [`read_failure`]): the kind in fixed words.
+    ("collection_get", "Error", "the collection read failed"),
+    ("collection_list", "Error", "the collection read failed"),
+    ("file_read", "Error", "the file read failed"),
+    ("file_read_bytes", "Error", "the file read failed"),
+    ("file_list", "Error", "the file read failed"),
+    ("file_handle", "Error", "the file read failed"),
+    ("file_lines", "Error", "the file read failed"),
+    ("file_slice", "Error", "the file read failed"),
+    ("db_query", "Error", "the database read failed"),
+    ("db_one", "Error", "the database read failed"),
+    ("db_find", "Error", "the database read failed"),
+    ("db_find_one", "Error", "the database read failed"),
     // `throw new Error(message)`: the one whose message is what it was handed ([`thrown`]), so
     // its failure holds what made the message (taint.rs).
     ("fail", "Error", ""),
@@ -830,6 +843,54 @@ pub fn given_nothing(name: &str) -> Option<&'static str> {
     FAILS_WHEN_REACHED.iter().find(|(leaf, _)| *leaf == name).map(|&(_, message)| message)
 }
 
+/// The reads the host answers from what the run found: a collection's items, a folder's files, a
+/// database's rows. Each gives its value (nothing for an item, a file or a row that isn't there,
+/// as a property read of one that isn't gives undefined; an empty list or page where nothing
+/// matched) or, where the host could not do the read, its failure ([`read_failure`]), whatever
+/// kept it from it: a request with no answer fails as `fetch` does (S2 3a), and a read alike (S2
+/// step 4). Each takes its reach ([`takes_a_trigger`]): not reached, it isn't asked.
+pub const READS: &[&str] = &[
+    "collection_get", "collection_list", "file_read", "file_read_bytes", "file_list", "file_handle", "file_lines", "file_slice", "db_query", "db_one",
+    "db_find", "db_find_one",
+];
+
+/// Whether leaf `name` is a read of the host's ([`READS`]).
+pub fn is_read(name: &str) -> bool {
+    READS.contains(&name)
+}
+
+/// The kinds of read the host could not do, each in the fixed words a read's failure names
+/// ([`read_failure`]): what kept it from the read, never what it read or asked by (a name, a
+/// table, a value), which stay in the run's record of the read. The host gives one of these for
+/// every error its reads can meet (holon's `folders::ReadError`, by the form of its answer); a
+/// word not listed is said as `other`.
+pub const READ_KINDS: &[(&str, &str)] = &[
+    ("not_granted", "the deployment wasn't granted what it reads"),
+    ("not_bound", "nothing is bound on this server to the name it reads"),
+    ("bad_name", "a file's name that can't name a file in its folder"),
+    ("too_large", "more than a run may read (a file's size, rows, bytes)"),
+    ("too_many", "more reads than a run may make (files, statements)"),
+    ("not_text", "a file read as text that isn't text (UTF-8)"),
+    ("io", "the disk or the store couldn't be read"),
+    ("not_kept", "what was read couldn't be kept for the run's record"),
+    ("bad_query", "a query the host can't read (its SQL or its record)"),
+    ("connect", "the database couldn't be reached"),
+    ("query", "the database refused the query or failed in it"),
+    ("wrong_kind", "the database is of the other kind (SQL for a MongoDB, a find for SQL)"),
+];
+
+/// The failure read `leaf` ([`READS`]) gives where the host could not do it, for the reason of
+/// kind `kind` ([`READ_KINDS`]): `{name: "Error", message: "the file read failed (too_large)"}`.
+/// A kind not listed is said as `other`, so no word the host didn't fix reaches the message.
+pub fn read_failure(leaf: &str, kind: &str) -> Option<crate::Value> {
+    if !is_read(leaf) {
+        return None;
+    }
+    let (error, message) = can_fail(leaf)?;
+    let kind = READ_KINDS.iter().find(|(k, _)| *k == kind).map_or("other", |(k, _)| k);
+    Some(failure(error, &format!("{message} ({kind})")))
+}
+
 /// Whether leaf `name` is an outbound request (`http_request`, `http_upload`, `http_stream`): one
 /// that got no answer fails, by its answer's form ([`call_failure`]), whatever the reason.
 pub fn is_request(name: &str) -> bool {
@@ -866,7 +927,7 @@ pub fn call_fails(leaf: &str) -> &'static [&'static str] {
 /// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
 /// every answer as its value: no line ends at it.
 pub fn fails_once_run(name: &str) -> bool {
-    given_nothing(name).is_some() || is_request(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+    given_nothing(name).is_some() || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
 /// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]), or a
@@ -964,11 +1025,19 @@ pub const TRIGGERED: &[&str] = &[
 /// where it is reached; not connected, never.
 pub const WAITS: &[&str] = &["await", "approval"];
 
-/// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), or a
-/// pure step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a
-/// failure) from "nobody asked" (nothing).
+/// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), a pure
+/// step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a failure)
+/// from "nobody asked" (nothing), or a read of the host's ([`READS`]), asked only where it is
+/// reached, so it fails only there.
 pub fn takes_a_trigger(name: &str) -> bool {
-    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some()
+    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some() || is_read(name)
+}
+
+/// Whether leaf `name` is tied to its reach as a step that can fail is, where it is placed in a
+/// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]) or a read
+/// ([`READS`]). Neither is made for what it does: each is a value, computed where it is read.
+pub fn reach_tied(name: &str) -> bool {
+    given_nothing(name).is_some() || is_read(name)
 }
 
 /// The sinks that answer: each asks the far side to do something and gives back what it said.

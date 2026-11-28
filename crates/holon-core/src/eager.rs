@@ -55,7 +55,8 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
 /// A leaf's outputs for its value `answer`: one for each it declares, and for a leaf that can fail
 /// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it.
 /// A pure one fails where it was given every input and gave nothing; a `json_parse` with a reviver
-/// where its text isn't JSON. A call is answered by nobody here, so it never fails.
+/// where its text isn't JSON. A call, or a read of the host's, is answered by nobody here, so it
+/// never fails.
 fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
     let mut outs = vec![None; unit.outputs.len().max(1)];
     // A throw, reached, fails with what it was handed (eval.rs's `Body::Fail`).
@@ -71,7 +72,9 @@ fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Val
         let nothing = crate::given_nothing(name).filter(|_| given.iter().any(Option::is_none));
         let failed = match reviver(unit) {
             true => given.iter().all(Option::is_some) && matches!(given.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
-            false => answer.is_none() && given.iter().all(Option::is_some) && !crate::CALLS.contains(&name),
+            // A read of the host's that finds nothing gave no value and didn't fail; one it couldn't
+            // do fails by what the host said, which nobody says here (S2 step 4).
+            false => answer.is_none() && given.iter().all(Option::is_some) && !crate::CALLS.contains(&name) && !crate::is_read(name),
         };
         if let Some(nothing) = nothing {
             outs[at] = Some(crate::catalog::failure(error, nothing));

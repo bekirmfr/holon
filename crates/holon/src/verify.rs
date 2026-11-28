@@ -1843,11 +1843,16 @@ fn rerun(
     let network = Answering::new(sent.iter().flat_map(|r| &r.exchanges).map(|x| (x.path.clone(), x.request.clone(), x.response.clone())).collect());
     // Its reads, its own first: a resumed part reads again what it shares (files, databases), and
     // its last part's answers are the ones it finished with.
-    let mut reads: Vec<(Vec<u32>, Value, Option<Value>)> = Vec::new();
+    let mut reads: Vec<LoggedRead> = Vec::new();
     // The texts of the files it read that the log keeps by their hash, as a node carries them.
     let mut kept: Vec<String> = Vec::new();
     let own = entry.reads.iter().map(|r| (r, entry.escaped));
     for (read, escaped) in own.chain(earlier.iter().rev().flat_map(|e| e.reads.iter().map(|r| (r, e.escaped)))) {
+        // One the host couldn't do fails again as it did, by its kind (S2 step 4).
+        if let Some(failed) = &read.failed {
+            reads.push((read.path.clone(), marks.read(&read.request, escaped), Err(failed.kind.clone())));
+            continue;
+        }
         let answer = match texts.answer(read, marks, escaped) {
             Ok(answer) => answer,
             Err(not) => return not,
@@ -1855,7 +1860,7 @@ fn rerun(
         if read.file.is_some() && read.answer.is_none() {
             kept.extend(answer.as_ref().and_then(carried_text));
         }
-        reads.push((read.path.clone(), marks.read(&read.request, escaped), answer));
+        reads.push((read.path.clone(), marks.read(&read.request, escaped), Ok(answer)));
     }
     let mut waits = Logged {
         reads,
@@ -2612,12 +2617,16 @@ fn round_of(round: &recorder::LoggedRound, marks: &Marks, escaped: bool) -> Roun
     }
 }
 
+/// A read a run's log holds: where it was asked from, what was asked, and what it came to (its
+/// answer, or the kind of what kept the host from it, S2 step 4).
+type LoggedRead = (Vec<u32>, Value, Result<Option<Value>, String>);
+
 /// Answers a run's waiting points, collection reads and file reads from its log entries (a file's
 /// text from the export or `--files`); its tokens as their placeholder (`Marks`).
 struct Logged {
     /// The run's own reads first, then an earlier part's (a resumed part reads again only what it
     /// shares).
-    reads: Vec<(Vec<u32>, Value, Option<Value>)>,
+    reads: Vec<LoggedRead>,
     /// Which of its own reads a node asked for, the first that matches: one asked by none, a
     /// read put in twice among them, is one the run, run again, doesn't make.
     asked: Vec<bool>,
@@ -2636,8 +2645,8 @@ impl Logged {
 }
 
 impl Waits for Logged {
-    fn read(&mut self, path: &[u32], request: &Value) -> Option<Value> {
-        let at = self.reads.iter().position(|(p, r, _)| p == path && r == request)?;
+    fn read(&mut self, path: &[u32], request: &Value) -> Result<Option<Value>, String> {
+        let Some(at) = self.reads.iter().position(|(p, r, _)| p == path && r == request) else { return Ok(None) };
         if let Some(asked) = self.asked.get_mut(at) {
             *asked = true;
         }
@@ -2846,9 +2855,10 @@ impl Observer for Asserting {
         let reached = Value::Boolean(true);
         let standing: Vec<Option<&Value>>;
         let inputs = match &unit.body {
+            // A read of the host's takes its reach too (S2 step 4): whether it was reached, never
+            // what reached it.
             holon_core::UnitBody::Primitive { name }
-                if holon_core::given_nothing(name).is_some()
-                    && !holon_core::tied_as_a_call(name, &unit.params)
+                if ((holon_core::given_nothing(name).is_some() && !holon_core::tied_as_a_call(name, &unit.params)) || holon_core::is_read(name))
                     && unit.inputs.last().is_some_and(|p| p.name == holon_core::TRIGGER)
                     && inputs.len() == unit.inputs.len()
                     && inputs.last().is_some_and(Option::is_some) =>

@@ -347,6 +347,41 @@ enum Src {
 /// A wire within a block: its source, and the node and input it feeds.
 type BlockWire = (Src, String, String);
 
+/// Whether `src` is a block's reach, through the guards that hold it: its handler's trigger (a
+/// request, a tick, a file, a message, an event, an action's input) or a function's. What a link
+/// of the chain holds (lower.rs `link`, `guard(!has_value(failed), reach)`) is one; a value held
+/// to a read not failing in a `try` (ts.rs `go_on_if_arrived`, S2 step 4) is a value, not one.
+fn reaches(src: &Src, by_id: &HashMap<&str, &Node>, wires: &[BlockWire]) -> bool {
+    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s);
+    let mut at = src;
+    for _ in 0..256 {
+        match at {
+            Src::In(p) => return p == TRIGGER,
+            Src::Node { id, output } => {
+                if id == crate::composites::BOUNDARY_IN {
+                    return output == TRIGGER;
+                }
+                let Some(n) = by_id.get(id.as_str()) else { return false };
+                if n.data.body == PlacedBody::Primitive && n.data.name == "guard" {
+                    let Some(v) = into(id, "value") else { return false };
+                    at = v;
+                    continue;
+                }
+                return match output.as_str() {
+                    "request" => n.is_template("request") || n.is_template("websocket"),
+                    "now" => n.is_template("every"),
+                    "file" => n.is_template("on_file"),
+                    "message" => n.is_template("on_mail") || n.is_template("on_queue"),
+                    "event" => n.is_template("on_feed"),
+                    "input" => n.is_template("action"),
+                    _ => false,
+                };
+            }
+        }
+    }
+    false
+}
+
 /// Steps the text leaves out, each with the step whose line it is on, if any (`place_beside`).
 type Beside = Vec<(String, Option<String>)>;
 
@@ -619,7 +654,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         // A function's own trigger, for any call; a handler's, or what a wait gave past it, for
         // a leaf's call (a start, a request), which the text writes in its branch. A function
         // placed in a handler's branch keeps its tie, written as the `if` it is made in (`ifs`).
-        let call = n.data.body == PlacedBody::Primitive && (CALLS.contains(&n.data.name.as_str()) || holon_core::given_nothing(&n.data.name).is_some());
+        let call = n.data.body == PlacedBody::Primitive && (CALLS.contains(&n.data.name.as_str()) || holon_core::reach_tied(&n.data.name));
         // Past several waits, what they gave is their list (ts.rs `Reader::waited`), read off
         // the last wait below.
         let waits_listed = |v: &Src| {
@@ -631,6 +666,20 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             continue;
         }
         let Some(Src::Node { id: taken, .. }) = into(g, "cond") else { continue };
+        // A read whose failure a `try` tests (ts.rs `caught`, its `reads`: `!has_value(failed)`
+        // read by the try's test, not by a link of the chain) is written in a `try` of its own,
+        // bound, its failure named (`Group::read_failure`, `binding`), with its tie as the `if`
+        // it is made in: written inline in its branch, its failure was written as its value, the
+        // read twice (S2 4, the grids' "in an if in a try").
+        let tested_by_try = holon_core::is_read(&n.data.name)
+            && wires.iter().any(|(s, to, _)| {
+                matches!(s, Src::Node { id, output } if *id == n.id && output == holon_core::FAILED)
+                    && leaf(to, "has_value")
+                    && !wires.iter().any(|(s2, not, _)| matches!(s2, Src::Node { id, .. } if id == to) && leaf(not, "not") && wires.iter().any(|(s3, l, i)| matches!(s3, Src::Node { id, .. } if id == not) && i == "cond" && leaf(l, "guard")))
+            });
+        if tested_by_try {
+            continue;
+        }
         if let Some(chain) = taken_chain(taken) {
             for id in std::iter::once(g.clone()).chain(chain) {
                 arm_gone.entry(id).or_insert_with(|| n.id.clone());
@@ -708,7 +757,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         }
         let Some(Src::Node { id: not, .. }) = into(id, "cond") else { return None };
         let Some(Src::Node { id: has, .. }) = into(not, "v") else { return None };
-        (leaf(not, "not") && feeds(not) == 1 && leaf(has, "has_value") && feeds(has) == 1 && into(has, "value").is_some_and(failed_out)).then(|| [id.to_string(), not.clone(), has.clone()])
+        (leaf(not, "not") && feeds(not) == 1 && leaf(has, "has_value") && feeds(has) == 1 && into(has, "value").is_some_and(failed_out) && into(id, "value").is_some_and(|v| reaches(v, &by_id, &wires)))
+            .then(|| [id.to_string(), not.clone(), has.clone()])
     };
     let links: HashSet<String> = nodes.iter().filter_map(|n| link(&n.id)).flatten().collect();
     let chained = |src: &Src| matches!(src, Src::Node { id, .. } if links.contains(id) && leaf(id, "guard"));
@@ -842,23 +892,70 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         }
         // A step tied to the block (0), to a link (its depth), or by an `if` under one,
         // `guard(c, link)`.
-        for (s, to, _) in wires.iter().filter(|(_, _, i)| i == TRIGGER) {
-            let at = match s {
-                _ if tie(s, TRIGGER) => Some(0),
-                Src::Node { id, .. } if chained(s) => Some(depth(id)),
-                Src::Node { id, .. } if leaf(id, "guard") && !links.contains(id) => match into(id, "value") {
-                    Some(v) if tie(v, TRIGGER) => Some(0),
-                    Some(v @ Src::Node { id: l, .. }) if chained(v) => Some(depth(l)),
-                    _ => None,
-                },
+        // The furthest step on the chain whose value `src` strictly needs, through steps that give
+        // nothing for nothing (lower.rs `needs_the_last_step`): a test made of a read is nothing
+        // wherever the read failed, so what it ties is past the read without a hold of its own.
+        let needs = |src: &Src, step_at: &HashMap<String, usize>| -> usize {
+            let (mut todo, mut seen, mut far) = (vec![src.clone()], HashSet::new(), 0);
+            while let Some(src) = todo.pop() {
+                let Src::Node { id, output } = src else { continue };
+                if output != holon_core::FAILED
+                    && let Some(&k) = step_at.get(&id)
+                {
+                    far = far.max(k);
+                    continue;
+                }
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let inputs: &[&str] = match by_id.get(id.as_str()).filter(|n| n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str()) {
+                    Some("guard") => &["cond", "value"],
+                    Some("equals" | "not_equals" | "less" | "greater" | "less_eq" | "greater_eq") => &["a", "b"],
+                    Some("not") => &["v"],
+                    Some("field") => &["record"],
+                    _ => &[],
+                };
+                todo.extend(inputs.iter().filter_map(|i| into(&id, i).cloned()));
+            }
+            far
+        };
+        let tied_at = |s: &Src, step_at: &HashMap<String, usize>| match s {
+            _ if tie(s, TRIGGER) => Some(0),
+            Src::Node { id, .. } if chained(s) => Some(depth(id)),
+            Src::Node { id, .. } if leaf(id, "guard") && !links.contains(id) => match into(id, "value") {
+                Some(v) if tie(v, TRIGGER) => Some(into(id, "cond").map_or(0, |c| needs(c, step_at))),
+                Some(v @ Src::Node { id: l, .. }) if chained(v) => Some(into(id, "cond").map_or(0, |c| needs(c, step_at)).max(depth(l))),
                 _ => None,
-            };
-            if let Some(at) = at {
+            },
+            _ => None,
+        };
+        let linked = chain.step_at.clone();
+        for (s, to, _) in wires.iter().filter(|(_, _, i)| i == TRIGGER) {
+            if let Some(at) = tied_at(s, &linked) {
                 chain.tie_at.insert(to.clone(), at);
             }
         }
         for (to, l, _) in &chain_held {
             chain.tie_at.insert(to.clone(), depth(l));
+        }
+        // A step on the chain with no link (a handler that answers no request places one only
+        // where a line ties to it, lower.rs `link`) stands one past where it is tied
+        // (`chain_in_order`): a test made of its value is past it as well, as the lowering leaves
+        // it unheld (`needs_the_last_step`): `notes[k] === "v" && ping()` in a clock.
+        let mut all = linked.clone();
+        for n in &nodes {
+            if chain.answered.contains(&n.id) && !all.contains_key(&n.id) {
+                all.insert(n.id.clone(), chain.tie_at.get(&n.id).copied().unwrap_or(0) + 1);
+            }
+        }
+        if all.len() > linked.len() {
+            for (s, to, _) in wires.iter().filter(|(_, _, i)| i == TRIGGER) {
+                if let Some(at) = tied_at(s, &all)
+                    && chain.tie_at.get(to).is_some_and(|&was| at > was)
+                {
+                    chain.tie_at.insert(to.clone(), at);
+                }
+            }
         }
     }
     (nodes.into_iter().filter(|n| !gone.contains(&n.id)).collect(), kept, tied, beside, in_arm, chain)
@@ -975,6 +1072,7 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
     let link = |id: &str| {
         leaf(id, "guard")
             && matches!(into(id, "cond"), Some(Src::Node { id: not, .. }) if leaf(not, "not") && matches!(into(not, "v"), Some(Src::Node { id: has, .. }) if leaf(has, "has_value") && into(has, "value").is_some_and(failed)))
+            && into(id, "value").is_some_and(|v| reaches(v, &by_id, &wires))
     };
     // A link or a hold read by nothing that no text makes: a hold `when(has_value(link), v)` is
     // placed only for what it ties, and a link outside an HTTP route only where a line below ties
@@ -1154,7 +1252,14 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
     };
     let readers = |id: &str| -> Vec<String> { wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if f == id)).map(|(_, to, _)| to.clone()).collect() };
     let once = |id: &str| readers(id).len() == 1;
-    let no = |id: &str| leaf(id, "default") && by_id[id].param("type") == "Boolean" && by_id[id].param("value") == "false";
+    // A test's `not` read by the answer's guard and, besides, by the guards that tie a read in the
+    // answer to where its `return` is reached (S2 4), each a guard with it as its condition: those
+    // ties are written by the `return` the read is on.
+    let once_but_ties = |id: &str| {
+        let rs = readers(id);
+        rs.len() == 1 || (rs.len() == 2 && rs.iter().all(|r| leaf(r, "guard") && node_into(r, "cond").as_deref() == Some(id)))
+    };
+    let no =|id: &str| leaf(id, "default") && by_id[id].param("type") == "Boolean" && by_id[id].param("value") == "false";
     let waits = |s: &Src| matches!(s, Src::Node { id, .. } if leaf(id, "await") || leaf(id, "approval"));
     let items = |id: &str| -> Vec<Src> {
         let mut xs: Vec<(String, Src)> = wires.iter().filter(|(_, to, _)| to == id).map(|(s, _, i)| (i.clone(), s.clone())).collect();
@@ -1178,12 +1283,12 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
         if waited(&c) {
             break;
         }
-        let not_of = |id: &str| -> Option<Src> { (leaf(id, "not") && once(id)).then(|| into(id, "v")).flatten() };
+        let not_of = |id: &str| -> Option<Src> { (leaf(id, "not") && once_but_ties(id)).then(|| into(id, "v")).flatten() };
         if leaf(&c, "coalesce") && once(&c) {
             let (Some(g1), Some(g2)) = (node_into(&c, "a"), node_into(&c, "b")) else { return Err("its answer isn't one the text writes".into()) };
             let (Some(t), Some(v)) = (into(&g1, "cond"), into(&g1, "value")) else { return Err("its answer isn't one the text writes".into()) };
             let n2 = node_into(&g2, "cond");
-            let d2 = n2.as_deref().and_then(|n| (leaf(n, "not") && once(n)).then(|| node_into(n, "v")).flatten());
+            let d2 = n2.as_deref().and_then(|n| (leaf(n, "not") && once_but_ties(n)).then(|| node_into(n, "v")).flatten());
             let g3 = node_into(&g2, "value");
             let n3 = g3.as_deref().and_then(|g| node_into(g, "cond"));
             let shaped = leaf(&g1, "guard") && once(&g1) && leaf(&g2, "guard") && once(&g2)
@@ -1223,6 +1328,10 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
             .zip(&tests)
             .map(|(s, t)| match s {
                 Src::Node { id, .. } if leaf(id, "not") && into(id, "v").as_ref() == Some(t) => Some(id.clone()),
+                // `!(t ?? false)`, the answer's last arm's test: what ties a read in that arm to
+                // where its `return` is reached reads it too (S2 4). Its `default` is the
+                // answer's, taken out with it.
+                Src::Node { id, .. } if leaf(id, "not") && node_into(id, "v").is_some_and(|d| no(&d) && into(&d, "value").as_ref() == Some(t)) => Some(id.clone()),
                 _ => None,
             })
             .collect()
@@ -1301,12 +1410,24 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
         let read: Vec<&BlockWire> = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if f == id)).collect();
         !read.is_empty() && read.iter().all(|(_, to, input)| input == TRIGGER && (leaf(to, "await") || leaf(to, "approval")))
     };
+    // `!t` or `!(t ?? false)` over one test `t` of the returns: a link of what ties a read in the
+    // answer past the wait to where its `return` is reached (S2 4), one guard per return not
+    // taken, each on its own test. Its steps.
+    let one_not = |s: &Src| -> Option<Vec<String>> {
+        let Src::Node { id, .. } = s else { return None };
+        if !leaf(id, "not") {
+            return None;
+        }
+        let v = into(id, "v")?;
+        let of_test = tests.contains(&v) || matches!(&v, Src::Node { id: d, .. } if no(d) && into(d, "value").is_some_and(|t| tests.contains(&t)));
+        of_test.then(|| vec![id.clone()])
+    };
     // `when(x, L)`: `x`. The hold among them, read by nothing.
     for id in named("guard") {
         if taken.contains(&id) {
             continue;
         }
-        let Some(steps) = into(&id, "cond").and_then(|c| l(&c)) else { continue };
+        let Some(steps) = into(&id, "cond").and_then(|c| l(&c).or_else(|| one_not(&c))) else { continue };
         let value = into(&id, "value").ok_or("a value isn't one the text writes")?;
         let value = match &start {
             Some(start) if always(&value) && ties_waits(&id) => start.clone(),
@@ -3069,7 +3190,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     fn inline(&self, node: &Node) -> bool {
         self.free(node)
             && (self.g.consumed_total(node) == 1 || self.absorbed.contains(&node.id) || self.in_arm_once(node))
-            && !self.tied_elsewhere(node)
+            && (!self.tied_elsewhere(node) || self.rides_its_statement(node))
             && !self.awaited(node)
             && !self.made_before_a_branch(node)
             && !self.forced.contains_key(&node.id)
@@ -3079,23 +3200,51 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             && !self.read_past_itself(node)
     }
 
+    /// Whether `node`, a host read tied where its line is reached (S2 4), is tied to what the
+    /// statement its value folds into (through pure steps, each read once) is tied to: the
+    /// lowering ties a read on a line to the line's own tie, so `if (g !== undefined)
+    /// updates.send({ text: notes["k"] })` gives both the one tie. Bound on a line of its own
+    /// instead, the line below it would be tied past it (lower.rs `chain_past`), which the canvas
+    /// doesn't say.
+    fn rides_its_statement(&self, node: &Node) -> bool {
+        if !holon_core::is_read(&node.data.name) {
+            return false;
+        }
+        let Some(tie) = self.g.incoming.get(&(node.id.clone(), TRIGGER.to_string())) else { return false };
+        let mut at = node.id.clone();
+        for _ in 0..64 {
+            let uses = self.g.value_uses(&at);
+            let [(to, _)] = uses.as_slice() else { return false };
+            let next = self.g.node(to);
+            match self.g.incoming.get(&(next.id.clone(), TRIGGER.to_string())) {
+                Some(t) => return t == tie && !holon_core::is_read(&next.data.name),
+                None if next.data.body == PlacedBody::Primitive && self.g.consumed_total(next) <= 1 && !self.named(next) => at = next.id.clone(),
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Whether `node` is a step on the chain (`Chain::step_at`) whose value goes, by steps that
     /// fold into one expression with it, into a step tied past a later one: folded in, it would be
     /// on that step's line, above the later step (the canvas writes it on a line of its own, with
     /// a name). One tied past it alone may take it on its line: the lowering reads a line's
-    /// doing past the line's own steps to its left (lower.rs `stmt`).
+    /// doing past the line's own steps to its left (lower.rs `stmt`): past a step on the chain
+    /// that it folds into (`files.file(…)` into `await api.put(…)`), what folds on is the line's
+    /// too, and may be tied past that one as well.
     fn read_past_itself(&self, node: &Node) -> bool {
         let Some(&k) = self.g.chain.step_at.get(&node.id) else { return false };
-        let mut todo = vec![node.id.clone()];
+        let mut todo = vec![(node.id.clone(), k)];
         let mut seen: HashSet<String> = HashSet::new();
-        while let Some(id) = todo.pop() {
+        while let Some((id, k)) = todo.pop() {
             for (to, _) in self.g.uses(&id) {
                 if self.g.chain.tie_at.get(to).is_some_and(|&t| t > k) {
                     return true;
                 }
                 let n = self.g.node(to);
                 if seen.insert(to.clone()) && !self.named(n) && self.g.consumed_total(n) == 1 {
-                    todo.push(to.clone());
+                    let k = self.g.chain.step_at.get(to).map_or(k, |&s| s.max(k));
+                    todo.push((to.clone(), k));
                 }
             }
         }
@@ -3221,7 +3370,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     /// needs it: it keeps its binding, a statement of its own.
     fn made_before_a_branch(&self, node: &Node) -> bool {
         // A list method whose function does something is made as a call is.
-        (CALLS.contains(&node.data.name.as_str()) || holon_core::given_nothing(&node.data.name).is_some() || PASSES_EXTRA.contains(&node.data.name.as_str())) && self.g.block_tied.contains(&node.id) && self.lands_in_a_branch(node)
+        (CALLS.contains(&node.data.name.as_str()) || holon_core::reach_tied(&node.data.name) || PASSES_EXTRA.contains(&node.data.name.as_str())) && self.g.block_tied.contains(&node.id) && self.lands_in_a_branch(node)
     }
 
     /// Whether `node`'s one use, followed through the nodes that print inline, is a branch of a

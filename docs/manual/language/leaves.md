@@ -1352,7 +1352,7 @@ Sets the deployment's state under the key set on the node to value, when the run
 ### `collection_get`
 
 ```
-collection_get(key: Text) -> out: Any  {collection: items}
+collection_get(key: Text, trigger: Any) -> out: Any, failed: Record  {collection: items}
 ```
 
 The item of a collection under key, as the run found the collection; nothing when there is none. Reading it is a permission.
@@ -1360,7 +1360,7 @@ The item of a collection under key, as the run found the collection; nothing whe
 ### `collection_list`
 
 ```
-collection_list(prefix: Text, after: Text) -> out: Record  {collection: items, limit: 100}
+collection_list(prefix: Text, after: Text, trigger: Any) -> out: Record, failed: Record  {collection: items, limit: 100}
 ```
 
 A record of a collection's items, by key, in key order, up to limit: those whose key starts with prefix, after the key after (both optional, for paging).
@@ -1384,7 +1384,7 @@ Deletes a collection's item under key when the run finishes.
 ### `file_read`
 
 ```
-file_read(name: Text) -> out: Text  {folder: files}
+file_read(name: Text, trigger: Any) -> out: Text, failed: Record  {folder: files}
 ```
 
 The text of the file name in a folder, as the run found it; nothing when there is none. The folder is a name an admin binds to a real folder. Reading it is a permission.
@@ -1392,7 +1392,7 @@ The text of the file name in a folder, as the run found it; nothing when there i
 ### `file_list`
 
 ```
-file_list(prefix: Text, after: Text) -> out: Record  {folder: files, limit: 100}
+file_list(prefix: Text, after: Text, trigger: Any) -> out: Record, failed: Record  {folder: files, limit: 100}
 ```
 
 A record of a folder's files (name, size, hash, modified) in name order, up to limit: those whose name starts with prefix, after the name after (both optional, for paging).
@@ -1416,7 +1416,7 @@ Deletes the file name in a folder when the run finishes.
 ### `file_handle`
 
 ```
-file_handle(name: Text) -> out: Record  {folder: files}
+file_handle(name: Text, trigger: Any) -> out: Record, failed: Record  {folder: files}
 ```
 
 A handle to the file name in a folder, of any size, without its bytes: {folder, name, size, hash, modified}; nothing when there is none. Copy it to another folder, or pass it on.
@@ -1424,7 +1424,7 @@ A handle to the file name in a folder, of any size, without its bytes: {folder, 
 ### `file_lines`
 
 ```
-file_lines(name: Text, from: Number) -> out: List<Text>  {folder: files, limit: 100}
+file_lines(name: Text, from: Number, trigger: Any) -> out: List<Text>, failed: Record  {folder: files, limit: 100}
 ```
 
 Up to limit lines of the file name in a folder, from line from (0 is the first; -100 is the 100th from the end), without their line endings. Only those lines are read into the flow; the log proves them part of the file.
@@ -1432,7 +1432,7 @@ Up to limit lines of the file name in a folder, from line from (0 is the first; 
 ### `file_slice`
 
 ```
-file_slice(name: Text, offset: Number, length: Number) -> out: Text  {folder: files}
+file_slice(name: Text, offset: Number, length: Number, trigger: Any) -> out: Text, failed: Record  {folder: files}
 ```
 
 length bytes of the file name in a folder from byte offset (from the end when negative), as text. Only those bytes are read into the flow; the log proves them part of the file.
@@ -1448,7 +1448,7 @@ Copies the file a handle names into this folder as name when the run finishes, h
 ### `file_read_bytes`
 
 ```
-file_read_bytes(name: Text) -> out: Bytes  {folder: files}
+file_read_bytes(name: Text, trigger: Any) -> out: Bytes, failed: Record  {folder: files}
 ```
 
 The bytes of the file name in a folder, any file, as the run found it; nothing when there is none. folder.bytes(name). Reading it is a permission.
@@ -1472,7 +1472,7 @@ Copies the file a handle names into this folder as name when the run finishes, o
 ### `db_query`
 
 ```
-db_query(params: List<Any>) -> out: List<Record>  {database: db, sql: select * from t}
+db_query(params: List<Any>, trigger: Any) -> out: List<Record>, failed: Record  {database: db, sql: select * from t}
 ```
 
 The rows sql selects from a database, as records by column name, as the run found them; params are its $1, $2, …. The database is a name an admin binds. Reading each table it names is a permission.
@@ -1480,7 +1480,7 @@ The rows sql selects from a database, as records by column name, as the run foun
 ### `db_one`
 
 ```
-db_one(params: List<Any>) -> out: Record  {database: db, sql: select * from t}
+db_one(params: List<Any>, trigger: Any) -> out: Record, failed: Record  {database: db, sql: select * from t}
 ```
 
 The first row sql selects from a database, as a record by column name; nothing when there is none. params are its $1, $2, ….
@@ -1496,7 +1496,7 @@ Runs sql (an insert, update or delete) on a database when the run finishes, in o
 ### `db_find`
 
 ```
-db_find(params: List<Any>) -> out: List<Record>  {database: db, collection: items, filter: {}, sort, limit}
+db_find(params: List<Any>, trigger: Any) -> out: List<Record>, failed: Record  {database: db, collection: items, filter: {}, sort, limit}
 ```
 
 The documents filter selects from a collection of a document database (MongoDB), as records, as the run found them; params are its $1, $2, …. sort orders them and limit caps how many. Reading the collection is a permission.
@@ -1504,7 +1504,7 @@ The documents filter selects from a collection of a document database (MongoDB),
 ### `db_find_one`
 
 ```
-db_find_one(params: List<Any>) -> out: Record  {database: db, collection: items, filter: {}, sort}
+db_find_one(params: List<Any>, trigger: Any) -> out: Record, failed: Record  {database: db, collection: items, filter: {}, sort}
 ```
 
 The first document filter selects from a collection, as a record; nothing when there is none. params are its $1, $2, ….

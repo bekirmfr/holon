@@ -37,9 +37,7 @@
 //! of `EFFECTS` (and its mark where the log is read, `flow_does`), a new condition a line of
 //! `CONDITIONS`, a new request a line of `REQUESTS`. None needs its answer written.
 
-use super::reached::{
-    Debt, AN_UNUSED_READ_IS_NOT_ASKED, A_CHOICES_TEST_IS_READ_PAST_A_RETURN, A_READ_IS_ASKED_PAST_A_RETURN,
-};
+use super::reached::Debt;
 use super::*;
 
 /// The kinds of thing a handler does: the mark each leaves, the statement that does it, and the
@@ -252,6 +250,9 @@ const SHAPES: &[(&str, &str)] = &[
     // below it there; and before a branch of `?:`, the branch's call below it.
     ("after a failure in an if, no try", "if ({C}) {\nconst parsed = JSON.parse(req.body)\n{E}\n}\nreturn \"end\""),
     ("a branch of ?: after a failure, no try", "const parsed = JSON.parse(req.body)\nconst got = {C} ? {V} : undefined\nreturn \"end\""),
+    // A read that finds nothing, in a try (S2 step 4): a value, not a failure, as JavaScript's
+    // `undefined` is no throw. The lines below it go on and the catch doesn't run.
+    ("after a read that finds nothing in a try", "try {\nconst found = notes[req.json.k]\n{E}\nreturn found ?? \"nothing\"\n} catch {\nreturn \"bad\"\n}"),
 ];
 
 /// A handler of the grid: where it comes from, its body, and its body as a flow reads it.
@@ -876,6 +877,8 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
 /// from JavaScript, so it has no row in `reached.rs` (whose rows are each a run that differs): the
 /// difference is between the run and the two readings of it, owned by text-means-javascript S3
 /// (operators on kinds that don't fit), which says what `&&` on such a value is.
+/// A read on the right (`rd`, `x && notes["k"]`) is one too since S2 step 4: it is asked where
+/// its line is reached, as JavaScript asks it, so `"yes" && notes["k"]` asks it as `f()` is called.
 pub(super) const A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT: Debt = Debt {
     name: "a function right of && or || is called as JavaScript calls it",
     says: "where the left of a && or || used as a value is neither true nor false (\"yes\", 0), the function on the right is called as JavaScript calls it, where the grid's rule for && and || as values and reached's definition read it as not called",
@@ -888,9 +891,6 @@ pub(super) const A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT: De
 /// failed try's functions and starts kept against its promise, were struck by C7: a try keeps what
 /// it did, as JavaScript's does.)
 const DEBTS: &[&Debt] = &[
-    &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
-    &A_READ_IS_ASKED_PAST_A_RETURN,
-    &AN_UNUSED_READ_IS_NOT_ASKED,
     &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT,
 ];
 
@@ -900,11 +900,9 @@ const DEBTS: &[&Debt] = &[
 const KNOWN_FAULTS: &[(&str, &str, &str)] = &[
     // R174 (a list's function that starts an action, bound under a condition) compiles since C3:
     // the list call is a step that does something, so the condition's `after` ties it.
-    (
-        "tied to a value there",
-        "rd",
-        "a collection read bound under a condition (`if (v !== undefined) got = notes[\"k\"]`): \"`after` ties a write or a call to what it names: this statement makes none\" (found 2026-11-22 by the reads column)",
-    ),
+    // "a collection read bound under a condition" (`if (v !== undefined) got = notes["k"]`,
+    // found 2026-11-22 by the reads column) compiles since S2 4: a read takes a trigger, so the
+    // condition's `after` ties it.
 ];
 
 /// Handlers the reader takes and `lang::compile` refuses, as their steps written back as text read
@@ -951,17 +949,15 @@ fn debt(case: &Case, request: &str, made: &str, missed: &str) -> Option<Vec<&'st
         }
     };
     let (shape, mark) = (case.shape, case.mark);
-    let reads_in_test = case.condition.starts_with("notes[");
-    explain(reads_in_test && shape.contains("?:"), &A_CHOICES_TEST_IS_READ_PAST_A_RETURN, "n", "");
-    explain(matches!(mark, "rd" | "pk"), &A_READ_IS_ASKED_PAST_A_RETURN, "n", "");
-    // Its folder's kind, seen by C1's site runs alone (`v`, `a_grids_sites_are_reached_as_its_debts_say`).
-    explain(mark == "u", &A_READ_IS_ASKED_PAST_A_RETURN, "v", "");
-    explain(true, &AN_UNUSED_READ_IS_NOT_ASKED, "", "n");
+    // The reads' three (an arm's test read past a return, a read asked where its statement isn't
+    // reached, a read nothing goes on to use not asked) were struck by S2 4 (2026-11-27): a read
+    // can fail, so it is tied to where its line is reached and asked there.
     // A function the language takes right of `&&` / `||` as a value, the left neither true nor
     // false (requests 3 and 4): called, as JavaScript calls it, where the grid's rule for the value
-    // calls nothing; what it does is made (its write, put, send, start, request).
+    // calls nothing; what it does is made (its write, put, send, start, request), and a read on
+    // the right is asked (`n`).
     let neither = REQUESTS[3..=4].contains(&request);
-    explain(matches!(shape, "after &&" | "after ||") && matches!(mark, "g" | "fr" | "ft" | "fu" | "fy" | "fe") && case.condition == "req.json.c" && neither, &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT, "gscfp", "");
+    explain(matches!(shape, "after &&" | "after ||") && matches!(mark, "g" | "fr" | "ft" | "fu" | "fy" | "fe" | "rd") && case.condition == "req.json.c" && neither, &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT, "gscfpn", "");
     (made.is_empty() && missed.is_empty() && !owed.is_empty()).then_some(owed)
 }
 

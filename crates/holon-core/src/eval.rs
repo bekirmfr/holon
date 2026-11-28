@@ -89,6 +89,10 @@ pub enum Answer {
     Value(Value),
     Absent,
     NotYet,
+    /// A read the host could not do ([`crate::READS`]), and the kind of what kept it from it
+    /// ([`crate::READ_KINDS`]): the read gives no value and its failure
+    /// ([`crate::read_failure`]). To any other node, nothing.
+    Failed(String),
 }
 
 impl From<Option<Value>> for Answer {
@@ -101,7 +105,7 @@ impl From<Answer> for Slot {
     fn from(a: Answer) -> Slot {
         match a {
             Answer::Value(v) => Slot::Value(v),
-            Answer::Absent => Slot::Absent,
+            Answer::Absent | Answer::Failed(_) => Slot::Absent,
             Answer::NotYet => Slot::Pending,
         }
     }
@@ -447,11 +451,6 @@ fn owned(inputs: &[Option<&Value>]) -> Vec<Option<Value>> {
     inputs.iter().map(|o| o.cloned()).collect()
 }
 
-/// What the host answers to a node's request, or absent when the request can't even be built.
-fn ask(request: Option<Value>, observer: &mut impl Observer, path: &[u32]) -> Slots {
-    smallvec![request.map_or(Slot::Absent, |r| observer.answer(path, &r).into())]
-}
-
 fn eval_at(
     unit: &Unit,
     inputs: &[Option<&Value>],
@@ -788,10 +787,17 @@ fn eval_as(
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut lent(inputs), unit, resolver, observer, path, fx, failed)),
         (Body::Ask(request), _) => {
-            let outs = ask(request.build(inputs, &unit.params), observer, path);
-            match (kind.fails, &unit.body) {
-                (Some(fails), UnitBody::Primitive { name }) => answered(fails, unit, name, outs),
-                _ => outs,
+            let answer = request.build(inputs, &unit.params).map(|r| observer.answer(path, &r));
+            match (kind.fails, &unit.body, answer) {
+                // A read the host could not do: its failure, by the kind the host said (S2 4).
+                (Some(fails), UnitBody::Primitive { name }, Some(Answer::Failed(why))) if crate::is_read(name) => {
+                    fails.slots(unit, Slot::Absent, crate::read_failure(name, &why).or_else(|| Some(fails.failure())))
+                }
+                // A read's every other answer is its value: an item or a row that isn't there is
+                // nothing, as a property read of one that isn't.
+                (Some(fails), UnitBody::Primitive { name }, answer) if crate::is_read(name) => fails.slots(unit, answer.map_or(Slot::Absent, Slot::from), None),
+                (Some(fails), UnitBody::Primitive { name }, answer) => answered(fails, unit, name, smallvec![answer.map_or(Slot::Absent, Slot::from)]),
+                (_, _, answer) => smallvec![answer.map_or(Slot::Absent, Slot::from)],
             }
         }
         (Body::Sourced, _) => smallvec![Slot::of(crate::sourced_value(unit, resolver.sourced(unit)))],
@@ -3528,8 +3534,10 @@ mod tests {
             ("pgp_verify", vec![], vec![vec![t("d"), t("s"), t("k"), num(0.0)], vec![t("e"), t("t"), t("u"), num(1.0)]], None),
             ("pgp_key", vec![], vec![vec![t("x")], vec![t("y")]], None),
         ];
-        // A throw fails with what it is handed, not fixed words: its own test below.
-        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail").collect();
+        // A throw fails with what it is handed, not fixed words: its own test below. A read of the
+        // host's fails by what the host says (`read_failure`), not by what it is handed: its own
+        // test is holon's, which reads every kind off the host's source.
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n)).collect();
         assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
         for (name, params, failing, passing) in cases {
             let base = crate::interface_of(name).unwrap();

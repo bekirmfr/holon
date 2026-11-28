@@ -2918,6 +2918,7 @@ mod tests {
             path: vec![0],
             request: v(),
             answer: Some(v()),
+            failed: None,
             file: Some(LoggedFile {
                 hash: t(),
                 size: 1,

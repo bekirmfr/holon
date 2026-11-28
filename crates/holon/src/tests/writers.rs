@@ -356,17 +356,19 @@ fn a_run_whose_file_fails_names_it_only_as_the_flow_does() {
     let _ = std::fs::remove_dir_all(data.join("blobs"));
     std::fs::write(data.join("blobs"), b"in the way").unwrap();
     std::fs::write(bound.join("inbox").join("big.txt"), "x".repeat(2 * crate::folders::LOG_INLINE_BYTES as usize)).unwrap();
-    let (status, _, _) = data_call(&state, &slug, "GET", "/read", "");
-    let (error, entry) = last();
-    assert!(status == 500 && error.starts_with(crate::folders::READ_FAILED) && error.contains("inbox/big.txt"), "the store's row ran ({status}): {error}");
+    let (status, said, _) = data_call(&state, &slug, "GET", "/read", "");
+    let (_, entry) = last();
+    // The read fails its line in fixed words (S2 step 4), which the route answers with as with
+    // any failure; why, naming the file, is in the run's record of the read.
+    assert!(status == 500 && said.contains("\"the file read failed (not_kept)\"") && entry.contains("inbox/big.txt"), "the store's row ran ({status}): {said} {entry}");
     neither_where_nor_why("the store of texts", &entry, &data, &[]);
     nowhere("the store of texts", &entry);
 
     // A bound folder gone, listed.
     std::fs::remove_dir_all(bound.join("reports")).unwrap();
-    let (status, _, _) = data_call(&state, &slug, "GET", "/list", "");
-    let (error, entry) = last();
-    assert!(status == 500 && error.starts_with(crate::folders::READ_FAILED) && error.contains("\"reports\" can't be listed"), "the listing's row ran ({status}): {error}");
+    let (status, said, _) = data_call(&state, &slug, "GET", "/list", "");
+    let (_, entry) = last();
+    assert!(status == 500 && said.contains("\"the file read failed (io)\"") && entry.contains("\\\"reports\\\" can't be listed"), "the listing's row ran ({status}): {said} {entry}");
     nowhere("a folder listed", &entry);
     super::places::names_no_place("a folder listed: the data folder, in the run's record", &entry, &[], &[&data.display().to_string()]);
 
@@ -392,7 +394,10 @@ fn a_run_whose_file_fails_names_it_only_as_the_flow_does() {
 /// the record: give them to the admin (`failing::Failed`), and the run the binding's name.
 #[test]
 fn a_run_whose_database_fails_names_it_only_as_the_flow_does() {
-    use crate::databases::{Bound, Database, Databases, READ_FAILED, UNREACHED, WRITE_FAILED};
+    use crate::databases::{Bound, Database, Databases, UNREACHED, WRITE_FAILED};
+    // A read that can't be done fails its line, in fixed words (S2 step 4), which the route
+    // answers with: why, the binding's name only, is in the run's record of the read.
+    const READ_FAILED: &str = "the database read failed (connect)";
     use std::time::Duration;
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let dir = std::env::temp_dir().join(format!("holon-r82-{}-{}", std::process::id(), rand::random::<u32>()));
@@ -462,11 +467,22 @@ fn a_run_whose_database_fails_names_it_only_as_the_flow_does() {
         };
         let slug = deploy_text(&state, text, "");
         for (method, path, body, failed) in calls {
-            let (status, _, _) = data_call(&state, &slug, method, path, body);
+            let (status, answer, _) = data_call(&state, &slug, method, path, body);
             let entry = log_entries(&state, &slug).last().cloned().unwrap();
-            let error = entry["error"].as_str().unwrap_or("").to_string();
             let told = format!("the database {name:?} couldn't be opened");
-            assert!(status >= 500 && error.starts_with(failed) && error.contains(&told), "{what}, {method} {path} ({status}): {error}");
+            // A write's error says why; a read's failure is what the route answers, in its fixed
+            // words, and why is in the run's record of the read.
+            let read = *failed == READ_FAILED;
+            let error = match read {
+                true => serde_json::from_str::<serde_json::Value>(&answer).ok().and_then(|a| a["error"].as_str().map(str::to_string)).unwrap_or_default(),
+                false => entry["error"].as_str().unwrap_or("").to_string(),
+            };
+            // The reads' own words, each `failed.why`, not their JSON (whose quotes are escaped).
+            let said = match read {
+                true => entry["reads"].as_array().into_iter().flatten().filter_map(|r| r["failed"]["why"].as_str()).collect::<Vec<_>>().join(" / "),
+                false => error.clone(),
+            };
+            assert!(status >= 500 && error.starts_with(failed) && said.contains(&told), "{what}, {method} {path} ({status}): {error} / {said}");
             held(&format!("{what}, {method} {path}"), &serde_json::to_string(&entry).unwrap());
         }
     }

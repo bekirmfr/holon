@@ -184,10 +184,20 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
         .iter()
         .filter(|n| n.is_template("uncaught"))
         .map(|n| {
-            let (mut joins, mut from) = (Vec::new(), into(&n.id, None));
+            // The first failure is down the `a` side; the joins are every `coalesce` of the tree
+            // (lower.rs `uncaught_failure` nests the rest on `b`: three or more steps that can
+            // fail, such as a read below two others, S2 4).
+            let first = into(&n.id, None);
+            let mut from = first;
             while let Some(id) = from.filter(|id| is_coalesce(id)) {
-                joins.push(id);
                 from = into(id, Some("a"));
+            }
+            let (mut joins, mut todo) = (Vec::new(), first.into_iter().collect::<Vec<_>>());
+            while let Some(id) = todo.pop() {
+                if is_coalesce(id) && !joins.contains(&id) {
+                    joins.push(id);
+                    todo.extend(["a", "b"].iter().filter_map(|i| into(id, Some(i))));
+                }
             }
             (n.id.as_str(), joins, from)
         })
@@ -270,7 +280,11 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
                 continue;
             }
             let text = line_text(stmt.span.start.line);
-            let end = ids.iter().filter_map(|id| lowered.spans.get(*id)).map(|s| s.end).chain([stmt.span.end]).max_by_key(|p| (p.line, p.col)).unwrap_or(stmt.span.end);
+            // The failure's end and its joins, placed on the row from elsewhere, are written at
+            // the handler's span: they don't stretch the row to the handler's end (where the
+            // cursor on a line below would select this row).
+            let moved = |id: &&str| ends.iter().any(|(end, joins, _)| end == id || joins.contains(id));
+            let end = ids.iter().filter(|id| !moved(id)).filter_map(|id| lowered.spans.get(*id)).map(|s| s.end).chain([stmt.span.end]).max_by_key(|p| (p.line, p.col)).unwrap_or(stmt.span.end);
             let last = if end.col == 1 && end.line > stmt.span.start.line { end.line - 1 } else { end.line };
             let name = match &stmt.kind {
                 StmtKind::Bind { name, .. } => name.text.clone(),
@@ -471,7 +485,12 @@ mod tests {
         let payout = &g.bands[1];
         let names: Vec<&str> = payout.rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["action payout", "account", "decision", "cond_1", "sent", "bank.exec", "bank.exec", "return"]);
-        assert_eq!(payout.rows[1].does, "db_one");
+        // The database read can fail (S2 4): the end the action gives its failure outside a `try`
+        // is on the read's row.
+        assert_eq!(payout.rows[1].does, "db_one, uncaught");
+        // ... and stays the read's lines: the end is written at the action's, which would stretch
+        // the row over every line below it (the cursor there selected the read's row).
+        assert!(payout.rows[1].last < payout.rows[2].line, "{} .. {} past {}", payout.rows[1].line, payout.rows[1].last, payout.rows[2].line);
         assert_eq!(payout.rows[2].does, "approval");
         // `sent` takes from what was asked, the account, the decision and the condition it is made
         // under (after the return that declines); not from the plumbing.
@@ -532,7 +551,8 @@ mod tests {
         for s in crate::samples::samples() {
             let g = graph(s.text, false).unwrap_or_else(|e| panic!("{}: {e}", s.name));
             let heads: Vec<(&str, usize)> = g.bands.iter().map(|b| (b.title.as_str(), b.rows[0].parts.len())).collect();
-            assert!(heads.iter().all(|(title, parts)| *parts == 1 && !title.contains("=>")), "{}: {heads:?}", s.name);
+            let leaves: Vec<Vec<&str>> = g.bands.iter().map(|b| b.rows[0].parts.iter().map(|p| p.leaf.as_str()).collect()).collect();
+            assert!(heads.iter().all(|(title, parts)| *parts == 1 && !title.contains("=>")), "{}: {heads:?} {leaves:?}", s.name);
             assert!(g.bands.iter().flat_map(|b| &b.rows).all(|r| r.line > 0 && r.last >= r.line), "{}", s.name);
         }
         let titles: Vec<String> = graph(crate::samples::sample("file-audit").unwrap().text, false).unwrap().bands.into_iter().map(|b| b.title).collect();

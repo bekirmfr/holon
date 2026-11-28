@@ -410,9 +410,18 @@ struct Frame {
     /// (`tie_block`).
     chained: HashMap<String, usize>,
     /// The calls `a ?? b` falls back to past a left side that can fail outside a `try`, each with
-    /// how many such steps it was placed past (`fallback`): tied by `after` past them too, as the
-    /// next line's would be (`stmt_tied`).
-    past_failure: HashMap<String, usize>,
+    /// the steps that can fail it is past (`fallback`: the left side's, and the right side's own
+    /// to its left), tied past them as the next line's would be (`tie`, `past_steps`). By the
+    /// steps, not a count: where they stand on the chain is known once the line is placed (an
+    /// `if`'s test, lowered after its body, goes on it first, `stmt`).
+    past_failure: HashMap<String, Vec<String>>,
+    /// The holds placed, `when(has_value(link), v)` by the link's and `v`'s outputs: one node for
+    /// one hold (`held`), as one statement holding two steps places it once, so the same steps
+    /// written as two statements (the canvas writes a `try` per step) read as the same flow.
+    holds: HashMap<(String, usize, String, usize), Val>,
+    /// The steps the last statement's `after` made (an `if`'s test, lowered after its body,
+    /// `stmt_tied`): read first, so first on the chain (`stmt`).
+    after_made: Vec<String>,
     /// The `failed` outputs of the steps that can fail outside a `try`, in order, each with its
     /// statement's span: the handler's answer is the first that arrived (respond's `failed`).
     uncaught: Vec<Val>,
@@ -444,6 +453,8 @@ impl Frame {
             links: vec![],
             chained: HashMap::new(),
             past_failure: HashMap::new(),
+            holds: HashMap::new(),
+            after_made: Vec::new(),
             uncaught: vec![],
             uncaught_at: vec![],
             reach: None,
@@ -812,8 +823,10 @@ impl<'a> Lowerer<'a> {
         // A call in a branch is made where JavaScript evaluates it: where the run reaches its
         // statement and every branch around it is taken, read or not. Its trigger says so, as a
         // function's placed there (`branch_ties`), and its answer is kept as a call's.
-        // So is a pure step that can fail (a parse): reached there, handed nothing, it fails.
-        if self.cur().branches > 0 && (CALLS.contains(&leaf) || holon_core::given_nothing(leaf).is_some()) {
+        // So is a pure step that can fail (a parse): reached there, handed nothing, it fails. And
+        // a read of the host's (S2 step 4): asked where it is reached, it fails where it can't
+        // be done.
+        if self.cur().branches > 0 && (CALLS.contains(&leaf) || holon_core::reach_tied(leaf)) {
             self.frame().in_branches.insert(id.clone());
             self.frame().branch_fns.push(id.clone());
         }
@@ -873,7 +886,16 @@ impl<'a> Lowerer<'a> {
             Some(taken) if matches!(v, Val::Out { id: l, .. } if self.cur().links.iter().any(|k| matches!(k, Val::Out { id, .. } if id == l))) && self.cur().reach.is_some() => {
                 let at = self.spans.get(id).copied().unwrap_or(span);
                 let reach = self.cur().reach.clone().expect("checked");
-                let arm = self.node_with("guard", &[], &[("cond", taken), ("value", reach)], at)?;
+                let Val::Out { id: l, .. } = v else { unreachable!("matched above") };
+                let depth = self.cur().links.iter().position(|k| matches!(k, Val::Out { id, .. } if id == l)).map_or(0, |i| i + 1);
+                let arm = self.node_with("guard", &[], &[("cond", taken.clone()), ("value", reach)], at)?;
+                // Not where the branch's test is nothing already wherever the chain would hold
+                // it, as `stmt_tied` doesn't hold a line's `after` then (`needs_the_last_step`):
+                // `c(notes[k]) ? f() : undefined`, the test made of the read, reads back as
+                // `if (guard !== undefined) f()`, which that rule leaves unheld.
+                if self.needs_the_last_step(&taken, depth) {
+                    return self.connect(&arm, id, TRIGGER, span);
+                }
                 let has = self.node_with("has_value", &[], &[("value", v.clone())], at)?;
                 self.node_with("guard", &[], &[("cond", has), ("value", arm)], at)?
             }
@@ -886,17 +908,57 @@ impl<'a> Lowerer<'a> {
         // What `??` falls back to past a step that can fail (`fallback`): where its branch is
         // taken, held to the chain past that step, outermost, as a line below it is,
         // `when(has_value(chain), taken)`, so it reads back as the same steps.
-        let v = match self.cur().past_failure.get(id).copied() {
-            Some(depth) => match self.link(depth)? {
-                Some(c) => {
-                    let has = self.node_with("has_value", &[], &[("value", c)], span)?;
-                    self.node_with("guard", &[], &[("cond", has), ("value", v)], span)?
-                }
-                None => v,
-            },
+        let past = self.cur().past_failure.get(id).cloned();
+        // Not where `v` is nothing already wherever the chain would hold it (as `stmt_tied`
+        // leaves an `after` then, `needs_the_last_step`): `c ? ping(…) : undefined` with `c`
+        // made of a read on the line reads back as a line of its own below the read.
+        let link = match past {
+            Some(steps) => {
+                let depth = self.past_steps(&steps, span)?;
+                let depth = if self.needs_the_last_step(&v, depth) { 0 } else { depth };
+                self.link(depth)?
+            }
+            None => None,
+        };
+        let v = match link {
+            Some(c) => {
+                // On the step's line: tied at the block's end, `span` is the block's, which
+                // the graph reads as its trigger's row.
+                let at = self.spans.get(id).copied().unwrap_or(span);
+                self.held(c, v, at)?
+            }
             None => v,
         };
         self.connect(&v, id, TRIGGER, span)
+    }
+
+    /// `v` held to the chain past `link`, `when(has_value(link), v)`: placed once for the pair, so
+    /// two statements held alike share it as one statement's steps do.
+    fn held(&mut self, link: Val, v: Val, at: Span) -> R<Val> {
+        let key = match (&link, &v) {
+            (Val::Out { id: a, port: pa, .. }, Val::Out { id: b, port: pb, .. }) => Some((a.clone(), *pa, b.clone(), *pb)),
+            _ => None,
+        };
+        if let Some(h) = key.as_ref().and_then(|k| self.cur().holds.get(k)) {
+            return Ok(h.clone());
+        }
+        let has = self.node_with("has_value", &[], &[("value", link)], at)?;
+        let hold = self.node_with("guard", &[], &[("cond", has), ("value", v)], at)?;
+        if let Some(k) = key {
+            self.frame().holds.insert(k, hold.clone());
+        }
+        Ok(hold)
+    }
+
+    /// How many steps on the chain a step past `steps` is past: through the last of them. One not
+    /// on the chain yet goes on it now, in their order.
+    fn past_steps(&mut self, steps: &[String], span: Span) -> R<usize> {
+        let on = |me: &Self, s: &String| me.cur().uncaught.iter().position(|f| matches!(f, Val::Out { id, .. } if id == s));
+        let missing: Vec<String> = steps.iter().filter(|s| on(self, s).is_none()).cloned().collect();
+        if !missing.is_empty() {
+            self.chain_past(&missing, span)?;
+        }
+        Ok(steps.iter().filter_map(|s| on(self, s)).map(|i| i + 1).max().unwrap_or(0))
     }
 
     fn out(&self, id: &str) -> Val {
@@ -1137,8 +1199,16 @@ impl<'a> Lowerer<'a> {
         // The line's own steps that can fail go on the chain right after those above it, unless
         // it is in a `finally`, whose lines are past fewer (then they keep the line's depth).
         let in_order = depth == self.cur().uncaught.len();
+        // The chain as it stood above the line: `stmt_tied` may put what an `after` read on it.
+        let known = self.cur().uncaught.len();
+        self.frame().after_made.clear();
         self.stmt_tied(s, depth)?;
-        let placed: Vec<String> = self.cur().created[before..].to_vec();
+        // What its `after` made (an `if`'s test, lowered after the line's own steps) is read
+        // before them: a read in the test (S2 4) is on the chain before a request in the body,
+        // or the read would be tied past the request that its test holds (a loop).
+        let first = std::mem::take(&mut self.frame().after_made);
+        let mut placed: Vec<String> = first.iter().filter(|id| self.cur().created[before..].contains(id)).cloned().collect();
+        placed.extend(self.cur().created[before..].iter().filter(|id| !first.contains(id)).cloned());
         // JavaScript reads a line left to right and stops at the part that fails: what the line
         // does after a step of its own that can fail (a call it makes, a write of what it
         // computed) is past that step too, as the next line's is. The steps are placed in the
@@ -1149,7 +1219,7 @@ impl<'a> Lowerer<'a> {
             if at > 0 {
                 self.frame().chained.entry(id.clone()).or_insert(at);
             }
-            if in_order && self.uncaught_step(id) && !self.cur().uncaught.iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
+            if in_order && self.uncaught_step(id) && !self.cur().uncaught[..known].iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
                 own += 1;
             }
         }
@@ -1290,8 +1360,11 @@ impl<'a> Lowerer<'a> {
     fn stmt_tied(&mut self, s: &'a Stmt, depth: usize) -> R<()> {
         let Some(after) = &s.after else { return self.stmt_kind(s) };
         let (before, functions) = (self.cur().created.len(), self.placed);
+        // Not in a `finally`, whose lines are past fewer steps (`stmt`).
+        let in_order = depth == self.cur().uncaught.len();
         self.stmt_kind(s)?;
         let placed: Vec<String> = self.cur().created[before..].to_vec();
+        let line = placed.clone();
         // A call made in a branch of the value bound (`v ?? (await api.get(…)).body`, `c ? ping(x)
         // : undefined`) is made when the value needs it, so the value is held to `after`: where
         // `after` doesn't hold it isn't needed, and the call isn't made.
@@ -1313,18 +1386,52 @@ impl<'a> Lowerer<'a> {
             }
             return err(after.span, "`after` ties a write or a call to what it names: this statement makes none");
         }
+        let made = self.cur().created.len();
         let v = self.expr(after)?;
+        let made: Vec<String> = self.cur().created[made..].to_vec();
+        self.frame().after_made = made.clone();
+        // What `after` reads that can fail (a read in an `if`'s test) is read before the line's
+        // sinks, as JavaScript tests an `if` before its body: they are past it, on the chain now
+        // (`stmt` places it first). Held only to the chain above the line, a sink under
+        // `if (notes[k] === "v" && d)` was tied without that hold, where the text the canvas
+        // writes back (`const guard = … ; if (guard !== undefined) …`, a line of its own below the
+        // read) holds it: another flow (S2 4, the grids' "nested if").
+        let depth = if !sinks.is_empty() && depth == self.cur().uncaught.len() {
+            self.chain_past(&made, s.span)?;
+            self.cur().uncaught.len()
+        } else {
+            depth
+        };
         if !sinks.is_empty() {
             // Past a step that can fail, what `after` names is held to the chain too,
-            // `when(has_value(chain), v)`: reached where both are (2a, 2b).
+            // `when(has_value(chain), v)`: reached where both are (2a, 2b). Not where `v` is
+            // nothing already wherever the chain would hold the line: `v` needs the value of the
+            // last step on the chain, a read tied where its line is reached (S2 4), so a read that
+            // failed, or wasn't reached for one above it that failed, leaves `v` nothing. Held
+            // anyway, a line written on its own below the read (`if (found !== undefined)
+            // reset()`) gave another canvas than the read and the call on one line, which the
+            // canvas writes back as two.
+            let depth = if self.needs_the_last_step(&v, depth) { 0 } else { depth };
             let tie = match self.link(depth)? {
-                Some(c) => {
-                    let has = self.node_with("has_value", &[], &[("value", c)], after.span)?;
-                    self.node_with("guard", &[], &[("cond", has), ("value", v.clone())], after.span)?
-                }
+                Some(c) => self.held(c, v.clone(), after.span)?,
                 None => v.clone(),
             };
             let reached = self.entered(tie, after.span)?;
+            // A sink is past the line's own steps that can fail to its left, as JavaScript reads
+            // a line left to right and stops at the part that fails (`stmt`, for what is tied when
+            // the block ends): `c ? await api.put(…, { file: files.file(…) }) : undefined` makes
+            // the request only where the read didn't fail. Held as what `??` falls back to is
+            // (`past_failure`, `tie`).
+            for id in &sinks {
+                if self.cur().past_failure.contains_key(id) {
+                    continue;
+                }
+                let Some(at) = line.iter().position(|l| l == id) else { continue };
+                let own: Vec<String> = line[..at].iter().filter(|l| self.uncaught_step(l)).cloned().collect();
+                if !own.is_empty() && in_order {
+                    self.frame().past_failure.insert(id.clone(), own);
+                }
+            }
             for id in &sinks {
                 // What `??` falls back to past a step that can fail is held to that chain by
                 // `tie` itself.
@@ -1351,6 +1458,56 @@ impl<'a> Lowerer<'a> {
             self.hold(name, cond, after.span)?;
         }
         Ok(())
+    }
+
+    /// Whether `v` has no value wherever the `depth`-th step on the chain (`Frame::uncaught`)
+    /// failed or wasn't reached: that step is a read tied to where its line is reached (so past
+    /// every step above it on the chain), and `v` is made of its value by steps that give nothing
+    /// for nothing (a `guard`, a comparison, a `not`, a field).
+    fn needs_the_last_step(&self, v: &Val, depth: usize) -> bool {
+        // Any step on the chain, not only the last placed: a read is tied past every step above
+        // it whatever is placed below it (tied at the block's end, `tie_block`, the chain may
+        // have grown past it).
+        if depth == 0 || depth > self.cur().uncaught.len() {
+            return false;
+        }
+        let Some(Val::Out { id: step, .. }) = self.cur().uncaught.get(depth - 1) else { return false };
+        // A read is always tied where its line is reached: now, or at the block's end.
+        if !self.b.data(step).is_some_and(|d| holon_core::is_read(&d.name)) {
+            return false;
+        }
+        let Val::Out { id, outputs, port, .. } = v else { return false };
+        let mut todo = vec![(id.clone(), outputs.get(*port).map(|p| p.name.clone()).unwrap_or_default())];
+        let mut seen = HashSet::new();
+        while let Some((at, output)) = todo.pop() {
+            if at == *step {
+                if output != FAILED {
+                    return true;
+                }
+                continue;
+            }
+            if !seen.insert(at.clone()) {
+                continue;
+            }
+            let Some(d) = self.b.data(&at) else { continue };
+            if d.body != crate::canvas::PlacedBody::Primitive {
+                continue;
+            }
+            // Each gives nothing where any of its inputs is nothing.
+            let inputs: &[&str] = match d.name.as_str() {
+                "guard" => &["cond", "value"],
+                "equals" | "not_equals" | "less" | "greater" | "less_eq" | "greater_eq" => &["a", "b"],
+                "not" => &["v"],
+                "field" => &["record"],
+                _ => &[],
+            };
+            for input in inputs {
+                if let Some((from, out)) = self.b.source(&at, input) {
+                    todo.push((from.to_string(), out.to_string()));
+                }
+            }
+        }
+        false
     }
 
     /// What a statement's `after` names, `v`, held to where the statement is reached. In a handler
@@ -1412,6 +1569,11 @@ impl<'a> Lowerer<'a> {
             // Past a step that can fail outside a `try`, to the chain its line was read under.
             // (What `??` falls back to past one is held to it by `tie`, outermost.)
             let depth = if self.cur().past_failure.contains_key(id) { 0 } else { self.cur().chained.get(id).copied().unwrap_or(0) };
+            // Not to a link where the branch it is in is taken only where that step gave a value
+            // (`tie`, `needs_the_last_step`): a link placed for it and left read by nothing is one
+            // no text makes (print.rs `Chain::leftover`), where links are placed only as needed.
+            let taken = self.cur().branch_ties.get(id).cloned();
+            let depth = if taken.is_some_and(|t| self.needs_the_last_step(&t, depth)) { 0 } else { depth };
             let v = self.link(depth)?.unwrap_or_else(|| v.clone());
             self.tie(&v, id, span)?;
         }
@@ -2979,19 +3141,46 @@ impl<'a> Lowerer<'a> {
         // call where the first failed. What the right side does is chained past the left's
         // failure as the next line's would be (2f, where an awaited action is the first such
         // left side that does something).
-        let past = match &a {
-            Val::Out { id, .. } if self.uncaught_step(id) => {
-                let id = id.clone();
-                self.chain_past(&[id], span)?;
-                Some(self.cur().uncaught.len())
+        // Past every step of the left side that can fail, in the order it makes them: a read
+        // inside it (`await api.put(…, { file: files.file(…) }) ?? …`, S2 4) as well as the call
+        // that gives its value. Past the call alone, the right side's read ran whether or not the
+        // left's read failed, which no text says.
+        let left: Vec<String> = match &a {
+            Val::Out { id, .. } => {
+                let mut up: HashSet<String> = HashSet::new();
+                let mut todo = vec![id.clone()];
+                while let Some(at) = todo.pop() {
+                    if !up.insert(at.clone()) {
+                        continue;
+                    }
+                    let inputs: Vec<String> = self.b.data(&at).map(|d| d.inputs.iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+                    for input in inputs.iter().filter(|i| *i != TRIGGER) {
+                        if let Some((from, _)) = self.b.source(&at, input) {
+                            todo.push(from.to_string());
+                        }
+                    }
+                }
+                self.cur().created.iter().filter(|c| up.contains(*c) && self.uncaught_step(c)).cloned().collect()
             }
-            _ => None,
+            _ => Vec::new(),
         };
         let since = self.cur().branch_fns.len();
+        let made = self.cur().created.len();
         let v = self.branch(b)?;
-        if let Some(depth) = past {
+        if !left.is_empty() {
+            // Each past the right side's own steps that can fail to its left as well, as a line's
+            // doing is past its own (`stmt`): `?? await api.put(…, { file: files.file(…) })`'s
+            // request is made only where its read didn't fail. Named by the steps: the line puts
+            // them on the chain in its order (`stmt`, an `if`'s test first), and each is tied
+            // where they stand (`tie`).
+            let right: Vec<String> = self.cur().created[made..].iter().filter(|c| self.uncaught_step(c)).cloned().collect();
             let placed: Vec<String> = self.cur().branch_fns[since..].to_vec();
-            self.frame().past_failure.extend(placed.into_iter().map(|id| (id, depth)));
+            let at = |cur: &Frame, id: &str| cur.created.iter().position(|c| c == id).unwrap_or(usize::MAX);
+            for id in placed {
+                let mut steps = left.clone();
+                steps.extend(right.iter().filter(|r| at(self.cur(), r) < at(self.cur(), &id)).cloned());
+                self.frame().past_failure.insert(id, steps);
+            }
         }
         self.taken_without(since, &a, b.span)?;
         self.node_with("coalesce", &[], &[("a", a), ("b", v)], span)
@@ -4677,13 +4866,16 @@ export const calls = action(async () => {
 "#,
         )
         .doc;
-        // A request can fail (S2 3a): outside a try, its failure is the run's (`uncaught`).
-        assert_eq!(leaves(&d), ["action", "const", "collection_list", "resume_token", "const", "http_request", "list", "respond", "uncaught"]);
+        // A request can fail (S2 3a): outside a try, its failure is the run's (`uncaught`). So
+        // can the listing (S2 4): the lines below it are tied past it (`has_value`, `not`,
+        // `guard`), and the run's failure is the first of the two (`coalesce`).
+        assert_eq!(leaves(&d), ["action", "const", "collection_list", "resume_token", "const", "http_request", "list", "respond", "has_value", "not", "guard", "coalesce", "uncaught"]);
         assert_eq!(d.nodes[2].param("limit"), "5");
         assert_eq!(d.nodes[3].param("await"), "paid");
         assert_eq!((d.nodes[5].param("method"), d.nodes[5].param("host")), ("GET", "h.example"));
         let wired = |i: usize| -> Vec<&str> { d.edges.iter().filter(|w| w.target == d.nodes[i].id).map(|w| w.input()).collect() };
-        assert_eq!((wired(2), wired(5)), (vec!["after"], vec!["path", TRIGGER]), "the optional inputs are left out");
+        // The listing takes a trigger since S2 4 (a read is tied where its line is reached).
+        assert_eq!((wired(2), wired(5)), (vec!["after", TRIGGER], vec!["path", TRIGGER]), "the optional inputs are left out");
     }
 
     #[test]
@@ -4715,9 +4907,11 @@ export const t = action(() => {
 "#,
         )
         .doc;
+        // The collection's read can fail (S2 4): the lines below it are tied past it
+        // (`has_value`, `not`, `guard`), and outside a try its failure is the run's (`uncaught`).
         assert_eq!(
             leaves(&d),
-            ["action", "const", "secret", "store_read", "clock", "random", "collection_get", "store_write", "collection_put", "collection_delete", "collection_put", "store_write", "list", "respond"]
+            ["action", "const", "secret", "store_read", "clock", "random", "collection_get", "store_write", "collection_put", "collection_delete", "collection_put", "store_write", "list", "respond", "has_value", "not", "guard", "uncaught"]
         );
         assert_eq!(d.nodes[2].param("name"), "tok");
         assert_eq!(d.nodes[7].param("key"), "saved");
@@ -5216,6 +5410,8 @@ route.post("/p", async (req) => {
         let call = d.nodes.iter().find(|n| n.data.name == "flow_call").unwrap();
         assert!(!d.edges.iter().any(|w| w.target == call.id && w.input() == "input"), "no input wired");
         let found = d.nodes.iter().find(|n| n.data.name == "collection_get").unwrap();
+        // Tied to the lookup's value alone, though the lookup can fail (S2 4): where it failed
+        // it gave no value, so nothing more holds the call (`needs_the_last_step`).
         assert!(d.edges.iter().any(|w| w.target == call.id && w.input() == TRIGGER && w.source == found.id), "after the lookup");
         // A flow whose slug is already a name, an action used bare, sent two values.
         assert_eq!(
@@ -5918,7 +6114,14 @@ route.websocket("/room/:name", {
             d.edges.iter().find(|w| w.target == n.id && w.input() == TRIGGER).map(|w| (w.source.clone(), w.output().to_string()))
         };
         assert_eq!(tied("collection_put"), Some((blocks[0].id.clone(), "request".into())), "open's write is tied to its record");
-        assert_eq!(tied("channel_send"), Some((blocks[1].id.clone(), "request".into())), "message's send is tied to its record");
+        // The send's content reads a collection, which can fail (S2 4): the send is tied to its
+        // record held past that read (`guard(!has_value(failed), record)`), as a line's doing is
+        // tied past the steps to its left that can fail.
+        let (held, _) = tied("channel_send").expect("the send is tied");
+        let into = |input: &str| d.edges.iter().find(|w| w.target == held && w.input() == input).map(|w| (w.source.clone(), w.output().to_string()));
+        assert_eq!(into("value"), Some((blocks[1].id.clone(), "request".into())), "message's send is tied to its record");
+        let read = d.nodes.iter().find(|n| n.data.name == "collection_get").unwrap();
+        assert!(d.edges.iter().any(|w| w.source == read.id && w.output() == holon_core::FAILED), "held past the read's failure");
         assert_eq!(tied("collection_delete"), Some((blocks[2].id.clone(), "request".into())), "close's delete is tied to its record");
 
         let mut store = MapResolver::new();
@@ -6342,7 +6545,9 @@ on.file.created(inbox, async (f) => {
         let mut got = leaves(&d);
         got.retain(|l| l != "const" && l != "field");
         // An upload is a request, which can fail (S2 3a): outside a try, the run's (`uncaught`).
-        assert_eq!(got, ["on_file", "file_handle", "http_upload", "uncaught"]);
+        // So is the handle's read (S2 4): the line below it is tied past it (`has_value`, `not`,
+        // `guard`), and the run's failure is the first of the two (`coalesce`).
+        assert_eq!(got, ["on_file", "file_handle", "http_upload", "has_value", "not", "guard", "coalesce", "uncaught"]);
         let on = d.nodes.iter().find(|n| n.data.name == "on_file").unwrap();
         assert_eq!(on.param("folder"), "inbox", "the handler names the folder it watches");
         let upload = d.nodes.iter().find(|n| n.data.name == "http_upload").unwrap();

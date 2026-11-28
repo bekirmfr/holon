@@ -26,7 +26,7 @@ fn full_entry() -> LogEntry {
         performed: vec![PerformedEntry { capability: "Log(\"info\")".into(), payload: v() }],
         progress: vec![PerformedEntry { capability: "Log(\"info\")".into(), payload: v() }],
         events: BTreeMap::from([("paid".to_string(), v())]),
-        reads: vec![LoggedRead { path: vec![0], request: v(), answer: Some(v()), file: None, withheld: false }],
+        reads: vec![LoggedRead { path: vec![0], request: v(), answer: Some(v()), file: None, withheld: false, failed: None }],
         timeline: vec![NodeTiming { path: vec![0], start_us: 0.0, end_us: 1.0, round: 0, outputs: Some(vec![Some(v())]), reason: t() }],
         rounds: vec![LoggedRound { exchanges: vec![LoggedExchange { path: vec![0], request: v(), response: v(), start_us: 0.0, end_us: 1.0 }] }],
         response_body: t(),

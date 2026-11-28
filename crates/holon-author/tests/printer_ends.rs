@@ -258,7 +258,8 @@ fn the_printer_ends_on_every_rewired_canvas() {
 /// value made twice), whose text would. One the printer comes to write as the canvas's flow is
 /// struck.
 const READ_BACK_AS_ANOTHER: &[&str] = &[
-    "cache-aside, http_request-4 (onto request-0)",
+    // (2d's "cache-aside, http_request-4 (onto request-0)" struck by S2 4: since a read can fail,
+    // no move by that name is refused as another flow.)
     // (2d's "cache-aside, json_parse-6 (onto request-0)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // (2d's "client-credentials, json_parse-29 (onto request-0)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // (2b's "http_request-19 (onto guard-22) and json_parse-29 (onto request-0)" struck by S2 3:
@@ -274,7 +275,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "basic-auth, http_request-12 (onto request-0)",
     // (S2 3's "client-credentials, http_request-19 (onto request-0)", alone and with
     // json_parse-29, struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
-    "loyalty, collection_put-37 (onto request-10)",
+    // (S2 3's "loyalty, collection_put-37 (onto request-10)" struck by S2 4, as cache-aside's
+    // was.)
     // (S2 3's "trading-bot, collection_put-162 (onto action-101)" struck by S2 3a: since a request can fail, no move by that name is refused as another flow.)
     // S2 3, a list method's function that can fail (`csv_parse` in remittance-mail's flatMap, the
     // parse in placed 9's `read`): the method is a step that can fail, so the lines below it are
@@ -283,7 +285,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // flatMap) is tied past a step its branch never reaches: no line of text says either.
     "remittance-mail, collection_put-41 (onto guard-125)",
     "remittance-mail, collection_put-41 (onto guard-125) and map-59 (onto const-61)",
-    "remittance-mail, collection_put-41 (onto guard-125) and collection_put-94 (onto on_mail-24)",
+    // (S2 3's "… collection_put-41 (onto guard-125) and collection_put-94 (onto on_mail-24)" struck
+    // by S2 4, as cache-aside's was.)
     "placed 9 with JSON.parse, store_write-14 (onto request-0)",
     "placed 9 with JSON.parse, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
     // S2 3a, a request is a step that can fail (it got no answer, as `fetch` rejects): a parse of
@@ -295,4 +298,28 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "shared-key, json_parse-16 (onto request-0)",
     "placed 9 with a request, store_write-14 (onto request-0)",
     "placed 9 with a request, store_write-9 (onto request-0) and store_write-14 (onto request-0)",
+    // S2 4, a read is a step that can fail, tied where its line is reached: a read moved out of
+    // its branch, off the chain or past a return onto the route's start (or onto a constant), or
+    // a step moved beside a read's failure, is a piece no line of text says.
+    // `page(games["current"] ?? …, games["chat"] ?? [])`: the second read moved off the first's
+    // link onto the route's start is read where the first failed, which JavaScript, reading the
+    // line left to right, never does; no order of lines says it (both reads independent of each
+    // other's failure is the piece rule's, S2 step 7), as tidewheel's two reads below.
+    "chess, collection_get-22 (onto request-0)",
+    "payout-totals, csv_parse-4 (onto on_file-0)",
+    "trading-bot, collection_list-269 (onto request-265)",
+    "tidewheel, collection_get-113 (onto request-71)",
+    "tidewheel, collection_get-120 (onto request-71)",
+    "tidewheel, collection_list-131 (onto request-71)",
+    "tidewheel, collection_get-305 (onto request-288)",
+    "tidewheel, collection_get-307 (onto request-288)",
+    "tidewheel, collection_get-113 (onto request-71) and collection_get-120 (onto request-71)",
+    "tidewheel, collection_get-113 (onto request-71) and collection_list-131 (onto request-71)",
+    "tidewheel, collection_get-120 (onto request-71) and collection_list-131 (onto request-71)",
+    "tidewheel, collection_get-120 (onto request-71) and collection_list-177 (onto const-180)",
+    "tidewheel, collection_list-131 (onto request-71) and collection_list-177 (onto const-180)",
+    "tidewheel, collection_get-305 (onto request-288) and collection_get-307 (onto request-288)",
+    "price-rollback, collection_get-20 (onto request-10)",
+    "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-23) and rec-15 (onto const-23)",
+    "read-after-return.holon.ts, collection_get-5 (onto const-8)",
 ];

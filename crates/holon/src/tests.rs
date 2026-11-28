@@ -15143,8 +15143,13 @@ fn a_flow_reads_and_writes_bound_folders_and_its_runs_verify() {
     let (status, said, _) = data_call(&state, &slug, "POST", "/report", r#"{"name":"../reports/sales.csv.md"}"#);
     assert_eq!(status, 500, "a name that leaves its folder fails the run: {said}");
     assert!(!said.contains(".."), "the caller isn't told why: {said}");
-    let failed = log_entries(&state, &slug).last().unwrap()["error"].as_str().unwrap().to_string();
-    assert!(failed.starts_with(folders::READ_FAILED) && failed.contains("can't name a file"), "the log says why: {failed}");
+    // The read fails its line in fixed words (S2 step 4), and the run's record of the read says why.
+    let last = log_entries(&state, &slug).last().unwrap().clone();
+    // A route answers its failure as it answers every other: 500 with the fixed words.
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&said).unwrap()["error"], "the file read failed (bad_name)", "the caller is told the fixed words: {said}");
+    assert_eq!(last["response_body"], said, "the run's answer, in fixed words: {last}");
+    let read = serde_json::to_string(&last["reads"]).unwrap();
+    assert!(read.contains("can't name a file"), "the log says why, by the read: {read}");
     assert!(!dir.join("reports/sales.csv.md.md").exists() && !dir.join("sales.csv.md.md").exists(), "and writes nothing");
 
     // A big file's text goes to the content store, not the log line.
@@ -15228,8 +15233,9 @@ fn an_admin_browses_the_servers_folders_and_only_the_machine_itself_opens_its_di
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A deployment's file limits: a read past them fails the run as it reads, and a run whose writes
-/// would pass them fails before any lands; each error names the limit.
+/// A deployment's file limits: a read past them fails its line as it reads (S2 step 4: here
+/// uncaught, so the run fails), and a run whose writes would pass them fails before any lands;
+/// each names the limit, a read's in its record of the read.
 #[test]
 fn a_run_past_its_file_limits_fails_and_says_which() {
     for (limits, route, url, body, limit) in [
@@ -15254,8 +15260,19 @@ fn a_run_past_its_file_limits_fails_and_says_which() {
         let slug = deploy_text(&state, include_str!("../../holon-author/samples/log-archive.holon.ts"), "");
         let (status, answer, _) = data_call(&state, &slug, route, url, body);
         assert_eq!(status, 500, "{limits}: {answer}");
-        let error = log_entries(&state, &slug).last().unwrap()["error"].as_str().unwrap_or_default().to_string();
-        assert!(error.contains(limit), "{limits}: {error}");
+        let entry = log_entries(&state, &slug).last().unwrap().clone();
+        // A write's limit fails the run, its error naming it; a read's fails the read's line
+        // (S2 step 4), in fixed words, and its record of the read names the limit.
+        let error = entry["error"].as_str().unwrap_or_default().to_string();
+        // A route answers a failure 500 with its fixed words, `{"error": "the file read failed (…)"}`.
+        let why = if error.is_empty() {
+            let failure = serde_json::from_str::<serde_json::Value>(&answer).ok().and_then(|a| a["error"].as_str().map(str::to_string)).unwrap_or_default();
+            assert!(failure.starts_with("the file read failed ("), "{limits}: {answer}");
+            serde_json::to_string(&entry["reads"]).unwrap()
+        } else {
+            error
+        };
+        assert!(why.contains(limit), "{limits}: {why}");
         assert_eq!(std::fs::read_dir(&archive).unwrap().count(), 0, "{limits}: nothing landed");
         let _ = std::fs::remove_dir_all(&dir);
     }

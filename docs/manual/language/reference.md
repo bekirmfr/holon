@@ -620,7 +620,7 @@ Each of these is one building block, and each is one thing the flow may do.
 | `coll[k] = e`, `coll.put(k, e)` | put it when the run finishes |
 | `delete coll[k]`, `coll.delete(k)` | delete it when the run finishes |
 | `coll.list({ prefix: p, after: a, limit: n })` | a page of items, in key order |
-| `dir[name]`, `dir.get(name)` | a file's text, in a folder, as the run began (up to 1 MiB by default, the `inline_file_bytes` limit; a bigger file fails the run) |
+| `dir[name]`, `dir.get(name)` | a file's text, in a folder, as the run began (up to 1 MiB by default, the `inline_file_bytes` limit; a bigger file fails at this line, as every read that can't be done does: `catch (e)` reads `"the file read failed (too_large)"`) |
 | `dir.bytes(name)` | a file's bytes, any file, as the run began (up to 1 MiB by default, as above): a `Uint8Array`, its `.length` and `.slice(start, end)` read as JavaScript's |
 | `dir[name] = text`, `dir.put(name, text)` | write the whole file when the run finishes: a text as its UTF-8, bytes as they are |
 | `delete dir[name]`, `dir.delete(name)` | delete the file when the run finishes |

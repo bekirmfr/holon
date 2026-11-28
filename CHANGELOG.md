@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **A read that can't be done fails its line, as a request with no answer does.** In
+  `notes[req.query.k] = "seen"; return inbox[req.query.n] ?? "NOTHING"`, a file past the size limit
+  used to end the whole run: nothing it did stayed, no `try` could catch it, and the route answered
+  500 "a file this flow reads couldn't be read: its run log says why", the note not written. Now
+  the read fails on its line, as `fetch` does: outside a `try` the handler ends there with the
+  lines above it kept (the note stays written), and a route answers 500 `{"error": "the file read failed
+  (too_large)"}` as it answers any failure; inside one, `catch (e)` reads `e.message`. This holds
+  for every read of a file, a database and a collection, whatever kept it from being done: not
+  granted, not bound, a name leading out of its folder, past a limit, not text, the disk, the
+  database out of reach or refusing the query. The words are fixed for each kind, `the file read
+  failed (`, `the database read failed (` or `the collection read failed (` and the kind
+  (`not_granted`, `not_bound`, `bad_name`, `too_large`, `too_many`, `not_text`, `io`, `not_kept`,
+  `bad_query`, `connect`, `query`, `wrong_kind`); what the disk or the engine said stays in the
+  run's record of the read. A read that finds nothing is no failure, as before: a missing file, no
+  row from `one()`, a missing collection item has no value, `query` gives `[]` and an empty listing
+  `{}`. A collection the flow isn't granted, or whose store fails, used to read as nothing; it now
+  fails too. A run whose read failed is no longer run again four times as if a row it read had
+  changed: it fails once. And a read is now asked where its line is reached, as JavaScript asks
+  it: not below a `return` that answered (it used to be asked there), and asked where its value is
+  used only in a branch not taken, or by nothing at all, as the test of a clock's last `if
+  (notes[k] === "v") return` (it used to be skipped). Fixed with it: in a `try`, a read that finds
+  nothing followed by `??` made the route answer 404 where it answers the `??`'s value outside one.
+  Who notices: a flow whose route answered the old 500 words, or that counted on a read failing the
+  whole run; it now keeps what it did above the read, and may catch it.
+
 - **A run that goes on after a wait and has to run again sends nothing twice.** An action that
   reads a price, calls `/before` with it, waits for an event or an approval, then calls `/slow`
   with it, runs again when the price changes while `/slow` is out. It used to send `/before` a

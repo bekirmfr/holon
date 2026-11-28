@@ -2169,10 +2169,21 @@ Rules the table implies:
   from "folder:inbox"`, and `FileRead("inbox")` from `file_read`. A file read whole is text (UTF-8,
   up to the deployment's `inline_file_bytes`, 1 MiB by default; a run reads 64 MiB in all,
   `max_file_read_bytes`, writes 1 GiB, `max_file_write_bytes`, and touches 1,000 files,
-  `max_files_per_run`); a read of anything else fails the run, and it writes nothing. A bigger one
-  is read by handle, lines or slice; a copy also asks `FileRead` of the folder its handle names.
-  A name no file can have (a `:`, a `<`, a `CON`) names no file: a read of it has no value. One
-  that would lead out of its folder (a `..` part, a leading `/`, a `\`) fails the run.
+  `max_files_per_run`); a read of anything else fails. A bigger one is read by handle, lines or
+  slice; a copy also asks `FileRead` of the folder its handle names. A name no file can have (a
+  `:`, a `<`, a `CON`) names no file: a read of it has no value, as a missing file has none. One
+  that would lead out of its folder (a `..` part, a leading `/`, a `\`) fails.
+- A read the host can't do fails its line, as a request with no answer does (S2 step 4): a file's,
+  a database's, a collection's, whatever kept it from the read (not granted, not bound, a name
+  leading out of its folder, past a limit, not text, the disk, the database refusing the query or
+  out of reach). Outside a `try` the handler ends there, as at a `throw`, with the lines above it
+  done; inside one, `catch (e)` reads `e.name`, `"Error"`, and `e.message` in fixed words: `the
+  file read failed (too_large)`, `the database read failed (query)`, `the collection read failed
+  (io)`, the kind one of `not_granted`, `not_bound`, `bad_name`, `too_large`, `too_many`,
+  `not_text`, `io`, `not_kept`, `bad_query`, `connect`, `query`, `wrong_kind`. What the disk or the
+  engine said stays in the run's record of the read. A read that finds nothing (a missing file, no
+  row from `one`, a missing item) is no failure: it has no value, `[]` from `query` and `{}` from
+  an empty listing, as before, in a `try` too.
 - A host is its import, because the host is the capability the deployment asks for: a request is
   a method of an imported host, never a host from a wire. The path, headers and body can come from
   anywhere. A database's SQL is a text literal for the same reason: its tables are

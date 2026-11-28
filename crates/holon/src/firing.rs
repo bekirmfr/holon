@@ -637,8 +637,9 @@ fn still_as_read(
     let mut now: Option<collections::Readable> = None;
     let mut files = folders.map(|f| folders::Readable::new(Arc::clone(f), permit));
     reads.iter().all(|r| {
-        // A database's reads are checked in its own commit transaction (databases.rs).
-        if matches!(&r.request, Value::Record(q) if q.contains_key("database")) {
+        // A database's reads are checked in its own commit transaction (databases.rs); one it
+        // couldn't do by what the run or server decided isn't asked again (`Read::rechecked`).
+        if matches!(&r.request, Value::Record(q) if q.contains_key("database")) || !r.rechecked() {
             return true;
         }
         if !matches!(&r.request, Value::Record(q) if q.contains_key("folder")) {
@@ -646,9 +647,9 @@ fn still_as_read(
                 return true;
             }
             let now = now.get_or_insert_with(|| collections::Readable { store: store.clone(), roots: collections::roots(live), granted: granted.clone() });
-            return now.answer(&r.request) == r.answer;
+            return r.same_now(now.answer(&r.request));
         }
-        files.as_mut().is_none_or(|files| files.answer(&r.request, false).is_ok_and(|(answer, _)| answer == r.answer))
+        files.as_mut().is_none_or(|files| r.same_now(files.answer(&r.request, false).map(|(answer, _)| answer)))
     })
 }
 
@@ -762,8 +763,6 @@ fn run_attempt(
         granted: permit.collections_read(),
     });
     // Its folders, for the reads it was granted: read as it finds them.
-    waits.failed = None;
-    waits.failed_at = None;
     waits.files = waits.folders.as_ref().map(|f| folders::Readable::new(Arc::clone(f), permit));
     waits.databases = waits.folders.as_ref().map(|f| databases::Readable::new(Arc::clone(f), permit));
 
@@ -878,24 +877,11 @@ fn run_attempt(
     };
     let outcome = run_rounds(root_unit, inputs, &sourced, resolver, &mut host, &sender, limits, &mut timer, waits, &prior, tried, &keys);
     let overtaken = outcome.error == Some(holon_host::RunError::Overtaken);
-    // A read that failed (a file too big, or not text; a folder not bound) fails the run: it
-    // performs nothing. Why names what it asked for (a file's name, a key, a parameter): where a
-    // secret reached that, why is withheld, as what it asked by is in its log entry
-    // (`taint::withhold_read`). A secret's choice that fails a read is never one a mark stands
-    // for, so this is whatever the run's record marks.
-    let failed_at = waits.failed_at.take();
-    let failed_read = waits.failed.take().map(|why| match failed_at {
-        // (A read handed only what a secret steered, a key a branch chose, asked by nothing of
-        // the secret's: why is kept, S2 2i.)
-        Some(at) if secret_fed.fed(&at).carries() => {
-            let read_failed = [folders::READ_FAILED, databases::READ_FAILED].into_iter().find(|p| why.starts_with(p)).unwrap_or_default();
-            format!("{read_failed}{}", taint::WITHHELD)
-        }
-        _ => why,
-    });
-    if failed_read.is_some() {
-        host.performed.clear();
-    }
+    // A read the host couldn't do (a file too big, or not text; a folder not bound) fails its
+    // line, as any step that fails does (S2 step 4): caught, the catch runs; uncaught, the
+    // handler ends there, and what the lines above it did stays done. Why, in the host's words,
+    // is only in the run's record of the read (`LoggedRead::failed`), withheld there where a
+    // secret reached what it asked by.
     // The credentials the calls that sent a secret were answered with: kept out of the log by
     // their value, and out of what is written, as the secret is.
     let answered = secrets::answered_tokens(&outcome.rounds, secrets, &secret_fed);
@@ -981,14 +967,14 @@ fn run_attempt(
     });
     // Writes past the run's file limits: it fails before anything it did commits.
     let files_read = waits.files.as_ref().map_or(0, |f| f.files);
-    let past_limit = failed_read.is_none().then(|| folders::past_write_limits(&host.performed, files_read, &permit.files)).flatten();
+    let past_limit = folders::past_write_limits(&host.performed, files_read, &permit.files);
     // Packs past the run's channel limits: likewise.
-    let past_packs = (failed_read.is_none() && past_limit.is_none()).then(|| channels::past_pack_limits(&host.performed, &permit.channels)).flatten();
+    let past_packs = past_limit.is_none().then(|| channels::past_pack_limits(&host.performed, &permit.channels)).flatten();
     // Mails past what a run may send: likewise.
-    let past_mails = (failed_read.is_none() && past_limit.is_none() && past_packs.is_none()).then(|| mails::past_limit(&host.performed)).flatten();
+    let past_mails = (past_limit.is_none() && past_packs.is_none()).then(|| mails::past_limit(&host.performed)).flatten();
     // Messages a queue won't take, held to the largest its binding says: likewise.
     let largest = |queue: &str| waits.folders.as_ref().and_then(|f| f.all.queues.resolve(&f.deployment, queue)).map(|b| b.largest);
-    let past_queued = (failed_read.is_none() && past_limit.is_none() && past_packs.is_none() && past_mails.is_none()).then(|| queues::past_limit(&host.performed, largest)).flatten();
+    let past_queued = (past_limit.is_none() && past_packs.is_none() && past_mails.is_none()).then(|| queues::past_limit(&host.performed, largest)).flatten();
     if past_limit.is_some() || past_packs.is_some() || past_mails.is_some() || past_queued.is_some() {
         host.performed.clear();
     }
@@ -1076,8 +1062,8 @@ fn run_attempt(
         skipped: not_made,
         timeline,
         rounds: outcome.rounds,
-        error: failed_read
-            .or(past_limit.map(|e| format!("{}{e}", folders::WRITE_FAILED)))
+        error: past_limit
+            .map(|e| format!("{}{e}", folders::WRITE_FAILED))
             .or(past_packs.map(|e| format!("{}{e}", channels::SEND_FAILED)))
             .or(past_mails.map(|e| format!("{}{e}", mails::SEND_FAILED)))
             .or(past_queued.map(|e| format!("{}{e}", queues::SEND_FAILED)))
@@ -1845,6 +1831,9 @@ fn entry_with(
                         answer: r.answer.as_ref().filter(|_| database).map(SValue::from_core),
                         file: None,
                         withheld: true,
+                        // That it failed, and its kind, a secret only steered (S2 2i): kept. Why
+                        // names what it asked by: withheld with it.
+                        failed: r.failed.as_ref().map(|f| recorder::LoggedReadFailed { kind: f.kind.into(), why: taint::WITHHELD.into() }),
                     }
                 }
                 false => recorder::LoggedRead {
@@ -1867,6 +1856,7 @@ fn entry_with(
                         }),
                     }),
                     withheld: false,
+                    failed: r.failed.as_ref().map(|f| recorder::LoggedReadFailed { kind: f.kind.into(), why: f.why.clone() }),
                 },
             })
             .collect(),
@@ -2044,10 +2034,10 @@ mod commit_checks {
         .unwrap();
         let permit = Permit::new([0; 32], &grant, &Policy::parse("").unwrap());
         let request = Value::Record(BTreeMap::from([("collection".to_string(), Value::Text("notes".into())), ("get".to_string(), Value::Text("a".into()))]));
-        let read = |answer: &str| collections::Read { path: vec![0], request: request.clone(), answer: Some(Value::Text(answer.into())), file: None };
+        let read = |answer: &str| collections::Read { path: vec![0], request: request.clone(), answer: Some(Value::Text(answer.into())), file: None, failed: None };
         let asked = |live: &State, r: &collections::Read| {
             let now = collections::Readable { store: store.clone(), roots: collections::roots(live), granted: permit.collections_read() };
-            now.answer(&r.request) == r.answer
+            r.same_now(now.answer(&r.request))
         };
         let check = |live: &State, r: collections::Read| {
             let held = still_as_read(&start, live, std::slice::from_ref(&r), &permit, &store, None, false);
@@ -2188,14 +2178,14 @@ mod commit_checks {
         let permit = Permit::new([0; 32], &grant, &Policy::parse("").unwrap());
         let request = Value::Record(BTreeMap::from([("collection".to_string(), Value::Text("notes".into())), ("get".to_string(), Value::Text("a".into()))]));
         // What the run read, at its start, while the store answered.
-        let answer = collections::Readable { store: store.clone(), roots: collections::roots(&start), granted: permit.collections_read() }.answer(&request);
+        let answer = collections::Readable { store: store.clone(), roots: collections::roots(&start), granted: permit.collections_read() }.answer(&request).unwrap();
         assert_eq!(answer, Some(Value::Text("one".into())));
-        let reads = [collections::Read { path: vec![0], request: request.clone(), answer, file: None }];
+        let reads = [collections::Read { path: vec![0], request: request.clone(), answer, file: None, failed: None }];
         let held = |live: &State| still_as_read(&start, live, &reads, &permit, &store, None, false);
 
         failing.store(true, std::sync::atomic::Ordering::SeqCst);
-        let asked_again = collections::Readable { store: store.clone(), roots: collections::roots(&start), granted: permit.collections_read() }.answer(&request);
-        assert_eq!(asked_again, None, "the store fails: asking again finds nothing");
+        let asked_again = collections::Readable { store: store.clone(), roots: collections::roots(&start), granted: permit.collections_read() }.answer(&request).map_err(|e| e.kind);
+        assert_eq!(asked_again, Err("io"), "the store fails: asking again fails, by the disk or the store");
         assert!(held(&start.clone()), "its collection didn't move: it commits on what it read");
         assert!(!held(&moved), "its collection moved: asked again, the failed read counts as changed");
         assert!(!held(&changed), "its item changed: it runs again");

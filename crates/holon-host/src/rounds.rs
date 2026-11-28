@@ -291,8 +291,10 @@ pub trait Waits {
     /// from the folder as the run found it, or a database query (`{database, query, params, one}`);
     /// absent for a missing item or file, or with none of these
     /// (the default). A host keeps what it answered, to check the run against at commit and replay.
-    fn read(&mut self, _path: &[u32], _request: &Value) -> Option<Value> {
-        None
+    /// `Err`: it could not do the read, and the kind of what kept it from it, one of core's
+    /// `READ_KINDS`: the read fails (S2 step 4).
+    fn read(&mut self, _path: &[u32], _request: &Value) -> Result<Option<Value>, String> {
+        Ok(None)
     }
     /// Called before a round's requests are sent: the host claims, for this run, every key it has
     /// read that it may write, re-checking those reads against the live state first. The default
@@ -615,7 +617,10 @@ impl<O: Observer, W: Waits> Observer for Asking<'_, O, W> {
         }
         // A collection, folder or database read: answered at once, from what the run found.
         if ["collection", "folder", "database"].iter().any(|k| text_field(request, k).is_some()) {
-            return self.waits.read(path, request).into();
+            return match self.waits.read(path, request) {
+                Ok(answer) => answer.into(),
+                Err(kind) => Answer::Failed(kind),
+            };
         }
         // The request it sent, byte for byte; else the same but for its secrets' values.
         let answer = self.as_sent.get(&(path.to_vec(), request_key(request))).or_else(|| self.answers.get(&(path.to_vec(), self.keys.key(request))));
@@ -1367,9 +1372,9 @@ mod tests {
             fn token(&mut self, _: &str) -> String {
                 String::new()
             }
-            fn read(&mut self, path: &[u32], _: &Value) -> Option<Value> {
+            fn read(&mut self, path: &[u32], _: &Value) -> Result<Option<Value>, String> {
                 self.0.push(path.to_vec());
-                Some(txt("stored"))
+                Ok(Some(txt("stored")))
             }
         }
         let mut r = MapResolver::new();
