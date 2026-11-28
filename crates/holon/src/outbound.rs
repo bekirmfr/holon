@@ -98,13 +98,25 @@ pub(crate) enum Body<'a> {
 /// Reads through, hashing what it reads.
 struct Hashing<R> {
     inner: R,
-    hasher: std::sync::Arc<crate::sync::Mutex<blake3::Hasher>>,
+    seen: std::sync::Arc<crate::sync::Mutex<Seen>>,
+}
+
+/// What a file body's reader has given so far: its hash, how many bytes, and whether it has
+/// ended (at the file's size, or before it if the file shrank).
+#[derive(Default)]
+struct Seen {
+    hasher: blake3::Hasher,
+    bytes: u64,
+    ended: bool,
 }
 
 impl<R: Read> Read for Hashing<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(buf)?;
-        self.hasher.lock().unwrap().update(&buf[..n]);
+        let mut seen = self.seen.lock().unwrap();
+        seen.hasher.update(&buf[..n]);
+        seen.bytes += n as u64;
+        seen.ended |= n == 0 && !buf.is_empty();
         Ok(n)
     }
 }
@@ -270,26 +282,31 @@ impl Outbound {
                     call = call.set(name, v);
                 }
             }
-            let mut sent_hash = None;
+            let mut sent_seen = None;
             let sent = match &body {
                 Some(Body::File(f)) => {
                     let reader = match f.open() {
                         Ok(r) => r,
                         Err(refused) => return refused,
                     };
-                    let hasher = std::sync::Arc::new(crate::sync::Mutex::new(blake3::Hasher::new()));
-                    sent_hash = Some(std::sync::Arc::clone(&hasher));
-                    call.set("Content-Length", &f.size().to_string()).send(Hashing { inner: reader.take(f.size()), hasher })
+                    let seen = std::sync::Arc::new(crate::sync::Mutex::new(Seen::default()));
+                    sent_seen = Some(std::sync::Arc::clone(&seen));
+                    call.set("Content-Length", &f.size().to_string()).send(Hashing { inner: reader.take(f.size()), seen })
                 }
                 Some(Body::Text(t)) if !t.is_empty() || method == "POST" || method == "PUT" || method == "PATCH" => call.send_bytes(t.as_bytes()),
                 _ if method == "POST" || method == "PUT" || method == "PATCH" => call.send_bytes(&[]),
                 _ => call.call(),
             };
-            // A file that changed while it was sent: the call fails, whatever came back.
-            if let (Some(hasher), Some(Body::File(f))) = (sent_hash, &body)
-                && hasher.lock().unwrap().finalize().to_hex().as_str() != f.hash()
-            {
-                return failure("changed", "the file changed while it was sent: it no longer hashes to the run's handle");
+            // A file that changed while it was sent: the call fails, whatever came back. A send
+            // the connection ended before the file was read through (nothing listening, a reset)
+            // is that failure, not a change: an empty hash differs from every file's.
+            if let (Some(seen), Some(Body::File(f))) = (sent_seen, &body) {
+                let seen = seen.lock().unwrap();
+                let shrank = seen.ended && seen.bytes < f.size();
+                let cut_off = matches!(sent, Err(ureq::Error::Transport(_))) && seen.bytes < f.size() && !shrank;
+                if !cut_off && (shrank || seen.hasher.finalize().to_hex().as_str() != f.hash()) {
+                    return failure("changed", "the file changed while it was sent: it no longer hashes to the run's handle");
+                }
             }
             let response = match sent {
                 Ok(response) | Err(ureq::Error::Status(_, response)) => response,
@@ -829,6 +846,40 @@ mod tests {
         let small = Limits { max_request_bytes: 3, ..Limits::request_run() };
         let out = o.send("PUT", &format!("https://{addr}/up"), &BTreeMap::new(), Body::File(&file), &small, None);
         assert_eq!(field(&out, "error"), &Value::Text("too_large".into()), "a file counts as a body");
+    }
+
+    /// A file sent where nothing listens fails as the connection did, not as a file that changed
+    /// (nothing of it was read, and an empty hash is no file's); a file that ends before its size
+    /// still changed, whatever the connection then did.
+    #[test]
+    fn a_file_whose_send_cannot_connect_fails_as_connect_and_a_shrunk_file_as_changed() {
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = closed.local_addr().unwrap().to_string();
+        drop(closed);
+        let limits = Limits::request_run();
+        let bytes = b"a,b\n1,2\n".to_vec();
+        let file = Bytes(bytes.clone(), blake3::hash(&bytes).to_hex().to_string());
+        let out = local(&addr).send("PUT", &format!("https://{addr}/up"), &BTreeMap::new(), Body::File(&file), &limits, None);
+        assert_eq!(field(&out, "error"), &Value::Text("connect".into()), "{out:?}");
+
+        /// A file that says it is longer than it reads.
+        struct Shrunk(Vec<u8>, String);
+        impl FileBody for Shrunk {
+            fn size(&self) -> u64 {
+                self.0.len() as u64 + 4
+            }
+            fn hash(&self) -> &str {
+                &self.1
+            }
+            fn open(&self) -> Result<Box<dyn Read + Send + '_>, Value> {
+                Ok(Box::new(&self.0[..]))
+            }
+        }
+        let addr = serve(|line| ok(&format!("got {line}")));
+        let shrunk = Shrunk(bytes.clone(), blake3::hash(&bytes).to_hex().to_string());
+        let limits = Limits { request_timeout: std::time::Duration::from_secs(5), ..Limits::request_run() };
+        let out = local(&addr).send("PUT", &format!("https://{addr}/up"), &BTreeMap::new(), Body::File(&shrunk), &limits, None);
+        assert_eq!(field(&out, "error"), &Value::Text("changed".into()), "{out:?}");
     }
 
     /// **Guards:** a cloud's metadata service is never reached by a flow, whatever it was granted:

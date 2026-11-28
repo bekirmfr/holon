@@ -48,7 +48,8 @@ arrives, `stream: true`, or piped to a channel, `updates.pipe(api.post(…))`) (
   body to another host isn't followed (`blocked_redirect`).
 - **The answer** is `{status, headers, body}` within `max_header_bytes` and `max_response_bytes`;
   `body` is text. A file body is streamed from its folder, hashed as it goes, and must still match
-  the handle (`changed`); a streamed 2xx answer goes to a `Forward` piece by piece while the whole
+  the handle (`changed`, when the file was read through or ended early; a connection that
+  failed before that is its own failure, `connect` or `transport`, not `changed`); a streamed 2xx answer goes to a `Forward` piece by piece while the whole
   is kept for the run.
 - **No answer is a failure.** A request that breaks a rule or a limit, or fails, answers
   `{status: 0, error, message}` (`failure`; `transport_failure` maps timeouts, `dns`, `connect`),
