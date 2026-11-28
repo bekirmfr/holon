@@ -400,3 +400,29 @@ left 8,400 and rising; all nine full grids together then left the machine at 113
 TIME_WAITs, nearly all other work's, and 622 once at a stand-in of their own as they began. A test that adds a far side of its own ends its connections
 the same way. The machine's TCP settings (port range, wait) are the owner's and are not changed.
 
+### The marks: what a group of tests holds true
+
+Every group of tests names the documents it holds true, in a `**Marks:**` line at its head: a
+document under docs/ and a heading in it, by the heading's number or its words, several parted
+by `;`:
+
+```
+//! **Marks:** docs/LANGUAGE.md#6; docs/engineering/themes/testing.md#5
+```
+
+A group is an integration-test file (`crates/*/tests/*.rs`), a module of the server's tests
+(`crates/holon/src/tests.rs` and each `crates/holon/src/tests/*.rs`), a crate's tests in its own
+source (marked at the crate's root, `lib.rs` or `main.rs`), or the vendored tiny_http (marked in
+its `PATCHED.md`). A group with no mark, or a mark naming a document that isn't there, one marked
+`holon:dev-phase-only`, or a heading the document lacks, fails
+`cargo test -p holon-author --test marks`. A group's **Guards:** notes stay as they are; its mark
+says which documents they hold true. The groups of one mark, each with the command that runs it:
+
+```
+HOLON_MARK=docs/LANGUAGE.md#6 cargo test -p holon-author --test marks -- --nocapture
+```
+
+A document alone (`HOLON_MARK=docs/LANGUAGE.md`) takes all its headings. A mark on each single
+test is left for later; the editor's tests (vitest, Playwright) are not marked yet either.
+.github/what-changed.sh still decides by its file rules, not by marks: a document changed runs no
+test, and a test's mark doesn't make the files it reads run it.

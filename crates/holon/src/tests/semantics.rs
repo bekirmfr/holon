@@ -1,5 +1,9 @@
 //! What a handler's text does, against what the same text does as JavaScript.
 //!
+//! **Marks:** docs/LANGUAGE.md#6;
+//! docs/engineering/themes/testing.md#What a flow's text says is what it does;
+//! docs/engineering/themes/testing.md#5
+//!
 //! A flow is written in TypeScript's syntax and is not run as TypeScript: it compiles to a graph,
 //! where what is done or not done is a matter of which node's trigger is tied to what. Its reader
 //! is a person approving it or an agent writing it, and both read it as the JavaScript it looks

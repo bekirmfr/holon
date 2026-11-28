@@ -1,6 +1,8 @@
 //! An expired waiting run goes on in a thread of its own (the audit register's R34, durable.rs's
 //! half): one slow to go on, its part sending a request the far end holds, holds no other deadline
 //! and no pass after it. At most `EXPIRING_AT_ONCE` go on at once; the rest go on at the next pass.
+//!
+//! **Marks:** docs/engineering/capabilities/durable-runs.md#Expire
 
 use super::*;
 use crate::durable::{self, EXPIRING_AT_ONCE};

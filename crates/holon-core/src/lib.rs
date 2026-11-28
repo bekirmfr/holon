@@ -1,5 +1,7 @@
 //! holon-core — the pure evaluator substrate.
 //!
+//! **Marks:** docs/engineering/components/holon-core.md#5
+//!
 //! This crate is the canonical, deterministic core that compiles to both native
 //! and WASM. It must never gain an IO / async / networking dependency: the
 //! purity boundary (invariants I2 / I7) is enforced by this crate's dependency

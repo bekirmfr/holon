@@ -2,6 +2,9 @@
 //! back a call its earlier tries' record doesn't answer, from a node one of them called out from,
 //! and the run fails, keeping nothing. A run that goes on after a wait and runs again holds back
 //! a call from a node its part before the wait called out from too.
+//!
+//! **Marks:** docs/engineering/capabilities/durable-runs.md#Resume;
+//! docs/engineering/capabilities/outbound-requests.md#2
 
 use super::*;
 

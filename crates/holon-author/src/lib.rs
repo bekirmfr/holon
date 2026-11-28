@@ -3,6 +3,8 @@
 //! params, a grouped composite by hash), its connected groups holding a `request` node become the
 //! routes of a server, and the whole flow becomes the one unit a deploy deploys.
 //!
+//! **Marks:** docs/engineering/components/holon-author.md#5
+//!
 //! Pure, like core, so it is the one implementation everywhere: the editor runs it compiled to
 //! wasm (holon-wasm), the `holon` command line and the server natively.
 //!

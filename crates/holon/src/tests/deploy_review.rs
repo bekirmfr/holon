@@ -3,6 +3,8 @@
 //! whoever deploys it may run (the launch review's H1); an agent's change to what a flow sends out
 //! of it waits for a person (H9); and an approval whose steps no one here can take is said not
 //! ready.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.4
 
 use super::access_table::ask;
 use super::*;

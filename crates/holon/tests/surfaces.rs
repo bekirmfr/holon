@@ -5,6 +5,8 @@
 //! called a route the table doesn't say it calls, fails here. A recording proxy stands between
 //! them and the server, so each surface's routes are the ones it called. A test binary of its
 //! own, as owner_only.rs.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.1
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};

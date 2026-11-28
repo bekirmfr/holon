@@ -4,6 +4,9 @@
 // giving path, nothing growing across calls on a thread, and the depth a host runs still fitting
 // its thread. Each test says what it holds.
 //
+// **Marks:** docs/engineering/components/holon-core.md#The evaluator;
+// docs/engineering/themes/testing.md#Hostile values
+//
 // Run: cargo test -p holon-core --test audit_security
 //      (the complexity timing probe is #[ignore]d; add `-- --ignored --nocapture`).
 

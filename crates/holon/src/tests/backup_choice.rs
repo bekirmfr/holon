@@ -1,5 +1,7 @@
 //! Where the runs a log lets go of go: not chosen, none, or a folder (permissions.rs `Backup`),
 //! through every way the policy is written and read (R123).
+//!
+//! **Marks:** docs/engineering/capabilities/storage.md#The backup
 
 use super::*;
 use crate::permissions::Backup;

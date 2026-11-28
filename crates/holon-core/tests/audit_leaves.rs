@@ -7,6 +7,9 @@
 // combining marks, astral characters and broken escapes, and lists and records, nested and not,
 // as deep as a value may be among them.
 //
+// **Marks:** docs/engineering/components/holon-core.md#The catalog;
+// docs/engineering/themes/testing.md#Hostile values
+//
 // Run: cargo test -p holon-core --test audit_leaves -- --nocapture (prints the slowest leaves);
 //      HOLON_AUDIT_TRACE=1 names each evaluation before it runs, so the last one named is the one
 //      that overflowed the stack (which aborts the process before any report).

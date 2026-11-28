@@ -4,6 +4,8 @@
 //! on any of its inputs, its trigger too. Held here over every sink core knows, each input in
 //! turn, and in runs. What a secret only steers (its trigger, a choice it decides) is made, and
 //! check states it (S2 2i, the light way).
+//!
+//! **Marks:** docs/engineering/capabilities/secrets.md#4; docs/engineering/themes/security.md#2.6
 
 use super::*;
 use holon_core::taint::{refuses_a_secret, Reach, SecretFed};

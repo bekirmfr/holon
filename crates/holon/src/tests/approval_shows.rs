@@ -2,6 +2,8 @@
 //! review's H6, docs/L4s/access-and-approvals-L4.md §12): what its `shows` names of the run, or else
 //! the run's input; kept as the run's log keeps it, sealed on disk with the run; and listed to
 //! whoever decides it, who sees nothing else of the flow's runs.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.4
 
 use super::access_table::ask;
 use super::*;

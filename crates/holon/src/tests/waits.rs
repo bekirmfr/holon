@@ -1,5 +1,8 @@
 //! What an action that waits does, and what its caller is answered, against what its text says.
 //!
+//! **Marks:** docs/engineering/capabilities/durable-runs.md#2; docs/LANGUAGE.md#5.4;
+//! docs/engineering/themes/testing.md#5
+//!
 //! An action that waits (`await event(…)`, `await approval(…)`) reads as JavaScript's async
 //! function: its body runs to its first `await` and hands its caller a promise; the rest runs once
 //! the wait is answered. Holon keeps that order and says more (docs/LANGUAGE.md §5.4): the caller

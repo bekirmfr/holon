@@ -1,6 +1,8 @@
 //! No page of another site may frame the control plane: every kind of answer it gives, as the
 //! server sends it (`admitted`), carries the guards (http.rs `GUARDS`), and the editor's page its
 //! own policy (editor.rs `PAGE_POLICY`).
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.2
 
 use super::*;
 

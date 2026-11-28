@@ -2,6 +2,9 @@
 //! only, so it compiles against any version of those two files from the kept children on
 //! (`Shapes::kept`) and can compare them case by case.
 //!
+//! **Marks:** docs/engineering/themes/resilience.md#G4;
+//! docs/engineering/themes/testing.md#Fast paths answer as the plain ones
+//!
 //! A deterministic generator builds "worlds" (a resolver holding leaves, composites nested up to
 //! four levels, and `map`s and `fold`s of them, bare ones included) and, in each, cases: a unit and
 //! inputs. Each case is evaluated several ways (plain `eval`, `eval_observed` under a recording

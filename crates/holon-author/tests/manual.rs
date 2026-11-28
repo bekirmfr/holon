@@ -4,6 +4,9 @@
 //! writes them. What the engineering docs and the code cite (a test by its name, a docs page by
 //! its path) is there.
 //!
+//! **Marks:** docs/engineering/components/holon-author.md#Samples;
+//! docs/engineering/themes/testing.md#Nothing changes by accident
+//!
 //! `HOLON_BLESS=1 cargo test -p holon-author --test manual` writes the page of leaves again.
 
 use std::collections::{BTreeMap, BTreeSet};

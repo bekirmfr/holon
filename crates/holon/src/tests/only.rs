@@ -5,6 +5,8 @@
 //! size, every kind of finding still shown). It never stands for a complete round: the check
 //! script unsets it (docs/engineering/themes/testing.md, "Working on a grid").
 //!
+//! **Marks:** docs/engineering/themes/testing.md#Some rows alone: HOLON_GRID_ONLY
+//!
 //! Each failing row ends with the value that reruns it alone (`Only::rerun`).
 
 /// The variable that keeps some rows of a grid.

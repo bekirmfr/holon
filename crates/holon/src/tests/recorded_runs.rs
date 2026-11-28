@@ -1,6 +1,9 @@
 //! Every sample's runs, as the server records them, for the editor's replay to be held to
 //! (`editor/src/recordedRuns.test.ts`, through `editor/src/recorded.fixture.json`, which this
 //! writes).
+//!
+//! **Marks:** docs/engineering/capabilities/run-records-and-verify.md#An entry;
+//! docs/engineering/components/editor.md#5
 
 use super::*;
 

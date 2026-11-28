@@ -1,6 +1,9 @@
 //! Where a flow's step runs on a path its text says the run never takes, or doesn't run where it
 //! says it does: the debts of "reached", one smallest flow each.
 //!
+//! **Marks:** docs/LANGUAGE.md#6.1;
+//! docs/engineering/themes/testing.md#What a flow's text says is what it does
+//!
 //! A flow reads as JavaScript and is run as a graph, where a step not reached is one whose
 //! trigger was tied to what skips it. Where the tie is missing, or tied to the wrong thing, the
 //! flow does what its text doesn't say. Each such difference is a named debt here, with the

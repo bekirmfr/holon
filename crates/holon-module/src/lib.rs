@@ -1,6 +1,8 @@
 //! The engine for module bodies (docs/L4s/wasm-module-L4.md §5): runs a WebAssembly module with
 //! no imports under a fuel and memory budget, values crossing in core's own encoding.
 //!
+//! **Marks:** docs/engineering/components/holon-module.md#5
+//!
 //! Core knows a module as `UnitBody::Module { bytes }` and asks `Resolver::run_module` to run
 //! one; this crate is the answer, kept out of core so core's purity-by-dependency argument holds.
 //! One implementation, compiled twice: native for the server (`holon`) and the language

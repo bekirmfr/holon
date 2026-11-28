@@ -4,6 +4,8 @@
 //! (docs/L4s/at-rest-encryption-L4.md §1.2, step 0), and what it keeps sealed: every table
 //! (step 2), every line log (step 3) and the content store (step 4). A test binary of its own, as
 //! data_plane.rs.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.8
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

@@ -4,6 +4,9 @@
 //! and its backup folder read, and every gzip or deflate stream found in one opened. And the
 //! server's sources: no writer under the data folder goes around at_rest.rs. A test binary of its
 //! own, as owner_only.rs.
+//!
+//! **Marks:** docs/engineering/capabilities/storage.md#Sealed at rest;
+//! docs/engineering/themes/security.md#2.8
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

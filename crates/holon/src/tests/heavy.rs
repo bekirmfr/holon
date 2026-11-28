@@ -2,6 +2,8 @@
 //! the tests marked heavy are the ones .github/workflows/heavy.yml runs, every path
 //! .github/file-rules.txt names is there, and what Rust reads from docs/ and editor/ is code
 //! under those rules.
+//!
+//! **Marks:** docs/engineering/themes/testing.md#1
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

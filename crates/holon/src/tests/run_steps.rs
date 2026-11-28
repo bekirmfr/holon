@@ -4,6 +4,8 @@
 //! runs (when, what started each, its status, how long, who by) stays `run.view`'s. The agent role
 //! doesn't hold it: a person gives it, binding a role that does where the flow is.
 //!
+//! **Marks:** docs/engineering/themes/security.md#2.1; docs/engineering/capabilities/secrets.md#4
+//!
 //! What a flow keeps in its state is `state.view`'s the same way (R56): no route answers a value of
 //! it, or one a run read or left, to whoever holds the flow's runs but not its state. Nor does a
 //! route that does something (R57): every route that answers anything is swept, a GET or not.

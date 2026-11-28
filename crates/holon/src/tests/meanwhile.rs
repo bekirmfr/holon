@@ -3,6 +3,8 @@
 //! deployment meanwhile (a revoke, a limit lowered, agents' versions no longer let deploy at once,
 //! another version) isn't undone by the grant built from that copy: the deploy is refused, 409, and
 //! sent again it is worked out anew (the audit register's R25, its last part).
+//!
+//! **Marks:** docs/engineering/components/holon.md#2.6; docs/engineering/components/holon.md#2.5
 
 use super::access_table::ask;
 use super::*;

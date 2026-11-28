@@ -1,6 +1,8 @@
 //! The printer ends on any graph a canvas can hold: given a flow whose steps a person rewired, it
 //! gives a text or a refusal, in bounded time, never a print without end.
 //!
+//! **Marks:** docs/LANGUAGE.md#11; docs/LANGUAGE.md#10
+//!
 //! **Guards:** every sample, and the canvas pieces of S2's examples, each rewired as a person
 //! moves wires beside a step that can fail: each step tied past something (a step that can fail,
 //! an `if`) moved onto what its handler starts with, one at a time and two at a time. Each print

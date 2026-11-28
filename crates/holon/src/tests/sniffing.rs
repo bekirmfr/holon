@@ -1,6 +1,8 @@
 //! A flow's answers are taken as the type they say: every kind the data plane sends, as its own
 //! port sends it, carries `X-Content-Type-Options: nosniff`, one a flow sets is kept as it is, and
 //! no place but `with_headers` builds an answer (audit R51).
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.2
 
 use super::*;
 

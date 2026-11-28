@@ -1,5 +1,7 @@
 // What crosses a module's boundary, and what a call is a function of.
 //
+// **Marks:** docs/engineering/components/holon-module.md#2
+//
 // A module is a unit like another: pure, pinned by its hash, placed as one node (docs/L4s/
 // wasm-module-L4.md §8, I2 and I7). Two statements make that true of an engine that is one object
 // for a whole process, with a cache of what it compiled, running code nobody here wrote:

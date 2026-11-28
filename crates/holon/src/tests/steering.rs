@@ -3,6 +3,9 @@
 //! the shapes a test of a secret takes, each plain, negated, and-ed, or-ed and behind a function,
 //! each steering a write, a value and an early answer; and each also answered, written and
 //! logged, which stay as they were.
+//!
+//! **Marks:** docs/engineering/capabilities/secrets.md#2;
+//! docs/engineering/themes/testing.md#Secrets
 
 use super::*;
 

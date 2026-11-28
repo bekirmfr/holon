@@ -1,6 +1,8 @@
 //! What a run's record says of an effect it held and didn't make (`skipped`, skipped.rs): every
 //! kind of effect, crossed with every way its value can fail to arrive, through a deployed flow.
 //!
+//! **Marks:** docs/engineering/capabilities/run-records-and-verify.md#An entry
+//!
 //! To add a case: a new kind of effect is a line of `EFFECTS`, a new way for a value to be absent
 //! a line of `ORIGINS` with the level its note takes (none for the flow's own choice). None needs
 //! its answer written per effect.

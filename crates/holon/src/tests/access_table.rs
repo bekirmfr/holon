@@ -3,6 +3,8 @@
 //! refused with which status and words. What a caller is answered comes from the table here and
 //! `expected`, written from what each route lets today, never from can.rs: the same table
 //! judges whatever decides in its place.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.2; docs/engineering/themes/security.md#2.3
 
 use super::*;
 use crate::accounts::{Accounts, Kind};

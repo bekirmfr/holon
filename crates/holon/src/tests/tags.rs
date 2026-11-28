@@ -2,6 +2,8 @@
 //! 3d): a binding on a tag covers the flows deployed with it, while they are; a version is deployed
 //! only by who holds the flow as it is and as the version would make it (D22); an agent's new tag
 //! waits for a person, as a proposal; and the review says who a tag lets in (D24).
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.1
 
 use super::access_table::{ask, deploy, error_of};
 use super::*;

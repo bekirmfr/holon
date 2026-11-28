@@ -3,6 +3,8 @@
 //! or the error's own text: audit R71. A run's record names a file only as its flow does: R72; and a database: R82.
 //! A file failing is an admin's warning until it goes through, and a listener held on what it
 //! has seen says what to do, never where or why: R91.
+//!
+//! **Marks:** docs/engineering/themes/resilience.md#G1; docs/engineering/themes/security.md#2.8
 
 use super::*;
 

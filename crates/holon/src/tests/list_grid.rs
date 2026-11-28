@@ -1,6 +1,10 @@
 //! What a list method's function does, item by item, against what the same text does as
 //! JavaScript: the list block of reached.
 //!
+//! **Marks:** docs/LANGUAGE.md#5.9;
+//! docs/engineering/themes/testing.md#What a flow's text says is what it does;
+//! docs/engineering/themes/testing.md#5
+//!
 //! A list method's function (`xs.map((x) => send(x))`) compiles to a graph run once per item. What
 //! a function placed in it makes is made once per item it reaches, in order, as JavaScript makes
 //! it; and where the run doesn't go (past a return that answered, in a branch not taken, an `if`

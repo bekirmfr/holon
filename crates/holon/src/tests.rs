@@ -6,6 +6,8 @@
 //! implicit, once the surface grew past the first couple of endpoints. `run_due_clock_ticks`
 //! (pulled out of `spawn_clock_scheduler` for exactly this reason) means the scheduler is
 //! tested with a controlled `now`, not real sleeping.
+//!
+//! **Marks:** docs/engineering/components/holon.md#5; docs/engineering/themes/testing.md#1
 
 use super::*;
 use holon_core::{hash_value, Edge, BOUNDARY};

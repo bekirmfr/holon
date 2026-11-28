@@ -1,5 +1,7 @@
 //! holon-wasm — the WASM bridge (P4.2).
 //!
+//! **Marks:** docs/engineering/components/holon-wasm.md#5
+//!
 //! Exposes `holon-core`'s pure operations to JavaScript so the editor runs the **same** core,
 //! compiled to wasm32 — one evaluator, one encoder, never a second (I5/I2). Depends on the pure
 //! crates only, `holon-core`, `holon-author` (the language, the canvas's operations, the samples)
