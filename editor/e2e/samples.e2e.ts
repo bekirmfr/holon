@@ -10,8 +10,10 @@
 // `holon deploy` (no browser), so pointer-event layout changes can't break them.
 
 import { appendFileSync, readFileSync } from "node:fs";
+import type { Page } from "@playwright/test";
+import { SAVED_NOT_PLACED } from "../src/savedNotPlaced";
 import { dropWhole, expect, FOLDERS, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SAMPLES_RS, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified, expectSaved } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified, expectSaved, notices } from "./helpers";
 
 const LEDGER_WATCH = "Ledger watch (a Postgres channel as a feed)";
 
@@ -320,59 +322,26 @@ test("a port added inside a holon takes its first wire's type, and the flow's no
   await expect(flow.locator(".react-flow__node", { hasText: "publish" })).toContainText("stamp");
 });
 
-test("the flows page says which saved flows place a flow as a node", async ({ page }) => {
+test("a saved flow isn't placed as a node for now: a loose piece isn't saved, and the palette says why", async ({ page }) => {
   await page.goto("/");
   const flow = page.locator(".hl-canvas__flow > .react-flow");
-  // Names of their own, so a run never meets an earlier one's flows.
-  const run = Date.now().toString(36);
-  const [shout, user] = [`shout-${run}`, `loud-user-${run}`];
   const ask = page.locator('[aria-modal="true"]');
-  /** A new flow, `entry` dropped from the palette onto it, saved as `name` (asked on save). */
-  const saveWith = async (name: string, entry: string) => {
-    await newFlow(page);
-    await nodesLevel(page);
-    await dropFromPalette(page, entry);
-    await expect(flow.locator(".react-flow__node")).toHaveCount(1);
-    await page.locator(".hl-canvas").getByRole("button", { name: "save", exact: true }).click();
-    await ask.locator("input").fill(name);
-    await enter(page);
-    await expectSaved(page);
-    await expect(page.locator(".hl-tab--active")).toContainText(name);
-  };
-  await saveWith(shout, "uppercase");
-  await saveWith(user, `flow:${shout}`);
-  // A draft named on save as a flow saved already asks before replacing it; cancelled, it stays untitled.
+  // A canvas of one node nothing starts can't be written as text, so it isn't kept: said in words.
   await newFlow(page);
   await nodesLevel(page);
-  await dropFromPalette(page, "concat");
+  await dropFromPalette(page, "uppercase");
+  await expect(flow.locator(".react-flow__node")).toHaveCount(1);
   await page.locator(".hl-canvas").getByRole("button", { name: "save", exact: true }).click();
-  await ask.locator("input").fill(shout);
+  await ask.locator("input").fill(`loose-${Date.now().toString(36)}`);
   await enter(page);
-  await expect(ask).toContainText(`A flow named "${shout}" is saved already`);
-  await ask.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.locator(".hl-tab--active")).toContainText("untitled");
-  await gotoPage(page, "flows");
-  await expect(page.getByText(`placed in ${user}`, { exact: true })).toBeVisible();
-  // A save of "shout" that takes its input away asks first, naming who places it. Its tab is
-  // the editor's.
-  await navLink(page, "Editor").click();
-  await page.locator(".hl-tab", { hasText: shout }).click();
-  await expect(page.locator(".hl-tab--active")).toContainText(shout);
-  await expect(flow.locator(".react-flow__node", { hasText: "uppercase" })).toHaveCount(1);
-  await flow.locator(".react-flow__node").click();
-  await page.keyboard.press("Delete");
-  await expect(flow.locator(".react-flow__node")).toHaveCount(0);
-  await dropFromPalette(page, "concat");
-  await expect(flow.locator(".react-flow__node", { hasText: "concat" })).toHaveCount(1);
-  await page.locator(".hl-canvas").getByRole("button", { name: "save", exact: true }).click();
-  await expect(ask).toContainText(`"${shout}" is placed as a node in ${user}`);
-  await expect(ask).toContainText('input "uppercase · s" removed');
-  await ask.getByRole("button", { name: "Save" }).click();
-  await gotoPage(page, "flows");
-  await expect(page.getByText(`placed in ${user} (an older save)`, { exact: true })).toBeVisible();
+  await expect(notices(page)).toContainText("not saved: nothing starts this flow: add a route, a clock, a file, mail, feed or queue handler or an action");
+  // The palette offers no saved flow to place, and says why in those words.
+  const palette = page.locator(".hl-palette");
+  await expect(palette.getByText(SAVED_NOT_PLACED, { exact: true })).toBeVisible();
+  await expect(palette.locator('[draggable="true"]', { hasText: /^loose-/ })).toHaveCount(0);
 });
 
-test("the marketplace, a Holon flow: publish a saved flow to it, place it from the palette", async ({ page, request, adminToken }) => {
+test("the marketplace, a Holon flow: a listing published to it is placed from the palette, and yanked", async ({ page, request, adminToken }) => {
   await openSample(page, "Marketplace (built with Holon)");
   const port = await deploy(page);
   const market = `http://127.0.0.1:${port}`;
@@ -382,37 +351,27 @@ test("the marketplace, a Holon flow: publish a saved flow to it, place it from t
   // Without the key, nothing is published.
   expect((await request.post(`${market}/listings`, { data: { name: "x", root: "y" } })).status()).toBe(401);
 
+  // Published with the key, as the marketplace's own API takes it: the editor publishes no saved
+  // flow for now (src/savedNotPlaced.ts). The listing is a piece of computation made by the same
+  // core the editor runs (marketplace.ts `listingOf`).
   const run = Date.now().toString(36);
   const shout = `shout-mk-${run}`;
   const flow = page.locator(".hl-canvas__flow > .react-flow");
   const ask = page.locator('[aria-modal="true"]');
-  const answer = async (text: string) => {
-    await ask.locator("input").fill(text);
-    await enter(page);
-  };
-  await newFlow(page);
-  await nodesLevel(page);
-  await dropFromPalette(page, "uppercase");
-  await expect(flow.locator(".react-flow__node")).toHaveCount(1);
-  await page.locator(".hl-canvas").getByRole("button", { name: "save", exact: true }).click();
-  await answer(shout);
-  await expectSaved(page);
+  const listing = await shoutListing(page, shout);
+  const posted = await request.post(`${market}/listings`, { data: listing, headers: { Authorization: `Bearer ${key}` } });
+  expect(posted.ok()).toBe(true);
+  const listed = (await posted.json()) as { id: string; name: string };
+  expect(listed.name).toBe(shout);
 
-  // Set the marketplace on the Library's tab, and publish from Flows.
+  // Set the marketplace on the Library's tab; in a new flow, from the palette's marketplace: seen
+  // what it may do, placed.
   await page.goto("/#library.market");
   await page.getByRole("button", { name: /^(set|change)$/ }).click();
-  await answer(market);
+  await ask.locator("input").fill(market);
+  await enter(page);
   await expect(page.getByText(`publishing to and placing from ${market}`)).toBeVisible();
-  await gotoPage(page, "flows");
-  await flowRow(page, shout).getByRole("button", { name: "publish" }).click();
-  await answer("shouts its text");
-  await answer("e2e");
-  await answer(key);
-  await expect(page.getByText(`published "${shout}"`)).toBeVisible();
-  const listings = (await (await request.get(`${market}/listings`)).json()) as Record<string, { id: string; name: string }>;
-  const listed = Object.values(listings).find((l) => l.name === shout)!;
-
-  // In another flow, from the palette's marketplace: seen what it may do, placed.
+  await navLink(page, "Editor").click();
   await newFlow(page);
   await nodesLevel(page);
   await expect(page.locator(".hl-palette")).toContainText(shout);
@@ -426,11 +385,40 @@ test("the marketplace, a Holon flow: publish a saved flow to it, place it from t
   const row = page.getByRole("region", { name: "marketplace" }).getByRole("listitem").filter({ has: page.getByText(shout, { exact: true }) }).filter({ hasText: "by e2e" }).last();
   await row.getByRole("button", { name: "yank" }).click();
   await ask.getByRole("button", { name: "Yank" }).click();
+  // The publish key, asked the first time this browser yanks there.
+  await expect(ask).toContainText("The marketplace's publish key");
+  await ask.locator("input").fill(key);
+  await enter(page);
   await expect(row).toContainText("yanked");
   const after = (await (await request.get(`${market}/listings/${encodeURIComponent(listed.id)}`)).json()) as { yanked?: boolean; units: string[] };
   expect(after.yanked).toBe(true);
   expect(after.units.length).toBeGreaterThan(0);
 });
+
+/** A listing of a piece that upper-cases its text, made in the editor's page by the core it runs
+ *  (its own modules, as its dev server serves them): what an action's flow computes, its input and
+ *  its answer taken off, as one node's units (marketplace.ts `listingOf`). */
+async function shoutListing(page: Page, name: string): Promise<Record<string, unknown>> {
+  return page.evaluate(async (name: string) => {
+    // A path in a value: the page's dev server resolves it, not this file's compiler.
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { Evaluator } = await load("/src/holon.ts");
+    const { compileHolon } = await load("/src/holonText.ts");
+    const { listingOf } = await load("/src/marketplace.ts");
+    const ev = new Evaluator();
+    const doc = compileHolon(`import { action, flow } from "holon"
+
+flow("shout")
+
+export const run = action((input) => input.toUpperCase())
+`, ev).doc;
+    const own = new Set((doc.nodes as { id: string; data: { name: string } }[]).filter((n) => n.data.name === "action" || n.data.name === "respond").map((n) => n.id));
+    const piece = { ...doc, nodes: (doc.nodes as { id: string }[]).filter((n) => !own.has(n.id)), edges: (doc.edges as { source: string; target: string }[]).filter((e) => !own.has(e.source) && !own.has(e.target)) };
+    const listing = listingOf(name, piece, ev, { description: "shouts its text", publisher: "e2e" });
+    if (typeof listing === "string") throw new Error(listing);
+    return listing as unknown as Record<string, unknown>;
+  }, name);
+}
 
 test("a flow as text: exported as .holon.ts, checked by the command line, imported back", async ({ page }) => {
   const { execFileSync } = await import("node:child_process");

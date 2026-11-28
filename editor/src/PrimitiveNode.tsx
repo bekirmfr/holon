@@ -62,7 +62,6 @@ export type PrimitiveData = {
   /** A holon placed from a saved flow: which, and as saved when. Saved with the flow. */
   source?: { flow: string; savedAt: number };
   /** That flow has been saved since: an update is offered. Rendering only, set by App. */
-  updateAvailable?: boolean;
   /** A sink whose trigger nothing feeds, on a canvas with these triggers: each is offered as its
    *  fix. Rendering only, set by App. */
   untied?: { id: string; output: string; label: string }[];
@@ -455,16 +454,6 @@ function PrimitiveNodeImpl({ id, data, selected }: NodeProps<PrimitiveNodeType>)
     >
       <div className="hl-node__title">
         <span>{name}</span>
-        {data.updateAvailable && data.source && !readOnly && (
-          <button
-            className="nodrag"
-            onClick={() => actions.updateHolon(id)}
-            title={`"${data.source.flow}" has been saved since this was placed: place its newest version here (wires to ports it still has are kept)`}
-            style={{ ...portButtonStyle, color: "var(--warn)", padding: "0 6px" }}
-          >
-            ↻ update
-          </button>
-        )}
         <InfoIcon text={describe(data)} />
       </div>
       {data.untied && !readOnly && (

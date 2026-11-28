@@ -56,7 +56,7 @@ wiring, its parameters. Two flows that compile to the same graph have the same h
 they were written; any change, however small, is a new hash.
 
 The hash is the flow's **version**. A deployment runs one version, every run records the version
-it ran on, and a holon placed in a flow is pinned to its version until you update it.
+it ran on, and a holon placed in a flow is pinned to its version.
 
 ## The manifest: what a flow may do
 

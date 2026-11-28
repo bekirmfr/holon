@@ -3,7 +3,7 @@
 // Two holons, each a whole flow placed as one node. slugify (lowercase, split on spaces, join with
 // -) only computes, and is placed twice. publish reads and writes outside (the clock, a
 // collection, state, an optional secret), and its manifest, permissions, replay and flow state
-// count all of it. A saved flow without routes is placed the same way, from the palette's flows.
+// count all of it.
 //
 // Its optional secret, set in the flow's Settings:
 //   receipt_key   signs each publish receipt; without it receipts read "unsigned"

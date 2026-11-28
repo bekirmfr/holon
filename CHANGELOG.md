@@ -17,6 +17,17 @@
   request to any other route of the server that says its body is compressed (`Content-Encoding`)
   is refused (415): only a deploy, its preview and a save take one, gzipped.
 
+- **A saved flow can't be placed as a node in another flow for now.** A flow is kept as its
+  text, and the text has no form yet for a piece you reuse in other flows, nor for its link back to
+  the flow it came from. So the palette no longer lists your saved flows to place: its **flows**
+  section says why. The editor no longer publishes a saved flow to a marketplace either; placing
+  what a marketplace lists still works. A canvas that nothing starts (no route, clock, handler or
+  action) isn't saved, and says so. The **↻ update** on a placed node and the flows page's
+  "placed in" went with it.
+  Who notices: someone who saved a few nodes to reuse them as one node elsewhere, or published one
+  to a marketplace from the flows page. A piece already placed in a flow stays there, as part of
+  that flow.
+
 - **A big flow is no longer refused for its size.** A deploy, a preview and a proposal sent the
   flow's whole drawing, about 700 bytes a box, and a flow of some ten thousand boxes came past the
   server's 8 MB limit and was refused. The text is a fourteenth of that, sent gzipped: the

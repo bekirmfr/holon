@@ -127,9 +127,10 @@ The **Library** has three tabs:
 
 A flow tab is a canvas of nodes and wires.
 
-- **Placing.** The palette on the left has the saved **flows** (each placed as one node), the
-  **marketplace**, the **http** templates (a route's request and respond, Stripe's verify), and
+- **Placing.** The palette on the left has the **marketplace**, the **http** templates (a route's request and respond, Stripe's verify), and
   the **palette** of every leaf. Drag one onto the canvas. Each entry's **ⓘ** says what it does.
+  A saved flow can't be placed as a node for now: flows are kept as their text, which has no form
+  yet for a reusable piece. Its **flows** section says so.
 - **Wiring.** Drag from an output to an input. The types must fit, and an input takes one wire.
   Wires are coloured by type.
 - **Parameters** are set on the node itself (a method, a key, a constant). A node that takes any
@@ -170,9 +171,6 @@ Select two or more nodes and press **group** (bottom right) to make them one hol
 **ungroup** puts its nodes back. A holon's **expand** opens it in place: change it like a flow,
 then **apply**, and it becomes a new version in the flow (undo takes it back). **Esc** goes back a
 level. Its **inputs** and **outputs** boxes add, rename and remove ports.
-
-A saved flow placed as a node shows **↻ update** when that flow has been saved since. Updating
-asks first if the new version changes ports that are wired.
 
 ### The inspector
 
@@ -382,9 +380,10 @@ too: `holon people`, `holon bind`, `holon roles`, `holon groups`, `holon access`
 ## The marketplace
 
 A marketplace is itself a flow (the **Marketplace** sample) that holds published holons. Set its
-address under **Library**, on its **Marketplace** tab (**set**). Then **publish** on a saved flow,
-on the flows page, publishes it, and its entries appear in the palette to place. Placing one shows
-what it may do first. A publisher can **yank** an entry: it stays listed, flagged, and flows that
+address under **Library**, on its **Marketplace** tab (**set**), and its entries appear in the
+palette to place. Placing one shows what it may do first. The editor doesn't publish a saved flow
+for now (a saved flow isn't placed as a node, above); a listing is published to the marketplace's
+own API, with its publish key. A publisher can **yank** an entry: it stays listed, flagged, and flows that
 placed it keep it.
 
 ## Other editors

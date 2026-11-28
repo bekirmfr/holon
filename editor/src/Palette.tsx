@@ -11,6 +11,7 @@ import { outputColor } from "./theme";
 import { InfoIcon } from "./NodeDocs";
 import { templateDoc } from "./templates";
 import { MARKET_PREFIX, type Listing } from "./marketplace";
+import { SAVED_NOT_PLACED } from "./savedNotPlaced";
 import { CATALOG_GROUPS } from "./paletteGroups";
 
 /** The MIME key the palette writes and the canvas reads on a drag-and-drop. */
@@ -18,6 +19,8 @@ export const DND_MIME = "application/holon-primitive";
 
 /** A dragged saved flow's payload: `flow:<name>` (no primitive or template name has a colon). */
 export const FLOW_PREFIX = "flow:";
+export { SAVED_NOT_PLACED } from "./savedNotPlaced";
+
 
 
 function loadOpen(): Set<string> {
@@ -89,7 +92,6 @@ function PaletteItem({
 export function Palette({
   catalog,
   templates,
-  flows,
   market,
   docs,
   open = true,
@@ -97,7 +99,6 @@ export function Palette({
 }: {
   catalog: WUnit[];
   templates: readonly string[];
-  flows: string[];
   market: { url: string; error: string; entries: { listing: Listing; adoption: number; versions: number }[] };
   docs: Map<string, string>;
   open?: boolean;
@@ -157,29 +158,12 @@ export function Palette({
       </div>
       <div style={{ flex: "1 1 0", overflowY: "auto" }}>
       {/* ── FLOWS ─────────────────────────────────────────────────────── */}
-      <button
-        style={headStyle}
-        title="saved flows, each placed as one node: the flow as saved now"
-        onClick={() => toggle("flows")}
-      >
+      <button style={headStyle} title={SAVED_NOT_PLACED} onClick={() => toggle("flows")}>
         flows {chevron(sections.has("flows"))}
       </button>
       {sections.has("flows") && (
         <div className="hl-palette__list" style={{ flex: "none", maxHeight: 160 }}>
-          {flows.length === 0 && (
-            <div style={{ color: "var(--faint)", fontSize: 11, padding: "2px 8px" }}>
-              save a flow to place it here
-            </div>
-          )}
-          {flows.map((name) => (
-            <PaletteItem
-              key={name}
-              mime={FLOW_PREFIX + name}
-              swatch={{ background: "transparent", border: "1px solid var(--accent)" }}
-              name={name}
-              info={`A saved flow, placed as one node (a holon): the flow as saved now. Its unwired inputs and outputs become the node's ports.`}
-            />
-          ))}
+          <div style={{ color: "var(--faint)", fontSize: 11, padding: "2px 8px" }}>{SAVED_NOT_PLACED}</div>
         </div>
       )}
 

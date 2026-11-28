@@ -394,8 +394,9 @@ describe("a question for a secret", () => {
       };
       visit(source);
     }
-    // A password changed (the current one, the new one twice) and the marketplace's key (twice).
-    expect(asked.length, "the console's questions for a secret are found").toBeGreaterThanOrEqual(5);
+    // A password changed (the current one, the new one twice) and the marketplace's key (to yank).
+    // (Publishing asked for it too, until a saved flow stopped being published: savedNotPlaced.ts.)
+    expect(asked.length, "the console's questions for a secret are found").toBeGreaterThanOrEqual(4);
     expect(shown).toEqual([]);
   });
 });

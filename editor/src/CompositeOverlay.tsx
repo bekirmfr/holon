@@ -342,7 +342,6 @@ function Level({
   const actions = {
     ...outer,
     expandComposite: open,
-    updateHolon: () => {},
     ungroup: (id: string) => {
       const done = ops.ungroupIn(frame, id);
       if (typeof done === "string") return onMessage(done);
