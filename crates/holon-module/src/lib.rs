@@ -33,7 +33,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use holon_core::{decode_value, encode_value, validate_module, Hash, ModuleError, ModuleLimits, ModuleRun, Resolver, Unit, Value};
+use holon_core::{decode_value, encode_value, validate_module, Hash, ModuleError, ModuleFailed, ModuleLimits, ModuleRun, Resolver, Unit, Value};
 use wasmi_core::LimiterError;
 use wasmi::{Config, CustomFuelCosts, Engine as Wasmi, Linker, Module, ResourceLimiter, Store, TrapCode};
 
@@ -86,6 +86,19 @@ impl std::fmt::Display for RunError {
 }
 
 impl std::error::Error for RunError {}
+
+impl RunError {
+    /// Its kind, as a module call's failure names it (`holon_core::MODULE_KINDS`).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            RunError::NotAModule(_) | RunError::Compile(_) | RunError::Instantiate(_) => "refused",
+            RunError::OutOfFuel { .. } => "fuel",
+            RunError::OutOfMemory { .. } => "memory",
+            RunError::Trap(_) => "trap",
+            RunError::BadOutput(_) => "answer",
+        }
+    }
+}
 
 /// What a call cost: the fuel it burned, and the linear memory it ended with (bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,9 +355,9 @@ impl<R: Resolver> Resolver for WithEngine<'_, R> {
         match answered {
             Ok((outs, _)) => ModuleRun { outputs: Ok(outs), burned, out_of_fuel: false },
             Err(e) => {
-                let (reason, out_of_fuel) = (e.to_string(), matches!(e, RunError::OutOfFuel { .. }));
+                let (failed, out_of_fuel) = (ModuleFailed::new(e.kind(), e.to_string()), matches!(e, RunError::OutOfFuel { .. }));
                 *self.last.borrow_mut() = Some(e);
-                ModuleRun { outputs: Err(reason), burned, out_of_fuel }
+                ModuleRun { outputs: Err(failed), burned, out_of_fuel }
             }
         }
     }

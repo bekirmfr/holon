@@ -973,12 +973,59 @@ pub fn failure(name: &str, message: &str) -> crate::Value {
     Value::Record(std::collections::BTreeMap::from([("name".to_string(), Value::Text(name.into())), ("message".to_string(), Value::Text(message.into()))]))
 }
 
-/// Which of `unit`'s outputs is its [`FAILED`] one, for a leaf that can fail.
+/// Which of `unit`'s outputs is its [`FAILED`] one, for a leaf that can fail, or a module placed
+/// with one (its last output, after its answer's).
 pub fn failed_output(unit: &Unit) -> Option<usize> {
     match &unit.body {
         UnitBody::Primitive { name } if can_fail(name).is_some() => unit.outputs.iter().position(|p| p.name == FAILED),
+        UnitBody::Module { .. } if unit.outputs.last().is_some_and(|p| p.name == FAILED) => Some(unit.outputs.len() - 1),
         _ => None,
     }
+}
+
+/// The param of a module unit naming what its calls are in their failure's words: `js` for the
+/// engine a `js()` call places, so its failure reads "the js call failed (…)". A module without
+/// it, or with a value [`CALL_WORDS`] doesn't list, is "the module call failed (…)".
+pub const CALL_PARAM: &str = "call";
+
+/// The values [`CALL_PARAM`] may give the words of a module's failure. A value not listed is said
+/// as `module`, so no word the unit's author chose reaches the message.
+pub const CALL_WORDS: &[&str] = &["js"];
+
+/// The kinds of a module call that ran and gave no answer (S2 step 5), each with what it means.
+/// Each is a failure of the line that made the call, as a throw is in JavaScript: a `catch (e)`
+/// around it reads it, and outside one it ends the handler. Its message is the call's fixed
+/// words, the kind, and the engine's own account (a budget's name and size, a body's message):
+/// `the js call failed (fuel): out of fuel (200000000 instructions)`.
+///
+/// A call that was handed nothing (an argument missing) isn't run and gives no failure, and one
+/// that ran out of the round's pooled fuel fails the whole run, which no `catch` holds, as the
+/// round's step limit does.
+pub const MODULE_KINDS: &[(&str, &str)] = &[
+    ("fuel", "it ran past its own fuel"),
+    ("memory", "it asked for memory past its own budget"),
+    ("trap", "it trapped: an unreachable, a bounds violation, a division by zero"),
+    ("answer", "it answered bytes that aren't a list of values"),
+    ("effect", "its answer holds an effect, which only a leaf builds"),
+    ("refused", "it couldn't run: not a module, not compiled, not started, or a budget that doesn't read"),
+    // The js engine's own: its answer is `{error}`, for a body that threw or a value that can't
+    // cross. The `js()` call's composite builds it from that answer (holon-author `js_node`).
+    ("threw", "the js body threw, or returned a value that can't cross"),
+];
+
+/// A module call's fixed words for kind `kind` ([`MODULE_KINDS`]; one not listed is `other`), as
+/// `call` ([`CALL_WORDS`]) says them: `the js call failed (fuel)`.
+pub fn module_failed_words(call: Option<&str>, kind: &str) -> String {
+    let call = call.filter(|c| CALL_WORDS.contains(c)).unwrap_or("module");
+    let kind = MODULE_KINDS.iter().find(|(k, _)| *k == kind).map_or("other", |(k, _)| k);
+    format!("the {call} call failed ({kind})")
+}
+
+/// The failure module `unit` gives where it ran and gave no answer, of kind `kind`, the engine's
+/// account `detail` after the fixed words: `{name: "Error", message}`.
+pub fn module_failure(unit: &Unit, kind: &str, detail: &str) -> crate::Value {
+    let call = unit.params.iter().find(|p| p.name() == CALL_PARAM).and_then(|p| p.value());
+    failure("Error", &format!("{}: {detail}", module_failed_words(call, kind)))
 }
 
 /// The input every sink takes last: the value that starts it (a route's request, a holon's own
@@ -1085,9 +1132,16 @@ pub fn sourced_value(unit: &Unit, supplied: Option<&crate::Value>) -> Option<cra
 }
 
 /// Whether `unit` is a sink or wait leaf with its trigger: the last input, by name (a leaf placed
-/// before it had one has none, and is computed as it always was).
+/// before it had one has none, and is computed as it always was). A module placed with one takes
+/// it as its reach (S2 step 5): not reached, it isn't run and gives no failure; reached, it gives
+/// its answer or its failure ([`module_failure`]). The module itself never sees it.
 pub fn takes_trigger(unit: &Unit) -> bool {
-    matches!(&unit.body, UnitBody::Primitive { name } if takes_a_trigger(name)) && unit.inputs.last().is_some_and(|p| p.name == TRIGGER)
+    let takes = match &unit.body {
+        UnitBody::Primitive { name } => takes_a_trigger(name),
+        UnitBody::Module { .. } => true,
+        UnitBody::Composite { .. } => false,
+    };
+    takes && unit.inputs.last().is_some_and(|p| p.name == TRIGGER)
 }
 
 /// Every genesis primitive's canonical interface, in manifest order. A convenience over

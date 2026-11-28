@@ -1023,7 +1023,7 @@ mod tests {
         fn run_module(&self, _bytes: &[u8], limits: &holon_core::ModuleLimits, inputs: &[Option<Value>]) -> holon_core::ModuleRun {
             self.2.set(self.2.get() + 1);
             match limits.fuel < self.1 {
-                true => holon_core::ModuleRun { outputs: Err("out of fuel".into()), burned: limits.fuel, out_of_fuel: true },
+                true => holon_core::ModuleRun { outputs: Err(holon_core::ModuleFailed::new("fuel", "out of fuel")), burned: limits.fuel, out_of_fuel: true },
                 false => holon_core::ModuleRun { outputs: Ok(vec![inputs[0].clone()]), burned: self.1, out_of_fuel: false },
             }
         }

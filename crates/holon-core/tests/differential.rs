@@ -196,7 +196,7 @@ impl Resolver for Res {
     }
     fn run_module(&self, bytes: &[u8], _limits: &ModuleLimits, inputs: &[Option<Value>]) -> ModuleRun {
         let outputs = match bytes.first() {
-            Some(0) => Err(format!("trapped on {} inputs", inputs.len())),
+            Some(0) => Err(holon_core::ModuleFailed::new("trap", format!("trapped on {} inputs", inputs.len()))),
             _ => Ok(vec![Some(list(inputs.iter().flatten().cloned().collect())), None, Some(num(bytes.len() as f64))]),
         };
         ModuleRun { outputs, burned: 1, out_of_fuel: false }
