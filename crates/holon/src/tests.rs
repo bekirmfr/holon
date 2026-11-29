@@ -26,6 +26,8 @@ mod run_kinds;
 mod recorded_runs;
 /// Reading a run's steps and values takes run.steps (R55).
 mod run_steps;
+/// A js() call that can't give its value fails on its line.
+mod js_calls;
 /// An expired waiting run slow to go on holds no other deadline (R34).
 mod expiring;
 /// A deploy puts its version in only while the deployment is what it was worked out from (R25).
