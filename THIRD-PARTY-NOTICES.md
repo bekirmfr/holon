@@ -6,7 +6,7 @@ Holon's own terms are in LICENSE.
 
 Written by `.github/third-party-notices.mjs` from the lockfiles: run it again when they change.
 
-## Packages (700)
+## Packages (702)
 
 | Package | Version | License | In | License files |
 |---|---|---|---|---|
@@ -281,7 +281,7 @@ Written by `.github/third-party-notices.mjs` from the lockfiles: run it again wh
 | ipconfig | 0.3.4 | MIT/Apache-2.0 | the holon program and the editor's core | [13](#text-13), [170](#text-170) |
 | ipnet | 2.12.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [171](#text-171), [172](#text-172) |
 | itertools | 0.14.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [115](#text-115) |
-| itertools | 0.15.0 | MIT OR Apache-2.0 | the JavaScript engine module | [13](#text-13), [115](#text-115) |
+| itertools | 0.15.0 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [115](#text-115) |
 | itoa | 1.0.18 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | jni | 0.22.4 | MIT OR Apache-2.0 | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: jni team |
 | jni-macros | 0.22.4 | MIT OR Apache-2.0 | the holon program and the editor's core | none shipped: used under MIT, its standard text below |
@@ -380,6 +380,7 @@ Written by `.github/third-party-notices.mjs` from the lockfiles: run it again wh
 | oxc_jsdoc | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
 | oxc_parser | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
 | oxc_regular_expression | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
+| oxc_semantic | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
 | oxc_span | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
 | oxc_str | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
 | oxc_syntax | 0.152.0 | MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Boshen boshenc@gmail.com, Oxc contributors |
@@ -489,9 +490,10 @@ Written by `.github/third-party-notices.mjs` from the lockfiles: run it again wh
 | security-framework | 2.11.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [279](#text-279) |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [279](#text-279) |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [279](#text-279) |
+| self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | the holon program and the editor's core | [13](#text-13), [280](#text-280) |
 | self-replace | 1.5.0 | Apache-2.0 | the holon program and the editor's core | [13](#text-13) |
 | semver | 1.0.28 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
-| semver | 7.8.5 | ISC | the VS Code extension | [280](#text-280) |
+| semver | 7.8.5 | ISC | the VS Code extension | [281](#text-281) |
 | seq-macro | 0.3.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
 | serde | 1.0.228 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
 | serde | 1.0.229 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [11](#text-11) |
@@ -502,125 +504,125 @@ Written by `.github/third-party-notices.mjs` from the lockfiles: run it again wh
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | serde_json | 1.0.150 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [11](#text-11) |
-| serde_spanned | 0.6.9 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [281](#text-281) |
+| serde_spanned | 0.6.9 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [282](#text-282) |
 | serde_with | 3.24.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [115](#text-115) |
 | serde_with_macros | 3.24.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [115](#text-115) |
-| serde-wasm-bindgen | 0.6.5 | MIT | the holon program and the editor's core | [282](#text-282) |
-| sha1 | 0.10.7 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [283](#text-283) |
+| serde-wasm-bindgen | 0.6.5 | MIT | the holon program and the editor's core | [283](#text-283) |
+| sha1 | 0.10.7 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [284](#text-284) |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [197](#text-197) |
-| sha1_smol | 1.0.1 | BSD-3-Clause | the holon program and the editor's core | [284](#text-284) |
-| sha2 | 0.10.9 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [283](#text-283) |
+| sha1_smol | 1.0.1 | BSD-3-Clause | the holon program and the editor's core | [285](#text-285) |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [284](#text-284) |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [197](#text-197) |
-| signal-hook | 0.3.18 | Apache-2.0/MIT | the holon program and the editor's core | [13](#text-13), [285](#text-285) |
-| signal-hook-mio | 0.2.5 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [285](#text-285) |
-| signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [285](#text-285) |
+| signal-hook | 0.3.18 | Apache-2.0/MIT | the holon program and the editor's core | [13](#text-13), [286](#text-286) |
+| signal-hook-mio | 0.2.5 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [286](#text-286) |
+| signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [286](#text-286) |
 | signature | 2.2.0 | Apache-2.0 OR MIT | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [113](#text-113) |
 | simd_cesu8 | 1.2.0 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [11](#text-11) |
-| simd-adler32 | 0.3.10 | MIT | the holon program and the editor's core | [286](#text-286) |
+| simd-adler32 | 0.3.10 | MIT | the holon program and the editor's core | [287](#text-287) |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [163](#text-163) |
-| simple_asn1 | 0.6.4 | ISC | the holon program and the editor's core | [287](#text-287) |
-| siphasher | 1.0.4 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [288](#text-288), [13](#text-13), [11](#text-11) |
-| slab | 0.4.12 | MIT | the holon program and the editor's core | [289](#text-289) |
+| simple_asn1 | 0.6.4 | ISC | the holon program and the editor's core | [288](#text-288) |
+| siphasher | 1.0.4 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [289](#text-289), [13](#text-13), [11](#text-11) |
+| slab | 0.4.12 | MIT | the holon program and the editor's core | [290](#text-290) |
 | small_btree | 0.1.0 | Unlicense OR MIT | the JavaScript engine module | none shipped: used under MIT, its standard text below; authors: boa-dev |
-| smallvec | 1.15.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [290](#text-290) |
-| smallvec | 1.16.4 | MIT OR Apache-2.0 | the JavaScript engine module | [13](#text-13), [290](#text-290) |
-| smawk | 0.3.3 | MIT | the holon program and the editor's core | [291](#text-291) |
+| smallvec | 1.15.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [291](#text-291) |
+| smallvec | 1.16.4 | MIT OR Apache-2.0 | the JavaScript engine module | [13](#text-13), [291](#text-291) |
+| smawk | 0.3.3 | MIT | the holon program and the editor's core | [292](#text-292) |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [62](#text-62) |
-| spin | 0.9.9 | MIT | the holon program and the editor's core; the JavaScript engine module | [292](#text-292) |
+| spin | 0.9.9 | MIT | the holon program and the editor's core; the JavaScript engine module | [293](#text-293) |
 | spki | 0.7.3 | Apache-2.0 OR MIT | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [233](#text-233) |
-| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [293](#text-293) |
-| static_assertions | 1.1.0 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [294](#text-294) |
-| string-interner | 0.19.0 | MIT/Apache-2.0 | the holon program and the editor's core | [295](#text-295), [296](#text-296) |
-| stringprep | 0.1.5 | MIT/Apache-2.0 | the holon program and the editor's core | [56](#text-56), [297](#text-297) |
-| strsim | 0.11.1 | MIT | the holon program and the editor's core | [298](#text-298) |
-| strum | 0.28.0 | MIT | the holon program and the editor's core; the JavaScript engine module | [299](#text-299) |
-| strum_macros | 0.28.0 | MIT | the holon program and the editor's core; the JavaScript engine module | [299](#text-299) |
-| style-mod | 4.1.4 | MIT | the web editor | [300](#text-300) |
-| subtle | 2.6.1 | BSD-3-Clause | the holon program and the editor's core; the JavaScript engine module | [301](#text-301) |
+| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [294](#text-294) |
+| static_assertions | 1.1.0 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [295](#text-295) |
+| string-interner | 0.19.0 | MIT/Apache-2.0 | the holon program and the editor's core | [296](#text-296), [297](#text-297) |
+| stringprep | 0.1.5 | MIT/Apache-2.0 | the holon program and the editor's core | [56](#text-56), [298](#text-298) |
+| strsim | 0.11.1 | MIT | the holon program and the editor's core | [299](#text-299) |
+| strum | 0.28.0 | MIT | the holon program and the editor's core; the JavaScript engine module | [300](#text-300) |
+| strum_macros | 0.28.0 | MIT | the holon program and the editor's core; the JavaScript engine module | [300](#text-300) |
+| style-mod | 4.1.4 | MIT | the web editor | [301](#text-301) |
+| subtle | 2.6.1 | BSD-3-Clause | the holon program and the editor's core; the JavaScript engine module | [302](#text-302) |
 | syn | 2.0.118 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
 | syn | 2.0.119 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | syn | 3.0.9 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | sync_wrapper | 1.0.2 | Apache-2.0 | the holon program and the editor's core | [22](#text-22) |
-| synstructure | 0.13.2 | MIT | the holon program and the editor's core | [302](#text-302) |
-| synstructure | 0.14.0 | MIT | the holon program and the editor's core; the JavaScript engine module | [302](#text-302) |
-| system-configuration | 0.7.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [303](#text-303) |
-| system-configuration-sys | 0.6.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [303](#text-303) |
+| synstructure | 0.13.2 | MIT | the holon program and the editor's core | [303](#text-303) |
+| synstructure | 0.14.0 | MIT | the holon program and the editor's core; the JavaScript engine module | [303](#text-303) |
+| system-configuration | 0.7.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [304](#text-304) |
+| system-configuration-sys | 0.6.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [304](#text-304) |
 | tag_ptr | 0.1.0 | Unlicense OR MIT | the JavaScript engine module | none shipped: used under MIT, its standard text below; authors: boa-dev |
-| tagptr | 0.2.0 | MIT/Apache-2.0 | the holon program and the editor's core | [304](#text-304), [305](#text-305) |
-| take_mut | 0.2.2 | MIT | the holon program and the editor's core | [306](#text-306) |
-| tap | 1.0.1 | MIT | the holon program and the editor's core; the JavaScript engine module | [307](#text-307) |
-| tempfile | 3.27.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [308](#text-308) |
-| textwrap | 0.16.4 | MIT | the holon program and the editor's core | [309](#text-309) |
+| tagptr | 0.2.0 | MIT/Apache-2.0 | the holon program and the editor's core | [305](#text-305), [306](#text-306) |
+| take_mut | 0.2.2 | MIT | the holon program and the editor's core | [307](#text-307) |
+| tap | 1.0.1 | MIT | the holon program and the editor's core; the JavaScript engine module | [308](#text-308) |
+| tempfile | 3.27.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [309](#text-309) |
+| textwrap | 0.16.4 | MIT | the holon program and the editor's core | [310](#text-310) |
 | thin-vec | 0.2.21 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [22](#text-22), [11](#text-11) |
 | threadpool | 1.8.1 | MIT/Apache-2.0 | the holon program and the editor's core | [13](#text-13), [41](#text-41) |
-| time | 0.3.53 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [310](#text-310) |
-| time | 0.3.55 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [310](#text-310) |
-| time-core | 0.1.9 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [22](#text-22), [310](#text-310) |
-| time-macros | 0.2.31 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [310](#text-310) |
-| time-macros | 0.2.32 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [310](#text-310) |
-| tiny_http | 0.12.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [311](#text-311) |
+| time | 0.3.53 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [311](#text-311) |
+| time | 0.3.55 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [311](#text-311) |
+| time-core | 0.1.9 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [22](#text-22), [311](#text-311) |
+| time-macros | 0.2.31 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [311](#text-311) |
+| time-macros | 0.2.32 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [311](#text-311) |
+| tiny_http | 0.12.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [312](#text-312) |
 | tiny-keccak | 2.0.2 | CC0-1.0 | the holon program and the editor's core | [46](#text-46) |
 | tinystr | 0.8.5 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | the holon program and the editor's core; the JavaScript engine module | [13](#text-13), [11](#text-11), [59](#text-59) |
-| tls_codec | 0.4.2 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [312](#text-312) |
-| tls_codec_derive | 0.4.2 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [312](#text-312) |
-| tokio | 1.54.1 | MIT | the holon program and the editor's core | [313](#text-313) |
-| tokio-macros | 2.7.2 | MIT | the holon program and the editor's core | [314](#text-314) |
+| tls_codec | 0.4.2 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [313](#text-313) |
+| tls_codec_derive | 0.4.2 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [313](#text-313) |
+| tokio | 1.54.1 | MIT | the holon program and the editor's core | [314](#text-314) |
+| tokio-macros | 2.7.2 | MIT | the holon program and the editor's core | [315](#text-315) |
 | tokio-postgres | 0.7.18 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [235](#text-235) |
-| tokio-postgres-rustls | 0.14.0 | MIT | the holon program and the editor's core | [315](#text-315) |
-| tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [316](#text-316), [317](#text-317) |
-| tokio-util | 0.7.20 | MIT | the holon program and the editor's core | [313](#text-313) |
-| toml | 0.8.23 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [281](#text-281) |
-| toml_datetime | 0.6.11 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [281](#text-281) |
-| toml_datetime | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | the JavaScript engine module | [318](#text-318), [281](#text-281) |
-| toml_edit | 0.22.27 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [281](#text-281) |
-| toml_edit | 0.25.17+spec-1.1.0 | MIT OR Apache-2.0 | the JavaScript engine module | [318](#text-318), [281](#text-281) |
-| toml_parser | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | the JavaScript engine module | [318](#text-318), [281](#text-281) |
-| toml_write | 0.1.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [281](#text-281) |
-| tower | 0.5.3 | MIT | the holon program and the editor's core | [319](#text-319) |
-| tower-http | 0.6.11 | MIT | the holon program and the editor's core | [320](#text-320) |
-| tower-layer | 0.3.3 | MIT | the holon program and the editor's core | [319](#text-319) |
-| tower-service | 0.3.3 | MIT | the holon program and the editor's core | [319](#text-319) |
-| tracing | 0.1.44 | MIT | the holon program and the editor's core | [321](#text-321) |
-| tracing-attributes | 0.1.31 | MIT | the holon program and the editor's core | [321](#text-321) |
-| tracing-core | 0.1.36 | MIT | the holon program and the editor's core | [321](#text-321) |
-| try-lock | 0.2.5 | MIT | the holon program and the editor's core | [322](#text-322) |
-| tungstenite | 0.30.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [323](#text-323) |
+| tokio-postgres-rustls | 0.14.0 | MIT | the holon program and the editor's core | [316](#text-316) |
+| tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [317](#text-317), [318](#text-318) |
+| tokio-util | 0.7.20 | MIT | the holon program and the editor's core | [314](#text-314) |
+| toml | 0.8.23 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [282](#text-282) |
+| toml_datetime | 0.6.11 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [282](#text-282) |
+| toml_datetime | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | the JavaScript engine module | [319](#text-319), [282](#text-282) |
+| toml_edit | 0.22.27 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [282](#text-282) |
+| toml_edit | 0.25.17+spec-1.1.0 | MIT OR Apache-2.0 | the JavaScript engine module | [319](#text-319), [282](#text-282) |
+| toml_parser | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | the JavaScript engine module | [319](#text-319), [282](#text-282) |
+| toml_write | 0.1.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [56](#text-56), [282](#text-282) |
+| tower | 0.5.3 | MIT | the holon program and the editor's core | [320](#text-320) |
+| tower-http | 0.6.11 | MIT | the holon program and the editor's core | [321](#text-321) |
+| tower-layer | 0.3.3 | MIT | the holon program and the editor's core | [320](#text-320) |
+| tower-service | 0.3.3 | MIT | the holon program and the editor's core | [320](#text-320) |
+| tracing | 0.1.44 | MIT | the holon program and the editor's core | [322](#text-322) |
+| tracing-attributes | 0.1.31 | MIT | the holon program and the editor's core | [322](#text-322) |
+| tracing-core | 0.1.36 | MIT | the holon program and the editor's core | [322](#text-322) |
+| try-lock | 0.2.5 | MIT | the holon program and the editor's core | [323](#text-323) |
+| tungstenite | 0.30.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [324](#text-324) |
 | twoway | 0.1.8 | MIT/Apache-2.0 | the holon program and the editor's core | [13](#text-13), [115](#text-115) |
-| twox-hash | 2.1.5 | MIT | the holon program and the editor's core | [324](#text-324) |
+| twox-hash | 2.1.5 | MIT | the holon program and the editor's core | [325](#text-325) |
 | typed-builder | 0.22.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [11](#text-11) |
 | typed-builder-macro | 0.22.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [11](#text-11) |
-| typenum | 1.20.1 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [325](#text-325), [326](#text-326), [327](#text-327) |
+| typenum | 1.20.1 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [326](#text-326), [327](#text-327), [328](#text-328) |
 | unicase | 2.9.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [156](#text-156) |
-| unicode-bidi | 0.3.18 | MIT OR Apache-2.0 | the holon program and the editor's core | [328](#text-328), [13](#text-13), [145](#text-145) |
-| unicode-id | 0.3.7 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
-| unicode-id-start | 1.5.0 | (MIT OR Apache-2.0) AND Unicode-3.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11), [330](#text-330) |
-| unicode-ident | 1.0.24 | (MIT OR Apache-2.0) AND Unicode-3.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11), [330](#text-330) |
-| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | the JavaScript engine module | [22](#text-22), [11](#text-11), [330](#text-330) |
-| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [329](#text-329), [13](#text-13), [145](#text-145), [330](#text-330) |
-| unicode-properties | 0.1.4 | MIT/Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
-| unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
-| unicode-truncate | 2.0.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [331](#text-331) |
-| unicode-width | 0.1.14 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
-| unicode-width | 0.2.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
-| unicode-xid | 0.2.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
-| universal-hash | 0.5.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [332](#text-332) |
-| untrusted | 0.9.0 | ISC | the holon program and the editor's core | [333](#text-333) |
-| ureq | 2.12.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [334](#text-334) |
+| unicode-bidi | 0.3.18 | MIT OR Apache-2.0 | the holon program and the editor's core | [329](#text-329), [13](#text-13), [145](#text-145) |
+| unicode-id | 0.3.7 | MIT OR Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [145](#text-145) |
+| unicode-id-start | 1.5.0 | (MIT OR Apache-2.0) AND Unicode-3.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11), [331](#text-331) |
+| unicode-ident | 1.0.24 | (MIT OR Apache-2.0) AND Unicode-3.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11), [331](#text-331) |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | the JavaScript engine module | [22](#text-22), [11](#text-11), [331](#text-331) |
+| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [330](#text-330), [13](#text-13), [145](#text-145), [331](#text-331) |
+| unicode-properties | 0.1.4 | MIT/Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [145](#text-145) |
+| unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [145](#text-145) |
+| unicode-truncate | 2.0.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [332](#text-332) |
+| unicode-width | 0.1.14 | MIT OR Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [145](#text-145) |
+| unicode-width | 0.2.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [145](#text-145) |
+| unicode-xid | 0.2.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [330](#text-330), [13](#text-13), [145](#text-145) |
+| universal-hash | 0.5.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [333](#text-333) |
+| untrusted | 0.9.0 | ISC | the holon program and the editor's core | [334](#text-334) |
+| ureq | 2.12.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [335](#text-335) |
 | url | 2.5.9 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [164](#text-164) |
-| use-sync-external-store | 1.6.0 | MIT | the web editor | [335](#text-335) |
-| utf16_iter | 1.0.5 | Apache-2.0 OR MIT | the JavaScript engine module | [336](#text-336), [13](#text-13), [337](#text-337) |
-| utf8_iter | 1.0.4 | Apache-2.0 OR MIT | the holon program and the editor's core; the JavaScript engine module | [338](#text-338), [13](#text-13), [337](#text-337) |
-| uuid | 1.29.0 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [339](#text-339) |
-| vscode-jsonrpc | 8.2.0 | MIT | the VS Code extension | [340](#text-340) |
-| vscode-languageclient | 9.0.1 | MIT | the VS Code extension | [340](#text-340) |
-| vscode-languageserver-protocol | 3.17.5 | MIT | the VS Code extension | [340](#text-340) |
-| vscode-languageserver-types | 3.17.5 | MIT | the VS Code extension | [340](#text-340) |
-| w3c-keyname | 2.2.8 | MIT | the web editor | [341](#text-341) |
+| use-sync-external-store | 1.6.0 | MIT | the web editor | [336](#text-336) |
+| utf16_iter | 1.0.5 | Apache-2.0 OR MIT | the JavaScript engine module | [337](#text-337), [13](#text-13), [338](#text-338) |
+| utf8_iter | 1.0.4 | Apache-2.0 OR MIT | the holon program and the editor's core; the JavaScript engine module | [339](#text-339), [13](#text-13), [338](#text-338) |
+| uuid | 1.29.0 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [340](#text-340) |
+| vscode-jsonrpc | 8.2.0 | MIT | the VS Code extension | [341](#text-341) |
+| vscode-languageclient | 9.0.1 | MIT | the VS Code extension | [341](#text-341) |
+| vscode-languageserver-protocol | 3.17.5 | MIT | the VS Code extension | [341](#text-341) |
+| vscode-languageserver-types | 3.17.5 | MIT | the VS Code extension | [341](#text-341) |
+| w3c-keyname | 2.2.8 | MIT | the web editor | [342](#text-342) |
 | walkdir | 2.5.0 | Unlicense/MIT | the holon program and the editor's core | [17](#text-17), [18](#text-18), [19](#text-19) |
-| want | 0.3.2 | MIT | the holon program and the editor's core | [342](#text-342) |
+| want | 0.3.2 | MIT | the holon program and the editor's core | [343](#text-343) |
 | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [187](#text-187), [11](#text-11) |
 | wasi | 0.14.7+wasi-0.2.4 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [187](#text-187), [11](#text-11) |
 | wasip2 | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [187](#text-187), [11](#text-11) |
@@ -636,82 +638,82 @@ Written by `.github/third-party-notices.mjs` from the lockfiles: run it again wh
 | wasmi_ir | 2.0.0 | MIT/Apache-2.0 | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Robin Freyler robin.freyler@gmail.com |
 | wasmparser | 0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Yury Delendik ydelendik@mozilla.com |
 | web-sys | 0.3.103 | MIT OR Apache-2.0 | the holon program and the editor's core | [13](#text-13), [62](#text-62) |
-| web-time | 1.1.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [343](#text-343), [344](#text-344) |
+| web-time | 1.1.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [344](#text-344), [345](#text-345) |
 | webpki | 0.22.4 | see LICENSE | the holon program and the editor's core | [273](#text-273) |
-| webpki-root-certs | 1.0.11 | CDLA-Permissive-2.0 | the holon program and the editor's core | [345](#text-345) |
-| webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | the holon program and the editor's core | [345](#text-345) |
-| webpki-roots | 1.0.10 | CDLA-Permissive-2.0 | the holon program and the editor's core | [345](#text-345) |
+| webpki-root-certs | 1.0.11 | CDLA-Permissive-2.0 | the holon program and the editor's core | [346](#text-346) |
+| webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | the holon program and the editor's core | [346](#text-346) |
+| webpki-roots | 1.0.10 | CDLA-Permissive-2.0 | the holon program and the editor's core | [346](#text-346) |
 | whoami | 2.1.3 | Apache-2.0 OR BSL-1.0 OR MIT | the holon program and the editor's core | [22](#text-22), [110](#text-110), [163](#text-163) |
 | widestring | 1.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [163](#text-163) |
-| winapi | 0.3.9 | MIT/Apache-2.0 | the holon program and the editor's core | [56](#text-56), [346](#text-346) |
+| winapi | 0.3.9 | MIT/Apache-2.0 | the holon program and the editor's core | [56](#text-56), [347](#text-347) |
 | winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Peter Atashian retep998@gmail.com |
 | winapi-util | 0.1.11 | Unlicense OR MIT | the holon program and the editor's core | [17](#text-17), [274](#text-274), [19](#text-19) |
 | winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | the holon program and the editor's core | none shipped: used under MIT, its standard text below; authors: Peter Atashian retep998@gmail.com |
-| windows | 0.61.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_aarch64_gnullvm | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_aarch64_msvc | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_i686_gnu | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_i686_gnullvm | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_i686_msvc | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_x86_64_gnu | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_x86_64_gnullvm | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows_x86_64_msvc | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-collections | 0.2.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-core | 0.61.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-core | 0.62.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-future | 0.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-implement | 0.60.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-interface | 0.59.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-link | 0.1.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-link | 0.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [347](#text-347), [7](#text-7) |
-| windows-numerics | 0.2.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-registry | 0.6.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-result | 0.3.4 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-result | 0.4.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-strings | 0.4.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-strings | 0.5.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-sys | 0.52.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-sys | 0.60.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-sys | 0.61.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-targets | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-targets | 0.53.5 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
-| windows-threading | 0.1.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [347](#text-347), [7](#text-7) |
+| windows | 0.61.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_aarch64_gnullvm | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_aarch64_msvc | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_i686_gnu | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_i686_gnullvm | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_i686_gnullvm | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_i686_msvc | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_i686_msvc | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_x86_64_gnu | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_x86_64_gnu | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_x86_64_gnullvm | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows_x86_64_msvc | 0.53.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-collections | 0.2.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-core | 0.61.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-future | 0.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-implement | 0.60.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-interface | 0.59.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-link | 0.1.3 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | the holon program and the editor's core; the JavaScript engine module | [348](#text-348), [7](#text-7) |
+| windows-numerics | 0.2.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-registry | 0.6.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-result | 0.3.4 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-strings | 0.4.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-sys | 0.52.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-sys | 0.60.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-targets | 0.52.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-targets | 0.53.5 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
+| windows-threading | 0.1.0 | MIT OR Apache-2.0 | the holon program and the editor's core | [348](#text-348), [7](#text-7) |
 | winnow | 0.7.15 | MIT | the holon program and the editor's core | [11](#text-11) |
 | winnow | 1.0.4 | MIT | the JavaScript engine module | [11](#text-11) |
 | wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [187](#text-187), [11](#text-11) |
-| write16 | 1.0.0 | Apache-2.0 OR MIT | the JavaScript engine module | [348](#text-348), [13](#text-13), [337](#text-337) |
+| write16 | 1.0.0 | Apache-2.0 OR MIT | the JavaScript engine module | [349](#text-349), [13](#text-13), [338](#text-338) |
 | writeable | 0.6.4 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
 | wyz | 0.5.1 | MIT | the holon program and the editor's core | [42](#text-42) |
 | x509-cert | 0.2.5 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [88](#text-88) |
 | yoke | 0.8.4 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
 | yoke-derive | 0.8.4 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
-| zerocopy | 0.8.52 | BSD-2-Clause OR Apache-2.0 OR MIT | the holon program and the editor's core | [349](#text-349), [350](#text-350), [351](#text-351) |
-| zerocopy | 0.8.65 | BSD-2-Clause OR Apache-2.0 OR MIT | the JavaScript engine module | [349](#text-349), [350](#text-350), [351](#text-351) |
-| zerocopy-derive | 0.8.52 | BSD-2-Clause OR Apache-2.0 OR MIT | the holon program and the editor's core | [349](#text-349), [350](#text-350), [351](#text-351) |
-| zerocopy-derive | 0.8.65 | BSD-2-Clause OR Apache-2.0 OR MIT | the JavaScript engine module | [349](#text-349), [350](#text-350), [351](#text-351) |
+| zerocopy | 0.8.52 | BSD-2-Clause OR Apache-2.0 OR MIT | the holon program and the editor's core | [350](#text-350), [351](#text-351), [352](#text-352) |
+| zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | the JavaScript engine module | [350](#text-350), [351](#text-351), [352](#text-352) |
+| zerocopy-derive | 0.8.52 | BSD-2-Clause OR Apache-2.0 OR MIT | the holon program and the editor's core | [350](#text-350), [351](#text-351), [352](#text-352) |
+| zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | the JavaScript engine module | [350](#text-350), [351](#text-351), [352](#text-352) |
 | zerofrom | 0.1.8 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
 | zerofrom-derive | 0.1.7 | Unicode-3.0 | the holon program and the editor's core | [162](#text-162) |
 | zerofrom-derive | 0.1.8 | Unicode-3.0 | the JavaScript engine module | [162](#text-162) |
-| zeroize | 1.9.1 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [352](#text-352) |
-| zeroize | 1.9.2 | Apache-2.0 OR MIT | the JavaScript engine module | [13](#text-13), [352](#text-352) |
+| zeroize | 1.9.1 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [353](#text-353) |
+| zeroize | 1.9.2 | Apache-2.0 OR MIT | the JavaScript engine module | [13](#text-13), [353](#text-353) |
 | zeroize_derive | 1.5.0 | Apache-2.0 OR MIT | the holon program and the editor's core | [13](#text-13), [64](#text-64) |
 | zerotrie | 0.2.5 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
 | zerovec | 0.11.9 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
 | zerovec-derive | 0.11.7 | Unicode-3.0 | the holon program and the editor's core; the JavaScript engine module | [162](#text-162) |
-| zlib-rs | 0.6.8 | Zlib | the holon program and the editor's core | [353](#text-353) |
+| zlib-rs | 0.6.8 | Zlib | the holon program and the editor's core | [354](#text-354) |
 | zmij | 1.0.21 | MIT | the holon program and the editor's core | [11](#text-11) |
 | zmij | 1.0.23 | MIT | the JavaScript engine module | [11](#text-11) |
-| zustand | 4.5.7 | MIT | the web editor | [354](#text-354) |
+| zustand | 4.5.7 | MIT | the web editor | [355](#text-355) |
 
-## License texts (354)
+## License texts (355)
 
 <a id="text-1"></a>
 ### 1
@@ -1475,7 +1477,7 @@ Copyright notice for the original C code from the zlib project:
 <a id="text-13"></a>
 ### 13
 
-Shipped by: aead 0.5.2, aes 0.8.4, ahash 0.8.12, approx 0.5.1, arc-swap 1.9.3, argon2 0.5.3, arrayvec 0.7.7, arrayvec 0.7.8, async-channel 2.5.0, atomic-waker 1.1.2, base16ct 0.2.0, base64 0.13.1, base64 0.22.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.0, bitflags 2.13.2, blake2 0.10.6, block-buffer 0.10.4, block-buffer 0.12.1, btoi 0.5.0, bufstream 0.1.4, bumpalo 3.20.3, by_address 1.2.1, bytemuck 1.25.2, bytemuck_derive 1.12.1, camino 1.2.6, cfg-if 1.0.4, cfg-if 1.0.5, chacha20 0.9.1, chacha20 0.10.1, chacha20 0.10.2, chacha20poly1305 0.10.1, chunked_transfer 1.5.0, cipher 0.4.4, cmov 0.5.4, concurrent-queue 2.5.0, const-oid 0.9.6, const-oid 0.10.2, const-random 0.1.18, const-random-macro 0.1.16, core-foundation 0.9.4, core-foundation 0.10.1, core-foundation-sys 0.8.7, cpufeatures 0.2.17, cpufeatures 0.3.0, cpufeatures 0.3.1, critical-section 1.2.0, crossbeam-channel 0.5.17, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.21, crossbeam-utils 0.8.23, crypto-bigint 0.5.5, crypto-common 0.1.7, crypto-common 0.2.2, ctutils 0.4.6, curve25519-dalek-derive 0.1.1, deflate 1.0.0, der 0.7.10, der_derive 0.7.3, derive-syn-parse 0.2.0, derive-where 1.7.0, digest 0.10.7, digest 0.11.3, displaydoc 0.2.6, displaydoc 0.2.7, document-features 0.2.12, either 1.16.0, either 1.19.0, elliptic-curve 0.13.8, equivalent 1.0.3, errno 0.3.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.4.1, fastrand 2.5.0, ff 0.13.1, filetime 0.2.29, fixedbitset 0.5.7, flagset 0.4.7, flate2 1.1.10, form_urlencoded 1.2.3, futures-lite 2.6.1, group 0.13.0, gzip-header 1.1.0, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.1, hashlink 0.9.1, heck 0.5.0, hermit-abi 0.5.2, hmac 0.12.1, hmac 0.13.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.15, hyper-rustls 0.27.10, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, intrusive-collections 0.10.3, ipconfig 0.3.4, itertools 0.14.0, itertools 0.15.0, js-sys 0.3.103, lazy_static 1.5.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.33, lru-slab 0.1.3, md-5 0.11.0, miette 7.6.0, mime 0.3.17, multipart 0.18.0, mysql 28.0.4, mysql_common 0.37.3, named_pipe 0.4.1, num_cpus 1.17.0, num-bigint 0.4.8, num-bigint 0.5.1, num-bigint-dig 0.8.6, num-integer 0.1.47, num-iter 0.1.46, num-traits 0.2.19, once_cell 1.21.4, opaque-debug 0.3.1, openssl-probe 0.2.1, p256 0.13.2, palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, password-hash 0.5.0, pbkdf2 0.13.0, pem-rfc7468 0.7.0, percent-encoding 2.3.2, pkcs1 0.7.5, pkcs8 0.10.2, poly1305 0.8.0, postgres 0.19.14, postgres-protocol 0.6.12, postgres-types 0.2.14, primeorder 0.13.6, quinn 0.11.12, quinn-proto 0.11.19, quinn-udp 0.5.16, regex 1.12.4, regex-automata 0.4.14, regex-syntax 0.8.11, rouille 3.6.2, rsa 0.9.10, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.46, rustls-native-certs 0.8.5, rustls-pemfile 2.2.0, rustls-platform-verifier 0.7.1, safemem 0.3.3, scopeguard 1.2.0, sec1 0.7.3, security-framework 2.11.1, security-framework 3.7.0, security-framework-sys 2.17.0, self-replace 1.5.0, serde_with 3.24.0, serde_with_macros 3.24.0, sha1 0.10.7, sha1 0.11.0, sha2 0.10.9, sha2 0.11.1, signal-hook 0.3.18, signal-hook-mio 0.2.5, signal-hook-registry 1.4.8, signature 2.2.0, simd_cesu8 1.2.0, siphasher 1.0.4, smallvec 1.15.2, smallvec 1.16.4, socket2 0.6.5, spki 0.7.3, stable_deref_trait 1.2.1, static_assertions 1.1.0, system-configuration 0.7.0, system-configuration-sys 0.6.0, tempfile 3.27.0, threadpool 1.8.1, tiny_http 0.12.0, tinyvec 1.13.3, tls_codec 0.4.2, tls_codec_derive 0.4.2, tokio-postgres 0.7.18, tungstenite 0.30.0, twoway 0.1.8, typed-builder 0.22.0, typed-builder-macro 0.22.0, unicase 2.9.0, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-normalization 0.1.26, unicode-properties 0.1.4, unicode-segmentation 1.13.3, unicode-truncate 2.0.1, unicode-width 0.1.14, unicode-width 0.2.2, unicode-xid 0.2.6, universal-hash 0.5.1, ureq 2.12.1, url 2.5.9, utf16_iter 1.0.5, utf8_iter 1.0.4, uuid 1.29.0, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.126, wasm-bindgen-futures 0.4.76, wasm-bindgen-macro 0.2.126, wasm-bindgen-macro-support 0.2.126, wasm-bindgen-shared 0.2.126, web-sys 0.3.103, wit-bindgen 0.57.1, write16 1.0.0, x509-cert 0.2.5, zeroize 1.9.1, zeroize 1.9.2, zeroize_derive 1.5.0
+Shipped by: aead 0.5.2, aes 0.8.4, ahash 0.8.12, approx 0.5.1, arc-swap 1.9.3, argon2 0.5.3, arrayvec 0.7.7, arrayvec 0.7.8, async-channel 2.5.0, atomic-waker 1.1.2, base16ct 0.2.0, base64 0.13.1, base64 0.22.1, base64 0.23.1, base64ct 1.8.3, bitflags 2.13.0, bitflags 2.13.2, blake2 0.10.6, block-buffer 0.10.4, block-buffer 0.12.1, btoi 0.5.0, bufstream 0.1.4, bumpalo 3.20.3, by_address 1.2.1, bytemuck 1.25.2, bytemuck_derive 1.12.1, camino 1.2.6, cfg-if 1.0.4, cfg-if 1.0.5, chacha20 0.9.1, chacha20 0.10.1, chacha20 0.10.2, chacha20poly1305 0.10.1, chunked_transfer 1.5.0, cipher 0.4.4, cmov 0.5.4, concurrent-queue 2.5.0, const-oid 0.9.6, const-oid 0.10.2, const-random 0.1.18, const-random-macro 0.1.16, core-foundation 0.9.4, core-foundation 0.10.1, core-foundation-sys 0.8.7, cpufeatures 0.2.17, cpufeatures 0.3.0, cpufeatures 0.3.1, critical-section 1.2.0, crossbeam-channel 0.5.17, crossbeam-epoch 0.9.21, crossbeam-queue 0.3.14, crossbeam-utils 0.8.21, crossbeam-utils 0.8.23, crypto-bigint 0.5.5, crypto-common 0.1.7, crypto-common 0.2.2, ctutils 0.4.6, curve25519-dalek-derive 0.1.1, deflate 1.0.0, der 0.7.10, der_derive 0.7.3, derive-syn-parse 0.2.0, derive-where 1.7.0, digest 0.10.7, digest 0.11.3, displaydoc 0.2.6, displaydoc 0.2.7, document-features 0.2.12, either 1.16.0, either 1.19.0, elliptic-curve 0.13.8, equivalent 1.0.3, errno 0.3.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.4.1, fastrand 2.5.0, ff 0.13.1, filetime 0.2.29, fixedbitset 0.5.7, flagset 0.4.7, flate2 1.1.10, form_urlencoded 1.2.3, futures-lite 2.6.1, group 0.13.0, gzip-header 1.1.0, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.17.1, hashlink 0.9.1, heck 0.5.0, hermit-abi 0.5.2, hmac 0.12.1, hmac 0.13.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.15, hyper-rustls 0.27.10, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, inout 0.1.4, intrusive-collections 0.10.3, ipconfig 0.3.4, itertools 0.14.0, itertools 0.15.0, js-sys 0.3.103, lazy_static 1.5.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.33, lru-slab 0.1.3, md-5 0.11.0, miette 7.6.0, mime 0.3.17, multipart 0.18.0, mysql 28.0.4, mysql_common 0.37.3, named_pipe 0.4.1, num_cpus 1.17.0, num-bigint 0.4.8, num-bigint 0.5.1, num-bigint-dig 0.8.6, num-integer 0.1.47, num-iter 0.1.46, num-traits 0.2.19, once_cell 1.21.4, opaque-debug 0.3.1, openssl-probe 0.2.1, p256 0.13.2, palette 0.7.7, palette_derive 0.7.7, palette_math 0.7.7, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, password-hash 0.5.0, pbkdf2 0.13.0, pem-rfc7468 0.7.0, percent-encoding 2.3.2, pkcs1 0.7.5, pkcs8 0.10.2, poly1305 0.8.0, postgres 0.19.14, postgres-protocol 0.6.12, postgres-types 0.2.14, primeorder 0.13.6, quinn 0.11.12, quinn-proto 0.11.19, quinn-udp 0.5.16, regex 1.12.4, regex-automata 0.4.14, regex-syntax 0.8.11, rouille 3.6.2, rsa 0.9.10, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.46, rustls-native-certs 0.8.5, rustls-pemfile 2.2.0, rustls-platform-verifier 0.7.1, safemem 0.3.3, scopeguard 1.2.0, sec1 0.7.3, security-framework 2.11.1, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, self-replace 1.5.0, serde_with 3.24.0, serde_with_macros 3.24.0, sha1 0.10.7, sha1 0.11.0, sha2 0.10.9, sha2 0.11.1, signal-hook 0.3.18, signal-hook-mio 0.2.5, signal-hook-registry 1.4.8, signature 2.2.0, simd_cesu8 1.2.0, siphasher 1.0.4, smallvec 1.15.2, smallvec 1.16.4, socket2 0.6.5, spki 0.7.3, stable_deref_trait 1.2.1, static_assertions 1.1.0, system-configuration 0.7.0, system-configuration-sys 0.6.0, tempfile 3.27.0, threadpool 1.8.1, tiny_http 0.12.0, tinyvec 1.13.3, tls_codec 0.4.2, tls_codec_derive 0.4.2, tokio-postgres 0.7.18, tungstenite 0.30.0, twoway 0.1.8, typed-builder 0.22.0, typed-builder-macro 0.22.0, unicase 2.9.0, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-normalization 0.1.26, unicode-properties 0.1.4, unicode-segmentation 1.13.3, unicode-truncate 2.0.1, unicode-width 0.1.14, unicode-width 0.2.2, unicode-xid 0.2.6, universal-hash 0.5.1, ureq 2.12.1, url 2.5.9, utf16_iter 1.0.5, utf8_iter 1.0.4, uuid 1.29.0, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.126, wasm-bindgen-futures 0.4.76, wasm-bindgen-macro 0.2.126, wasm-bindgen-macro-support 0.2.126, wasm-bindgen-shared 0.2.126, web-sys 0.3.103, wit-bindgen 0.57.1, write16 1.0.0, x509-cert 0.2.5, zeroize 1.9.1, zeroize 1.9.2, zeroize_derive 1.5.0
 
 ````text
 Apache License
@@ -17691,6 +17693,353 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <a id="text-280"></a>
 ### 280
 
+Shipped by: self_cell 1.3.0
+
+````text
+GNU GENERAL PUBLIC LICENSE
+                       Version 2, June 1991
+
+ Copyright (C) 1989, 1991 Free Software Foundation, Inc.,
+ 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+                            Preamble
+
+  The licenses for most software are designed to take away your
+freedom to share and change it.  By contrast, the GNU General Public
+License is intended to guarantee your freedom to share and change free
+software--to make sure the software is free for all its users.  This
+General Public License applies to most of the Free Software
+Foundation's software and to any other program whose authors commit to
+using it.  (Some other Free Software Foundation software is covered by
+the GNU Lesser General Public License instead.)  You can apply it to
+your programs, too.
+
+  When we speak of free software, we are referring to freedom, not
+price.  Our General Public Licenses are designed to make sure that you
+have the freedom to distribute copies of free software (and charge for
+this service if you wish), that you receive source code or can get it
+if you want it, that you can change the software or use pieces of it
+in new free programs; and that you know you can do these things.
+
+  To protect your rights, we need to make restrictions that forbid
+anyone to deny you these rights or to ask you to surrender the rights.
+These restrictions translate to certain responsibilities for you if you
+distribute copies of the software, or if you modify it.
+
+  For example, if you distribute copies of such a program, whether
+gratis or for a fee, you must give the recipients all the rights that
+you have.  You must make sure that they, too, receive or can get the
+source code.  And you must show them these terms so they know their
+rights.
+
+  We protect your rights with two steps: (1) copyright the software, and
+(2) offer you this license which gives you legal permission to copy,
+distribute and/or modify the software.
+
+  Also, for each author's protection and ours, we want to make certain
+that everyone understands that there is no warranty for this free
+software.  If the software is modified by someone else and passed on, we
+want its recipients to know that what they have is not the original, so
+that any problems introduced by others will not reflect on the original
+authors' reputations.
+
+  Finally, any free program is threatened constantly by software
+patents.  We wish to avoid the danger that redistributors of a free
+program will individually obtain patent licenses, in effect making the
+program proprietary.  To prevent this, we have made it clear that any
+patent must be licensed for everyone's free use or not licensed at all.
+
+  The precise terms and conditions for copying, distribution and
+modification follow.
+
+                    GNU GENERAL PUBLIC LICENSE
+   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+
+  0. This License applies to any program or other work which contains
+a notice placed by the copyright holder saying it may be distributed
+under the terms of this General Public License.  The "Program", below,
+refers to any such program or work, and a "work based on the Program"
+means either the Program or any derivative work under copyright law:
+that is to say, a work containing the Program or a portion of it,
+either verbatim or with modifications and/or translated into another
+language.  (Hereinafter, translation is included without limitation in
+the term "modification".)  Each licensee is addressed as "you".
+
+Activities other than copying, distribution and modification are not
+covered by this License; they are outside its scope.  The act of
+running the Program is not restricted, and the output from the Program
+is covered only if its contents constitute a work based on the
+Program (independent of having been made by running the Program).
+Whether that is true depends on what the Program does.
+
+  1. You may copy and distribute verbatim copies of the Program's
+source code as you receive it, in any medium, provided that you
+conspicuously and appropriately publish on each copy an appropriate
+copyright notice and disclaimer of warranty; keep intact all the
+notices that refer to this License and to the absence of any warranty;
+and give any other recipients of the Program a copy of this License
+along with the Program.
+
+You may charge a fee for the physical act of transferring a copy, and
+you may at your option offer warranty protection in exchange for a fee.
+
+  2. You may modify your copy or copies of the Program or any portion
+of it, thus forming a work based on the Program, and copy and
+distribute such modifications or work under the terms of Section 1
+above, provided that you also meet all of these conditions:
+
+    a) You must cause the modified files to carry prominent notices
+    stating that you changed the files and the date of any change.
+
+    b) You must cause any work that you distribute or publish, that in
+    whole or in part contains or is derived from the Program or any
+    part thereof, to be licensed as a whole at no charge to all third
+    parties under the terms of this License.
+
+    c) If the modified program normally reads commands interactively
+    when run, you must cause it, when started running for such
+    interactive use in the most ordinary way, to print or display an
+    announcement including an appropriate copyright notice and a
+    notice that there is no warranty (or else, saying that you provide
+    a warranty) and that users may redistribute the program under
+    these conditions, and telling the user how to view a copy of this
+    License.  (Exception: if the Program itself is interactive but
+    does not normally print such an announcement, your work based on
+    the Program is not required to print an announcement.)
+
+These requirements apply to the modified work as a whole.  If
+identifiable sections of that work are not derived from the Program,
+and can be reasonably considered independent and separate works in
+themselves, then this License, and its terms, do not apply to those
+sections when you distribute them as separate works.  But when you
+distribute the same sections as part of a whole which is a work based
+on the Program, the distribution of the whole must be on the terms of
+this License, whose permissions for other licensees extend to the
+entire whole, and thus to each and every part regardless of who wrote it.
+
+Thus, it is not the intent of this section to claim rights or contest
+your rights to work written entirely by you; rather, the intent is to
+exercise the right to control the distribution of derivative or
+collective works based on the Program.
+
+In addition, mere aggregation of another work not based on the Program
+with the Program (or with a work based on the Program) on a volume of
+a storage or distribution medium does not bring the other work under
+the scope of this License.
+
+  3. You may copy and distribute the Program (or a work based on it,
+under Section 2) in object code or executable form under the terms of
+Sections 1 and 2 above provided that you also do one of the following:
+
+    a) Accompany it with the complete corresponding machine-readable
+    source code, which must be distributed under the terms of Sections
+    1 and 2 above on a medium customarily used for software interchange; or,
+
+    b) Accompany it with a written offer, valid for at least three
+    years, to give any third party, for a charge no more than your
+    cost of physically performing source distribution, a complete
+    machine-readable copy of the corresponding source code, to be
+    distributed under the terms of Sections 1 and 2 above on a medium
+    customarily used for software interchange; or,
+
+    c) Accompany it with the information you received as to the offer
+    to distribute corresponding source code.  (This alternative is
+    allowed only for noncommercial distribution and only if you
+    received the program in object code or executable form with such
+    an offer, in accord with Subsection b above.)
+
+The source code for a work means the preferred form of the work for
+making modifications to it.  For an executable work, complete source
+code means all the source code for all modules it contains, plus any
+associated interface definition files, plus the scripts used to
+control compilation and installation of the executable.  However, as a
+special exception, the source code distributed need not include
+anything that is normally distributed (in either source or binary
+form) with the major components (compiler, kernel, and so on) of the
+operating system on which the executable runs, unless that component
+itself accompanies the executable.
+
+If distribution of executable or object code is made by offering
+access to copy from a designated place, then offering equivalent
+access to copy the source code from the same place counts as
+distribution of the source code, even though third parties are not
+compelled to copy the source along with the object code.
+
+  4. You may not copy, modify, sublicense, or distribute the Program
+except as expressly provided under this License.  Any attempt
+otherwise to copy, modify, sublicense or distribute the Program is
+void, and will automatically terminate your rights under this License.
+However, parties who have received copies, or rights, from you under
+this License will not have their licenses terminated so long as such
+parties remain in full compliance.
+
+  5. You are not required to accept this License, since you have not
+signed it.  However, nothing else grants you permission to modify or
+distribute the Program or its derivative works.  These actions are
+prohibited by law if you do not accept this License.  Therefore, by
+modifying or distributing the Program (or any work based on the
+Program), you indicate your acceptance of this License to do so, and
+all its terms and conditions for copying, distributing or modifying
+the Program or works based on it.
+
+  6. Each time you redistribute the Program (or any work based on the
+Program), the recipient automatically receives a license from the
+original licensor to copy, distribute or modify the Program subject to
+these terms and conditions.  You may not impose any further
+restrictions on the recipients' exercise of the rights granted herein.
+You are not responsible for enforcing compliance by third parties to
+this License.
+
+  7. If, as a consequence of a court judgment or allegation of patent
+infringement or for any other reason (not limited to patent issues),
+conditions are imposed on you (whether by court order, agreement or
+otherwise) that contradict the conditions of this License, they do not
+excuse you from the conditions of this License.  If you cannot
+distribute so as to satisfy simultaneously your obligations under this
+License and any other pertinent obligations, then as a consequence you
+may not distribute the Program at all.  For example, if a patent
+license would not permit royalty-free redistribution of the Program by
+all those who receive copies directly or indirectly through you, then
+the only way you could satisfy both it and this License would be to
+refrain entirely from distribution of the Program.
+
+If any portion of this section is held invalid or unenforceable under
+any particular circumstance, the balance of the section is intended to
+apply and the section as a whole is intended to apply in other
+circumstances.
+
+It is not the purpose of this section to induce you to infringe any
+patents or other property right claims or to contest validity of any
+such claims; this section has the sole purpose of protecting the
+integrity of the free software distribution system, which is
+implemented by public license practices.  Many people have made
+generous contributions to the wide range of software distributed
+through that system in reliance on consistent application of that
+system; it is up to the author/donor to decide if he or she is willing
+to distribute software through any other system and a licensee cannot
+impose that choice.
+
+This section is intended to make thoroughly clear what is believed to
+be a consequence of the rest of this License.
+
+  8. If the distribution and/or use of the Program is restricted in
+certain countries either by patents or by copyrighted interfaces, the
+original copyright holder who places the Program under this License
+may add an explicit geographical distribution limitation excluding
+those countries, so that distribution is permitted only in or among
+countries not thus excluded.  In such case, this License incorporates
+the limitation as if written in the body of this License.
+
+  9. The Free Software Foundation may publish revised and/or new versions
+of the General Public License from time to time.  Such new versions will
+be similar in spirit to the present version, but may differ in detail to
+address new problems or concerns.
+
+Each version is given a distinguishing version number.  If the Program
+specifies a version number of this License which applies to it and "any
+later version", you have the option of following the terms and conditions
+either of that version or of any later version published by the Free
+Software Foundation.  If the Program does not specify a version number of
+this License, you may choose any version ever published by the Free Software
+Foundation.
+
+  10. If you wish to incorporate parts of the Program into other free
+programs whose distribution conditions are different, write to the author
+to ask for permission.  For software which is copyrighted by the Free
+Software Foundation, write to the Free Software Foundation; we sometimes
+make exceptions for this.  Our decision will be guided by the two goals
+of preserving the free status of all derivatives of our free software and
+of promoting the sharing and reuse of software generally.
+
+                            NO WARRANTY
+
+  11. BECAUSE THE PROGRAM IS LICENSED FREE OF CHARGE, THERE IS NO WARRANTY
+FOR THE PROGRAM, TO THE EXTENT PERMITTED BY APPLICABLE LAW.  EXCEPT WHEN
+OTHERWISE STATED IN WRITING THE COPYRIGHT HOLDERS AND/OR OTHER PARTIES
+PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY OF ANY KIND, EITHER EXPRESSED
+OR IMPLIED, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.  THE ENTIRE RISK AS
+TO THE QUALITY AND PERFORMANCE OF THE PROGRAM IS WITH YOU.  SHOULD THE
+PROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF ALL NECESSARY SERVICING,
+REPAIR OR CORRECTION.
+
+  12. IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING
+WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MAY MODIFY AND/OR
+REDISTRIBUTE THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES,
+INCLUDING ANY GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING
+OUT OF THE USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED
+TO LOSS OF DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY
+YOU OR THIRD PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER
+PROGRAMS), EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGES.
+
+                     END OF TERMS AND CONDITIONS
+
+            How to Apply These Terms to Your New Programs
+
+  If you develop a new program, and you want it to be of the greatest
+possible use to the public, the best way to achieve this is to make it
+free software which everyone can redistribute and change under these terms.
+
+  To do so, attach the following notices to the program.  It is safest
+to attach them to the start of each source file to most effectively
+convey the exclusion of warranty; and each file should have at least
+the "copyright" line and a pointer to where the full notice is found.
+
+    <one line to give the program's name and a brief idea of what it does.>
+    Copyright (C) <year>  <name of author>
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with this program; if not, write to the Free Software Foundation, Inc.,
+    51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+
+Also add information on how to contact you by electronic and paper mail.
+
+If the program is interactive, make it output a short notice like this
+when it starts in an interactive mode:
+
+    Gnomovision version 69, Copyright (C) year name of author
+    Gnomovision comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+    This is free software, and you are welcome to redistribute it
+    under certain conditions; type `show c' for details.
+
+The hypothetical commands `show w' and `show c' should show the appropriate
+parts of the General Public License.  Of course, the commands you use may
+be called something other than `show w' and `show c'; they could even be
+mouse-clicks or menu items--whatever suits your program.
+
+You should also get your employer (if you work as a programmer) or your
+school, if any, to sign a "copyright disclaimer" for the program, if
+necessary.  Here is a sample; alter the names:
+
+  Yoyodyne, Inc., hereby disclaims all copyright interest in the program
+  `Gnomovision' (which makes passes at compilers) written by James Hacker.
+
+  <signature of Ty Coon>, 1 April 1989
+  Ty Coon, President of Vice
+
+This General Public License does not permit incorporating your program into
+proprietary programs.  If your program is a subroutine library, you may
+consider it more useful to permit linking proprietary applications with the
+library.  If this is what you want to do, use the GNU Lesser General
+Public License instead of this License.
+````
+
+<a id="text-281"></a>
+### 281
+
 Shipped by: semver 7.8.5
 
 ````text
@@ -17711,8 +18060,8 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
-<a id="text-281"></a>
-### 281
+<a id="text-282"></a>
+### 282
 
 Shipped by: serde_spanned 0.6.9, toml 0.8.23, toml_datetime 0.6.11, toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.22.27, toml_edit 0.25.17+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_write 0.1.2
 
@@ -17738,8 +18087,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-282"></a>
-### 282
+<a id="text-283"></a>
+### 283
 
 Shipped by: serde-wasm-bindgen 0.6.5
 
@@ -17767,8 +18116,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-283"></a>
-### 283
+<a id="text-284"></a>
+### 284
 
 Shipped by: sha1 0.10.7, sha2 0.10.9
 
@@ -17802,8 +18151,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-284"></a>
-### 284
+<a id="text-285"></a>
+### 285
 
 Shipped by: sha1_smol 1.0.1
 
@@ -17870,8 +18219,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-285"></a>
-### 285
+<a id="text-286"></a>
+### 286
 
 Shipped by: signal-hook 0.3.18, signal-hook-mio 0.2.5, signal-hook-registry 1.4.8
 
@@ -17903,8 +18252,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-286"></a>
-### 286
+<a id="text-287"></a>
+### 287
 
 Shipped by: simd-adler32 0.3.10
 
@@ -17932,8 +18281,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-287"></a>
-### 287
+<a id="text-288"></a>
+### 288
 
 Shipped by: simple_asn1 0.6.4
 
@@ -17953,8 +18302,8 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ````
 
-<a id="text-288"></a>
-### 288
+<a id="text-289"></a>
+### 289
 
 Shipped by: siphasher 1.0.4
 
@@ -17968,8 +18317,8 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ````
 
-<a id="text-289"></a>
-### 289
+<a id="text-290"></a>
+### 290
 
 Shipped by: slab 0.4.12
 
@@ -18001,8 +18350,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-290"></a>
-### 290
+<a id="text-291"></a>
+### 291
 
 Shipped by: smallvec 1.15.2, smallvec 1.16.4
 
@@ -18034,8 +18383,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-291"></a>
-### 291
+<a id="text-292"></a>
+### 292
 
 Shipped by: smawk 0.3.3
 
@@ -18063,8 +18412,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-292"></a>
-### 292
+<a id="text-293"></a>
+### 293
 
 Shipped by: spin 0.9.9
 
@@ -18092,8 +18441,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-293"></a>
-### 293
+<a id="text-294"></a>
+### 294
 
 Shipped by: stable_deref_trait 1.2.1
 
@@ -18125,8 +18474,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-294"></a>
-### 294
+<a id="text-295"></a>
+### 295
 
 Shipped by: static_assertions 1.1.0
 
@@ -18154,8 +18503,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-295"></a>
-### 295
+<a id="text-296"></a>
+### 296
 
 Shipped by: string-interner 0.19.0
 
@@ -18177,8 +18526,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-<a id="text-296"></a>
-### 296
+<a id="text-297"></a>
+### 297
 
 Shipped by: string-interner 0.19.0
 
@@ -18206,8 +18555,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-297"></a>
-### 297
+<a id="text-298"></a>
+### 298
 
 Shipped by: stringprep 0.1.5
 
@@ -18233,8 +18582,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-298"></a>
-### 298
+<a id="text-299"></a>
+### 299
 
 Shipped by: strsim 0.11.1
 
@@ -18264,8 +18613,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-299"></a>
-### 299
+<a id="text-300"></a>
+### 300
 
 Shipped by: strum 0.28.0, strum_macros 0.28.0
 
@@ -18293,8 +18642,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-300"></a>
-### 300
+<a id="text-301"></a>
+### 301
 
 Shipped by: style-mod 4.1.4
 
@@ -18320,8 +18669,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-<a id="text-301"></a>
-### 301
+<a id="text-302"></a>
+### 302
 
 Shipped by: subtle 2.6.1
 
@@ -18357,8 +18706,8 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-<a id="text-302"></a>
-### 302
+<a id="text-303"></a>
+### 303
 
 Shipped by: synstructure 0.13.2, synstructure 0.14.0
 
@@ -18372,8 +18721,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-303"></a>
-### 303
+<a id="text-304"></a>
+### 304
 
 Shipped by: system-configuration 0.7.0, system-configuration-sys 0.6.0
 
@@ -18405,8 +18754,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-304"></a>
-### 304
+<a id="text-305"></a>
+### 305
 
 Shipped by: tagptr 0.2.0
 
@@ -18426,8 +18775,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-<a id="text-305"></a>
-### 305
+<a id="text-306"></a>
+### 306
 
 Shipped by: tagptr 0.2.0
 
@@ -18455,8 +18804,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-306"></a>
-### 306
+<a id="text-307"></a>
+### 307
 
 Shipped by: take_mut 0.2.2
 
@@ -18484,8 +18833,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-307"></a>
-### 307
+<a id="text-308"></a>
+### 308
 
 Shipped by: tap 1.0.1
 
@@ -18513,8 +18862,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-308"></a>
-### 308
+<a id="text-309"></a>
+### 309
 
 Shipped by: tempfile 3.27.0
 
@@ -18546,8 +18895,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-309"></a>
-### 309
+<a id="text-310"></a>
+### 310
 
 Shipped by: textwrap 0.16.4
 
@@ -18575,8 +18924,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-310"></a>
-### 310
+<a id="text-311"></a>
+### 311
 
 Shipped by: time 0.3.53, time 0.3.55, time-core 0.1.9, time-macros 0.2.31, time-macros 0.2.32
 
@@ -18602,8 +18951,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-311"></a>
-### 311
+<a id="text-312"></a>
+### 312
 
 Shipped by: tiny_http 0.12.0
 
@@ -18635,8 +18984,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-312"></a>
-### 312
+<a id="text-313"></a>
+### 313
 
 Shipped by: tls_codec 0.4.2, tls_codec_derive 0.4.2
 
@@ -18668,8 +19017,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-313"></a>
-### 313
+<a id="text-314"></a>
+### 314
 
 Shipped by: tokio 1.54.1, tokio-util 0.7.20
 
@@ -18697,8 +19046,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-314"></a>
-### 314
+<a id="text-315"></a>
+### 315
 
 Shipped by: tokio-macros 2.7.2
 
@@ -18727,8 +19076,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-315"></a>
-### 315
+<a id="text-316"></a>
+### 316
 
 Shipped by: tokio-postgres-rustls 0.14.0
 
@@ -18756,8 +19105,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-316"></a>
-### 316
+<a id="text-317"></a>
+### 317
 
 Shipped by: tokio-rustls 0.26.6
 
@@ -18965,8 +19314,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-<a id="text-317"></a>
-### 317
+<a id="text-318"></a>
+### 318
 
 Shipped by: tokio-rustls 0.26.6
 
@@ -18998,8 +19347,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-318"></a>
-### 318
+<a id="text-319"></a>
+### 319
 
 Shipped by: toml_datetime 1.1.2+spec-1.1.0, toml_edit 0.25.17+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0
 
@@ -19207,8 +19556,8 @@ Apache License
    limitations under the License.
 ````
 
-<a id="text-319"></a>
-### 319
+<a id="text-320"></a>
+### 320
 
 Shipped by: tower 0.5.3, tower-layer 0.3.3, tower-service 0.3.3
 
@@ -19240,8 +19589,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-320"></a>
-### 320
+<a id="text-321"></a>
+### 321
 
 Shipped by: tower-http 0.6.11
 
@@ -19273,8 +19622,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-321"></a>
-### 321
+<a id="text-322"></a>
+### 322
 
 Shipped by: tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36
 
@@ -19306,8 +19655,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-322"></a>
-### 322
+<a id="text-323"></a>
+### 323
 
 Shipped by: try-lock 0.2.5
 
@@ -19334,8 +19683,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-<a id="text-323"></a>
-### 323
+<a id="text-324"></a>
+### 324
 
 Shipped by: tungstenite 0.30.0
 
@@ -19362,8 +19711,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-<a id="text-324"></a>
-### 324
+<a id="text-325"></a>
+### 325
 
 Shipped by: twox-hash 2.1.5
 
@@ -19391,8 +19740,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-325"></a>
-### 325
+<a id="text-326"></a>
+### 326
 
 Shipped by: typenum 1.20.1
 
@@ -19400,8 +19749,8 @@ Shipped by: typenum 1.20.1
 MIT OR Apache-2.0
 ````
 
-<a id="text-326"></a>
-### 326
+<a id="text-327"></a>
+### 327
 
 Shipped by: typenum 1.20.1
 
@@ -19609,8 +19958,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-<a id="text-327"></a>
-### 327
+<a id="text-328"></a>
+### 328
 
 Shipped by: typenum 1.20.1
 
@@ -19638,8 +19987,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-328"></a>
-### 328
+<a id="text-329"></a>
+### 329
 
 Shipped by: unicode-bidi 0.3.18
 
@@ -19654,8 +20003,8 @@ carrying such notice may not be copied, modified, or distributed except
 according to those terms.
 ````
 
-<a id="text-329"></a>
-### 329
+<a id="text-330"></a>
+### 330
 
 Shipped by: unicode-id 0.3.7, unicode-normalization 0.1.26, unicode-properties 0.1.4, unicode-segmentation 1.13.3, unicode-truncate 2.0.1, unicode-width 0.1.14, unicode-width 0.2.2, unicode-xid 0.2.6
 
@@ -19669,8 +20018,8 @@ notice may not be copied, modified, or distributed except
 according to those terms.
 ````
 
-<a id="text-330"></a>
-### 330
+<a id="text-331"></a>
+### 331
 
 Shipped by: unicode-id-start 1.5.0, unicode-ident 1.0.24, unicode-ident 1.0.27, unicode-normalization 0.1.26
 
@@ -19716,8 +20065,8 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ````
 
-<a id="text-331"></a>
-### 331
+<a id="text-332"></a>
+### 332
 
 Shipped by: unicode-truncate 2.0.1
 
@@ -19749,8 +20098,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-332"></a>
-### 332
+<a id="text-333"></a>
+### 333
 
 Shipped by: universal-hash 0.5.1
 
@@ -19782,8 +20131,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-333"></a>
-### 333
+<a id="text-334"></a>
+### 334
 
 Shipped by: untrusted 0.9.0
 
@@ -19803,8 +20152,8 @@ Shipped by: untrusted 0.9.0
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
-<a id="text-334"></a>
-### 334
+<a id="text-335"></a>
+### 335
 
 Shipped by: ureq 2.12.1
 
@@ -19832,8 +20181,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-335"></a>
-### 335
+<a id="text-336"></a>
+### 336
 
 Shipped by: use-sync-external-store 1.6.0
 
@@ -19861,8 +20210,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-336"></a>
-### 336
+<a id="text-337"></a>
+### 337
 
 Shipped by: utf16_iter 1.0.5
 
@@ -19911,8 +20260,8 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ````
 
-<a id="text-337"></a>
-### 337
+<a id="text-338"></a>
+### 338
 
 Shipped by: utf16_iter 1.0.5, utf8_iter 1.0.4, write16 1.0.0
 
@@ -19944,8 +20293,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-338"></a>
-### 338
+<a id="text-339"></a>
+### 339
 
 Shipped by: utf8_iter 1.0.4
 
@@ -19994,8 +20343,8 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 ````
 
-<a id="text-339"></a>
-### 339
+<a id="text-340"></a>
+### 340
 
 Shipped by: uuid 1.29.0
 
@@ -20028,8 +20377,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-340"></a>
-### 340
+<a id="text-341"></a>
+### 341
 
 Shipped by: vscode-jsonrpc 8.2.0, vscode-languageclient 9.0.1, vscode-languageserver-protocol 3.17.5, vscode-languageserver-types 3.17.5
 
@@ -20047,8 +20396,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-341"></a>
-### 341
+<a id="text-342"></a>
+### 342
 
 Shipped by: w3c-keyname 2.2.8
 
@@ -20074,8 +20423,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-<a id="text-342"></a>
-### 342
+<a id="text-343"></a>
+### 343
 
 Shipped by: want 0.3.2
 
@@ -20101,8 +20450,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-<a id="text-343"></a>
-### 343
+<a id="text-344"></a>
+### 344
 
 Shipped by: web-time 1.1.0
 
@@ -20310,8 +20659,8 @@ Apache License
    limitations under the License.
 ````
 
-<a id="text-344"></a>
-### 344
+<a id="text-345"></a>
+### 345
 
 Shipped by: web-time 1.1.0
 
@@ -20339,8 +20688,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-345"></a>
-### 345
+<a id="text-346"></a>
+### 346
 
 Shipped by: webpki-root-certs 1.0.11, webpki-roots 0.26.11, webpki-roots 1.0.10
 
@@ -20408,8 +20757,8 @@ of Data, including for example machine learning models and models'
 insights.
 ````
 
-<a id="text-346"></a>
-### 346
+<a id="text-347"></a>
+### 347
 
 Shipped by: winapi 0.3.9
 
@@ -20435,8 +20784,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-<a id="text-347"></a>
-### 347
+<a id="text-348"></a>
+### 348
 
 Shipped by: windows 0.61.3, windows_aarch64_gnullvm 0.52.6, windows_aarch64_gnullvm 0.53.1, windows_aarch64_msvc 0.52.6, windows_aarch64_msvc 0.53.1, windows_i686_gnu 0.52.6, windows_i686_gnu 0.53.1, windows_i686_gnullvm 0.52.6, windows_i686_gnullvm 0.53.1, windows_i686_msvc 0.52.6, windows_i686_msvc 0.53.1, windows_x86_64_gnu 0.52.6, windows_x86_64_gnu 0.53.1, windows_x86_64_gnullvm 0.52.6, windows_x86_64_gnullvm 0.53.1, windows_x86_64_msvc 0.52.6, windows_x86_64_msvc 0.53.1, windows-collections 0.2.0, windows-core 0.61.2, windows-core 0.62.2, windows-future 0.2.1, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.1.3, windows-link 0.2.1, windows-numerics 0.2.0, windows-registry 0.6.1, windows-result 0.3.4, windows-result 0.4.1, windows-strings 0.4.2, windows-strings 0.5.1, windows-sys 0.52.0, windows-sys 0.60.2, windows-sys 0.61.2, windows-targets 0.52.6, windows-targets 0.53.5, windows-threading 0.1.0
 
@@ -20644,8 +20993,8 @@ Apache License
    limitations under the License.
 ````
 
-<a id="text-348"></a>
-### 348
+<a id="text-349"></a>
+### 349
 
 Shipped by: write16 1.0.0
 
@@ -20672,10 +21021,10 @@ Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 ````
 
-<a id="text-349"></a>
-### 349
+<a id="text-350"></a>
+### 350
 
-Shipped by: zerocopy 0.8.52, zerocopy 0.8.65, zerocopy-derive 0.8.52, zerocopy-derive 0.8.65
+Shipped by: zerocopy 0.8.52, zerocopy 0.8.66, zerocopy-derive 0.8.52, zerocopy-derive 0.8.66
 
 ````text
 Apache License
@@ -20881,10 +21230,10 @@ Apache License
    limitations under the License.
 ````
 
-<a id="text-350"></a>
-### 350
+<a id="text-351"></a>
+### 351
 
-Shipped by: zerocopy 0.8.52, zerocopy 0.8.65, zerocopy-derive 0.8.52, zerocopy-derive 0.8.65
+Shipped by: zerocopy 0.8.52, zerocopy 0.8.66, zerocopy-derive 0.8.52, zerocopy-derive 0.8.66
 
 ````text
 Copyright 2019 The Fuchsia Authors.
@@ -20913,10 +21262,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-<a id="text-351"></a>
-### 351
+<a id="text-352"></a>
+### 352
 
-Shipped by: zerocopy 0.8.52, zerocopy 0.8.65, zerocopy-derive 0.8.52, zerocopy-derive 0.8.65
+Shipped by: zerocopy 0.8.52, zerocopy 0.8.66, zerocopy-derive 0.8.52, zerocopy-derive 0.8.66
 
 ````text
 Copyright 2023 The Fuchsia Authors
@@ -20946,8 +21295,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-352"></a>
-### 352
+<a id="text-353"></a>
+### 353
 
 Shipped by: zeroize 1.9.1, zeroize 1.9.2
 
@@ -20979,8 +21328,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-<a id="text-353"></a>
-### 353
+<a id="text-354"></a>
+### 354
 
 Shipped by: zlib-rs 0.6.8
 
@@ -21006,8 +21355,8 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ````
 
-<a id="text-354"></a>
-### 354
+<a id="text-355"></a>
+### 355
 
 Shipped by: zustand 4.5.7
 
