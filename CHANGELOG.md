@@ -29,7 +29,9 @@
   `try` the handler ends there and a route answers 500 with the failure's message, inside one
   `catch (e)` reads it. The message says the call, the kind and what the engine said: `the js
   call failed (threw): TypeError: …`, `the js call failed (fuel): out of fuel (200000000
-  instructions)`; the kinds are threw, fuel, memory, trap, answer, effect and refused. A call not
+  instructions)`. A throw's error reads as JavaScript's `String(e)` would, without the engine's
+  place in the body; the run's record keeps that place, and explain says it as the body's line.
+  The kinds are threw, fuel, memory, trap, answer, effect and refused. A call not
   reached, or handed a value that never arrived, still isn't made and gives no failure. Who
   notices: every flow whose js() body throws or runs out, whose routes now answer 500 where they
   answered 404, and whose runs are listed failed.

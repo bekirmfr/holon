@@ -295,13 +295,14 @@ fn js_mistakes(file: &str, source: &str) -> Vec<String> {
         }
         let Err(message) = holon_module::compile_js(&lang::lower::js_source(def)) else { continue };
         let prefix = lang::ts::js_body_offset(&lang::lower::js_source(def));
-        let (line, col) = match js_position(&message) {
+        // The engine's words and its place in the source it was given, split by core's one rule;
+        // the file's place is said instead of the engine's.
+        let (message, at) = holon_core::js_said(&message);
+        let (line, col) = match at {
             Some((l, c)) if l <= 1 => (def.body_span.start.line, def.body_span.start.col + c.saturating_sub(prefix)),
             Some((l, c)) => (def.body_span.start.line + l - 1, c),
             None => (def.name.span.start.line, def.name.span.start.col),
         };
-        // The engine's own position (in the source it was given) goes: the file's is said instead.
-        let message = message.split(" at line ").next().unwrap_or(&message).split(" (unknown at ").next().unwrap_or(&message).trim_end_matches(" (native)");
         err.push(format!("{file}:{line}:{col}: js \"{}\": {message}", def.name.text));
         if let Some(text) = source.lines().nth(line.saturating_sub(1) as usize) {
             err.push(format!("  {text}"));
@@ -309,14 +310,6 @@ fn js_mistakes(file: &str, source: &str) -> Vec<String> {
         }
     }
     err
-}
-
-/// Where the engine places a mistake in the source it compiled: `… at line L, col C` (a syntax
-/// error) or `(… at :L:C)` (a runtime error's frame).
-fn js_position(message: &str) -> Option<(u32, u32)> {
-    let rest = message.split(" at line ").nth(1).or_else(|| message.split(" at :").nth(1))?;
-    let mut numbers = rest.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty());
-    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
 }
 
 /// `holon show`: an outline, each node by its name in the text, with its params and what feeds it.
@@ -420,9 +413,11 @@ mod tests {
         // What JavaScript refuses before it runs, the compile says, once, with its line and caret.
         let early = check("f.holon.ts", &src.replace("/(/.test(x)", "import.meta.url"));
         assert_eq!(early.err, ["f.holon.ts:7:10: JavaScript refuses this function before it runs: Unexpected import.meta expression", "    return import.meta.url", &format!("  {}^", " ".repeat(9))], "{:?}", early.err);
-        assert_eq!(js_position("SyntaxError: x at line 2, col 13 (native)"), Some((2, 13)));
-        assert_eq!(js_position("TypeError: y (unknown at :3:9)\n    at <main> (unknown at :3:9)"), Some((3, 9)));
-        assert_eq!(js_position("the source isn't a function"), None);
+        // The engine's words as core splits them (`js_said`), the one rule explain and a run's
+        // answer read too: the words as JavaScript's, and the place apart.
+        assert_eq!(holon_core::js_said("SyntaxError: x at line 2, col 13 (native)"), ("SyntaxError: x".to_string(), Some((2, 13))));
+        assert_eq!(holon_core::js_said("TypeError: y (unknown at :3:9)\n    at <main> (unknown at :3:9)"), ("TypeError: y".to_string(), Some((3, 9))));
+        assert_eq!(holon_core::js_said("the source isn't a function"), ("the source isn't a function".to_string(), None));
     }
 
     /// A flow's clocks (its `every` blocks) are listed after its routes, and a flow of clocks alone

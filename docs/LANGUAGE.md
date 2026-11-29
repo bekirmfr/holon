@@ -2523,7 +2523,8 @@ absent value inside a list, every core value as its JavaScript counterpart
 throw does (§8): a body that throws, one that returns a `Map`, a `Date`, a function or a Promise
 (none can cross), one that runs out of its fuel or its memory. Its failure is `{name: "Error",
 message}`, the message the call's fixed words, the kind, then what the engine said (for a throw,
-the error and where in the body it was thrown): `the js call failed (threw): TypeError: …`, `the js call failed (fuel): out of fuel (200000000 instructions)`;
+the error as JavaScript's `String(e)` reads; where in the body it was thrown is kept in the run's
+record, not in the message): `the js call failed (threw): TypeError: …`, `the js call failed (fuel): out of fuel (200000000 instructions)`;
 the kinds are `threw`, `fuel`, `memory`, `trap`, `answer`, `effect` and `refused`. Inside a `try`,
 `catch (e)` reads it; outside one it ends the handler, and a route answers 500 with the message.
 A call not reached (in a branch not taken) is not made and gives no failure; one handed a value

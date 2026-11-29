@@ -1051,7 +1051,12 @@ pub(crate) fn run_module_outputs(
         Ok(outs) if outs.iter().flatten().any(crate::primitives::contains_effect) => {
             failed("effect", "its answer holds an effect: a module computes values, and only a leaf builds an effect".into())
         }
-        Ok(outs) => ((0..n).map(|i| if i < answers { outs.get(i).cloned().flatten() } else { None }).collect(), None),
+        Ok(outs) => {
+            // The js engine's error as JavaScript's reads, its place beside it (`js_answer`).
+            let js = unit.params.iter().any(|p| p.name() == crate::CALL_PARAM && p.value() == Some("js"));
+            let out = |i: usize| outs.get(i).cloned().flatten().map(|v| if js && i == 0 { crate::js_answer(v) } else { v });
+            ((0..n).map(|i| if i < answers { out(i) } else { None }).collect(), None)
+        }
         Err(f) => failed(f.kind, f.reason),
     }
 }

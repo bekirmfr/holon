@@ -1028,6 +1028,55 @@ pub fn module_failure(unit: &Unit, kind: &str, detail: &str) -> crate::Value {
     failure("Error", &format!("{}: {detail}", module_failed_words(call, kind)))
 }
 
+/// What the js engine says of an error, split as JavaScript's own reads: the error as its
+/// `String(e)` is (`RangeError: a score is from 0 to 100, not 140`), and where in the source it
+/// was given the engine placed it, line and column. The engine (Boa) writes a run's error
+/// `Name: message (unknown at :L:C)` followed by a frame a line (`\n    at <main> (…)`), and a
+/// syntax error `… at line L, col C` with ` (native)` after it. The one rule for every reader of
+/// the engine's words: the js step's answer ([`js_answer`]), `holon check`'s mistakes, explain.
+pub fn js_said(text: &str) -> (String, Option<(u32, u32)>) {
+    // What the engine adds below its first line is indented: a frame, or a line it went on with.
+    let head = text.split("\n    ").next().unwrap_or(text);
+    let head = head.strip_suffix(" (native)").unwrap_or(head);
+    let numbers = |rest: &str| {
+        let mut n = rest.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(str::parse::<u32>);
+        match (n.next(), n.next()) {
+            (Some(Ok(l)), Some(Ok(c))) => Some((l, c)),
+            _ => None,
+        }
+    };
+    for marker in [" (unknown at :", " at line "] {
+        if let Some(i) = head.rfind(marker)
+            && let Some(at) = numbers(&head[i + marker.len()..])
+        {
+            return (head[..i].to_string(), Some(at));
+        }
+    }
+    (head.to_string(), None)
+}
+
+/// A js engine's answer (`{ error }` or `{ value }`), its error said as [`js_said`] splits it:
+/// `error` the words alone, `line` and `col` where it was, in the source the engine was given.
+/// What a module placed with `call: "js"` gives (eval.rs `run_module_outputs`): the place stays
+/// in the step's record, for explain and `holon runs --run`; the words a flow may send on, as
+/// `e.message` after the call's fixed words, read as JavaScript's.
+pub fn js_answer(answer: crate::Value) -> crate::Value {
+    match answer {
+        crate::Value::Record(mut r) => {
+            if let Some(crate::Value::Text(text)) = r.get("error") {
+                let (said, at) = js_said(text);
+                r.insert("error".into(), crate::Value::Text(said));
+                if let Some((line, col)) = at {
+                    r.insert("line".into(), crate::Value::Number(line.into()));
+                    r.insert("col".into(), crate::Value::Number(col.into()));
+                }
+            }
+            crate::Value::Record(r)
+        }
+        other => other,
+    }
+}
+
 /// The input every sink takes last: the value that starts it (a route's request, a holon's own
 /// trigger, whatever `after` names). It is never read; it only has to be there.
 pub const TRIGGER: &str = "trigger";
