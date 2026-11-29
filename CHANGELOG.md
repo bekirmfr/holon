@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **fmt lays out a js() body whose block begins with `(`, `[` or a backtick.** In
+  `const add = (id, line) => { (out[id] = out[id] || []).push(line) }` inside a `js()` body,
+  `holon fmt`, `holon check` and deploy refused the flow as "a mistake in fmt". fmt writes a `;`
+  before such a line, as Prettier does without semicolons, and its own check read that `;` as one
+  more statement. Now the check reads it as JavaScript does, as nothing, and fmt writes
+  `{ ;(out[id] = out[id] || []).push(line) }`. A `;` that is a statement's whole body, as in
+  `if (x);`, still counts. Who notices: whoever writes such a line in a `js()` body.
+
 - **A file sent where the connection fails says the connection failed, not that the file
   changed.** In `await api.put("/up", { file: files.file("a.txt") })`, a host that refused the
   connection made the call fail with `fetch failed (changed)` and the record said "the file
