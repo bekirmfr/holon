@@ -10127,13 +10127,13 @@
   [0, 13] Boolean(false)
   [0, 14] Boolean(true)
   [0, 15] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/move"), "q… #c2aa4c2032f28c21
-  [0, 127] Boolean(true)
+  [0, 135] Boolean(true)
   [0, 7] ·
   [0, 8] ·
   [0, 9] Boolean(true)
   [0, 10] Boolean(true)
-  [0, 126] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/move"), "q… #c2aa4c2032f28c21
-  [0, 128] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/move"), "q… #c2aa4c2032f28c21
+  [0, 134] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/move"), "q… #c2aa4c2032f28c21
+  [0, 136] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/move"), "q… #c2aa4c2032f28c21
   [0, 4, 0] Text("(model) => {\n  const MODELS = [\n    { id: \"gemini-3.5-flash-lite\", note: \"the fastest, the most free calls\", thinking: \"minimal\" },\n    { id: \"g… #91eafa44020094c2
   [0, 4, 4] List([])
   [0, 4, 5] List([Text("")])
@@ -10145,8 +10145,8 @@
   [0, 16] Boolean(true)
   [0, 17] Boolean(false)
   [0, 18] ·
-  [0, 130] Boolean(false)
-  [0, 131] ·
+  [0, 138] Boolean(false)
+  [0, 139] ·
   [0, 6] · | ·
   [0, 12] ·
   [0, 22] ·
@@ -10160,10 +10160,10 @@
   [0, 39] ·
   [0, 34] · | ·
   [0, 35] · | ·
-  [0, 83] Text("current")
+  [0, 91] Text("current")
   [0, 26] Boolean(false)
-  [0, 84] ·
-  [0, 65] Text("chat")
+  [0, 92] ·
+  [0, 73] Text("chat")
   [0, 40] Boolean(false)
   [0, 47] Boolean(false)
   [0, 48] ·
@@ -10179,65 +10179,69 @@
   [0, 52] ·
   [0, 53] Record({"status": Number(0.0)})
   [0, 54] ·
-  [0, 55] · | ·
+  [0, 58] Boolean(false)
   [0, 59] ·
-  [0, 60] ·
-  [0, 56] Boolean(false)
-  [0, 57] Boolean(true)
-  [0, 58] ·
-  [0, 61] · | ·
-  [0, 62] Boolean(false)
-  [0, 63] Boolean(true)
+  [0, 55] · | ·
+  [0, 63] ·
   [0, 64] ·
-  [0, 73] Boolean(false)
-  [0, 74] ·
-  [0, 66] · | ·
-  [0, 67] List([])
-  [0, 68] ·
+  [0, 60] Boolean(false)
+  [0, 61] Boolean(true)
+  [0, 62] ·
+  [0, 68] Boolean(false)
   [0, 69] ·
-  [0, 75] Boolean(false)
-  [0, 76] Boolean(true)
-  [0, 77] ·
-  [0, 78] Boolean(false)
-  [0, 79] ·
-  [0, 70] · | ·
-  [0, 80] Boolean(false)
-  [0, 81] Boolean(true)
+  [0, 65] · | ·
+  [0, 70] Boolean(false)
+  [0, 71] Boolean(true)
+  [0, 72] ·
+  [0, 81] Boolean(false)
   [0, 82] ·
+  [0, 74] · | ·
+  [0, 75] List([])
+  [0, 76] ·
+  [0, 77] ·
+  [0, 83] Boolean(false)
+  [0, 84] Boolean(true)
   [0, 85] ·
-  [0, 86] Text("chat")
-  [0, 88] ·
-  [0, 89] ·
-  [0, 90] Boolean(false)
-  [0, 91] Boolean(true)
-  [0, 92] Record({})
-  [0, 25] ·
+  [0, 86] Boolean(false)
+  [0, 87] ·
+  [0, 78] · | ·
+  [0, 88] Boolean(false)
+  [0, 89] Boolean(true)
+  [0, 90] ·
   [0, 93] ·
-  [0, 95] ·
-  [0, 96] Boolean(false)
-  [0, 97] Boolean(true)
-  [0, 98] Text("a move is a text: e2e4, or Nf3")
-  [0, 99] Text("a move is a text: e2e4, or Nf3")
-  [0, 100] Text("a move is a text: e2e4, or Nf3")
-  [0, 101] Record({"error": Text("a move is a text: e2e4, or Nf3")})
-  [0, 102] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 94] Text("chat")
+  [0, 96] ·
+  [0, 97] ·
+  [0, 98] Boolean(false)
+  [0, 99] Boolean(true)
+  [0, 100] Record({})
+  [0, 25] ·
+  [0, 101] ·
+  [0, 103] ·
+  [0, 104] Boolean(false)
+  [0, 105] Boolean(true)
+  [0, 106] Text("a move is a text: e2e4, or Nf3")
+  [0, 107] Text("a move is a text: e2e4, or Nf3")
+  [0, 108] Text("a move is a text: e2e4, or Nf3")
   [0, 109] Record({"error": Text("a move is a text: e2e4, or Nf3")})
-  [0, 110] Boolean(false)
-  [0, 111] Boolean(true)
-  [0, 112] Number(400.0)
-  [0, 113] Number(400.0)
-  [0, 118] Number(400.0)
-  [0, 123] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
-  [0, 124] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
-  [0, 125, 7] Record({})
-  [0, 125, 8] Number(500.0)
-  [0, 125, 9] Record({"status": Number(500.0)})
-  [0, 125, 5] Record({})
-  [0, 125, 4] Text("the js call failed (refused): this host runs no code")
-  [0, 125, 6] Record({"error": Text("the js call failed (refused): this host runs no code")})
-  [0, 125, 10] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
-  [0, 125, 11] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
-  [0, 125] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 110] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 117] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 118] Boolean(false)
+  [0, 119] Boolean(true)
+  [0, 120] Number(400.0)
+  [0, 121] Number(400.0)
+  [0, 126] Number(400.0)
+  [0, 131] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
+  [0, 132] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
+  [0, 133, 7] Record({})
+  [0, 133, 8] Number(500.0)
+  [0, 133, 9] Record({"status": Number(500.0)})
+  [0, 133, 5] Record({})
+  [0, 133, 4] Text("the js call failed (refused): this host runs no code")
+  [0, 133, 6] Record({"error": Text("the js call failed (refused): this host runs no code")})
+  [0, 133, 10] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 133, 11] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 133] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
   [0] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)}) | · | · | · | ·
   => Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)}) | · | ·
 == chess · POST /move · input 1
@@ -10259,13 +10263,13 @@
   [0, 13] Boolean(false)
   [0, 14] Boolean(true)
   [0, 15] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #0738da5e21167ef8
-  [0, 127] Boolean(true)
+  [0, 135] Boolean(true)
   [0, 7] ·
   [0, 8] ·
   [0, 9] Boolean(true)
   [0, 10] Boolean(true)
-  [0, 126] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #0738da5e21167ef8
-  [0, 128] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #0738da5e21167ef8
+  [0, 134] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #0738da5e21167ef8
+  [0, 136] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #0738da5e21167ef8
   [0, 4, 0] Text("(model) => {\n  const MODELS = [\n    { id: \"gemini-3.5-flash-lite\", note: \"the fastest, the most free calls\", thinking: \"minimal\" },\n    { id: \"g… #91eafa44020094c2
   [0, 4, 4] List([])
   [0, 4, 5] List([Text("")])
@@ -10277,8 +10281,8 @@
   [0, 16] Boolean(true)
   [0, 17] Boolean(false)
   [0, 18] ·
-  [0, 130] Boolean(false)
-  [0, 131] ·
+  [0, 138] Boolean(false)
+  [0, 139] ·
   [0, 6] · | ·
   [0, 12] ·
   [0, 22] ·
@@ -10292,10 +10296,10 @@
   [0, 39] ·
   [0, 34] · | ·
   [0, 35] · | ·
-  [0, 83] Text("current")
+  [0, 91] Text("current")
   [0, 26] Boolean(false)
-  [0, 84] ·
-  [0, 65] Text("chat")
+  [0, 92] ·
+  [0, 73] Text("chat")
   [0, 40] Boolean(false)
   [0, 47] Boolean(false)
   [0, 48] ·
@@ -10311,65 +10315,69 @@
   [0, 52] ·
   [0, 53] Record({"status": Number(0.0)})
   [0, 54] ·
-  [0, 55] · | ·
+  [0, 58] Boolean(false)
   [0, 59] ·
-  [0, 60] ·
-  [0, 56] Boolean(false)
-  [0, 57] Boolean(true)
-  [0, 58] ·
-  [0, 61] · | ·
-  [0, 62] Boolean(false)
-  [0, 63] Boolean(true)
+  [0, 55] · | ·
+  [0, 63] ·
   [0, 64] ·
-  [0, 73] Boolean(false)
-  [0, 74] ·
-  [0, 66] · | ·
-  [0, 67] List([])
-  [0, 68] ·
+  [0, 60] Boolean(false)
+  [0, 61] Boolean(true)
+  [0, 62] ·
+  [0, 68] Boolean(false)
   [0, 69] ·
-  [0, 75] Boolean(false)
-  [0, 76] Boolean(true)
-  [0, 77] ·
-  [0, 78] Boolean(false)
-  [0, 79] ·
-  [0, 70] · | ·
-  [0, 80] Boolean(false)
-  [0, 81] Boolean(true)
+  [0, 65] · | ·
+  [0, 70] Boolean(false)
+  [0, 71] Boolean(true)
+  [0, 72] ·
+  [0, 81] Boolean(false)
   [0, 82] ·
+  [0, 74] · | ·
+  [0, 75] List([])
+  [0, 76] ·
+  [0, 77] ·
+  [0, 83] Boolean(false)
+  [0, 84] Boolean(true)
   [0, 85] ·
-  [0, 86] Text("chat")
-  [0, 88] ·
-  [0, 89] ·
-  [0, 90] Boolean(false)
-  [0, 91] Boolean(true)
-  [0, 92] Record({})
-  [0, 25] ·
+  [0, 86] Boolean(false)
+  [0, 87] ·
+  [0, 78] · | ·
+  [0, 88] Boolean(false)
+  [0, 89] Boolean(true)
+  [0, 90] ·
   [0, 93] ·
-  [0, 95] ·
-  [0, 96] Boolean(false)
-  [0, 97] Boolean(true)
-  [0, 98] Text("a move is a text: e2e4, or Nf3")
-  [0, 99] Text("a move is a text: e2e4, or Nf3")
-  [0, 100] Text("a move is a text: e2e4, or Nf3")
-  [0, 101] Record({"error": Text("a move is a text: e2e4, or Nf3")})
-  [0, 102] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 94] Text("chat")
+  [0, 96] ·
+  [0, 97] ·
+  [0, 98] Boolean(false)
+  [0, 99] Boolean(true)
+  [0, 100] Record({})
+  [0, 25] ·
+  [0, 101] ·
+  [0, 103] ·
+  [0, 104] Boolean(false)
+  [0, 105] Boolean(true)
+  [0, 106] Text("a move is a text: e2e4, or Nf3")
+  [0, 107] Text("a move is a text: e2e4, or Nf3")
+  [0, 108] Text("a move is a text: e2e4, or Nf3")
   [0, 109] Record({"error": Text("a move is a text: e2e4, or Nf3")})
-  [0, 110] Boolean(false)
-  [0, 111] Boolean(true)
-  [0, 112] Number(400.0)
-  [0, 113] Number(400.0)
-  [0, 118] Number(400.0)
-  [0, 123] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
-  [0, 124] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
-  [0, 125, 7] Record({})
-  [0, 125, 8] Number(500.0)
-  [0, 125, 9] Record({"status": Number(500.0)})
-  [0, 125, 5] Record({})
-  [0, 125, 4] Text("the js call failed (refused): this host runs no code")
-  [0, 125, 6] Record({"error": Text("the js call failed (refused): this host runs no code")})
-  [0, 125, 10] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
-  [0, 125, 11] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
-  [0, 125] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 110] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 117] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 118] Boolean(false)
+  [0, 119] Boolean(true)
+  [0, 120] Number(400.0)
+  [0, 121] Number(400.0)
+  [0, 126] Number(400.0)
+  [0, 131] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
+  [0, 132] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
+  [0, 133, 7] Record({})
+  [0, 133, 8] Number(500.0)
+  [0, 133, 9] Record({"status": Number(500.0)})
+  [0, 133, 5] Record({})
+  [0, 133, 4] Text("the js call failed (refused): this host runs no code")
+  [0, 133, 6] Record({"error": Text("the js call failed (refused): this host runs no code")})
+  [0, 133, 10] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 133, 11] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 133] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
   [0] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)}) | · | · | · | ·
   => Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)}) | · | ·
 == chess · POST /move · input 2
@@ -10391,13 +10399,13 @@
   [0, 13] Boolean(false)
   [0, 14] Boolean(true)
   [0, 15] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #4345a1767a195bb7
-  [0, 127] Boolean(true)
+  [0, 135] Boolean(true)
   [0, 7] ·
   [0, 8] ·
   [0, 9] Boolean(true)
   [0, 10] Boolean(true)
-  [0, 126] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #4345a1767a195bb7
-  [0, 128] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #4345a1767a195bb7
+  [0, 134] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #4345a1767a195bb7
+  [0, 136] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #4345a1767a195bb7
   [0, 4, 0] Text("(model) => {\n  const MODELS = [\n    { id: \"gemini-3.5-flash-lite\", note: \"the fastest, the most free calls\", thinking: \"minimal\" },\n    { id: \"g… #91eafa44020094c2
   [0, 4, 4] List([])
   [0, 4, 5] List([Text("")])
@@ -10409,8 +10417,8 @@
   [0, 16] Boolean(true)
   [0, 17] Boolean(false)
   [0, 18] ·
-  [0, 130] Boolean(false)
-  [0, 131] ·
+  [0, 138] Boolean(false)
+  [0, 139] ·
   [0, 6] · | ·
   [0, 12] ·
   [0, 22] ·
@@ -10424,10 +10432,10 @@
   [0, 39] ·
   [0, 34] · | ·
   [0, 35] · | ·
-  [0, 83] Text("current")
+  [0, 91] Text("current")
   [0, 26] Boolean(false)
-  [0, 84] ·
-  [0, 65] Text("chat")
+  [0, 92] ·
+  [0, 73] Text("chat")
   [0, 40] Boolean(false)
   [0, 47] Boolean(false)
   [0, 48] ·
@@ -10443,65 +10451,69 @@
   [0, 52] ·
   [0, 53] Record({"status": Number(0.0)})
   [0, 54] ·
-  [0, 55] · | ·
+  [0, 58] Boolean(false)
   [0, 59] ·
-  [0, 60] ·
-  [0, 56] Boolean(false)
-  [0, 57] Boolean(true)
-  [0, 58] ·
-  [0, 61] · | ·
-  [0, 62] Boolean(false)
-  [0, 63] Boolean(true)
+  [0, 55] · | ·
+  [0, 63] ·
   [0, 64] ·
-  [0, 73] Boolean(false)
-  [0, 74] ·
-  [0, 66] · | ·
-  [0, 67] List([])
-  [0, 68] ·
+  [0, 60] Boolean(false)
+  [0, 61] Boolean(true)
+  [0, 62] ·
+  [0, 68] Boolean(false)
   [0, 69] ·
-  [0, 75] Boolean(false)
-  [0, 76] Boolean(true)
-  [0, 77] ·
-  [0, 78] Boolean(false)
-  [0, 79] ·
-  [0, 70] · | ·
-  [0, 80] Boolean(false)
-  [0, 81] Boolean(true)
+  [0, 65] · | ·
+  [0, 70] Boolean(false)
+  [0, 71] Boolean(true)
+  [0, 72] ·
+  [0, 81] Boolean(false)
   [0, 82] ·
+  [0, 74] · | ·
+  [0, 75] List([])
+  [0, 76] ·
+  [0, 77] ·
+  [0, 83] Boolean(false)
+  [0, 84] Boolean(true)
   [0, 85] ·
-  [0, 86] Text("chat")
-  [0, 88] ·
-  [0, 89] ·
-  [0, 90] Boolean(false)
-  [0, 91] Boolean(true)
-  [0, 92] Record({})
-  [0, 25] ·
+  [0, 86] Boolean(false)
+  [0, 87] ·
+  [0, 78] · | ·
+  [0, 88] Boolean(false)
+  [0, 89] Boolean(true)
+  [0, 90] ·
   [0, 93] ·
-  [0, 95] ·
-  [0, 96] Boolean(false)
-  [0, 97] Boolean(true)
-  [0, 98] Text("a move is a text: e2e4, or Nf3")
-  [0, 99] Text("a move is a text: e2e4, or Nf3")
-  [0, 100] Text("a move is a text: e2e4, or Nf3")
-  [0, 101] Record({"error": Text("a move is a text: e2e4, or Nf3")})
-  [0, 102] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 94] Text("chat")
+  [0, 96] ·
+  [0, 97] ·
+  [0, 98] Boolean(false)
+  [0, 99] Boolean(true)
+  [0, 100] Record({})
+  [0, 25] ·
+  [0, 101] ·
+  [0, 103] ·
+  [0, 104] Boolean(false)
+  [0, 105] Boolean(true)
+  [0, 106] Text("a move is a text: e2e4, or Nf3")
+  [0, 107] Text("a move is a text: e2e4, or Nf3")
+  [0, 108] Text("a move is a text: e2e4, or Nf3")
   [0, 109] Record({"error": Text("a move is a text: e2e4, or Nf3")})
-  [0, 110] Boolean(false)
-  [0, 111] Boolean(true)
-  [0, 112] Number(400.0)
-  [0, 113] Number(400.0)
-  [0, 118] Number(400.0)
-  [0, 123] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
-  [0, 124] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
-  [0, 125, 7] Record({})
-  [0, 125, 8] Number(500.0)
-  [0, 125, 9] Record({"status": Number(500.0)})
-  [0, 125, 5] Record({})
-  [0, 125, 4] Text("the js call failed (refused): this host runs no code")
-  [0, 125, 6] Record({"error": Text("the js call failed (refused): this host runs no code")})
-  [0, 125, 10] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
-  [0, 125, 11] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
-  [0, 125] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 110] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 117] Record({"error": Text("a move is a text: e2e4, or Nf3")})
+  [0, 118] Boolean(false)
+  [0, 119] Boolean(true)
+  [0, 120] Number(400.0)
+  [0, 121] Number(400.0)
+  [0, 126] Number(400.0)
+  [0, 131] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
+  [0, 132] Record({"message": Text("the js call failed (refused): this host runs no code"), "name": Text("Error")})
+  [0, 133, 7] Record({})
+  [0, 133, 8] Number(500.0)
+  [0, 133, 9] Record({"status": Number(500.0)})
+  [0, 133, 5] Record({})
+  [0, 133, 4] Text("the js call failed (refused): this host runs no code")
+  [0, 133, 6] Record({"error": Text("the js call failed (refused): this host runs no code")})
+  [0, 133, 10] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 133, 11] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
+  [0, 133] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)})
   [0] Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)}) | · | · | · | ·
   => Record({"body": Record({"error": Text("the js call failed (refused): this host runs no code")}), "status": Number(500.0)}) | · | ·
 == chess · POST /chat · input 0

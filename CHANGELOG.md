@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A js() call on a path the text skips is not made.** In
+  `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
+  `grade` is a `js()` function, the call was made even when the route had already answered "no";
+  where its body threw, the route answered 500 instead of "no". The same held for such a call
+  bound inside an `if` or `else` branch not taken, in a route, an action or a clock: the call ran,
+  and its throw failed the run. Now a `js()` call bound under a condition is made only where the
+  text reaches it, as JavaScript calls it, as a call of a function written in the flow already
+  was. Who notices: a flow with such a line, once it is deployed again: it now answers what its
+  text says where the call would have thrown, and makes the call only on the path that reaches it.
+
 - **A text saved with Windows line endings is the same flow.** A flow with a `js()` function
   whose body runs over several lines, saved with `\r\n` line endings (as a Windows editor or git's
   autocrlf saves it), was refused by `holon check` and deploy: "written back from its steps, this

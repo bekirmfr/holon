@@ -2110,12 +2110,16 @@ impl<'s, 't> Reader<'s, 't> {
     /// A list method's function is one too (`xs.map((x) => keep(x))`, `xs.map(keep)`): the list
     /// method's call takes its trigger and passes it to each item's application (lower.rs
     /// `hands_out`), so it is tied as a call of the function is.
+    ///
+    /// A `js()` function's call is one too (R199): it takes a trigger and fails where its body
+    /// throws, so bound under an `if` or below a `return` that answered it is made only there, as
+    /// JavaScript calls it; tied to the handler alone, it threw on the path the text skips.
     fn calls_function(&self, e: &Expr) -> bool {
         let mut found = false;
         walk(&mut e.clone(), &mut |x| {
             found |= match &x.kind {
-                ExprKind::Call { callee, .. } => matches!(self.defs.get(&callee.text), Some(Def::Holon { .. })),
-                ExprKind::Name(n) => matches!(self.defs.get(n), Some(Def::Holon { .. })),
+                ExprKind::Call { callee, .. } => self.defs.contains_key(&callee.text),
+                ExprKind::Name(n) => self.defs.contains_key(n),
                 _ => false,
             };
             true

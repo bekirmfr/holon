@@ -1115,17 +1115,18 @@ fn branches_in_javascript(handlers: &[(String, String)]) -> Vec<Vec<String>> {
 /// steps that can fail fed one call, in each way a text places a value in a branch (`?:`, `??`, after an early return, `if`/`else`),
 /// returned at once or bound first, is taken by every reading of a text (`lang::compile`, which
 /// writes its steps back as text and reads them as the same flow), in a route and in an action;
-/// and runs as JavaScript does: the branch taken makes its read and its call, a call that throws
-/// fails the line (the route answers 500), and the branch not taken makes neither, but for the
-/// six named rows below (a call fed no step that can fail, bound in an `if` branch or below an
-/// early return, filed beside R194).
+/// and runs as JavaScript does, as a route and as an action: the branch taken makes its read and
+/// its call, a call that throws fails the line (the route answers 500, the action's run fails),
+/// and the branch not taken makes neither.
 ///
 /// **Why:** rc.38 refused texts of this shape ("reads as another flow", or "collection_get runs
 /// whether or not collection_list before it fails"): the printer wrote a `js()` call in a branch
 /// in an `if` of its own and the read it was fed on a line above it, so the read back made the
 /// read whether the branch was taken or not (print.rs `without_block_ties`, R194). A text's own
 /// graph always writes back; the piece rule's refusal is a canvas's alone
-/// ([`a_canvas_piece_beside_a_failure_waits_for_the_piece_rule`]).
+/// ([`a_canvas_piece_beside_a_failure_waits_for_the_piece_rule`]). And a `js()` call fed nothing
+/// that can fail, bound in an `if` branch or below an early return, was tied to the handler alone,
+/// so it threw where the branch wasn't taken (R199, ts.rs `calls_function`).
 ///
 /// **If it fails:** a refused row names the shape whose steps the printer writes elsewhere than
 /// their branch; a run row names the handler, the request, and what JavaScript and the flow did.
@@ -1144,50 +1145,58 @@ fn a_step_placed_in_a_branch_is_taken_and_runs_as_javascript() {
         }
     }
     assert!(refused.is_empty(), "{} of {} refused:\n{}", refused.len(), handlers.len() * 2, refused.join("\n"));
-    let mut text = format!("{}flow(\"branches\", {{ port: 19671 }})\n\n{BRANCH_JS}", head("route"));
+    // Run, as a route and as an action: the action is sent the request's JSON as its input.
+    let mut routes = format!("{}flow(\"branches\", {{ port: 19671 }})\n\n{BRANCH_JS}", head("route"));
+    let mut actions = format!("{}flow(\"branch-actions\")\n\n{BRANCH_JS}", head("action"));
     for (i, (_, body)) in handlers.iter().enumerate() {
-        text.push_str(&format!("\nroute.post(\"/b{i}\", (req) => {{\n  {body}\n}})\n"));
+        routes.push_str(&format!("\nroute.post(\"/b{i}\", (req) => {{\n  {body}\n}})\n"));
+        actions.push_str(&format!("\nexport const b{i} = action((req) => {{\n  {}\n}})\n", body.replace("req.json.", "req.")));
     }
     let state = claims_state("");
-    let slug = deploy_plain_text(&state, &text);
+    let (route_slug, action_slug) = (deploy_plain_text(&state, &routes), deploy_plain_text(&state, &actions));
     let (mut same, mut wrong) = (0, Vec::new());
     for (i, ((name, _), said)) in handlers.iter().zip(&javascript).enumerate() {
         for (request, js) in BRANCH_REQUESTS.iter().zip(said) {
-            let before = log_entries(&state, &slug).iter().filter_map(|e| e["seq"].as_u64()).max();
-            let (status, answer, _) = data_call(&state, &slug, "POST", &format!("/b{i}"), request);
-            let entries: Vec<serde_json::Value> = log_entries(&state, &slug).into_iter().filter(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).collect();
-            // A text is answered as itself, anything else as JSON.
-            let mut did = vec![match status {
-                200 => format!("answers {}", serde_json::from_str::<serde_json::Value>(&answer).unwrap_or(serde_json::Value::String(answer))),
-                _ => format!("answers {status}"),
-            }];
-            for e in &entries {
-                for r in e["reads"].as_array().into_iter().flatten() {
-                    did.push(format!("reads {}", r["request"]["value"].as_array().and_then(|f| f.iter().find(|p| p[0] == "collection")).map(|p| p[1]["value"].as_str().unwrap_or("").to_string()).unwrap_or_else(|| r["request"].to_string())));
+            for kind in ["route", "action"] {
+                let slug = if kind == "route" { &route_slug } else { &action_slug };
+                let before = log_entries(&state, slug).iter().filter_map(|e| e["seq"].as_u64()).max();
+                let (status, answer) = match kind {
+                    "route" => {
+                        let (status, answer, _) = data_call(&state, slug, "POST", &format!("/b{i}"), request);
+                        (status, answer)
+                    }
+                    _ => {
+                        let r = run_action_named(&state, slug, &format!("b{i}"), serde_json::from_str(request).unwrap());
+                        // Its caller gets `{ answer, seq }`.
+                        let status = r.status_code;
+                        let body: serde_json::Value = serde_json::from_slice(&body_bytes(r)).unwrap_or_default();
+                        (status, body["answer"].to_string())
+                    }
+                };
+                let entries: Vec<serde_json::Value> = log_entries(&state, slug).into_iter().filter(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).collect();
+                // A route answers a text as itself, anything else as JSON; a throw nothing catches
+                // fails the run, which a route answers 500 and an action's caller gets as a failure.
+                let mut did = vec![match status {
+                    200 => format!("answers {}", serde_json::from_str::<serde_json::Value>(&answer).unwrap_or(serde_json::Value::String(answer))),
+                    _ => "fails".to_string(),
+                }];
+                for e in &entries {
+                    for r in e["reads"].as_array().into_iter().flatten() {
+                        did.push(format!("reads {}", r["request"]["value"].as_array().and_then(|f| f.iter().find(|p| p[0] == "collection")).map(|p| p[1]["value"].as_str().unwrap_or("").to_string()).unwrap_or_else(|| r["request"].to_string())));
+                    }
                 }
-            }
-            let did = did.join("; ");
-            if did == *js {
-                same += 1;
-            } else {
-                wrong.push(format!("{name} | {request} | JavaScript {js:?}, the flow {did:?}"));
+                let did = did.join("; ");
+                let js = js.replace("answers 500", "fails");
+                if did == js {
+                    same += 1;
+                } else {
+                    wrong.push(format!("{name}, as {kind} | {request} | JavaScript {js:?}, the flow {did:?}"));
+                }
             }
         }
     }
     println!("branches: {} handlers taken in a route and an action, {same} runs as JavaScript, {} not", handlers.len(), wrong.len());
-    // Filed beside R194, not fixed here: a `js()` call fed no step that can fail, bound on a
-    // line below an early return or in an `if` branch, is tied to the request, not to the branch
-    // (lower.rs), so it is made where the branch isn't taken, and its throw fails the route. Its
-    // rows are named, so the fix shows here as rows that now run as JavaScript.
-    let ungated: Vec<&String> = wrong.iter().filter(|w| (w.starts_with("after an early return, ") || w.starts_with("if/else, ")) && w.contains("returned bound | ") && w.contains(r#""go":false"#) && w.ends_with(r#"the flow "answers 500""#)).collect();
-    let rows: BTreeSet<String> = ungated.iter().map(|w| w.split(" | ").next().unwrap_or_default().to_string()).collect();
-    let filed: BTreeSet<String> = ["after an early return", "if/else"]
-        .iter()
-        .flat_map(|form| ["js(), a read in the other branch", "js() of the input", "two js() fed one call"].map(|what| format!("{form}, {what}, returned bound")))
-        .collect();
-    assert_eq!(rows, filed, "the calls made where their branch isn't taken: the rows changed");
-    let other: Vec<&String> = wrong.iter().filter(|w| !ungated.contains(w)).collect();
-    assert!(other.is_empty(), "{}", other.iter().map(|w| w.as_str()).collect::<Vec<_>>().join("\n"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// **Guards:** a loop is refused, in plain words, as the language says (docs/LANGUAGE.md: until
