@@ -26,6 +26,8 @@ mod run_kinds;
 mod recorded_runs;
 /// Reading a run's steps and values takes run.steps (R55).
 mod run_steps;
+/// A js() call that can't give its value fails on its line.
+mod js_calls;
 /// An expired waiting run slow to go on holds no other deadline (R34).
 mod expiring;
 /// A deploy puts its version in only while the deployment is what it was worked out from (R25).
@@ -15208,11 +15210,11 @@ fn a_flow_reads_and_writes_bound_folders_and_its_runs_verify() {
     assert!(listing.contains("sales.csv.md") && listing.contains(&blake3::hash(written.as_bytes()).to_hex().to_string()), "{listing}");
     assert_eq!(data_call(&state, &slug, "POST", "/report", r#"{"name":"none.csv"}"#).0, 404, "no such file: no value");
     let (status, said, _) = data_call(&state, &slug, "POST", "/report", r#"{"name":"../reports/sales.csv.md"}"#);
-    assert_eq!(status, 500, "a name that leaves its folder fails the run: {said}");
+    assert_eq!(status, 422, "a name that leaves its folder fails its read, which the route's catch answers: {said}");
     assert!(!said.contains(".."), "the caller isn't told why: {said}");
     // The read fails its line in fixed words (S2 step 4), and the run's record of the read says why.
     let last = log_entries(&state, &slug).last().unwrap().clone();
-    // A route answers its failure as it answers every other: 500 with the fixed words.
+    // The sample's catch answers the failure's message: the fixed words.
     assert_eq!(serde_json::from_str::<serde_json::Value>(&said).unwrap()["error"], "the file read failed (bad_name)", "the caller is told the fixed words: {said}");
     assert_eq!(last["response_body"], said, "the run's answer, in fixed words: {last}");
     let read = serde_json::to_string(&last["reads"]).unwrap();
@@ -19495,7 +19497,7 @@ fn an_unrecorded_failure_is_kept_redacted_and_cut_short() {
     // A file named from the request, say, or a key a run lock held: what it failed on can hold
     // what it was sent.
     let long = format!("the key sk_live_42 was refused for docs/4111111111111111.txt by rt-5e9c1a7b3d: {}", "x".repeat(1000));
-    let counted = crate::firing::Counted { route: Some("GET /health"), at_ms: 7, duration_ms: 1.0, status: 200, error: Some(&long) };
+    let counted = crate::firing::Counted { route: Some("GET /health"), at_ms: 7, duration_ms: 1.0, status: 200, error: Some(&long), waits: false };
     let run = secrets::Redactor::tainted(&[("number".to_string(), "4111111111111111".to_string())])
         .and(secrets::Redactor::tokens(&BTreeMap::from([("paid".to_string(), "rt-5e9c1a7b3d".to_string())])));
     let kept = {

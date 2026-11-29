@@ -51,7 +51,7 @@ impl Default for ModuleLimits {
 /// ([`crate::Observer::take_fuel`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModuleRun {
-    pub outputs: Result<Vec<Option<Value>>, String>,
+    pub outputs: Result<Vec<Option<Value>>, ModuleFailed>,
     /// Instructions it burned, whether it answered or not.
     pub burned: u64,
     /// Whether it stopped for want of fuel.
@@ -61,7 +61,27 @@ pub struct ModuleRun {
 impl ModuleRun {
     /// A call that never ran, for `reason`: nothing burned.
     pub fn refused(reason: impl Into<String>) -> ModuleRun {
-        ModuleRun { outputs: Err(reason.into()), burned: 0, out_of_fuel: false }
+        ModuleRun { outputs: Err(ModuleFailed::new("refused", reason)), burned: 0, out_of_fuel: false }
+    }
+}
+
+/// Why a module call gave no answer: its kind ([`crate::MODULE_KINDS`]) and the engine's account
+/// of it, which the run's record and `explain` print and the call's failure ends with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleFailed {
+    pub kind: &'static str,
+    pub reason: String,
+}
+
+impl ModuleFailed {
+    pub fn new(kind: &'static str, reason: impl Into<String>) -> ModuleFailed {
+        ModuleFailed { kind, reason: reason.into() }
+    }
+}
+
+impl std::fmt::Display for ModuleFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
     }
 }
 
@@ -424,11 +444,11 @@ mod tests {
         fn run_module(&self, bytes: &[u8], limits: &ModuleLimits, inputs: &[Option<Value>]) -> ModuleRun {
             assert!(validate_module(bytes).is_ok());
             if limits.fuel < 10 {
-                return ModuleRun { outputs: Err(format!("out of fuel ({} instructions)", limits.fuel)), burned: limits.fuel, out_of_fuel: true };
+                return ModuleRun { outputs: Err(ModuleFailed::new("fuel", format!("out of fuel ({} instructions)", limits.fuel))), burned: limits.fuel, out_of_fuel: true };
             }
             let outputs = match (&inputs[0], &inputs[1]) {
                 (Some(Value::Number(a)), Some(Value::Number(b))) => Ok(vec![Some(Value::Number(a + b)), Some(Value::List(vec![Value::Number(*a), Value::Number(*b)]))]),
-                _ => Err("not two numbers".into()),
+                _ => Err(ModuleFailed::new("trap", "not two numbers")),
             };
             ModuleRun { outputs, burned: 10, out_of_fuel: false }
         }

@@ -279,7 +279,6 @@ fn serve_flow(
     if answer.file.is_some() {
         (answer, file_error) = serve_file(answer, &permit, waits.folders.as_deref(), &request.headers);
     }
-    record_trigger(deployments, slug, answer.status >= 500);
     // A request that ran a handler is logged, as its level says; its entry is made only where it
     // is logged: an unrecorded run that didn't fail is counted. One that ran nothing (no route
     // took it, 404 or 405, or its body wasn't text) is counted under `RAN_NOTHING`, never logged:
@@ -290,11 +289,14 @@ fn serve_flow(
         Err(e) => Some(e.clone()),
         Ok(_) => file_error.clone().or_else(|| ran.as_ref().and_then(|r| r.error.clone())),
     };
+    let parked_any = matches!(&parked, Ok(names) if !names.is_empty());
+    // Counted failed by the one rule its record is read by (`recorder::ran_failed`): an error, or
+    // a 5xx it answered unless it waits. One that ran nothing isn't (its "error" below is its path).
+    record_trigger(deployments, slug, error.is_some() || (answer.status >= 500 && !parked_any));
     let (route, error, level) = match &ran {
         Some(_) => (route, error, level),
         None => (Some(crate::firing::RAN_NOTHING.to_string()), Some(format!("{method} {path}")), holon_core::LogLevel::Unrecorded),
     };
-    let parked_any = matches!(&parked, Ok(names) if !names.is_empty());
     // Whether an unrecorded run sent packs or mail, which go out even though it isn't logged.
     let sends = level == holon_core::LogLevel::Unrecorded && ran.as_ref().is_some_and(|r| r.run.performed.iter().chain(&r.run.progress).any(|(c, _)| matches!(c, Capability::ChannelSend(_) | Capability::MailSend(_))));
     // The tokens its starts were handed for the runs they started (calls.rs): bearer credentials
@@ -335,7 +337,7 @@ fn serve_flow(
     };
     // A strict run answers once its record is on disk; one whose record may not be isn't
     // answered as done (C2 e).
-    let counted = Counted { route: route.as_deref(), at_ms: started.0, duration_ms: started.1.elapsed().as_secs_f64() * 1000.0, status: answer.status, error: error.as_deref() };
+    let counted = Counted { route: route.as_deref(), at_ms: started.0, duration_ms: started.1.elapsed().as_secs_f64() * 1000.0, status: answer.status, error: error.as_deref(), waits: parked_any };
     match log_or_count(deployments, slug, counted, entry, tokens, level, sends) {
         Some(Logged { kept: Err(e), .. }) => answer = data::DataResponse::json_error(500, &format!("the request ran, but {e}")),
         // What it sends couldn't be spooled: none of it is sent, and its record says it failed.

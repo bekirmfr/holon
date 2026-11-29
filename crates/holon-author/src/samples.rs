@@ -547,7 +547,7 @@ static SAMPLES: &[Sample] = &[
         secrets: &[],
         optional: &[],
         browsers: None,
-        try_it: "printf 'city,temp\nOslo,4\nRome,19\nOslo,6\n' | curl -s -X POST --data-binary @- http://127.0.0.1:8119/tally answers rows 3 and two columns (city: text, 2 distinct; temp: number, 4 to 19, mean 9.67); curl http://127.0.0.1:8119/tally/last repeats it with when",
+        try_it: "printf 'city,temp\nOslo,4\nRome,19\nOslo,6\n' | curl -s -X POST --data-binary @- http://127.0.0.1:8119/tally answers rows 3 and two columns (city: text, 2 distinct; temp: number, 4 to 19, mean 9.67); curl http://127.0.0.1:8119/tally/last repeats it with when; an empty CSV answers 400 with the body's own reason, and the last summary stays",
         text: include_str!("../samples/tally.holon.ts"),
     },
     Sample {
@@ -571,7 +571,7 @@ static SAMPLES: &[Sample] = &[
         secrets: &[],
         optional: &[],
         browsers: None,
-        try_it: "open http://127.0.0.1:8122/ in a browser and sign it; or curl -s -d 'name=Ada&note=Hello' http://127.0.0.1:8122/sign -o /dev/null -w '%{http_code}' answers 303, and curl http://127.0.0.1:8122/ shows the entry",
+        try_it: "open http://127.0.0.1:8122/ in a browser and sign it; or curl -s -d 'name=Ada&note=Hello' http://127.0.0.1:8122/sign -o /dev/null -w '%{http_code}' answers 303, and curl http://127.0.0.1:8122/ shows the entry; -d 'name=Ada' (no note) answers 400 with why, and stores nothing",
         text: include_str!("../samples/guestbook.holon.ts"),
     },
     Sample {
@@ -595,7 +595,7 @@ static SAMPLES: &[Sample] = &[
         secrets: &[],
         optional: &[],
         browsers: None,
-        try_it: "first bind the folders (an admin): holon folder add inbox ~/holon-inbox --read-only and holon folder add reports ~/holon-reports; put sales.csv (region,amount / north,10 / south,32) in the inbox; then curl -s -X POST -H 'content-type: application/json' -d '{\"name\":\"sales.csv\"}' http://127.0.0.1:8123/report answers rows 2, curl http://127.0.0.1:8123/reports/sales.csv.md shows the report (amount: 42), and curl http://127.0.0.1:8123/reports lists it",
+        try_it: "first bind the folders (an admin): holon folder add inbox ~/holon-inbox --read-only and holon folder add reports ~/holon-reports; put sales.csv (region,amount / north,10 / south,32) in the inbox; then curl -s -X POST -H 'content-type: application/json' -d '{\"name\":\"sales.csv\"}' http://127.0.0.1:8123/report answers rows 2, curl http://127.0.0.1:8123/reports/sales.csv.md shows the report (amount: 42), and curl http://127.0.0.1:8123/reports lists it; an empty CSV answers 422 with the body's own reason, and no report is written",
         text: include_str!("../samples/inbox-report.holon.ts"),
     },
     Sample {
@@ -1142,6 +1142,18 @@ static SAMPLES: &[Sample] = &[
         browsers: None,
         try_it: r#"curl -X POST -d '{"item":"tea","quantity":2}' http://127.0.0.1:8205/order answers the order; -d 'not json' answers 400 with the parse's reason; -d '{"item":"tea","quantity":500}' answers 400 {"error":"Error: a quantity is from 1 to 100"}; the same to /strict answers 500"#,
         text: include_str!("../samples/error-reasons.holon.ts"),
+    },
+    Sample {
+        name: "js-refusals",
+        title: "JS refusals (a js() body that throws fails on its line)",
+        description: "Grades a score with a js() body that throws a RangeError for one out of range. Called in a try, its catch (e) answers 422 with what the body said; called with none, the failure ends the route, which answers 500. A body that runs past its fuel fails the same way, in the js call's own words.",
+        shows: &["js()", "catch (e) around a js call", "a js call's failure answers 500"],
+        port: Some("8206"),
+        secrets: &[],
+        optional: &[],
+        browsers: None,
+        try_it: r#"curl -X POST -d 87 http://127.0.0.1:8206/grade answers {"grade":"B"}; -d 140 answers 422 with the body's RangeError; the same to /strict answers 500; curl http://127.0.0.1:8206/spin answers 500, "the js call failed (fuel)""#,
+        text: include_str!("../samples/js-refusals.holon.ts"),
     },
     Sample {
         name: "price-rules",

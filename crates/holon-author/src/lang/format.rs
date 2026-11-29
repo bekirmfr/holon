@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast as js;
-use oxc_ast_visit::{Visit, walk};
+use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_formatter::{JsFormatOptions, QuoteProperties, Semicolons};
 use oxc_formatter_core::LineWidth;
 use oxc_parser::{ParseOptions, Parser};
@@ -316,13 +316,30 @@ fn rewrite(src: &str) -> Result<String, LowerError> {
 }
 
 /// Whether two texts are one program but for layout: the same tree, without places, comments or
-/// parentheses, and literals by their values (`'a'` is `"a"`).
+/// parentheses, literals by their values (`'a'` is `"a"`), and without the empty statements in a
+/// list of statements, which do nothing in JavaScript and which a flow skips (ts.rs). Fmt writes
+/// one where a statement begins a block with `(`, `[` or a backtick: `{ (a || b).c() }` is laid
+/// out `{ ;(a || b).c() }`, the `;` keeping it from joining a line before it, as Prettier does
+/// without semicolons. A statement's own body (`if (x);`, `for (;;);`, a label's) is not a list,
+/// and an empty one there still counts.
 fn same_program(a: &str, b: &str) -> bool {
+    struct Unemptied;
+    impl<'a> VisitMut<'a> for Unemptied {
+        fn visit_statements(&mut self, list: &mut oxc_allocator::Vec<'a, js::Statement<'a>>) {
+            list.retain(|s| !matches!(s, js::Statement::EmptyStatement(_)));
+            walk_mut::walk_statements(self, list);
+        }
+    }
     let options = || ParseOptions { preserve_parens: false, ..ParseOptions::default() };
     let (x, y) = (Allocator::default(), Allocator::default());
-    let p = Parser::new(&x, a, SourceType::ts()).with_options(options()).parse();
-    let q = Parser::new(&y, b, SourceType::ts()).with_options(options()).parse();
-    p.diagnostics.errors().next().is_none() && q.diagnostics.errors().next().is_none() && p.program.content_eq(&q.program)
+    let mut p = Parser::new(&x, a, SourceType::ts()).with_options(options()).parse();
+    let mut q = Parser::new(&y, b, SourceType::ts()).with_options(options()).parse();
+    if p.diagnostics.errors().next().is_some() || q.diagnostics.errors().next().is_some() {
+        return false;
+    }
+    Unemptied.visit_program(&mut p.program);
+    Unemptied.visit_program(&mut q.program);
+    p.program.content_eq(&q.program)
 }
 
 /// `out` with each `js()` function as `src` wrote it: the two are one program, so their functions
@@ -521,6 +538,67 @@ mod tests {
     }
 
     const HEAD: &str = "import { flow, js, respond, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8000 })\n";
+
+    /// **Guards:** a statement that begins with `(`, `[`, a backtick, `+`, `-` or `/`, first in a
+    /// block or after another statement, in a `js()` body and in a handler: fmt lays it out, fmt
+    /// again gives the same text, and what it writes compiles, or fmt answers the refusal the text
+    /// itself gets, never "a mistake in fmt". In a `js()` body fmt leaves on disk a `;` before the
+    /// one that begins a block with `(`, `[` or a backtick, as Prettier does without semicolons;
+    /// in a handler no such statement is one a flow takes (alone it is refused, after a line it
+    /// reads as part of that line, as in JavaScript). And the comparison still sees an empty
+    /// statement that is a statement's body: `if (x);` is not `if (x) y()`.
+    /// **Why:** fmt wrote `{ ;(out[id] = …).push(line) }` for a js() body, and its own check read
+    /// the `;` as one more statement: fmt, `holon check` and deploy refused the text as "a mistake
+    /// in fmt".
+    /// **If it fails:** the row named is one fmt refuses as its own mistake, writes differently a
+    /// second time, or writes as a text that doesn't compile.
+    #[test]
+    fn a_statement_fmt_guards_with_a_semicolon_is_the_same_program() {
+        let starts = ["(out.a = out.a || []).push(n)", "[a, b] = [b, a]", "`${s}x`.trim()", "+n", "-n", "/x/.test(s)"];
+        let handlers = ["(state.count = 1)", "[state.a, state.b] = [1, 2]", "`a`.trim()", "+state.count", "-state.count", "/x/.test(req.json.s)"];
+        let js_body = |st: &str, first: bool| {
+            let body = if first { format!("  if (n) {{\n    {st}\n  }}") } else { format!("  b = n\n  {st}") };
+            format!("{HEAD}\nconst g = js(function grouped(n, s) {{\n  const out = {{}}\n  let a = 1\n  let b = 2\n{body}\n  return a + b\n}})\n\nroute.post(\"/c\", (req) => g(req.json.n, req.json.s))\n")
+        };
+        let handler = |st: &str, first: bool| {
+            let body = if first { format!("  if (req.json.a) {{\n    {st}\n  }}") } else { format!("  state.n = 2\n  {st}") };
+            format!("{HEAD}\nroute.post(\"/c\", (req) => {{\n{body}\n  return 1\n}})\n")
+        };
+        let mut laid = 0;
+        for (place, stmts, text) in [("a js() body", starts, &js_body as &dyn Fn(&str, bool) -> String), ("a handler", handlers, &handler)] {
+            for st in stmts {
+                for first in [true, false] {
+                    let src = text(st, first);
+                    let row = format!("{st:?} {} in {place}", if first { "first in a block" } else { "after a statement" });
+                    match (ts::compile(&src), format(&src)) {
+                        (Ok(_), Ok(out)) => {
+                            ts::compile(&out).unwrap_or_else(|e| panic!("{row}: fmt wrote a text that doesn't compile: {e}\n{out}"));
+                            assert_eq!(format(&out).unwrap_or_else(|e| panic!("{row}: fmt refuses its own text: {e}\n{out}")), out, "{row}: fmt writes it differently a second time");
+                            laid += usize::from(place != "a handler");
+                        }
+                        (Err(e), Err(f)) => assert_eq!(e.message, f.message, "{row}: fmt answers otherwise than the compile"),
+                        (Ok(_), Err(f)) => panic!("{row}: fmt refuses a text that compiles: {f}\n{src}"),
+                        (Err(e), Ok(_)) => panic!("{row}: fmt lays out a text that doesn't compile: {e}\n{src}"),
+                    }
+                }
+            }
+        }
+        // All but `/x/` after a line, which JavaScript reads as a division of that line.
+        assert_eq!(laid, 11, "every js() row JavaScript reads is laid out");
+        // What fmt leaves on disk for a js() body: the `;`, and fmt keeps it.
+        let body = |guard: &str| format!("{HEAD}\nconst g = js(function grouped(n) {{\n  const out = {{}}\n  if (n) {{\n    {guard}(out.a = out.a || []).push(n)\n  }}\n  return out\n}})\n\nroute.post(\"/c\", (req) => g(req.json.n))\n");
+        becomes(&body(""), &body(";"));
+        // A canvas printed as text keeps each body as written, guard or none.
+        assert_eq!(format_keeping_bodies(&body("")).unwrap(), body(""));
+        assert_eq!(format_keeping_bodies(&body(";")).unwrap(), body(";"));
+        // A statement's own body still counts.
+        assert!(same_program("function f() {\n  ;g()\n}", "function f() {\n  g()\n}"));
+        assert!(!same_program("if (x);", "if (x) y()"));
+        assert!(!same_program("if (x);", "if (x) {}"));
+        assert!(!same_program("for (;;);", "for (;;) {}"));
+        assert!(!same_program("a: ;", "a: {}"));
+    }
+
 
     /// **Guards:** fmt formats every text that compiles: three operands under two operators, in
     /// each way parentheses group them (a group inside a group too), as a value and as a

@@ -2519,12 +2519,19 @@ JavaScript), so its lines and columns stay where they were and a change to a typ
 new version. It is never `async` or a generator. A body sees only its arguments: `undefined` for an
 absent value inside a list, every core value as its JavaScript counterpart
 (`docs/L4s/js-node-L4.md` §5). It returns one value (one output) or an object keyed by the output names (several); `undefined` or
-`null` is an absent output, an exception is an absent output whose reason the run records and
-`explain` says under the statement ("closest gave nothing: TypeError: …"), and a `Map`, a `Date`,
-a function or a Promise can't cross and is an error naming its kind. A syntax error is caught
-earlier, at its line in the file. Each call is a fresh realm: nothing survives between calls, so
-two equal calls are equal and a run replays. A body that never ends runs out of fuel and is
-absent, with that reason.
+`null` is an absent output. A call that runs and can't give its value fails on its line, as a
+throw does (§8): a body that throws, one that returns a `Map`, a `Date`, a function or a Promise
+(none can cross), one that runs out of its fuel or its memory. Its failure is `{name: "Error",
+message}`, the message the call's fixed words, the kind, then what the engine said (for a throw,
+the error as JavaScript's `String(e)` reads; where in the body it was thrown is kept in the run's
+record, not in the message): `the js call failed (threw): TypeError: …`, `the js call failed (fuel): out of fuel (200000000 instructions)`;
+the kinds are `threw`, `fuel`, `memory`, `trap`, `answer`, `effect` and `refused`. Inside a `try`,
+`catch (e)` reads it; outside one it ends the handler, and a route answers 500 with the message.
+A call not reached (in a branch not taken) is not made and gives no failure; one handed a value
+that never arrived isn't made either, and gives nothing. Running out of the run's own `max_fuel`
+fails the whole run, which no `catch` holds. A syntax error is caught earlier, at its line in the
+file. Each call is a fresh realm: nothing survives between calls, so two equal calls are equal and
+a run replays.
 
 The sample `nearest` shows a `js()` function doing the one computation the vocabulary can't spell,
 an edit-distance search, with the flow around it storing, routing and answering.

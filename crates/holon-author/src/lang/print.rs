@@ -2208,10 +2208,12 @@ fn js_parts<'s>(store: &'s MapResolver, unit: &holon_core::Unit) -> Option<(&'s 
         match &child.body {
             UnitBody::Module { .. } => engine = Some(child),
             UnitBody::Primitive { name } if name == "const" => {
+                // The source is the text holding `) => {`; another text (the words of the body's
+                // failure, S2 step 5) is not.
                 let is_text = child.params.iter().any(|p| matches!(p, holon_core::Param::Frozen { name, value } if name == "type" && value == "Text"));
-                if is_text {
+                if is_text && source.is_none() {
                     source = child.params.iter().find_map(|p| match p {
-                        holon_core::Param::Frozen { name, value } if name == "value" => Some(value.clone()),
+                        holon_core::Param::Frozen { name, value } if name == "value" && value.contains(") => {") => Some(value.clone()),
                         _ => None,
                     });
                 }
@@ -2219,8 +2221,7 @@ fn js_parts<'s>(store: &'s MapResolver, unit: &holon_core::Unit) -> Option<(&'s 
             _ => {}
         }
     }
-    let (engine, source) = (engine?, source?);
-    source.contains(") => {").then_some((engine, source))
+    Some((engine?, source?))
 }
 
 /// A js node's body and budgets as `js(function out(a, b) { … }, { fuel, memory })` writes them:
@@ -2914,8 +2915,9 @@ impl<'s> Printer<'s> {
     /// `const name = js(function out(a, b) { … }, { fuel, memory, outputs })`: the body verbatim.
     fn js_def(&mut self, unit: &holon_core::Unit, hname: &str) -> Result<Item, String> {
         let (body, fuel, memory) = js_parts_ts(self.store, unit).ok_or_else(|| format!("the js node \"{hname}\" can't be read back"))?;
-        let ins: Vec<&str> = unit.inputs.iter().map(|p| p.name.as_str()).collect();
-        let outs: Vec<&str> = unit.outputs.iter().map(|p| p.name.as_str()).collect();
+        // Its reach and its failure (S2 step 5) are every js function's own: the text writes neither.
+        let ins: Vec<&str> = unit.inputs.iter().map(|p| p.name.as_str()).filter(|n| *n != holon_core::TRIGGER).collect();
+        let outs: Vec<&str> = unit.outputs.iter().map(|p| p.name.as_str()).filter(|n| *n != holon_core::FAILED).collect();
         for n in ins.iter().chain(&outs) {
             if !is_identifier(n) || JS_RESERVED.contains(n) {
                 return Err(format!("the js node \"{hname}\"'s port \"{n}\" has no TypeScript form: name it as a word"));
@@ -6869,14 +6871,24 @@ export const t = action((input) => {
         let with = holon_module::WithEngine::new(&store, &engine);
         let n = |x: f64| holon_core::Value::Number(x);
         let score = store.resolve(&hash_named("score")).unwrap().clone();
-        assert_eq!(score.outputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["total", "weight"]);
+        // Its reach and its failure (S2 step 5) after the ports the text names.
+        assert_eq!(score.outputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["total", "weight", holon_core::FAILED]);
+        assert_eq!(score.inputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["estimates", "tags", holon_core::TRIGGER]);
+        let reached = Some(holon_core::Value::Boolean(true));
         let estimates = holon_core::Value::List(vec![n(4.0), n(8.0)]);
         let tags = holon_core::Value::List(vec![holon_core::Value::Text("a".into())]);
-        let outs = holon_core::eval(&score, &[Some(estimates), Some(tags)], &with);
-        assert_eq!(outs.as_slice(), &[Some(n(12.0)), Some(holon_core::Value::Text("1:heavy".into()))], "{:?}", with.take_failure());
+        let outs = holon_core::eval(&score, &[Some(estimates), Some(tags.clone()), reached.clone()], &with);
+        assert_eq!(outs.as_slice(), &[Some(n(12.0)), Some(holon_core::Value::Text("1:heavy".into())), None], "{:?}", with.take_failure());
+        // A body that throws (`reduce` of a text): no value, and its failure in a js call's words.
+        let outs = holon_core::eval(&score, &[Some(holon_core::Value::Text("x".into())), Some(tags), reached.clone()], &with);
+        let message = match &outs[2] {
+            Some(holon_core::Value::Record(r)) => r.get("message").cloned(),
+            _ => None,
+        };
+        assert!(outs[0].is_none() && matches!(&message, Some(holon_core::Value::Text(m)) if m.starts_with("the js call failed (threw): TypeError")), "{outs:?}");
         let shout = store.resolve(&hash_named("shout")).unwrap().clone();
-        let said = holon_core::eval(&shout, &[Some(holon_core::Value::Text("hi".into()))], &with);
-        assert_eq!(said.as_slice(), &[Some(holon_core::Value::Text("HI!".into()))], "{:?}", with.take_failure());
+        let said = holon_core::eval(&shout, &[Some(holon_core::Value::Text("hi".into())), reached], &with);
+        assert_eq!(said.as_slice(), &[Some(holon_core::Value::Text("HI!".into())), None], "{:?}", with.take_failure());
         assert!(holon_core::module_limits_of(&score, &store)[holon_core::FUEL_LIMIT] == 50_000_000);
     }
 

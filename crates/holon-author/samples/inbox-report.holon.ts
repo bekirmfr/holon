@@ -14,7 +14,9 @@
 //     http://127.0.0.1:8123/report                       rows 2
 //   curl http://127.0.0.1:8123/reports/sales.csv.md      the report, amount 42
 //   curl http://127.0.0.1:8123/reports                   lists it
-import { flow, js, respond, route } from "holon"
+// An empty empty.csv in the inbox answers 422 {"error":"the js call failed (threw): Error: the CSV
+// has no header line"}, and no report is written.
+import { flow, js, respond, route, status } from "holon"
 import inbox from "folder:inbox"
 import reports from "folder:reports"
 
@@ -48,11 +50,20 @@ const summarize = js(
 )
 
 // Reads the named CSV from the inbox, writes its report to reports, and answers the report's name.
+// A CSV with no header line fails in summarize(), as a throw does, and a name that leads outside
+// the inbox fails its read: the catch answers 422 with why. A file that isn't there fails nothing,
+// it only never arrives: 404. No report is written either way, since it is made of what
+// summarize() never gave.
 route.post("/report", (req) => {
   const name = req.json.name
-  const summary = summarize(name, inbox[name])
-  reports[`${name}.md`] = summary.report
-  return { rows: summary.rows, report: `${name}.md` }
+  try {
+    const summary = summarize(name, inbox[name])
+    reports[`${name}.md`] = summary.report
+    return { rows: summary.rows, report: `${name}.md` }
+  } catch (e) {
+    if (e) return status(422, { error: e.message })
+    return status(404, { error: "no such CSV in the inbox" })
+  }
 })
 
 // The reports written so far, by file name.

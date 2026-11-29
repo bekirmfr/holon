@@ -373,6 +373,10 @@ fn the_list_of_runs_says_what_it_names() {
     assert_eq!(failed["failed"], json!(true));
     assert!(!failed.to_string().contains(CANARY), "{failed}");
     assert_eq!(said(Some(crate::taint::WITHHELD.into()))["failed"], json!(false));
+    // A 5xx its handler answered on purpose is a failed run, as the tallies and the editor count
+    // it (`ran_failed`); one of a run that waits at a waiting point isn't.
+    let answered = |status: u16, parked: Vec<String>| crate::recorder::RunHead::from(&crate::recorder::LogEntry { status: Some(status), parked, ..plain.clone() }).failed;
+    assert_eq!((answered(500, vec![]), answered(503, vec![]), answered(422, vec![]), answered(500, vec!["payout".into()])), (true, true, false, false));
 }
 
 /// A brief run (`GET …/log?brief=1`, `recorder::brief`) keeps each value's first part by one

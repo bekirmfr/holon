@@ -134,7 +134,12 @@ pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
 /// body verbatim, so the body's line 1 is the statement's header line in the file.
 pub fn js_source(def: &JsDef) -> String {
     let params: Vec<&str> = def.inputs.iter().map(|p| p.name.text.as_str()).collect();
-    format!("({}) => {{{}}}", params.join(", "), def.body)
+    js_source_of(&params, &def.body)
+}
+
+/// [`js_source`] of its parameters' names and its body.
+pub fn js_source_of(params: &[&str], body: &str) -> String {
+    format!("({}) => {{{}}}", params.join(", "), body)
 }
 
 /// Lower a parsed text.
@@ -2524,10 +2529,20 @@ impl<'a> Lowerer<'a> {
     /// travel as one list; the engine's `{ value }` is read by `field`, once more per output when
     /// there are several. A budget instantiates the engine under it (its params), so the same
     /// body under two budgets is two units.
+    ///
+    /// A call that runs and can't give its value fails on its line (S2 step 5), as a throw does:
+    /// the composite takes its reach (a `trigger`, tied where it is placed, handed to the engine)
+    /// and gives `failed` last, the first of the engine's own failure (its fuel, its memory, a
+    /// trap: core's `module_failure`, in a js call's words by its `call` param) and the body's,
+    /// built from the engine's `{ error }` (a throw, a value that can't cross) by `fail`, reached
+    /// only where there is one: "the js call failed (threw): TypeError: ...".
     fn js_node(&mut self, def: &'a JsDef) -> R<Holon> {
         let name = def.name.text.as_str();
         for p in def.inputs.iter().chain(&def.outputs) {
             self.check_port_name(&p.name)?;
+            if p.name.text == TRIGGER || p.name.text == FAILED {
+                return err(p.name.span, format!("\"{}\" is a port every js function has of its own: pick another name", p.name.text));
+            }
         }
         let mut seen = HashSet::new();
         for p in def.inputs.iter().chain(&def.outputs) {
@@ -2564,6 +2579,20 @@ impl<'a> Lowerer<'a> {
         self.b.wire(&args, "out", &engine, "args").or_else(|e| err(def.span, e))?;
         let value = self.b.node("field", &[("name".into(), "value".into())], None).or_else(|e| err(def.span, e))?;
         self.b.wire(&engine, "result", &value, "record").or_else(|e| err(def.span, e))?;
+        // The body's own failure: the engine's `{ error }`, reached only where it is there.
+        let error = self.b.node("field", &[("name".into(), "error".into())], None).or_else(|e| err(def.span, e))?;
+        self.b.wire(&engine, "result", &error, "record").or_else(|e| err(def.span, e))?;
+        let words = format!("{}: ", holon_core::module_failed_words(Some(crate::modules::JS_ENGINE), "threw"));
+        let prefix = self.b.node("const", &[("value".into(), words), ("type".into(), "Text".into())], None).or_else(|e| err(def.span, e))?;
+        let message = self.b.node("add", &[], None).or_else(|e| err(def.span, e))?;
+        self.b.wire(&prefix, "out", &message, "a").or_else(|e| err(def.span, e))?;
+        self.b.wire(&error, "out", &message, "b").or_else(|e| err(def.span, e))?;
+        let threw = self.b.node("fail", &[], None).or_else(|e| err(def.span, e))?;
+        self.b.wire(&message, "out", &threw, "message").or_else(|e| err(def.span, e))?;
+        self.b.wire(&error, "out", &threw, TRIGGER).or_else(|e| err(def.span, e))?;
+        let failed = self.b.node("coalesce", &[], None).or_else(|e| err(def.span, e))?;
+        self.b.wire(&engine, FAILED, &failed, "a").or_else(|e| err(def.span, e))?;
+        self.b.wire(&threw, FAILED, &failed, "b").or_else(|e| err(def.span, e))?;
         let mut wiring_out: Vec<(String, String, String)> = Vec::new();
         if def.outputs.len() == 1 {
             wiring_out.push((value.clone(), "out".into(), def.outputs[0].name.text.clone()));
@@ -2574,10 +2603,14 @@ impl<'a> Lowerer<'a> {
                 wiring_out.push((f, "out".into(), p.name.text.clone()));
             }
         }
-        let wiring_in: Vec<(String, String, String)> = def.inputs.iter().zip(&arg_ports).map(|(p, port)| (p.name.text.clone(), args.clone(), port.clone())).collect();
-        let inputs: Vec<HolonPort> = def.inputs.iter().map(|p| HolonPort { name: p.name.text.clone(), unit: None }).collect();
-        let outputs: Vec<HolonPort> = def.outputs.iter().map(|p| HolonPort { name: p.name.text.clone(), unit: None }).collect();
-        for id in [&src, &args, &engine, &value] {
+        wiring_out.push((failed.clone(), "out".into(), FAILED.into()));
+        let mut wiring_in: Vec<(String, String, String)> = def.inputs.iter().zip(&arg_ports).map(|(p, port)| (p.name.text.clone(), args.clone(), port.clone())).collect();
+        wiring_in.push((TRIGGER.into(), engine.clone(), TRIGGER.into()));
+        let mut inputs: Vec<HolonPort> = def.inputs.iter().map(|p| HolonPort { name: p.name.text.clone(), unit: None }).collect();
+        inputs.push(HolonPort { name: TRIGGER.into(), unit: None });
+        let mut outputs: Vec<HolonPort> = def.outputs.iter().map(|p| HolonPort { name: p.name.text.clone(), unit: None }).collect();
+        outputs.push(HolonPort { name: FAILED.into(), unit: None });
+        for id in [&src, &args, &engine, &value, &error, &prefix, &message, &threw, &failed] {
             self.spans.insert(id.clone(), def.span);
         }
         let holon = self.b.end_holon_exact(name, &inputs, &outputs, &wiring_in, &wiring_out).or_else(|e| err(def.name.span, e))?;

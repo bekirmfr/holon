@@ -307,8 +307,10 @@ pub struct RunHead {
     pub route: Option<String>,
     pub method: Option<String>,
     pub status: Option<u16>,
-    /// Whether it failed: before it could settle, or (S2, 2f) a line of its handler failed outside
-    /// a `try`, where its record says so. Not why, which may say a value.
+    /// Whether it failed ([`ran_failed`]): before it could settle, a 5xx it answered (one its
+    /// handler answers on purpose too, as the editor counts it), or (S2, 2f) a line of its handler
+    /// failed outside a `try`, where its record says so. A 5xx of a run that waits isn't. Not
+    /// why, which may say a value.
     pub failed: bool,
     /// Whether it left a state a restore can put back (its `state_after`): not the state, nor its
     /// hash, which would let a guess at the state be checked (state.view's, R56).
@@ -333,7 +335,7 @@ impl From<&LogEntry> for RunHead {
             route: e.route.clone(),
             method: e.method.clone(),
             status: e.status,
-            failed: e.error.is_some() || e.says_uncaught(),
+            failed: ran_failed(e),
             left_state: e.state_after.is_some(),
             by: e.by.clone(),
             run_id: e.run_id.clone(),
@@ -1475,10 +1477,13 @@ struct LineAt {
     prev: String,
 }
 
-/// Whether a run failed: an error, a 5xx it answered (the editor's `runOutcome`, runs.ts), or a
-/// line of its handler that failed outside a `try`, where its record says so (2f).
+/// Whether a run failed: an error, a 5xx it answered (one its handler answers on purpose too)
+/// unless it waits at a waiting point, which is no failure (as an action's run is counted,
+/// deploy.rs), or a line of its handler that failed outside a `try`, where its record says so
+/// (2f). The one rule for the runs list, the changes list, the tallies and the editor's
+/// `runOutcome` (runs.ts).
 pub fn ran_failed(entry: &LogEntry) -> bool {
-    entry.error.is_some() || entry.status.is_some_and(|s| s >= 500) || entry.says_uncaught()
+    entry.error.is_some() || (entry.status.is_some_and(|s| s >= 500) && entry.parked.is_empty()) || entry.says_uncaught()
 }
 
 /// A line of a log file as [`lines_of`] reads it: its length, it opened with its entry, where it

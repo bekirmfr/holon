@@ -334,15 +334,18 @@ function failedReason(timeline: NodeTiming[] | undefined, path: number[]): strin
   return undefined;
 }
 
-/** The error a js engine's step answered with, when its one output is the engine's record
- *  (`{ error }`, or `{ value }` with no error): a body's exception, its position said as the
- *  body's (holon-author's agent.rs `engine_error`). */
+/** The error a js engine's step answered with, when its answer (its first output; a second,
+ *  where it has one, is its failure) is the engine's record: `{ error }` with where the engine
+ *  placed it (`line`, `col`, core's `js_answer`), or `{ value }` with no error. A body's
+ *  exception, its position said as the body's (holon-author's agent.rs `engine_error`). */
 function engineError(outputs: (WValue | null)[] | undefined): string | undefined {
-  if (outputs?.length !== 1) return undefined;
+  if (outputs === undefined || outputs.length < 1 || outputs.length > 2) return undefined;
   const [record] = outputs;
-  if (record?.type !== "Record" || !record.value.every(([k]) => k === "error" || k === "value")) return undefined;
-  const error = record.value.find(([k]) => k === "error")?.[1] as { value?: unknown } | null | undefined;
-  return typeof error?.value === "string" ? bodyPosition(error.value) : undefined;
+  if (record?.type !== "Record" || !record.value.every(([k]) => ["error", "value", "line", "col"].includes(k))) return undefined;
+  const field = (k: string) => (record.value.find(([f]) => f === k)?.[1] as { value?: unknown } | null | undefined)?.value;
+  const [error, line, col] = [field("error"), field("line"), field("col")];
+  if (typeof error !== "string") return undefined;
+  return typeof line === "number" && typeof col === "number" ? `${bodyPosition(error)} (the body's line ${line}, col ${col})` : bodyPosition(error);
 }
 
 /** The engine's position in a message, said as the body's, and only its first line

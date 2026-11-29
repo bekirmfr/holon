@@ -1007,6 +1007,11 @@ fn give_to_leaf(op: Op, name: &str, variadic: bool, args: Args<'_>, params: &[Pa
 /// The call's fuel is its own budget or what `observer` has left of the round's, the less
 /// ([`Observer::take_fuel`]), and what it didn't burn goes back. A call that runs out on the
 /// round's fuel gives nothing, with no reason of its own: the round fails, and says why.
+///
+/// A module placed with a [`crate::FAILED`] output last (S2 step 5) gives there, wherever it ran
+/// and gave no answer (each refusal above but an absent input and the round's fuel), its failure
+/// ([`crate::module_failure`]): one rule for every kind, the kind and the reason the engine gave.
+/// One placed with a [`crate::TRIGGER`] input last takes it as its reach; the module never sees it.
 pub(crate) fn run_module_outputs(
     bytes: &[u8],
     unit: &Unit,
@@ -1015,12 +1020,24 @@ pub(crate) fn run_module_outputs(
     observer: &mut impl Observer,
 ) -> (Vec<Option<Value>>, Option<String>) {
     let n = unit.outputs.len();
-    if inputs.len() != unit.inputs.len() || inputs.iter().any(Option::is_none) {
+    let failed_at = crate::failed_output(unit);
+    // The module's own ports: its trigger and its failure aside.
+    let given = unit.inputs.len() - usize::from(crate::takes_trigger(unit));
+    let answers = n - usize::from(failed_at.is_some());
+    let inputs = if inputs.len() == unit.inputs.len() { &inputs[..given] } else { inputs };
+    if inputs.len() != given || inputs.iter().any(Option::is_none) {
         return (vec![None; n], None);
     }
+    let failed = |kind: &'static str, reason: String| {
+        let mut outs = vec![None; n];
+        if let Some(at) = failed_at {
+            outs[at] = Some(crate::module_failure(unit, kind, &reason));
+        }
+        (outs, Some(reason))
+    };
     let limits = match crate::module::module_limits(&unit.params) {
         Ok(l) => l,
-        Err(e) => return (vec![None; n], Some(e.to_string())),
+        Err(e) => return failed("refused", e.to_string()),
     };
     let fuel = observer.take_fuel(limits.fuel);
     if fuel == 0 {
@@ -1032,10 +1049,15 @@ pub(crate) fn run_module_outputs(
     match ran.outputs {
         _ if short => (vec![None; n], None),
         Ok(outs) if outs.iter().flatten().any(crate::primitives::contains_effect) => {
-            (vec![None; n], Some("its answer holds an effect: a module computes values, and only a leaf builds an effect".into()))
+            failed("effect", "its answer holds an effect: a module computes values, and only a leaf builds an effect".into())
         }
-        Ok(outs) => ((0..n).map(|i| outs.get(i).cloned().flatten()).collect(), None),
-        Err(reason) => (vec![None; n], Some(reason)),
+        Ok(outs) => {
+            // The js engine's error as JavaScript's reads, its place beside it (`js_answer`).
+            let js = unit.params.iter().any(|p| p.name() == crate::CALL_PARAM && p.value() == Some("js"));
+            let out = |i: usize| outs.get(i).cloned().flatten().map(|v| if js && i == 0 { crate::js_answer(v) } else { v });
+            ((0..n).map(|i| if i < answers { out(i) } else { None }).collect(), None)
+        }
+        Err(f) => failed(f.kind, f.reason),
     }
 }
 
@@ -4734,7 +4756,7 @@ mod tests {
         fn run_module(&self, _bytes: &[u8], limits: &crate::ModuleLimits, inputs: &[Option<Value>]) -> crate::ModuleRun {
             self.calls.set(self.calls.get() + 1);
             if limits.fuel < self.cost {
-                return crate::ModuleRun { outputs: Err(format!("out of fuel ({} instructions)", limits.fuel)), burned: limits.fuel, out_of_fuel: true };
+                return crate::ModuleRun { outputs: Err(crate::ModuleFailed::new("fuel", format!("out of fuel ({} instructions)", limits.fuel))), burned: limits.fuel, out_of_fuel: true };
             }
             crate::ModuleRun { outputs: Ok(vec![inputs[0].clone()]), burned: self.cost, out_of_fuel: false }
         }
@@ -4835,6 +4857,64 @@ mod tests {
         // why, and the round goes on, charged what the call burned.
         let (outs, starved, calls) = run(&burner(1, COST - 1), &[Some(num(1.0))], 1000);
         assert_eq!((outs, starved.budget.out_of_fuel, starved.budget.fuel, starved.reasons, calls), (vec![None], false, 1000 - (COST - 1), 1, 1));
+    }
+
+    /// Guards: a module placed with a trigger last and `failed` last (S2 step 5) gives its failure
+    /// there, `{name: "Error", message}` in its fixed words, where it ran and gave no answer of
+    /// its own; and none where it wasn't reached (its trigger absent in a composite), was handed
+    /// nothing, or ran out of the round's fuel, which fails the run as the step limit does. The
+    /// words name the call only as its `call` param lists ([`crate::CALL_WORDS`]); the eager
+    /// oracle gives the same.
+    /// Why: a `js()` call that throws or runs out is a failure of its line, which a `catch (e)`
+    /// reads and which, caught by nothing, ends the handler; before, it was an absent value, and
+    /// a route answered 404 for it.
+    /// If it fails: `run_module_outputs` gives the failure on some ending and not another, or the
+    /// trigger reaches the module, or a composite runs a module whose trigger is absent.
+    #[test]
+    fn a_module_that_gives_no_answer_of_its_own_gives_its_failure() {
+        use crate::eager::eval_eager;
+        const COST: u64 = 7;
+        let any = |name: &str| Port { name: name.into(), ty: Type::Any };
+        let placed = |fuel: u64, call: Option<&str>| Unit {
+            params: [Some(Param::frozen("fuel", fuel.to_string())), call.map(|c| Param::frozen(crate::CALL_PARAM, c))].into_iter().flatten().collect(),
+            inputs: vec![any("in0"), any(crate::TRIGGER)],
+            outputs: vec![any("out"), any(crate::FAILED)],
+            ..burner(1, fuel)
+        };
+        let r = Burning { units: MapResolver::new(), cost: COST, calls: std::cell::Cell::new(0) };
+        let run = |unit: &Unit, inputs: &[Option<Value>], fuel: u64| {
+            r.calls.set(0);
+            let mut pooled = Pooled { budget: Budgeted::new(u64::MAX).with_fuel(fuel), reasons: 0 };
+            let outs = eval_observed(unit, inputs, &r, &mut pooled).into_vec();
+            (outs, pooled.budget.out_of_fuel, r.calls.get())
+        };
+        let failed = |words: &str| Some(crate::failure("Error", &format!("{words}: out of fuel ({} instructions)", COST - 1)));
+        let given = [Some(num(1.0)), Some(num(0.0))];
+        // Answered: its value, no failure; and the trigger never reaches the module.
+        assert_eq!(run(&placed(100, None), &given, 1000), (vec![Some(num(1.0)), None], false, 1));
+        // Out of its own fuel: the failure, in the words its `call` param lists, else a module's.
+        for (call, words) in [(None, "the module call failed (fuel)"), (Some("js"), "the js call failed (fuel)"), (Some("<b>made up</b>"), "the module call failed (fuel)")] {
+            let unit = placed(COST - 1, call);
+            assert_eq!(run(&unit, &given, 1000), (vec![None, failed(words)], false, 1), "{call:?}");
+            assert_eq!(eval_eager(&unit, &given, &r), vec![None, failed(words)], "the eager oracle, {call:?}");
+        }
+        // Out of the round's fuel: no failure of its own; the round says it ran out.
+        assert_eq!(run(&placed(100, None), &given, COST - 1), (vec![None, None], true, 1));
+        // Handed nothing: not called, no failure.
+        assert_eq!(run(&placed(COST - 1, None), &[None, Some(num(0.0))], 1000), (vec![None, None], false, 0));
+        // In a composite, its trigger wired: absent, not called and no failure; present, its failure.
+        let mut units = MapResolver::new();
+        let child = units.insert(placed(COST - 1, Some("js"))).unwrap();
+        let edges = (0..2).map(|i| Edge { from_child: BOUNDARY, from_port: i, to_child: 0, to_port: i }).chain((0..2).map(|i| Edge { from_child: 0, from_port: i, to_child: BOUNDARY, to_port: i })).collect();
+        let outer = Unit { body: UnitBody::Composite { children: vec![child], edges }, params: vec![], inputs: vec![any("x"), any("reach")], outputs: vec![any("out"), any("failed")] };
+        let r = Burning { units, cost: COST, calls: std::cell::Cell::new(0) };
+        let run = |inputs: &[Option<Value>]| {
+            r.calls.set(0);
+            let mut pooled = Pooled { budget: Budgeted::new(u64::MAX).with_fuel(1000), reasons: 0 };
+            (eval_observed(&outer, inputs, &r, &mut pooled).into_vec(), r.calls.get())
+        };
+        assert_eq!(run(&[Some(num(1.0)), None]), (vec![None, None], 0), "not reached");
+        assert_eq!(run(&given), (vec![None, failed("the js call failed (fuel)")], 1), "reached");
     }
 
     /// The leaves that test each item read their function's answer as JavaScript's ToBoolean,

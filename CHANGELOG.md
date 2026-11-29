@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+- **A js() body JavaScript refuses before it runs is refused by the flow.** A body that declares
+  `const a` twice, as in `const a = n` then `const a = n + 1`, passed `holon check` and deploy and
+  answered, where JavaScript refuses the whole function. Now the flow is refused at that line, with
+  what JavaScript says: ``JavaScript refuses this function before it runs: Identifier `a` has
+  already been declared``. The same goes for every mistake JavaScript finds before running a
+  function: a `let`, `const` or `class` declared twice, a parameter named twice in an arrow
+  function, a label used again inside itself, `import.meta` outside a module. The body is read as
+  the engine reads it, as a script that isn't strict unless it says `"use strict"`. `holon check`
+  says each such mistake once. Who notices: a flow whose js() body has one of these mistakes; none
+  of the samples does.
+
+- **fmt lays out a js() body whose block begins with `(`, `[` or a backtick.** In
+  `const add = (id, line) => { (out[id] = out[id] || []).push(line) }` inside a `js()` body,
+  `holon fmt`, `holon check` and deploy refused the flow as "a mistake in fmt". fmt writes a `;`
+  before such a line, as Prettier does without semicolons, and its own check read that `;` as one
+  more statement. Now the check reads it as JavaScript does, as nothing, and fmt writes
+  `{ ;(out[id] = out[id] || []).push(line) }`. A `;` that is a statement's whole body, as in
+  `if (x);`, still counts. Who notices: whoever writes such a line in a `js()` body.
+
+- **A js() call that can't give its value fails on its line, as a throw does.** In
+  `route.post("/score", (req) => ({ v: score(req.body) }))`, a `score` body that threw, returned a
+  `Map` or ran past its fuel gave no value, and the route answered 404 `{"error":"not found"}`
+  (or 400 `{"error":"no value to answer with"}`) with nothing saying why; a `try` around the call
+  never reached its `catch`. Now the call fails where it is: outside a
+  `try` the handler ends there and a route answers 500 with the failure's message, inside one
+  `catch (e)` reads it. The message says the call, the kind and what the engine said: `the js
+  call failed (threw): TypeError: …`, `the js call failed (fuel): out of fuel (200000000
+  instructions)`. A throw's error reads as JavaScript's `String(e)` would, without the engine's
+  place in the body; the run's record keeps that place, and explain says it as the body's line.
+  The kinds are threw, fuel, memory, trap, answer, effect and refused. A call not
+  reached, or handed a value that never arrived, still isn't made and gives no failure. Who
+  notices: every flow whose js() body throws or runs out, whose routes now answer 500 where they
+  answered 404, and whose runs are listed failed.
+
+- **A run that answered 500 is listed as failed.** A route that ended with a line nothing caught
+  answered 500 with the failure's message, and its run was listed `failed: false` in `holon runs`,
+  the deployment's list of runs and a value's history of changes, though the editor's run views
+  and the counts of runs called it failed. A route that answers a 5xx on purpose
+  (`return status(503, …)`) was listed the same way. Now each list calls a run failed by one rule:
+  an error, a 5xx it answered, or a line that failed outside a `try`. A run waiting for an approval
+  or an event isn't failed. The counts of a deployment's runs, and of an unrecorded handler's,
+  keep the same rule. Who notices: anyone who reads the list of runs, and a flow whose
+  routes answer 5xx on purpose, whose runs are now listed failed.
+
 - **A file sent where the connection fails says the connection failed, not that the file
   changed.** In `await api.put("/up", { file: files.file("a.txt") })`, a host that refused the
   connection made the call fail with `fetch failed (changed)` and the record said "the file

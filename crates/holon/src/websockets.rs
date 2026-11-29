@@ -280,7 +280,7 @@ impl Conn {
         let sends = unrecorded && run.performed.iter().chain(&run.progress).any(|(c, _)| matches!(c, Capability::ChannelSend(_) | Capability::MailSend(_)));
         let handed = calls::handed(&run.rounds);
         let duration_ms = started.1.elapsed().as_secs_f64() * 1000.0;
-        let counted = Counted { route: Some(&block.label), at_ms: started.0, duration_ms, status: status.unwrap_or(200), error: error.as_deref().or(uncaught.as_deref()) };
+        let counted = Counted { route: Some(&block.label), at_ms: started.0, duration_ms, status: status.unwrap_or(200), error: error.as_deref().or(uncaught.as_deref()), waits: false };
         let entry = || {
             let mut entry = run_entry_taking("websocket", started, &sourced, &mut run);
             entry.duration_ms = duration_ms;

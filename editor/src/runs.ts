@@ -83,13 +83,14 @@ export function runActions(e: LogEntry): { label: string; title: string; color: 
   return acts;
 }
 
-/** How a run ended: answered, failed (an error, a 5xx it answered, or a line of its handler that
- *  failed outside a `try`), or waiting for an approval or an event at a waiting point (a durable
- *  run's part). */
+/** How a run ended: answered, failed (an error, a 5xx it answered while not waiting, or a line of
+ *  its handler that failed outside a `try`: the server's `ran_failed`), or waiting for an approval
+ *  or an event at a waiting point (a durable run's part). */
 export type Outcome = "ok" | "failed" | "waiting";
 export function runOutcome(e: LogEntry): Outcome {
-  if (e.error !== null || (e.status ?? 0) >= 500 || uncaughtSaid(e) !== null) return "failed";
-  if ((e.parked ?? []).length > 0) return "waiting";
+  const waits = (e.parked ?? []).length > 0;
+  if (e.error !== null || ((e.status ?? 0) >= 500 && !waits) || uncaughtSaid(e) !== null) return "failed";
+  if (waits) return "waiting";
   return "ok";
 }
 

@@ -463,36 +463,36 @@ fn failure_words(failed: &Value) -> Option<String> {
     Some(format!("{}: {}", field("name")?, field("message")?))
 }
 
-/// The error a js engine's step answered with, when its one output is the engine's record
-/// (`{ error }`, or `{ value }` with no error): a body's exception, as the engine worded it.
+/// The error a js engine's step answered with, when its answer (its first output; a second,
+/// where it has one, is its failure) is the engine's record: `{ error }` with where the engine
+/// placed it (`line`, `col`, core's `js_answer`), or `{ value }` with no error. A body's
+/// exception as JavaScript words it, at the body's line: the engine counts lines in the source it
+/// was given, whose line 1 is the js statement's header line.
 fn engine_error(step: &Value) -> Option<String> {
     let outputs = step.get("outputs")?.as_array()?;
-    let [record] = outputs.as_slice() else { return None };
+    let record = match outputs.as_slice() {
+        [record] | [record, _] => record,
+        _ => return None,
+    };
     if record.get("type")?.as_str()? != "Record" {
         return None;
     }
     let fields = record.get("value")?.as_array()?;
     let keys: Vec<&str> = fields.iter().filter_map(|kv| kv.get(0)?.as_str()).collect();
-    if !keys.iter().all(|k| *k == "error" || *k == "value") {
+    if !keys.iter().all(|k| ["error", "value", "line", "col"].contains(k)) {
         return None;
     }
-    let error = fields.iter().find(|kv| kv.get(0).and_then(Value::as_str) == Some("error"))?;
-    Some(body_position(error.get(1)?.get("value")?.as_str()?))
-}
-
-/// The engine's position in a message, said as the body's: Boa writes `at line L, col C (native)`
-/// for a syntax error and `(unknown at :L:C)` for a frame, both counted in the source the engine
-/// was given, whose line 1 is the js statement's header line.
-fn body_position(message: &str) -> String {
-    let first = message.lines().next().unwrap_or(message).trim_end_matches(" (native)");
-    if let Some((head, tail)) = first.split_once(" (unknown at :") {
-        let (l, c) = tail.trim_end_matches(')').split_once(':').unwrap_or((tail, ""));
-        return format!("{head} (the body's line {l}, col {c})");
-    }
-    if let Some((head, tail)) = first.split_once(" at line ") {
-        return format!("{head} (the body's line {tail})");
-    }
-    first.to_string()
+    let field = |k: &str| fields.iter().find(|kv| kv.get(0).and_then(Value::as_str) == Some(k)).and_then(|kv| kv.get(1)?.get("value"));
+    // The engine's words as core splits them (`js_said`): a record that holds the place says it.
+    let (said, at) = holon_core::js_said(field("error")?.as_str()?);
+    let place = match (field("line").and_then(Value::as_f64), field("col").and_then(Value::as_f64)) {
+        (Some(l), Some(c)) => Some((l as u32, c as u32)),
+        _ => at,
+    };
+    Some(match place {
+        Some((l, c)) => format!("{said} (the body's line {l}, col {c})"),
+        None => said,
+    })
 }
 
 /// A node as a sentence names it: its leaf, and its one telling param (`field "author"`).
@@ -1440,7 +1440,7 @@ mod tests {
         };
         let answered = |fields: Value| json!({ "outputs": [{ "type": "Record", "value": fields }] });
         let failed = json!({ "effect": write, "level": "failed", "at": [0, 3], "from": [0, 2], "leaf": "js" });
-        let cases: [(&str, Value, Option<&crate::canvas::Node>, Option<Value>); 16] = [
+        let cases: [(&str, Value, Option<&crate::canvas::Node>, Option<Value>); 17] = [
             ("a read, by its key", json!({ "effect": write, "level": "read", "at": [0, 3], "from": [0, 1], "leaf": "collection_get", "read": 0 }), Some(&tasks), None),
             ("a read of a listing", json!({ "effect": write, "level": "read", "at": [0, 3], "from": [0, 1], "leaf": "collection_get", "read": 1 }), Some(&tasks), None),
             ("a read whose request the record doesn't keep", json!({ "effect": write, "level": "read", "at": [0, 3], "from": [0, 1], "leaf": "collection_get", "read": 7 }), Some(&tasks), None),
@@ -1459,6 +1459,12 @@ mod tests {
                 failed.clone(),
                 Some(&js),
                 Some(json!([engine(0, json!({ "reason": "an earlier round's" })), own(1), engine(1, answered(json!([["error", text("Error: not more than 0 (unknown at :3:11)")], ["value", null]])))])),
+            ),
+            (
+                "a failure, a body's exception as a js call's step gives it: the words, and its place apart",
+                failed.clone(),
+                Some(&js),
+                Some(json!([own(0), engine(0, answered(json!([["col", { "type": "Number", "value": 11 }], ["error", text("RangeError: not more than 0")], ["line", { "type": "Number", "value": 4 }], ["value", null]])))])),
             ),
             ("a failure, an answer that isn't the engine's", failed.clone(), Some(&js), Some(json!([own(0), engine(0, answered(json!([["error", text("refused")], ["status", { "type": "Number", "value": 0 }]])))]))),
             ("a failure, the engine's answer with a value and no error", failed.clone(), Some(&js), Some(json!([own(0), engine(0, answered(json!([["value", text("ok")]])))]))),

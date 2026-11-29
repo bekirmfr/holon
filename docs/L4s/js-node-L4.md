@@ -111,13 +111,16 @@ jsbody    = "{" <JavaScript source, balanced> "}"
 `holon score(a, b) -> (total, weight) js { body }` lowers to one composite:
 
 ```
-inputs:   a, b                                   (the declared ports, declared types)
+inputs:   a, b, trigger                          (the declared ports, then its reach)
 children: const{value: "<function source>"}      the source, as text
           list(a, b)                             the arguments, in declared order
-          engine<fuel, memory>(source, args)     the pinned engine module, §4
+          engine<fuel, memory, call: js>(source, args, trigger)
+                                                 the pinned engine module, §4
           field{total}(result.value)             one per declared output
           field{weight}(result.value)
-outputs:  total, weight
+          fail(<words> + result.error)           the body's own failure, reached on {error}
+          coalesce(engine.failed, fail.failed)   the call's failure (S2 step 5, §5)
+outputs:  total, weight, failed
 ```
 
 - **The function source** the `const` holds is `(a, b) => { body }`, assembled by the lowering
@@ -239,21 +242,25 @@ mapping, in both directions:
 | `Effect` | — | **never crosses, either way** (I7). The engine refuses `TAG_EFFECT` on input and cannot produce one: a `js` node is interior, it cannot source or sink |
 | — | `bigint`, `function`, `symbol`, `Date`, `Map`, `Set`, class instances, `Promise` | an error naming the kind: "a js node returned a Map; return an array or an object" |
 
-**Errors are values, then absence.** The engine's one output is a record, `{ value }` on success
-and `{ error: "<name>: <message> at line L" }` on a thrown exception, a compile error, or a
-value that cannot cross. The composite takes `.value`, so from the flow's side an error is an
-absent output, exactly like a failed guard or a `json_parse` of bad text, and `missing:` on a
-`respond` answers it. The run records the engine's whole output, so `explain` prints the error
-beside the statement ("`score` gave nothing: TypeError: estimates.reduce is not a function at
-line 2"), which is what the author needs and what a bare module cannot give. Fuel or memory
-exhaustion is reported by the engine hook, not the body, and prints as "`score` gave nothing:
-out of fuel (50M)".
+**Errors are failures, as a throw is (S2 step 5).** The engine's one output is a record, `{ value
+}` on success and `{ error: "<name>: <message> at line L" }` on a thrown exception, a compile
+error, or a value that cannot cross. The composite takes `.value` for its outputs, and builds
+its `failed` from `.error` with `fail`, reached only where there is one: `the js call failed
+(threw): TypeError: estimates.reduce is not a function …`. Where the engine itself gives no
+answer (its fuel, its memory, a trap, an answer that isn't a list of values, one holding an
+effect, a module it won't run), core gives the module's own failure there, in the words its
+`call` param names: `the js call failed (fuel): out of fuel (50000000 instructions)`. Either is
+the call's line failing: a `catch (e)` reads it, and outside a `try` it ends the handler, a route
+answering 500 with the message. The run records the engine's whole output, so `explain` still
+prints the reason beside the statement. Two endings are not the call's: a call handed a value
+that never arrived isn't made, and running out of the round's pooled `max_fuel` fails the run.
+Before this, an error was an absent output, and a route whose js call threw answered 404.
 
 ## 6. Totality, budgets, the manifest (I8)
 
 - Fuel and memory are the engine instance's frozen params (§3), metered by `wasmi` as
-  `wasm-module-L4.md` §3.5 says. A `while (true)` in a body runs out of fuel and is absent. A body
-  that allocates past the cap is absent. Both are recorded with the reason.
+  `wasm-module-L4.md` §3.5 says. A `while (true)` in a body runs out of fuel, and a body that
+  allocates past the cap runs out of memory: each fails its line (§5), the reason recorded.
 - The manifest gains nothing but what the module unit already contributes:
   `Limit(module_fuel=N)` and `Limit(module_memory=N)`, the **largest** budget any node in the
   flow declares. The approval dialog words them as one line: *runs code it carries, up to N

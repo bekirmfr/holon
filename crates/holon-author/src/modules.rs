@@ -33,18 +33,21 @@ pub fn engine_unit(name: &str, params: &[WParam]) -> Option<Unit> {
     Some(Unit {
         body: UnitBody::Module { bytes: holon_module::JS_ENGINE.to_vec() },
         params: params.iter().cloned().map(WParam::into_core).collect(),
-        inputs: vec![Port { name: "source".into(), ty: Type::Text }, Port { name: "args".into(), ty: Type::list_any() }],
-        outputs: vec![Port { name: "result".into(), ty: Type::Record }],
+        // Its reach last, and its failure (S2 step 5): reached, it answers or fails; not, neither.
+        inputs: vec![Port { name: "source".into(), ty: Type::Text }, Port { name: "args".into(), ty: Type::list_any() }, Port { name: holon_core::TRIGGER.into(), ty: Type::Any }],
+        outputs: vec![Port { name: "result".into(), ty: Type::Record }, Port { name: holon_core::FAILED.into(), ty: Type::Any }],
     })
 }
 
-/// The js engine under `fuel` and `memory` (a js node's defaults when not given).
+/// The js engine under `fuel` and `memory` (a js node's defaults when not given), its failure
+/// said as a js call's (`call: "js"`: "the js call failed (fuel): …", holon-core `CALL_WORDS`).
 pub fn js_engine_unit(fuel: Option<u64>, memory: Option<u64>) -> Unit {
-    use holon_core::{FUEL_PARAM, MEMORY_PARAM};
+    use holon_core::{CALL_PARAM, FUEL_PARAM, MEMORY_PARAM};
     use holon_module::{JS_DEFAULT_FUEL, JS_DEFAULT_MEMORY};
     let params = [
         WParam::frozen(FUEL_PARAM, &fuel.unwrap_or(JS_DEFAULT_FUEL).to_string()),
         WParam::frozen(MEMORY_PARAM, &memory.unwrap_or(JS_DEFAULT_MEMORY).to_string()),
+        WParam::frozen(CALL_PARAM, JS_ENGINE),
     ];
     engine_unit(JS_ENGINE, &params).expect("the js engine is in every build")
 }
@@ -80,10 +83,11 @@ pub fn restore_modules(entries: &[ModuleEntry], store: &mut MapResolver) -> Opti
     (!failed.is_empty()).then(|| failed.join("; "))
 }
 
-/// Whether `p` is a module's param as a document writes one (used by nothing but tests today).
+/// Whether `p` is a module's param as a document writes one: a budget, or the words its failure
+/// is said in (used by nothing but tests today).
 #[cfg(test)]
 pub(crate) fn is_budget(p: &holon_core::Param) -> bool {
-    matches!(p.name(), holon_core::FUEL_PARAM | holon_core::MEMORY_PARAM)
+    matches!(p.name(), holon_core::FUEL_PARAM | holon_core::MEMORY_PARAM | holon_core::CALL_PARAM)
 }
 
 #[cfg(test)]
@@ -97,7 +101,7 @@ mod tests {
         assert!(unit.params.iter().all(is_budget));
         let hash = to_hex(&hash_unit(&unit).unwrap());
         let entry = entry_of(&unit, &hash).unwrap();
-        assert_eq!((entry.engine.as_str(), entry.params.len()), (JS_ENGINE, 2));
+        assert_eq!((entry.engine.as_str(), entry.params.len()), (JS_ENGINE, 3));
         let mut store = MapResolver::new();
         assert_eq!(restore_modules(std::slice::from_ref(&entry), &mut store), None);
         assert_eq!(store.resolve(&hash_unit(&unit).unwrap()).map(|u| u.params.clone()), Some(unit.params.clone()));

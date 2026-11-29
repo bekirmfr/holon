@@ -1257,18 +1257,21 @@ pub(crate) fn log_run(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &
 pub(crate) const RAN_NOTHING: &str = "(ran nothing)";
 
 /// What counting an unrecorded run takes: its route (none: no route took it), when it ran, how
-/// long it took, its answer's status and its error, if any: it failed with an error, or a 5xx.
+/// long it took, its answer's status, its error, if any, and whether it waits at a waiting point.
 pub(crate) struct Counted<'a> {
     pub(crate) route: Option<&'a str>,
     pub(crate) at_ms: u64,
     pub(crate) duration_ms: f64,
     pub(crate) status: u16,
     pub(crate) error: Option<&'a str>,
+    pub(crate) waits: bool,
 }
 
 impl Counted<'_> {
+    /// The one rule a logged run's is ([`crate::recorder::ran_failed`]): an error (a line that
+    /// failed outside a `try` is given as one), or a 5xx it answered unless it waits.
     fn failed(&self) -> bool {
-        self.error.is_some() || self.status >= 500
+        self.error.is_some() || (self.status >= 500 && !self.waits)
     }
 }
 
@@ -1482,7 +1485,7 @@ fn push_run(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, mut e
     let (log, channels, permit, folders, session, level, only_counted) = {
         let mut table = deployments.lock().unwrap();
         let dep = table.get_mut(slug)?;
-        let counted = Counted { route: entry.route.as_deref(), at_ms: entry.at_ms, duration_ms: entry.duration_ms, status: entry.status.unwrap_or(200), error: entry.error.as_deref().or(entry.uncaught.as_deref().filter(|_| entry.says_uncaught())) };
+        let counted = Counted { route: entry.route.as_deref(), at_ms: entry.at_ms, duration_ms: entry.duration_ms, status: entry.status.unwrap_or(200), error: entry.error.as_deref().or(entry.uncaught.as_deref().filter(|_| entry.says_uncaught())), waits: !entry.parked.is_empty() };
         let (level, only_counted) = count_if_unrecorded(dep, &counted, declared, |e| redactor.text(e));
         let session = dep.life.sessions.last().map_or(0, |s| s.number);
         (Arc::clone(&dep.log), Arc::clone(&dep.channels), Arc::clone(&dep.permit), Arc::clone(&dep.folders), session, level, only_counted)

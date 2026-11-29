@@ -370,6 +370,83 @@
         "leaf": "js",
         "level": "failed"
       },
+      "says": "js failed: RangeError: not more than 0 (the body's line 4, col 11)",
+      "timeline": [
+        {
+          "end_us": 1,
+          "outputs": [
+            null
+          ],
+          "path": [
+            0,
+            2
+          ],
+          "round": 0,
+          "start_us": 0
+        },
+        {
+          "end_us": 1,
+          "outputs": [
+            {
+              "type": "Record",
+              "value": [
+                [
+                  "col",
+                  {
+                    "type": "Number",
+                    "value": 11
+                  }
+                ],
+                [
+                  "error",
+                  {
+                    "type": "Text",
+                    "value": "RangeError: not more than 0"
+                  }
+                ],
+                [
+                  "line",
+                  {
+                    "type": "Number",
+                    "value": 4
+                  }
+                ],
+                [
+                  "value",
+                  null
+                ]
+              ]
+            }
+          ],
+          "path": [
+            0,
+            2,
+            1
+          ],
+          "round": 0,
+          "start_us": 0
+        }
+      ],
+      "what": "a failure, a body's exception as a js call's step gives it: the words, and its place apart"
+    },
+    {
+      "from": {
+        "name": "js",
+        "params": []
+      },
+      "note": {
+        "at": [
+          0,
+          3
+        ],
+        "effect": "StateWrite(\"g\")",
+        "from": [
+          0,
+          2
+        ],
+        "leaf": "js",
+        "level": "failed"
+      },
       "says": "js failed",
       "timeline": [
         {

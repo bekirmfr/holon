@@ -474,7 +474,8 @@ draw();
 // (white, black, draw or ""), result, material, turn, legal (each legal move, SAN and
 // coordinates), last, seen (each position's key, the start's first: the repetitions, and the
 // page's history)}, and when Black is to move its fallback, the move the rules choose for it.
-// A move that isn't legal, or any move once the game is over, throws, so the board is absent.
+// A move that isn't legal, or any move once the game is over, throws: the call fails on its line,
+// and /move's catch answers 400 with why.
 const rules = js(
   function next(board, move) {
     const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
@@ -1196,7 +1197,14 @@ route.get("/game", () => games["current"] ?? rules(opponent(""), ""))
 // the player goes into the chat, and comes back as aside.
 route.post("/move", async (req) => {
   const board = games["current"] ?? rules(opponent(""), "")
-  const mine = rules(board, player(board, req.json.move))
+  // A move the rules refuse fails in player() or rules(), as a throw does: 400 with why. Nothing
+  // below is made of a board they never gave: no call to Gemini, nothing written.
+  let mine
+  try {
+    mine = rules(board, player(board, req.json.move))
+  } catch (e) {
+    return status(400, { error: e ? e.message : "a move is a text: e2e4, or Nf3" })
+  }
   // Gemini's answer, or, where the call got no answer (the fetch fails), why, for choose.
   let asked
   try {
@@ -1212,7 +1220,7 @@ route.post("/move", async (req) => {
   const kept = remember(games["chat"] ?? [], pick.aside, now)
   games["current"] = theirs
   games["chat"] = kept.talk
-  return { ...theirs, aside: kept.last ?? {} } ?? status(400)
+  return { ...theirs, aside: kept.last ?? {} }
 })
 
 // A line of chat, and the Sphinx's reply, streamed to the page as it comes (the channel replies)
@@ -1231,9 +1239,14 @@ route.post("/chat", (req) => {
   } catch (e) {
     sent = { status: 0, error: e.message }
   }
-  const kept = remember(talk, hear(sent ?? { status: 0 }, req.json.line), now)
-  games["chat"] = kept.talk
-  return { reply: kept.last.agent } ?? status(400)
+  // An empty line fails in hear(), as a throw does: 400 with why, and the chat is kept as it was.
+  try {
+    const kept = remember(talk, hear(sent ?? { status: 0 }, req.json.line), now)
+    games["chat"] = kept.talk
+    return { reply: kept.last.agent }
+  } catch (e) {
+    return status(400, { error: e ? e.message : "the chat line is empty" })
+  }
 })
 
 // The Sphinx's chat replies, as they stream.
@@ -1242,8 +1255,12 @@ route.get("/replies", () => replies.subscribe())
 // A new game against the model asked for (the first one offered when none is), with a fresh chat.
 // A model the game doesn't offer answers 400, and nothing changes.
 route.post("/new", (req) => {
-  const fresh = rules(opponent(req.json.model ?? ""), "")
-  games["current"] = fresh
-  games["chat"] = fresh.status === "playing" ? [] : undefined
-  return fresh ?? status(400)
+  try {
+    const fresh = rules(opponent(req.json.model ?? ""), "")
+    games["current"] = fresh
+    games["chat"] = fresh.status === "playing" ? [] : undefined
+    return fresh
+  } catch (e) {
+    return status(400, { error: e ? e.message : "a model this game offers" })
+  }
 })
