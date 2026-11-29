@@ -2,13 +2,10 @@
 name = "holon-wasm"
 version = "0.1.0"
 edition = "2024"
-# Keep this line: the release build packs the LICENSE this line makes wasm-pack write. dist takes
-# holon's license-file ("../../LICENSE") from the repository's root, two folders above the
-# checkout, and the only file there is the copy wasm-pack leaves when it builds this crate for the
-# editor. Without the line every release build fails at "failed to copy asset from ../../LICENSE"
-# (0.1.0-rc.38's first build). That copy is empty on Linux and macOS, so their archives carry an
-# empty LICENSE: to be fixed in dist's setup, not here.
-license-file = "../../LICENSE"
+# No license-file here, though the crate is under the repository's LICENSE as the others are:
+# wasm-pack copies that file into its out dir by the same relative path, which from
+# ../../editor/wasm is the LICENSE itself, and on Linux and macOS the copy emptied it before the
+# release was packed (0.1.0-rc.36's Linux archive carried an empty LICENSE).
 publish = false
 
 [lib]
