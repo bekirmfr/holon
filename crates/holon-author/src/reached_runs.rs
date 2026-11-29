@@ -477,6 +477,11 @@ impl Resolver for Sourcing<'_> {
             _ => None,
         }
     }
+    // A js call runs in the engine, as on a server: one refused for want of an engine fails its
+    // line (S2 step 5), which a run on a server never meets.
+    fn run_module(&self, bytes: &[u8], limits: &holon_core::ModuleLimits, inputs: &[Option<Value>]) -> holon_core::ModuleRun {
+        holon_module::WithEngine::new(self.store, holon_module::shared()).run_module(bytes, limits, inputs)
+    }
 }
 
 /// Every site of `w` on every run of every handler: each handler run on each of `given(handler)`,
