@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A text saved with Windows line endings is the same flow.** A flow with a `js()` function
+  whose body runs over several lines, saved with `\r\n` line endings (as a Windows editor or git's
+  autocrlf saves it), was refused by `holon check` and deploy: "written back from its steps, this
+  text reads as another flow". The body kept its `\r`s, and Holon's check writes lines back with
+  `\n`. Now a text is read with every line ending as `\n`, as JavaScript reads `\r\n` and a lone
+  `\r`, so such a copy is taken and is the same flow as its `\n` copy. Who notices: whoever saves
+  flows with Windows line endings; such a text was refused before, so no deployed flow changes.
+
 - **A js() call fed a read, inside a branch, is taken.** In
   `return req.json.go ? tree(areas.list({ limit: 10 })) : "no"`, where `tree` is a `js()`
   function, `holon check` and deploy refused the flow: "written back from its steps, this text
