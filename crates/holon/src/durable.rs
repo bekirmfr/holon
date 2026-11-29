@@ -150,14 +150,9 @@ pub(crate) struct RunWaits {
     /// The databases this run may read, and how much it has read (databases.rs); none outside a
     /// run.
     pub(crate) databases: Option<databases::Readable>,
-    /// The collection and file reads it made, each once, with what each answered.
+    /// The collection and file reads it made, each once, with what each answered, or why it
+    /// failed.
     pub(crate) reads: Vec<collections::Read>,
-    /// Why a read failed the run (a file too big, a folder not bound…), if one did: the run's
-    /// error, as it starts (`folders::READ_FAILED`, `databases::READ_FAILED`).
-    pub(crate) failed: Option<String>,
-    /// The path of the read that failed it: a secret may have chosen what it asked for, and then
-    /// why it failed is withheld (firing.rs).
-    pub(crate) failed_at: Option<Vec<u32>>,
     /// The keys this attempt holds (claims.rs), and what it needs to claim more; none for a run
     /// without state, a resumed part, or the attempt that runs holding the state's lock.
     pub(crate) claiming: Option<claims::Claiming>,
@@ -188,38 +183,31 @@ impl Waits for RunWaits {
             None => holon_host::Claim::Held,
         }
     }
-    fn read(&mut self, path: &[u32], request: &Value) -> Option<Value> {
-        // A round evaluates again what an earlier one did: the same read, the same answer.
+    fn read(&mut self, path: &[u32], request: &Value) -> Result<Option<Value>, String> {
+        // A round evaluates again what an earlier one did: the same read, the same answer (the
+        // same failure).
         if let Some(seen) = self.reads.iter().find(|r| r.path == path && &r.request == request) {
-            return seen.answer.clone();
+            return seen.as_read().map_err(str::to_string);
         }
         let is_file = matches!(request, Value::Record(r) if r.contains_key("folder"));
         let is_database = matches!(request, Value::Record(r) if r.contains_key("database"));
-        let (answer, file) = if is_file {
-            match self.files.as_mut().map(|f| f.answer(request, true)) {
-                Some(Ok(seen)) => seen,
-                Some(Err(e)) => {
-                    self.failed_at.get_or_insert_with(|| path.to_vec());
-                    self.failed.get_or_insert(format!("{}{e}", folders::READ_FAILED));
-                    (None, None)
-                }
-                None => (None, None),
-            }
+        // A read it couldn't do fails the read, on its line (S2 step 4): the kind is the
+        // failure's, in fixed words; why, in the host's own, only the run's record of the read.
+        let done: Result<(Option<Value>, Option<folders::Seen>), folders::ReadError> = if is_file {
+            self.files.as_mut().map_or(Ok((None, None)), |f| f.answer(request, true))
         } else if is_database {
-            match self.databases.as_mut().map(|d| d.answer(request)) {
-                Some(Ok(answer)) => (answer, None),
-                Some(Err(e)) => {
-                    self.failed_at.get_or_insert_with(|| path.to_vec());
-                    self.failed.get_or_insert(format!("{}{e}", databases::READ_FAILED));
-                    (None, None)
-                }
-                None => (None, None),
-            }
+            self.databases.as_mut().map_or(Ok(None), |d| d.answer(request)).map(|answer| (answer, None))
         } else {
-            (self.collections.as_ref().and_then(|c| c.answer(request)), None)
+            self.collections.as_ref().map_or(Ok(None), |c| c.answer(request)).map(|answer| (answer, None))
         };
-        self.reads.push(collections::Read { path: path.to_vec(), request: request.clone(), answer: answer.clone(), file });
-        answer
+        let (answer, file, failed) = match done {
+            Ok((answer, file)) => (answer, file, None),
+            Err(e) => (None, None, Some(e)),
+        };
+        let read = collections::Read { path: path.to_vec(), request: request.clone(), answer, file, failed };
+        let said = read.as_read().map_err(str::to_string);
+        self.reads.push(read);
+        said
     }
     fn event(&self, name: &str) -> Option<Value> {
         self.events.get(name).cloned()

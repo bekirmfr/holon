@@ -195,9 +195,41 @@ pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub(crate) const LOG_INLINE_BYTES: u64 = 4 * 1024;
 /// The most files a listing looks at.
 const MAX_WALK: usize = 100_000;
-/// What the error of a run whose file read failed starts with: such a run answers 500, not what
-/// it computed from nothing.
-pub(crate) const READ_FAILED: &str = "a file read failed: ";
+/// A read the host could not do (a file's, a database's, a collection's): the kind of what kept it
+/// from it, one of core's `READ_KINDS`, which the read's failure names in fixed words, and why in
+/// the host's own (a file's name, a table, the engine's or the system's words), which only the
+/// run's record of the read keeps (S2 step 4). Every error a read can meet is one of these, by its
+/// type: a reason the host adds later fails the read as these do.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReadError {
+    pub(crate) kind: &'static str,
+    pub(crate) why: String,
+}
+
+impl ReadError {
+    pub(crate) fn new(kind: &'static str, why: impl Into<String>) -> ReadError {
+        ReadError { kind, why: why.into() }
+    }
+
+    /// Why, given in the host's words, as one of kind `kind`: for `map_err`.
+    pub(crate) fn of(kind: &'static str) -> impl Fn(String) -> ReadError {
+        move |why| ReadError { kind, why }
+    }
+}
+
+/// Said where it goes on as text (a server's line, a copy, a serve): why, in the host's words.
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+/// Where a read's error goes on as text (a copy, a serve, a test): why, in the host's words.
+impl From<ReadError> for String {
+    fn from(e: ReadError) -> String {
+        e.why
+    }
+}
 /// What the error of a run whose file write didn't land starts with (a folder past its cap, a
 /// copy whose source changed): such a run answers 500, not what it said it did.
 pub(crate) const WRITE_FAILED: &str = "not every write landed: ";
@@ -546,8 +578,8 @@ impl Scoped {
     }
 
     /// File `file` of folder `name`, opened, and its metadata: none if there is no such file.
-    pub(crate) fn open_file(&self, name: &str, file: &str) -> Result<Option<(std::fs::File, std::fs::Metadata)>, String> {
-        let folder = self.folder(name)?;
+    pub(crate) fn open_file(&self, name: &str, file: &str) -> Result<Option<(std::fs::File, std::fs::Metadata)>, ReadError> {
+        let folder = self.folder(name).map_err(ReadError::of("not_bound"))?;
         let Some(placed) = existing(&folder.path, file)? else { return Ok(None) };
         // A folder is no file (Windows won't open one as a file at all).
         if placed.path.is_dir() {
@@ -565,9 +597,9 @@ impl Scoped {
         let f = match options.open(&placed.path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("{name}/{file} can't be read: {e}")),
+            Err(e) => return Err(ReadError::new("io", format!("{name}/{file} can't be read: {e}"))),
         };
-        let meta = f.metadata().map_err(|e| format!("{name}/{file}: {e}"))?;
+        let meta = f.metadata().map_err(|e| ReadError::new("io", format!("{name}/{file}: {e}")))?;
         if !meta.is_file() {
             return Ok(None);
         }
@@ -575,22 +607,22 @@ impl Scoped {
     }
 
     /// The bytes of file `file` in folder `name`: none if there is no such file; refused past `max`.
-    pub(crate) fn read(&self, name: &str, file: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn read(&self, name: &str, file: &str, max: u64) -> Result<Option<Vec<u8>>, ReadError> {
         let Some((f, meta)) = self.open_file(name, file)? else { return Ok(None) };
         if meta.len() > max {
-            return Err(format!("{name}/{file} is {} bytes: more than the {max} a run reads; read a handle, lines or a slice of it", meta.len()));
+            return Err(ReadError::new("too_large", format!("{name}/{file} is {} bytes: more than the {max} a run reads; read a handle, lines or a slice of it", meta.len())));
         }
         let mut bytes = Vec::new();
-        f.take(max + 1).read_to_end(&mut bytes).map_err(|e| format!("{name}/{file} can't be read: {e}"))?;
+        f.take(max + 1).read_to_end(&mut bytes).map_err(|e| ReadError::new("io", format!("{name}/{file} can't be read: {e}")))?;
         Ok(Some(bytes))
     }
 
     /// A handle to file `file` of folder `name`, of any size: `{folder, name, size, hash,
     /// modified}`, its bytes hashed and nothing kept. None if there is no such file.
-    pub(crate) fn handle(&self, name: &str, file: &str) -> Result<Option<Value>, String> {
+    pub(crate) fn handle(&self, name: &str, file: &str) -> Result<Option<Value>, ReadError> {
         let Some((mut f, meta)) = self.open_file(name, file)? else { return Ok(None) };
         let mut hasher = blake3::Hasher::new();
-        let size = std::io::copy(&mut f, &mut hasher).map_err(|e| format!("{name}/{file} can't be read: {e}"))?;
+        let size = std::io::copy(&mut f, &mut hasher).map_err(|e| ReadError::new("io", format!("{name}/{file} can't be read: {e}")))?;
         Ok(Some(Value::Record(BTreeMap::from([
             ("folder".to_string(), Value::Text(name.to_string())),
             ("name".to_string(), Value::Text(file.to_string())),
@@ -603,16 +635,16 @@ impl Scoped {
     /// Part of file `file` of folder `name` (`span`), up to `max` bytes: none if there is no such
     /// file. With `prove`, the whole file is hashed and the range comes with what proves it part of
     /// the file (ranges.rs); without, only the range is read.
-    pub(crate) fn range(&self, name: &str, file: &str, span: Span, max: u64, prove: bool) -> Result<Option<RangeRead>, String> {
+    pub(crate) fn range(&self, name: &str, file: &str, span: Span, max: u64, prove: bool) -> Result<Option<RangeRead>, ReadError> {
         let Some((mut f, meta)) = self.open_file(name, file)? else { return Ok(None) };
         let size = meta.len();
-        let e = |e: std::io::Error| format!("{name}/{file} can't be read: {e}");
+        let e = |e: std::io::Error| ReadError::new("io", format!("{name}/{file} can't be read: {e}"));
         let (start, end) = match span {
             Span::Lines { from, limit } => ranges::line_span(&mut f, size, from, limit).map_err(e)?,
             Span::Slice { offset, length } => ranges::slice_span(size, offset, length),
         };
         if end - start > max {
-            return Err(format!("{name}/{file}: the {} bytes asked for are more than the {max} a run reads", end - start));
+            return Err(ReadError::new("too_large", format!("{name}/{file}: the {} bytes asked for are more than the {max} a run reads", end - start)));
         }
         if !prove {
             let mut bytes = vec![0u8; (end - start) as usize];
@@ -628,8 +660,8 @@ impl Scoped {
 
     /// Up to `limit` files of folder `name` in name order, by name (a path inside it, `/` between
     /// folders): those starting with `prefix`, after `after`. Each is `{size, hash, modified}`.
-    pub(crate) fn list(&self, name: &str, prefix: &str, after: Option<&str>, limit: usize) -> Result<BTreeMap<String, Value>, String> {
-        let folder = self.folder(name)?;
+    pub(crate) fn list(&self, name: &str, prefix: &str, after: Option<&str>, limit: usize) -> Result<BTreeMap<String, Value>, ReadError> {
+        let folder = self.folder(name).map_err(ReadError::of("not_bound"))?;
         let mut names = Vec::new();
         walk(&folder.path, name, "", &mut names)?;
         names.retain(|n| n.starts_with(prefix) && after.is_none_or(|a| n.as_str() > a));
@@ -638,10 +670,10 @@ impl Scoped {
         let mut files = BTreeMap::new();
         for n in names {
             let path = folder.path.join(&n);
-            let meta = std::fs::metadata(&path).map_err(|e| format!("{name}/{n}: {e}"))?;
+            let meta = std::fs::metadata(&path).map_err(|e| ReadError::new("io", format!("{name}/{n}: {e}")))?;
             let item = BTreeMap::from([
                 ("size".to_string(), Value::Number(meta.len() as f64)),
-                ("hash".to_string(), Value::Text(hash_of(&path).map_err(|e| format!("{name}/{n}: {e}"))?)),
+                ("hash".to_string(), Value::Text(hash_of(&path).map_err(|e| ReadError::new("io", format!("{name}/{n}: {e}")))?)),
                 ("modified".to_string(), Value::Number(modified(&meta) as f64)),
             ]);
             files.insert(n, Value::Record(item));
@@ -1201,20 +1233,26 @@ fn pinned_paths() -> bool {
 
 /// The file `name` names in `root`, if there is one: refused if a link on its way (or it) leads
 /// out of `root` (on Linux, if there is a link on its way at all).
-fn existing(root: &Path, name: &str) -> Result<Option<Placed>, String> {
+fn existing(root: &Path, name: &str) -> Result<Option<Placed>, ReadError> {
     // A name no file can have (a `:`, a `<`, `CON`) names no file there, as a route's path may
-    // (`/Talk:Page`); one that would lead out of the folder fails the run, as a write's does.
+    // (`/Talk:Page`); one that would lead out of the folder fails the read, as a write's does.
     if let Some(why) = bad_file_name(name) {
         let leads_out = name.starts_with('/') || name.contains('\\') || name.split('/').any(|s| s.is_empty() || s == "." || s == "..");
-        return if leads_out { Err(why) } else { Ok(None) };
+        return if leads_out { Err(ReadError::new("bad_name", why)) } else { Ok(None) };
     }
     #[cfg(target_os = "linux")]
     if pinned_paths() {
-        let Some((dir, last)) = walk_beneath(root, name, false)? else { return Ok(None) };
+        // Walked to with no link followed: one on the way, or a file where a folder is, is the
+        // name's fault; anything else the system's.
+        let walked = walk_beneath(root, name, false).map_err(|why| {
+            let named_wrong = why.contains("leads outside") || why.contains("can't name a file") || why.contains("is a file, not a folder");
+            ReadError::new(if named_wrong { "bad_name" } else { "io" }, why)
+        })?;
+        let Some((dir, last)) = walked else { return Ok(None) };
         let placed = through(dir, &last);
         return match std::fs::symlink_metadata(&placed.path) {
             Err(_) => Ok(None),
-            Ok(m) if m.file_type().is_symlink() => Err(link_refused(name)),
+            Ok(m) if m.file_type().is_symlink() => Err(ReadError::new("bad_name", link_refused(name))),
             Ok(_) => Ok(Some(placed)),
         };
     }
@@ -1222,9 +1260,9 @@ fn existing(root: &Path, name: &str) -> Result<Option<Placed>, String> {
     if std::fs::symlink_metadata(&joined).is_err() {
         return Ok(None);
     }
-    let at = canonical(&joined).map_err(|e| format!("{name}: {e}"))?;
+    let at = canonical(&joined).map_err(|e| ReadError::new("io", format!("{name}: {e}")))?;
     if !at.starts_with(root) {
-        return Err(format!("{name:?} leads outside its folder"));
+        return Err(ReadError::new("bad_name", format!("{name:?} leads outside its folder")));
     }
     Ok(Some(Placed { path: at, _dir: None }))
 }
@@ -1294,8 +1332,8 @@ pub(crate) fn files_in(dir: &Path) -> Result<BTreeMap<String, PathBuf>, String> 
 /// Every file under `dir` (as `/`-separated names after `under`) a flow may name. Links are never
 /// followed, so a listing never leaves the folder. One of its folders that can't be read is named
 /// as the flow names it, `folder` and what is under it (`named`).
-fn walk(dir: &Path, folder: &str, under: &str, names: &mut Vec<String>) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{} can't be listed: {e}", named(folder, under)))?;
+fn walk(dir: &Path, folder: &str, under: &str, names: &mut Vec<String>) -> Result<(), ReadError> {
+    let entries = std::fs::read_dir(dir).map_err(|e| ReadError::new("io", format!("{} can't be listed: {e}", named(folder, under))))?;
     for entry in entries.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
         let Some(base) = entry.file_name().to_str().map(str::to_string) else { continue };
@@ -1305,7 +1343,7 @@ fn walk(dir: &Path, folder: &str, under: &str, names: &mut Vec<String>) -> Resul
         } else if kind.is_file() && bad_file_name(&name).is_none() {
             names.push(name);
             if names.len() > MAX_WALK {
-                return Err(format!("the folder has more than {MAX_WALK} files: list a part of it (prefix)"));
+                return Err(ReadError::new("too_many", format!("the folder has more than {MAX_WALK} files: list a part of it (prefix)")));
             }
         }
     }
@@ -1809,10 +1847,10 @@ impl Readable {
     }
 
     /// One more file read: refused past `max_files_per_run`.
-    fn one_more_file(&mut self) -> Result<(), String> {
+    fn one_more_file(&mut self) -> Result<(), ReadError> {
         self.files += 1;
         if self.files > self.limits.max_files_per_run {
-            return Err(format!("a run reads at most {} files (max_files_per_run)", self.limits.max_files_per_run));
+            return Err(ReadError::new("too_many", format!("a run reads at most {} files (max_files_per_run)", self.limits.max_files_per_run)));
         }
         Ok(())
     }
@@ -1826,15 +1864,15 @@ impl Readable {
 
     /// The answer to `request` (`{folder, read}`, and `bytes: true` for its bytes, `{folder, list}`,
     /// `{folder, handle}`, `{folder, lines}` or `{folder, slice}`), and for a read, what it saw: an
-    /// error fails the run (a folder not granted or not bound, a name that leaves it, a file too big
-    /// or, read as text, not text). With `keep`, a big file is put in the blob store, and a range is
-    /// proved part of its file; without (checking a run before it commits), only what it answers is
-    /// read.
-    pub(crate) fn answer(&mut self, request: &Value, keep: bool) -> Result<(Option<Value>, Option<Seen>), String> {
+    /// error is a read it could not do, which fails the read (a folder not granted or not bound, a
+    /// name that leaves it, a file too big or, read as text, not text; S2 step 4). With `keep`, a
+    /// big file is put in the blob store, and a range is proved part of its file; without (checking
+    /// a run before it commits), only what it answers is read.
+    pub(crate) fn answer(&mut self, request: &Value, keep: bool) -> Result<(Option<Value>, Option<Seen>), ReadError> {
         let Value::Record(r) = request else { return Ok((None, None)) };
         let Some(name) = text(r, "folder") else { return Ok((None, None)) };
         if !self.granted.contains(name) {
-            return Err(format!("the folder {name:?} isn't granted to this deployment"));
+            return Err(ReadError::new("not_granted", format!("the folder {name:?} isn't granted to this deployment")));
         }
         if let Some(file) = text(r, "handle") {
             self.one_more_file()?;
@@ -1859,7 +1897,7 @@ impl Readable {
             let Some(read) = self.folders.range(name, file, span, max, keep).map_err(|e| past(e, limit))? else { return Ok((None, None)) };
             self.read_bytes += read.bytes.len() as u64;
             let (start, end) = (read.start, read.end);
-            let text = String::from_utf8(read.bytes).map_err(|_| format!("{name}/{file} bytes {start}..{end} aren't text (UTF-8): read a handle of it"))?;
+            let text = String::from_utf8(read.bytes).map_err(|_| ReadError::new("not_text", format!("{name}/{file} bytes {start}..{end} aren't text (UTF-8): read a handle of it")))?;
             let answer = range_answer(lines, &text);
             if !keep {
                 return Ok((Some(answer), None));
@@ -1867,7 +1905,7 @@ impl Readable {
             let kept = self.folders.get(name).map_or(Keep::Bytes, |f| f.keep).keeps_bytes();
             let inline = kept && text.len() as u64 <= LOG_INLINE_BYTES;
             let blob = if kept && !inline {
-                Some(self.folders.all.blobs.put(text.as_bytes()).map_err(|e| format!("{name}/{file} can't be kept: {e}"))?)
+                Some(self.folders.all.blobs.put(text.as_bytes()).map_err(|e| ReadError::new("not_kept", format!("{name}/{file} can't be kept: {e}")))?)
             } else {
                 None
             };
@@ -1892,12 +1930,12 @@ impl Readable {
             // Read as bytes (`file_read_bytes`), a file answers them whatever they are.
             let as_bytes = reads_bytes(r);
             if !as_bytes && std::str::from_utf8(&bytes).is_err() {
-                return Err(format!("{name}/{file} isn't text (UTF-8)"));
+                return Err(ReadError::new("not_text", format!("{name}/{file} isn't text (UTF-8)")));
             }
             let kept = self.folders.get(name).map_or(Keep::Bytes, |f| f.keep).keeps_bytes();
             let inline = kept && size <= LOG_INLINE_BYTES;
             let blob = if keep && kept && !inline {
-                Some(self.folders.all.blobs.put(&bytes).map_err(|e| format!("{name}/{file} can't be kept: {e}"))?)
+                Some(self.folders.all.blobs.put(&bytes).map_err(|e| ReadError::new("not_kept", format!("{name}/{file} can't be kept: {e}")))?)
             } else {
                 None
             };
@@ -1920,8 +1958,11 @@ pub(crate) fn reads_bytes(request: &BTreeMap<String, Value>) -> bool {
 }
 
 /// A read refused for its size, saying which limit refused it.
-fn past(e: String, limit: &str) -> String {
-    if e.contains("more than the") { format!("{e} ({limit})") } else { e }
+fn past(e: ReadError, limit: &str) -> ReadError {
+    match e.kind {
+        "too_large" => ReadError { why: format!("{} ({limit})", e.why), ..e },
+        _ => e,
+    }
 }
 
 /// Why a run's file writes are past its limits, if they are: what it writes and copies (a copy
@@ -2108,7 +2149,7 @@ pub(crate) fn files_since(folders: &Scoped, before: &[LogEntry], since: &[LogEnt
                 ),
                 _ => (None, None),
             };
-            let unreadable = disk.as_ref().err().cloned();
+            let unreadable = disk.as_ref().err().map(|e| e.why.clone());
             let outside = unreadable.is_none() && disk_hash != last.hash;
             let then = at_point.get(&(folder.clone(), file.clone()));
             let text = |hash: &Option<String>| -> Option<String> {
@@ -2312,6 +2353,60 @@ pub(crate) fn written_bytes(performed: &[(Capability, Value)]) -> Vec<&[u8]> {
 mod tests {
     use super::*;
 
+    /// Every error a read of the host's can meet (a file's, a database's, a collection's) is a
+    /// `ReadError` whose kind is written as one of core's `READ_KINDS`, read off the source: each
+    /// place one is made names its kind by a literal, and no listed kind is made nowhere. What
+    /// the read's failure says is the leaf's fixed words and that kind, never the host's words
+    /// (a path, a table, a value), and a kind not listed is said as `other` (S2 step 4).
+    #[test]
+    fn every_read_error_is_a_listed_kind_said_in_fixed_words() {
+        let sources = [("folders.rs", include_str!("folders.rs")), ("databases.rs", include_str!("databases.rs")), ("collections.rs", include_str!("collections.rs"))];
+        let listed: Vec<&str> = holon_core::READ_KINDS.iter().map(|(k, _)| *k).collect();
+        let mut made: BTreeSet<&str> = BTreeSet::new();
+        for (file, src) in sources {
+            // The test's own text names the forms; it is read below its module line.
+            let src = src.split("\nmod tests {").next().unwrap_or(src);
+            for form in ["ReadError::new(", "ReadError::of("] {
+                for (at, _) in src.match_indices(form) {
+                    let rest = &src[at + form.len()..];
+                    // The kind is the first argument, up to its comma (or the call's end).
+                    let end = rest.find([',', ')']).unwrap_or(rest.len());
+                    let arg = &rest[..end];
+                    let kinds: Vec<&str> = arg.split('"').skip(1).step_by(2).collect();
+                    assert!(!kinds.is_empty(), "{file}: a read error whose kind isn't written as a literal: {form}{arg}");
+                    for k in kinds {
+                        assert!(listed.contains(&k), "{file}: read error kind {k:?} isn't one of core's READ_KINDS");
+                        made.insert(k);
+                    }
+                }
+            }
+            // Nothing else makes one with a kind of its own: the struct is written out only in
+            // `new` and `of`, and where `past` keeps the kind it was given (`..e`).
+            for (at, _) in src.match_indices("ReadError {") {
+                // Its declaration, its impls and a function's return type aren't one made.
+                if ["struct ", "impl ", "for ", "-> "].iter().any(|p| src[..at].ends_with(p)) {
+                    continue;
+                }
+                // Its line: a literal is written on one.
+                let body = &src[at..at + src[at..].find('\n').unwrap_or(src.len() - at)];
+                assert!(body.contains("kind, why") || body.contains("..e") || body.contains("pub(crate) kind"), "{file}: a ReadError made by hand: {body}");
+            }
+        }
+        for k in &listed {
+            assert!(made.contains(k), "READ_KINDS lists {k:?}, which no read error is made with");
+        }
+        for leaf in holon_core::READS {
+            let (_, words) = holon_core::can_fail(leaf).expect("a read can fail");
+            for k in listed.iter().copied().chain(["C:\\secret\\path", "no such table: payroll"]) {
+                let Some(Value::Record(failure)) = holon_core::read_failure(leaf, k) else { panic!("{leaf}: a read's failure is a record") };
+                let said = if listed.contains(&k) { k } else { "other" };
+                assert_eq!(failure.get("message"), Some(&Value::Text(format!("{words} ({said})"))), "{leaf} {k}");
+                assert_eq!(failure.get("name"), Some(&Value::Text("Error".into())), "{leaf} {k}");
+                assert_eq!(failure.len(), 2, "{leaf} {k}: a failure holds its name and message, nothing else");
+            }
+        }
+    }
+
     fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("holon-folders-{tag}-{}-{}", std::process::id(), rand::random::<u32>()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2349,9 +2444,9 @@ mod tests {
         std::fs::write(inbox.join("b.txt"), "b").unwrap();
         assert_eq!(folders.read("inbox", "2026/a.csv", MAX_FILE_BYTES).unwrap().unwrap(), b"x,1\ny,2\n");
         assert_eq!(folders.read("inbox", "none.csv", MAX_FILE_BYTES).unwrap(), None);
-        assert!(folders.read("inbox", "2026/a.csv", 3).unwrap_err().contains("more than the 3"));
+        assert!(folders.read("inbox", "2026/a.csv", 3).unwrap_err().why.contains("more than the 3"));
         assert!(folders.read("inbox", "../out/x", MAX_FILE_BYTES).is_err());
-        assert!(folders.read("nope", "a", MAX_FILE_BYTES).unwrap_err().contains("isn't bound"));
+        assert!(folders.read("nope", "a", MAX_FILE_BYTES).unwrap_err().why.contains("isn't bound"));
         let listed = folders.list("inbox", "", None, 10).unwrap();
         assert_eq!(listed.keys().collect::<Vec<_>>(), ["2026/a.csv", "b.txt"]);
         assert_eq!(folders.list("inbox", "2026/", None, 10).unwrap().len(), 1);
@@ -2379,7 +2474,7 @@ mod tests {
         assert!(!out.join("late.csv").exists() && folders.list("out", "", None, 10).unwrap().len() == 1, "nothing left of it");
         let tail = folders.range("inbox", "2026/a.csv", Span::Lines { from: -1, limit: 1 }, MAX_FILE_BYTES, true).unwrap().unwrap();
         assert_eq!((tail.bytes.as_slice(), tail.start, tail.end), (&b"y,3\n"[..], 4, 8));
-        assert!(folders.range("inbox", "2026/a.csv", Span::Slice { offset: 0, length: 8 }, 3, true).unwrap_err().contains("more than the 3"));
+        assert!(folders.range("inbox", "2026/a.csv", Span::Slice { offset: 0, length: 8 }, 3, true).unwrap_err().why.contains("more than the 3"));
         folders.delete("out", "copy.csv").unwrap();
 
         let write = Value::Record(BTreeMap::from([("name".into(), Value::Text("a.md".into())), ("text".into(), Value::Text("hi".into()))]));
@@ -2418,7 +2513,7 @@ mod tests {
         assert!(all.all().deployments.is_empty());
         let only_billing = Arc::new(Folders::memory());
         only_billing.bind("logs", own.to_str().unwrap(), FolderAccess::Read, Keep::Bytes, None, Some("billing")).unwrap();
-        assert!(Scoped::new(only_billing, "other").read("logs", "a.txt", 10).unwrap_err().contains("--for other"));
+        assert!(Scoped::new(only_billing, "other").read("logs", "a.txt", 10).unwrap_err().why.contains("--for other"));
         for d in [shared, own] {
             let _ = std::fs::remove_dir_all(d);
         }
@@ -2437,6 +2532,7 @@ mod tests {
             request: Value::Record(BTreeMap::from([("folder".to_string(), Value::Text(folder.into())), (key.to_string(), Value::Text(file.into()))])),
             answer: None,
             file: None,
+            failed: None,
         };
         let write = |folder: &str, file: &str| {
             let payload = Value::Record(BTreeMap::from([("name".to_string(), Value::Text(file.into())), ("text".to_string(), Value::Text("x".into()))]));
@@ -2468,7 +2564,7 @@ mod tests {
         if linked {
             let folders = Scoped::memory();
             folders.all.bind("inbox", inbox.to_str().unwrap(), FolderAccess::ReadWrite, Keep::Bytes, None, None).unwrap();
-            assert!(folders.read("inbox", "out/secret.txt", MAX_FILE_BYTES).unwrap_err().contains("outside"));
+            assert!(folders.read("inbox", "out/secret.txt", MAX_FILE_BYTES).unwrap_err().why.contains("outside"));
             assert!(folders.write("inbox", "out/x.txt", "x").unwrap_err().contains("outside"));
             assert!(folders.list("inbox", "", None, 10).unwrap().is_empty(), "a listing doesn't follow the link");
         }
@@ -2497,8 +2593,8 @@ mod tests {
         assert_eq!(folders.read("inbox", "real/a.txt", MAX_FILE_BYTES).unwrap().as_deref(), Some(&b"a"[..]), "the file itself reads");
         #[cfg(target_os = "linux")]
         {
-            assert!(folders.read("inbox", "alias/a.txt", MAX_FILE_BYTES).unwrap_err().contains("link"), "a link on the way, though inside");
-            assert!(folders.read("inbox", "a-link.txt", MAX_FILE_BYTES).unwrap_err().contains("link"), "a link as the file, though inside");
+            assert!(folders.read("inbox", "alias/a.txt", MAX_FILE_BYTES).unwrap_err().why.contains("link"), "a link on the way, though inside");
+            assert!(folders.read("inbox", "a-link.txt", MAX_FILE_BYTES).unwrap_err().why.contains("link"), "a link as the file, though inside");
             assert!(folders.write("inbox", "a-link.txt", "b").unwrap_err().contains("link"), "nor written through");
             assert_eq!(std::fs::read_to_string(inbox.join("real/a.txt")).unwrap(), "a");
         }

@@ -109,22 +109,44 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   expect(savedText).toContain("// says hello, loudly");
   expect(savedText).toContain("uppercase(");
 
-  // A canvas change writes the text again: the comment goes, and says so; undo brings it back.
+  // A canvas change no text can say is refused, with what to fix; undo brings the canvas back.
   // The canvas commits an edit 400 ms after it settles (history.ts), and the steps above can each
   // come quicker than that (picking a line picks its node, a change too), folding the text's
   // version into the delete, whose undo then goes back to the sample: so the delete waits until
   // the text's version is a step of its own, which enables undo. Undo is pressed as such: a
   // dispatched click doesn't wait for it to be enabled as a pointer click does.
-  // `uppercase` alone: the cursor on its line picked the `return` with it, and a route that
-  // answers nothing has no TypeScript form.
+  // `uppercase` alone leaves the answer's body unwired: the canvas doesn't build, and the text
+  // written for it would (an answer of something), so it is refused (print.rs `same_flow`).
   const undo = page.locator(".hl-canvas").getByRole("button", { name: "⟲" });
   await expect(undo).toBeEnabled();
   // A click on the empty canvas lets go of what is selected: a real one, a press and a release,
   // as React Flow takes it once a drag there draws a selection box (canvasGestures.ts).
-  await page.locator(".react-flow__pane").click({ position: { x: 8, y: 8 } });
-  await pick(nodeNamed(page, "uppercase"));
-  await expect(page.locator(".react-flow__node.selected")).toHaveCount(1);
-  await page.keyboard.press("Delete");
+  const deleteAlone = async (name: string) => {
+    await page.locator(".react-flow__pane").click({ position: { x: 8, y: 8 } });
+    await pick(nodeNamed(page, name));
+    await expect(page.locator(".react-flow__node.selected")).toHaveCount(1);
+    await page.keyboard.press("Delete");
+  };
+  await deleteAlone("uppercase");
+  await expect(pane.getByRole("status")).toContainText("respond · body is not wired");
+  await expect(pane.getByRole("status")).toContainText("so fix the canvas first");
+  await undo.dispatchEvent("click");
+  await expect(nodeNamed(page, "uppercase")).toHaveCount(1);
+  await expect(editor).toContainText("// says hello, loudly");
+
+  // A canvas change a text can say writes the text again: the comment goes, and says so; undo
+  // brings it back. Here the route logs a line, so without its answer it still answers (204).
+  await typeText(
+    editor,
+    page,
+    '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  console.log("asked")\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
+  );
+  await expect(pane.getByRole("status")).toHaveCount(0);
+  await expect(nodeNamed(page, "log")).toHaveCount(1);
+  // Past the 400 ms the canvas takes to commit an edit, so the typed text is a step of its own
+  // and the delete's undo comes back to it (undo is enabled already, so it can't be waited on).
+  await page.waitForTimeout(600);
+  await deleteAlone("respond");
   await expect(pane.getByRole("status")).toContainText("a comment was dropped");
   await expect(editor).not.toContainText("// says hello");
   await undo.dispatchEvent("click");

@@ -557,6 +557,10 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
         .unwrap_or(Value::Null);
     let mut out = vec![format!("Deployed \"{slug}\", version {}.", &plan.unit[..12])];
     out.push(if plan.may.is_empty() { "It only computes.".into() } else { format!("It may:\n{}", described(&plan.may)) });
+    let steered = crate::deploycmd::steered_lines(&plan);
+    if !steered.is_empty() {
+        out.push(steered.join("\n"));
+    }
     if !plan.routes.is_empty() {
         let port = entry.get("port").and_then(Value::as_u64).map(|p| p.to_string()).or(plan.port.map(|p| p.to_string())).unwrap_or_else(|| "?".into());
         out.push(format!("Its routes, answering on port {port}:\n{}", plan.routes.iter().map(|r| format!("  {r}")).collect::<Vec<_>>().join("\n")));
@@ -597,7 +601,11 @@ fn save(api: &dyn Api, text: &str, name: Option<&str>) -> Result<String, String>
     if let Some(by) = save_flow(api, &name, text)? {
         return Err(format!("not saved: a flow named \"{name}\" saved by {by} is already on {}; save it under another name so theirs isn't replaced", api.server()));
     }
-    let may = if plan.may.is_empty() { "It only computes.".to_string() } else { format!("When deployed, it may:\n{}", plan.may.iter().map(|i| format!("  - {}", agent::describe_sending(i, &plan.sent))).collect::<Vec<_>>().join("\n")) };
+    let mut may = if plan.may.is_empty() { "It only computes.".to_string() } else { format!("When deployed, it may:\n{}", plan.may.iter().map(|i| format!("  - {}", agent::describe_sending(i, &plan.sent))).collect::<Vec<_>>().join("\n")) };
+    for line in crate::deploycmd::steered_lines(&plan) {
+        may.push('\n');
+        may.push_str(&line);
+    }
     Ok(format!(
         "Saved \"{name}\" on {}, not deployed: it is on the editor's flows page, where a person can open it, and `deploy` deploys it (a first deploy, or one that needs a new permission, waits for them).\n{may}",
         api.server()

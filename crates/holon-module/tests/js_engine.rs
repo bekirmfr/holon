@@ -2,6 +2,8 @@
 //! through the engine crate: it is a module unit (no imports, the ABI's exports), it answers
 //! `{ value }` or `{ error }`, values cross as docs/L4s/js-node-L4.md §5 says, and the prelude
 //! removes what §4 says it removes. Each row and each removal is a test here.
+//!
+//! **Marks:** docs/engineering/capabilities/js-node.md#The engine
 
 use std::collections::BTreeMap;
 

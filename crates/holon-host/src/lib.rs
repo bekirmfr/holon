@@ -1,5 +1,7 @@
 //! # holon-host — the imperative shell (deploy-mode firing + state)
 //!
+//! **Marks:** docs/engineering/components/holon-host.md#5
+//!
 //! The first and only impurity. `holon-core` settles a graph to a *request* (Fork B: a
 //! sink purely constructs its payload, so the request is ordinary output data); this
 //! crate **performs** it. The crate dependency `holon-host → holon-core` (never the

@@ -9,10 +9,13 @@
 //! unrecorded handler, which its own log doesn't hold, is named as one (`unrecorded: not in its
 //! log`).
 //!
-//! The answer is `{answer, run}` when it ran (`answer` absent for an action that only writes),
-//! and `{error, message}` when it didn't: `refused`, `not_found`, `not_running`, `no_action`,
-//! `waiting` (the action parked at an `await`: its run goes on when the event arrives, `run`
-//! says which), `failed` and `too_deep`. A call is a permission (`RunsAction("billing/charge")`),
+//! The answer is `{answer, run}` when it ran (`answer` absent for an action that only writes,
+//! or whose return gave nothing), and `{error, message}` when it didn't: `refused`, `not_found`,
+//! `not_running`, `no_action`, `waiting` (the action parked at an `await`: its run goes on when
+//! the event arrives, `run` says which), `failed` and `too_deep`. `failed` (the action's line
+//! failed outside a try, or it answered a status of its own, or the host could not run it) is a
+//! failure of the call: the call leaf's `failed` output (`holon_core::CALL_FAILS`), which a try
+//! catches and which, uncaught, fails the caller in turn (a route answers 500). A call is a permission (`RunsAction("billing/charge")`),
 //! checked when it is made, so revoking it refuses the next call at once.
 //!
 //! A start (`flow_start`, `start: true` in what it asks) is a call that doesn't wait for the run
@@ -112,11 +115,11 @@ impl Caller<'_> {
         if depth > self.permit.durable.max_call_depth {
             return failure("too_deep", format!("a chain of calls may be {} long (max_call_depth)", self.permit.durable.max_call_depth));
         }
-        // What it sends, and whether it is made at all: a start in a `try` block a secret can
-        // fail, made only when it doesn't, says which way it went in the other flow's log.
-        // By the rule check says it by (`taint::refuses`).
+        // What it sends: by the rule check says it by (`taint::refuses`). Whether it is made at
+        // all, a start a secret only steers (in a `try` block a secret can fail, under
+        // `if (test)`), is made, as check states it (S2 2i, the light way).
         if secrets::secret_in(input, self.vault).is_some() || taint::refuses(self.fed, &Capability::RunsAction(format!("{flow}/{action}")), Some(path)) {
-            return failure("refused", "a secret, or what is computed from one, can't be sent to another flow, nor decide whether one is run");
+            return failure("refused", "a secret, or what is computed from one, can't be sent to another flow");
         }
         // A value this flow never keeps, under its key, isn't handed to another flow, whose log
         // and writes would keep it (never_keep.rs). Its own action's run is its own, redacted so.
@@ -148,6 +151,9 @@ impl Caller<'_> {
             return Value::Record(waiting);
         }
         match (ran.error, ran.why) {
+            // An action that answered nothing (its `return` gave no value, 2f) is answered as one
+            // that only writes: its run, no answer.
+            (None, None) if !(200..300).contains(&ran.status) => Value::Record(run.map(|n| ("run".to_string(), n)).into_iter().collect()),
             (None, _) if (200..300).contains(&ran.status) => {
                 let mut answered = BTreeMap::new();
                 answered.extend(ran.answer.map(|a| ("answer".to_string(), a)));

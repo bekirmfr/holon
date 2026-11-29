@@ -231,8 +231,25 @@ pub(crate) fn born(timeline: &[crate::recorder::NodeTiming], fed: &crate::taint:
             whole = false;
             continue;
         };
+        // Whether the step failed: its value then isn't there, and holds nothing.
+        let failed = outputs.iter().enumerate().any(|(port, o)| o.is_some() && fed.is_failure(&node.path, port));
         for (port, output) in outputs.iter().enumerate() {
-            if !fed.output(&node.path, port).is_derived() {
+            // A step's failure (core's `SecretFed::is_failure`) is fixed words, there exactly
+            // where its value isn't: the value's port says whether the run is whole.
+            if !fed.output(&node.path, port).is_derived() || fed.is_failure(&node.path, port) {
+                continue;
+            }
+            // A true or false computed from a secret that only steers (core's
+            // `SecretFed::steers_only`: `if (k.startsWith("a"))`) stands in the record as which
+            // way the run went does, and leaves it whole (S2 2i, the light way). Only a true or
+            // false, or no value (`true && undefined`, a condition on a field not there):
+            // whatever else only starts a step is still a value.
+            if matches!(output, Some(SValue::Boolean(_)) | None) && fed.steers_only(&node.path, port) {
+                continue;
+            }
+            // A value that isn't there because its step failed holds nothing: the failure,
+            // steered, says it wasn't (S2 2i).
+            if output.is_none() && failed {
                 continue;
             }
             let Some(SValue::Text(text)) = output else {
@@ -1545,7 +1562,7 @@ pub(crate) fn answered_tokens(rounds: &[holon_host::Round], vault: &Vault, fed: 
     }
     let mut out = Vec::new();
     for x in rounds.iter().flat_map(|r| &r.exchanges) {
-        let sent_a_secret = secret_in(&x.request, vault).is_some() || (0..3).any(|port| fed.input(&x.path, port) > crate::taint::Taint::Clean);
+        let sent_a_secret = secret_in(&x.request, vault).is_some() || (0..3).any(|port| fed.input(&x.path, port).carries());
         let Value::Record(answer) = &x.response else { continue };
         let Some(Value::Text(body)) = answer.get("body") else { continue };
         if let (true, Ok(json)) = (sent_a_secret, serde_json::from_str::<serde_json::Value>(body)) {
@@ -2901,6 +2918,7 @@ mod tests {
             path: vec![0],
             request: v(),
             answer: Some(v()),
+            failed: None,
             file: Some(LoggedFile {
                 hash: t(),
                 size: 1,
@@ -2940,6 +2958,7 @@ mod tests {
             skipped: vec![],
             response_body: Some(t()),
             error: Some(t()),
+            uncaught: Some(t()),
             timeline: vec![NodeTiming { path: vec![0], start_us: 0.0, end_us: 1.0, round: 0, outputs: Some(vec![Some(v())]), reason: Some(t()) }],
             rounds: vec![LoggedRound { exchanges: vec![LoggedExchange { path: vec![0], request: v(), response: v(), start_us: 0.0, end_us: 1.0 }] }],
             run_id: t(),

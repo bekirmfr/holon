@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn a_flow_with_a_handler_of_any_kind_is_refused_as_a_node_by_name() {
         // The templates that start no run, each said so here: a new template is one or the other.
-        const NO_TRIGGER: &[&str] = &["respond", "stripe_verify"];
+        const NO_TRIGGER: &[&str] = &["respond", "stripe_verify", "uncaught"];
         for name in TEMPLATES {
             let mut b = FlowBuilder::new();
             let id = b.node(name, &[], None).unwrap_or_else(|e| panic!("{name}: {e}"));

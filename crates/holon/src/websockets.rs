@@ -272,12 +272,15 @@ impl Conn {
             "close" => None,
             _ => Some(recorder::body_text(&answer.body)),
         };
-        record_trigger(deployments, slug, failed);
+        // A line of the block that failed outside a `try` (2f): counted, and said in its record
+        // (`uncaught`); its answer is as it was.
+        record_trigger(deployments, slug, failed || run.failed_uncaught());
+        let uncaught = run.uncaught_said().filter(|u| u != crate::taint::WITHHELD);
         // Whether an unrecorded run sent packs or mail, which go out even though it isn't logged.
         let sends = unrecorded && run.performed.iter().chain(&run.progress).any(|(c, _)| matches!(c, Capability::ChannelSend(_) | Capability::MailSend(_)));
         let handed = calls::handed(&run.rounds);
         let duration_ms = started.1.elapsed().as_secs_f64() * 1000.0;
-        let counted = Counted { route: Some(&block.label), at_ms: started.0, duration_ms, status: status.unwrap_or(200), error: error.as_deref() };
+        let counted = Counted { route: Some(&block.label), at_ms: started.0, duration_ms, status: status.unwrap_or(200), error: error.as_deref().or(uncaught.as_deref()) };
         let entry = || {
             let mut entry = run_entry_taking("websocket", started, &sourced, &mut run);
             entry.duration_ms = duration_ms;

@@ -2,6 +2,8 @@
 //! logs a run as (`verify::KINDS`), each run started as the server starts it, read by `explain`
 //! with values on its handler's lines, and placed on the same nodes by the editor (`placedBy`, held
 //! to this test by `editor/src/placed.fixture.json`, which it writes).
+//!
+//! **Marks:** docs/engineering/capabilities/triggers-and-clocks.md#How each run is recorded
 
 use super::*;
 use std::net::TcpStream;

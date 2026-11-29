@@ -52,8 +52,15 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
 - **Reads** are answered on the spot, from the tables the deployment was granted (the host parses
   the statement again before sending it), within `DbLimits`: 10,000 rows, 16 MiB, 5 s a
   statement, 100 statements a run (ceilings 1,000,000, 256 MiB, 60 s, 10,000). A read past one
-  fails the run (`READ_FAILED`), never cut short. Each is kept with the run's reads, rows and all,
-  so replay and `holon verify` need no database. On Postgres and MySQL each read is a read-only
+  is never cut short: it fails its line (S2 step 4), as every read the host can't do does (SQL
+  it can't parse, a database not granted, bound or reached, the engine's error, the wrong kind of
+  database): the leaf's `failed`, `{name: "Error", message: "the database read failed (<kind>)"}`,
+  the kind by `folders::ReadError`, one of core's `READ_KINDS`; the engine's words stay in the
+  run's record of the read (`LoggedRead.failed`). Caught by a `try`, or the handler ends there with
+  the lines above it done. Each read is kept with the run's reads, rows and all, a failed one by
+  its kind, so replay and `holon verify` need no database. A failed read is checked again at the
+  commit only where the data decided it (`Read::rechecked`: `query`, `io`, `not_text`), and holds
+  where it fails the same way. On Postgres and MySQL each read is a read-only
   transaction with the statement limit.
 - **Values.** Exact decimals come out as text, times as RFC 3339 in UTC, JSON as a value, bytes as a
   bytes value (MongoDB's other binary subtypes as hex); any other type fails, saying to cast it. Sessions are set alike on every engine so a flow's

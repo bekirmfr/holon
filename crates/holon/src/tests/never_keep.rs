@@ -2,6 +2,8 @@
 //! its runs would keep of one is refused, what it sends to a host goes, and its record holds the
 //! mark where the value stood. Also: a version that drops one asks a person when an agent deploys
 //! it, and a flow with one that waits isn't deployed.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.6; docs/engineering/themes/security.md#2.4
 
 use super::*;
 

@@ -4,6 +4,8 @@
 //! listed, changed and kept as versions through its routes. A binding to a group holds for its
 //! members, a role an admin defines holds what it allows, neither is removed while bound, and
 //! `/auth/me/can` answers what the routes ask.
+//!
+//! **Marks:** docs/engineering/themes/security.md#2.1
 
 use super::access_table::{ask, deploy, error_of};
 use super::*;

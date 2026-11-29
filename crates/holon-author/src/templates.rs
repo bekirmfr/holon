@@ -60,7 +60,12 @@ use serde::Serialize;
 use crate::wire::{frozen_value, WParam, WPort, WType};
 
 /// The templates, in palette order.
-pub const TEMPLATES: &[&str] = &["request", "respond", "websocket", "stripe_verify", "every", "on_file", "on_mail", "on_feed", "on_queue", "action"];
+pub const TEMPLATES: &[&str] = &["request", "respond", "websocket", "stripe_verify", "every", "on_file", "on_mail", "on_feed", "on_queue", "action", "uncaught"];
+
+/// The output an `uncaught` node gives a handler's uncaught failure on, and the name the handler's
+/// unit keeps it under: the host reads a run's failure off the output so named (S2, 2f). A route
+/// answers its own, 500 through its respond's `failed`.
+pub const UNCAUGHT: &str = "uncaught";
 
 /// The templates a handler's run starts at: each says how its runs are recorded (`log`).
 pub const HANDLERS: &[&str] = &["request", "websocket", "every", "on_file", "on_mail", "on_feed", "on_queue", "action"];
@@ -188,13 +193,13 @@ pub fn instance_of(hash: &Hash, unit: &Unit, store: &MapResolver) -> Option<(&'s
 pub fn describe(name: &str) -> Option<&'static str> {
     Some(match name {
         "request" => {
-            "A route: answers requests with the method and path set on the node (path params like :id). Gives the whole request, and its params, query, headers, raw body, and body parsed as JSON. With a respond it wires to, one route of the flow's server."
+            "A route: answers requests with the method and path set on the node (path params like :id). Gives the whole request, and its params, query, headers, raw body, and body parsed as JSON (parsed only when something reads it, so a body that isn't JSON is a failed parse only in a route that reads it). With a respond it wires to, one route of the flow's server."
         }
         "respond" => {
             "Answers the route's request: body as the response, with the status set on the node (a record or list is sent as JSON). When body didn't arrive, it answers the missing status instead (404 unless set) with an error."
         }
         "websocket" => {
-            "A websocket's block: a run when a browser opens a WebSocket on the path set on the node (on: open), for each text message it sends (on: message), or when the connection ends (on: close). Gives its record (open: the opening request, with conn, the connection's id; message: {conn, params, query, text}; close: {conn, params, query, code, reason}), its params and query, and a message's text parsed as JSON. Open answers as a route does: a subscription accepts and subscribes, a status of 300 or more refuses. A message's respond goes back on its connection. Everything wired to it is that run."
+            "A websocket's block: a run when a browser opens a WebSocket on the path set on the node (on: open), for each text message it sends (on: message), or when the connection ends (on: close). Gives its record (open: the opening request, with conn, the connection's id; message: {conn, params, query, text}; close: {conn, params, query, code, reason}), its params and query, and a message's text parsed as JSON (only when something reads it). Open answers as a route does: a subscription accepts and subscribes, a status of 300 or more refuses. A message's respond goes back on its connection. Everything wired to it is that run."
         }
         "every" => {
             "A clock: a run every seconds set on the node, with now, the time of the tick. Everything wired to it is that run: its writes and calls out are tied to it. Beside a flow's routes, it shares their state."
@@ -213,6 +218,9 @@ pub fn describe(name: &str) -> Option<&'static str> {
         }
         "action" => {
             "An action: a run by hand, by the name set on the node, with input, what was sent (a JSON value; {} when nothing). A respond it wires to gives the answer. Everything wired to it is that run: its writes and calls out are tied to it. Beside a flow's routes, it shares their state."
+        }
+        "uncaught" => {
+            "A handler's uncaught failure, for a handler that answers no request (a clock, a file, a mail, a feed, a queue, a websocket's block, an action): the first failure no try caught, {name, message}. Where it arrives the run is a failed run, with its name and message as why; an action answers 500 with the message, and a flow that awaited it gets a failure. Placed by the text, for the handler's lines that can fail outside a try."
         }
         "stripe_verify" => {
             "Checks a Stripe webhook's signature as Stripe's own libraries do: the HMAC-SHA256 of the timestamp and raw body under the endpoint's secret, compared in constant time with each v1 signature (any one matching passes, as while a secret is rolled), the timestamp within tolerance seconds of now. Gives the event (the body parsed) only when it verifies; otherwise nothing, so a respond refuses it."
@@ -258,6 +266,7 @@ pub fn interface(name: &str, params: &[WParam]) -> Option<Interface> {
         "on_feed" => Interface { inputs: vec![], outputs: vec![WPort::new("event", Record)], hidden_inputs: false },
         "on_queue" => Interface { inputs: vec![], outputs: vec![WPort::new("message", Record)], hidden_inputs: false },
         "action" => Interface { inputs: vec![WPort::new("input", Any)], outputs: vec![WPort::new("input", Any)], hidden_inputs: true },
+        "uncaught" => Interface { inputs: vec![WPort::new("failed", Record)], outputs: vec![WPort::new(UNCAUGHT, Record)], hidden_inputs: false },
         "stripe_verify" => Interface {
             inputs: vec![request(), WPort::new("secret", Text), WPort::new("now", Number)],
             outputs: vec![WPort::new("event", Any), WPort::new("verified", Boolean)],
@@ -272,6 +281,9 @@ pub fn interface(name: &str, params: &[WParam]) -> Option<Interface> {
             if frozen_value(params, "status_input") == Some("true") {
                 inputs.push(WPort::new("status", Number));
             }
+            if frozen_value(params, "failed") == Some("true") {
+                inputs.push(WPort::new("failed", Record));
+            }
             Interface { inputs, outputs: vec![WPort::new("response", Record)], hidden_inputs: false }
         }
         _ => return None,
@@ -283,7 +295,7 @@ pub fn defaults(name: &str) -> Option<Vec<WParam>> {
     let f = WParam::frozen;
     Some(match name {
         "request" => vec![f("method", "GET"), f("path", "/"), f("resume", ""), f("log", "")],
-        "respond" => vec![f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false")],
+        "respond" => vec![f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false"), f("failed", "false")],
         "websocket" => vec![f("path", "/chat"), f("on", "message"), f("log", "")],
         "stripe_verify" => vec![f("tolerance", "300")],
         "every" => vec![f("seconds", "10"), f("log", "")],
@@ -292,6 +304,7 @@ pub fn defaults(name: &str) -> Option<Vec<WParam>> {
         "on_feed" => vec![f("feed", "prices"), f("log", "")],
         "on_queue" => vec![f("queue", "payouts"), f("log", "")],
         "action" => vec![f("name", "run"), f("log", "")],
+        "uncaught" => vec![],
         _ => return None,
     })
 }
@@ -343,6 +356,26 @@ fn composite(children: Vec<Hash>, edges: Vec<Edge>, inputs: Vec<Port>, outputs: 
 /// genesis catalog's interface with the given params, so it hashes exactly like the same leaf
 /// dropped from the palette. An error message for params the template can't build from.
 pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<Unit, String> {
+    build_reading(name, params, true, store)
+}
+
+/// The templates that parse what arrives as JSON for the flow (a route's body, a websocket's
+/// message): each gives it on its `json` output.
+pub const PARSE_JSON: &[&str] = &["request", "websocket"];
+
+/// Whether the flow reads the parsed form of what a [`PARSE_JSON`] node `id` gives: a wire leaves
+/// its `json` output.
+pub fn reads_json(id: &str, wires: &[crate::canvas::Wire]) -> bool {
+    wires.iter().any(|w| w.source == id && w.source_handle.as_deref() == Some("json"))
+}
+
+/// [`build`], where a [`PARSE_JSON`] template parses what arrives only when `reads_json`: as
+/// JavaScript's `await req.json()` throws where it is called and nowhere else, a body that isn't
+/// JSON is a failed parse only in a flow that reads it. One that never reads it has no parse, its
+/// `json` given nothing, so its runs record no parse of the body at all (a parse reached on every
+/// request left the same fixed failure words in every run's record, where a secret's own parse
+/// could give them too: S2, the record-collision reading's option C).
+pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mut MapResolver) -> Result<Unit, String> {
     let iface = interface(name, params).ok_or_else(|| format!("\"{name}\" is not a template"))?;
     let ports = |ps: Vec<WPort>| ps.into_iter().map(WPort::into_core).collect::<Result<Vec<_>, _>>();
     let (inputs, outputs) = (ports(iface.inputs)?, ports(iface.outputs)?);
@@ -351,40 +384,43 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
     match name {
         "request" => {
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
-            let children = vec![
+            let mut children = vec![
                 leaf("field", vec![frozen("name", "params")])?,
                 leaf("field", vec![frozen("name", "query")])?,
                 leaf("field", vec![frozen("name", "headers")])?,
                 leaf("field", vec![frozen("name", "body")])?,
-                leaf("json_parse", vec![])?,
             ];
-            let edges = vec![
+            let mut edges = vec![
                 e(B, 0, 0, 0),
                 e(B, 0, 1, 0),
                 e(B, 0, 2, 0),
                 e(B, 0, 3, 0),
-                e(3, 0, 4, 0),
                 e(B, 0, B, 0), // request: the record itself
                 e(0, 0, B, 1),
                 e(1, 0, B, 2),
                 e(2, 0, B, 3),
                 e(3, 0, B, 4),
-                e(4, 0, B, 5),
             ];
+            // The body parsed, where the flow reads it: reached where the request is.
+            if reads_json {
+                children.push(leaf("json_parse", vec![])?);
+                edges.extend([e(3, 0, 4, 0), e(B, 0, 4, 1), e(4, 0, B, 5)]);
+            }
             Ok(composite(children, edges, inputs, outputs))
         }
 
-        // The record, its params and query, and a message's text parsed: the block's unit feeds it.
+        // The record, its params and query, and a message's text parsed where the block reads it:
+        // the block's unit feeds it.
         "websocket" => {
             socket_block(params)?;
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
-            let children = vec![
-                leaf("field", vec![frozen("name", "params")])?,
-                leaf("field", vec![frozen("name", "query")])?,
-                leaf("field", vec![frozen("name", "text")])?,
-                leaf("json_parse", vec![])?,
-            ];
-            let edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2), e(3, 0, B, 3)];
+            let mut children = vec![leaf("field", vec![frozen("name", "params")])?, leaf("field", vec![frozen("name", "query")])?];
+            let mut edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2)];
+            if reads_json {
+                children.push(leaf("field", vec![frozen("name", "text")])?);
+                children.push(leaf("json_parse", vec![])?);
+                edges.extend([e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, 3, 1), e(3, 0, B, 3)]);
+            }
             Ok(composite(children, edges, inputs, outputs))
         }
 
@@ -511,6 +547,7 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 e(3, 0, 25, 1),
                 e(25, 0, 12, 0),
                 e(6, 0, 13, 0),
+                e(B, 0, 13, 1),
                 e(B, 2, 14, 0),
                 e(13, 0, 14, 1),
                 e(14, 0, 16, 0),
@@ -518,6 +555,7 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 e(12, 0, 17, 0),
                 e(16, 0, 17, 1),
                 e(8, 0, 18, 0),
+                e(B, 0, 18, 1),
                 e(17, 0, 19, 0),
                 e(18, 0, 19, 1),
                 e(19, 0, B, 0),
@@ -568,6 +606,10 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
             action_name(params)?;
             Ok(composite(vec![], vec![e(B, 0, B, 0)], inputs, outputs))
         }
+
+        // The handler's uncaught failure, passed through to the handler's outputs, where the host
+        // reads it by its name ([`UNCAUGHT`]).
+        "uncaught" => Ok(composite(vec![], vec![e(B, 0, B, 0)], inputs, outputs)),
 
         // respond
         _ => {
@@ -625,6 +667,37 @@ pub fn build(name: &str, params: &[WParam], store: &mut MapResolver) -> Result<U
                 let k = children.len() as u32 - 1;
                 edges.extend([e(last, 0, k, 0)]);
                 last = k;
+            }
+            // `failed: true`: the handler's uncaught failure (S2), its last input. Where it arrived
+            // the answer is 500 with its message, `{"error": message}` as the server's own errors
+            // are; the lines below the failure didn't run, so nothing else is answered.
+            if let Some(port) = inputs.iter().position(|p| p.name == "failed").map(|i| i as u32) {
+                let first = children.len() as u32;
+                for (prim, p) in [
+                    ("field", vec![frozen("name", "message")]),
+                    ("record", vec![]),
+                    ("with_field", vec![frozen("name", "error")]),
+                    ("record", vec![]),
+                    ("const", vec![frozen("value", "500"), frozen("type", "Number")]),
+                    ("with_field", vec![frozen("name", "status")]),
+                    ("with_field", vec![frozen("name", "body")]),
+                    ("coalesce", vec![]),
+                ] {
+                    children.push(leaf(prim, p)?);
+                }
+                let [message, rec, error, env, code, status, body, either]: [u32; 8] = std::array::from_fn(|i| first + i as u32);
+                edges.extend([
+                    e(B, port, message, 0),
+                    e(rec, 0, error, 0),
+                    e(message, 0, error, 1),
+                    e(env, 0, status, 0),
+                    e(code, 0, status, 1),
+                    e(status, 0, body, 0),
+                    e(error, 0, body, 1),
+                    e(body, 0, either, 0),
+                    e(last, 0, either, 1),
+                ]);
+                last = either;
             }
             edges.push(e(last, 0, B, 0));
             Ok(composite(children, edges, inputs, outputs))
@@ -713,7 +786,7 @@ mod tests {
             let u = build("respond", &params, &mut store).unwrap();
             assert!(parts(&u).0.iter().all(|c| prim_name(&store, c) != "default"));
         }
-        assert_eq!(defaults("respond").unwrap(), [f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false")]);
+        assert_eq!(defaults("respond").unwrap(), [f("status", "200"), f("missing", "404"), f("headers", "false"), f("status_input", "false"), f("failed", "false")]);
     }
 
     #[test]

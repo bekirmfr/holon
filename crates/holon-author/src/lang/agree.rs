@@ -12,9 +12,10 @@
 //! the text nests deepest when what is written back nests too deep, else at the `flow(…)` line.
 //! (The server's deploy checks a document's canvas against its unit, not its text.)
 //!
-//! The round trip reads the printed text with [`ts::compile`], not [`lang::compile`]: the printer
-//! itself compiles what it wrote to check its actions ([`print`]'s `same_actions`, with
-//! [`ts::compile`] too), so neither ever comes back here.
+//! The round trip reads the printed text with [`ts::compile`], not [`lang::compile`], so it never
+//! comes back here, and reads it once: the printer's `read_back` writes and reads it, checking
+//! its actions (`same_actions`), and this compares the units. A canvas's print (`print_lines`)
+//! makes the same comparison itself (`same_flow`), in the words of the one who rewired it.
 //!
 //! [`lang::compile`]: crate::lang::compile
 //! [`lower`]: crate::lang::lower
@@ -24,12 +25,10 @@ use std::collections::BTreeMap;
 use holon_core::MapResolver;
 
 use crate::composites::Names;
-use crate::flow::flow_unit;
 use crate::lang::ast::{HeaderKind, Item, Pos, Span};
 use crate::lang::lower::{LowerError, Lowered};
 use crate::lang::{print, ts};
 use crate::text::restore;
-use crate::to_hex;
 
 /// Where a mistake with no place of its own is said: the text's start.
 const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } };
@@ -38,14 +37,16 @@ const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, c
 /// same flow unit (and so the same units under it: a unit's hash is that of all it is made of).
 pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerError> {
     let mut store = MapResolver::new();
-    let text = match print::print(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
-        Ok(text) => text,
+    // Written and read back once: the printer's own check of a canvas's text (print_lines'
+    // same_flow) is this comparison, said here in the words of the one who wrote the text.
+    let back = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
+        Ok((_, _, back)) => back,
         // A flow wrong as a whole (two routes on one path, a flow that doesn't build) is refused
         // where it is checked whole, in its own words, which the printer's would only hide.
         Err(_) if !whole(&lowered.doc) => return Ok(()),
         Err(e) => return Err(refusal(src, lowered, &e)),
     };
-    let back = ts::compile(&text).map_err(|e| match too_deep(&e.message) {
+    let back = back.map_err(|e| match too_deep(&e.message) {
         true => deep(src),
         false => LowerError {
             span: flow_span(src),
@@ -79,10 +80,7 @@ fn whole(doc: &crate::builder::FlowDocument) -> bool {
 
 /// The flow unit `doc` deploys as, in hex.
 fn unit_of(doc: &crate::builder::FlowDocument) -> Result<String, String> {
-    let mut store = MapResolver::new();
-    restore(doc, &mut store, &Names::new());
-    let port = doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
-    flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| to_hex(&h))
+    print::unit_of(doc, &Names::new())
 }
 
 /// Why the steps of `src` can't be written back (`said`, the printer's words for the canvas), in
@@ -271,6 +269,23 @@ mod tests {
             ("a try without a catch, below a return", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  try {\n    ++state.fin\n  } finally {\n    state.done = 1\n  }\n  return \"end\"\n})\n", None),
             ("a function whose start is in a choice, its value read in a branch not taken", "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nexport const ping = action((x) => ++state.pinged)\n\nfunction maybe(x) {\n  return x ? ping(x) : 0\n}\n\nroute.post(\"/\", (req) => {\n  const got = maybe(req.json.a)\n  return req.json.c ? got : \"no\"\n})\n", None),
             ("a request in a choice past an action's wait", "import { action, event, flow, route } from \"holon\"\nimport api from \"host:api.example.com\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const job = action(async (asked) => {\n  const go = await event(\"go\", { expires: \"1d\" })\n  const checked = asked.check ? await api.get(\"/check\") : undefined\n  return { done: checked.status }\n})\n", None),
+            // S2 2b: a function's failure ends its caller, the lines below a failure in any
+            // handler aren't reached, and a try with a finally and no catch keeps the failure.
+            ("a function that fails, a line below its call", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nfunction read(t) {\n  const parsed = JSON.parse(t)\n  ++state.inner\n  return parsed\n}\n\nroute.post(\"/\", (req) => {\n  const got = read(req.json.text)\n  ++state.n\n  return \"end\"\n})\n", None),
+            ("an action whose step fails, a line below it", "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nexport const pay = action((input) => {\n  const parsed = JSON.parse(input.text)\n  ++state.n\n  return \"done\"\n})\n\nroute.post(\"/\", (req) => pay(req.json))\n", None),
+            ("a clock whose step fails, a line below it", "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nevery(\"1m\", () => {\n  const parsed = JSON.parse(state.text)\n  state.got = parsed\n})\n", None),
+            ("a function with a doing line above a step that can fail", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nfunction read(t) {\n  ++state.inner\n  const parsed = JSON.parse(t)\n  return parsed\n}\n\nroute.post(\"/\", (req) => {\n  const got = read(req.json.text)\n  return \"end\"\n})\n", None),
+            ("a try with a finally and no catch, its step failing", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n", None),
+            // S2 2c: in a function, a step that can fail in a branch of a `try` with a finally (its
+            // failure answered by the function's, no line tied below it) was off the chain, and the
+            // finally's line read back past it.
+            ("a function's try with a finally and no catch, its step that can fail under an if", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/\", (req) => {\n  const got = read(req.json)\n  return got\n})\n", None),
+            // S2 2e: what `catch (e)` gives, written back as a catch that names it.
+            ("catch (e) of a parse in a branch of a choice", "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/\", (req) => {\n  try {\n    const p = req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.message\n  }\n})\n", None),
+            ("catch (e) of two parses, the second under the first", "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/\", (req) => {\n  try {\n    const a = JSON.parse(req.json.a)\n    const b = JSON.parse(req.json.b)\n    return [a, b]\n  } catch (e) {\n    return e.name + \": \" + e.message\n  }\n})\n", None),
+            ("catch (e) writing what failed, in a file handler, its parses in both branches", "import { flow, gunzip, on, unzip } from \"holon\"\nimport inbox from \"folder:inbox\"\nimport seen from \"collection:seen\"\n\nflow(\"f\", { port: 8080 })\n\non.file.created(inbox, (f) => {\n  try {\n    const got = f.name.endsWith(\".gz\") ? { [f.name]: gunzip(inbox.bytes(f.name)) } : unzip(inbox.bytes(f.name))\n    seen[f.name] = { files: Object.keys(got) }\n  } catch (e) {\n    seen[f.name] = { refused: e.message }\n  }\n})\n", None),
+            ("catch (e) in a function, its caller reading what it returns", "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nfunction read(t) {\n  try {\n    return JSON.parse(t)\n  } catch (e) {\n    return e.name\n  }\n}\n\nroute.post(\"/\", (req) => read(req.json.text))\n", None),
+            ("typeof of a parse in a try", "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n", None),
             ("a function that puts, in a choice of a handler, its field read", "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport marks from \"collection:marks\"\n\nflow(\"f\", { port: 8080 })\n\nfunction both(x) {\n  ++state.f\n  const put = marks.put(\"k\", x)\n  const did = `did ${x}`\n  return { put, did }\n}\n\nroute.post(\"/\", (req) => {\n  const got = req.json.c ? both(\"a\").did : undefined\n  return \"end\"\n})\n", None),
         ];
         let mut wrong = Vec::new();

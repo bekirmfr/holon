@@ -2,6 +2,9 @@
 // account of the same statement. What each test guards, why, and what its failing means is on the
 // test; this is how they work.
 //
+// **Marks:** docs/engineering/capabilities/databases.md#2;
+// docs/engineering/themes/testing.md#What a statement touches is what its manifest names
+//
 // SQLite is asked. As it prepares a statement it tells an authorizer every table it will read or
 // write and every function it will call (`sqlite3_set_authorizer`). The statements are generated:
 // each place a table can be named (`READS`, `WRITES`), crossed with each way of spelling one

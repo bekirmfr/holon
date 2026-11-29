@@ -394,12 +394,12 @@
     "WebSocket /ws message": [
       "respond-17",
       "default-12",
+      "websocket-10",
       "const-13",
       "store_write-15",
       "add-14",
       "field-16",
-      "store_read-11",
-      "websocket-10"
+      "store_read-11"
     ],
     "action bump": [
       "respond-24",

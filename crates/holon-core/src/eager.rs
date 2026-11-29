@@ -11,28 +11,84 @@ use std::collections::BTreeMap;
 
 /// Every output of `unit` on `inputs`, evaluating every node.
 pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> Vec<Option<Value>> {
-    let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() { &inputs[..inputs.len() - 1] } else { inputs };
+    // A `json_parse` with a reviver keeps it, for a function that does something (`json`).
+    let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() && !reviver(unit) { &inputs[..inputs.len() - 1] } else { inputs };
     match &unit.body {
-        // A higher-order leaf placed with a second output, `did`: what its function's
-        // applications made at their Effect outputs, in order, up to and with the first that gives
-        // nothing (eval.rs's `Did`). Each such leaf keeps its own, so a list inside a function
-        // keeps what its own function makes.
+        // A higher-order leaf placed with an output `did`: what its function's applications made
+        // at their Effect outputs, in order, up to and with the first that gives nothing (eval.rs's
+        // `Did`). Each such leaf keeps its own, so a list inside a function keeps what its own
+        // function makes.
         UnitBody::Primitive { name } if crate::PASSES_EXTRA.contains(&name.as_str()) => {
-            let handing = unit.outputs.len() >= 2;
-            MADE.with(|m| m.borrow_mut().push(handing.then(Made::default)));
+            let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
+            // Its function's first failure, where it is placed with `failed` (eval.rs's `Did`); a
+            // `json_parse`'s own (a text that isn't JSON) first, and a JSON leaf whose function
+            // failed makes no value (eval.rs's `json_out`).
+            let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
+            MADE.with(|m| m.borrow_mut().push((did_at.is_some() || failed_at.is_some()).then(Made::default)));
             let answer = primitive(name, unit, inputs, resolver);
             let made = MADE.with(|m| m.borrow_mut().pop()).flatten();
-            let mut outs = vec![answer];
-            if let Some(made) = made {
-                outs.push((!made.items.is_empty()).then_some(Value::List(made.items)));
-                outs.resize(unit.outputs.len(), None);
+            let mut outs = failing(name, unit, inputs, answer);
+            if let Some(mut made) = made {
+                if let Some(at) = failed_at {
+                    match made.failure.take() {
+                        Some(f) if name.starts_with("json_") => {
+                            outs[at] = Some(f);
+                            outs[0] = None;
+                        }
+                        Some(f) => outs[at] = Some(f),
+                        None if name == "json_parse" => {}
+                        None => outs[at] = None,
+                    }
+                }
+                if let Some(at) = did_at {
+                    outs[at] = (!made.items.is_empty()).then_some(Value::List(made.items));
+                }
             }
             outs
         }
-        UnitBody::Primitive { name } => vec![primitive(name, unit, inputs, resolver)],
+        UnitBody::Primitive { name } => failing(name, unit, inputs, primitive(name, unit, inputs, resolver)),
         UnitBody::Composite { children, edges } => composite(children, edges, unit.outputs.len(), inputs, resolver),
         UnitBody::Module { bytes } => crate::eval::run_module_outputs(bytes, unit, inputs, resolver, &mut crate::NoObserver).0,
     }
+}
+
+/// A leaf's outputs for its value `answer`: one for each it declares, and for a leaf that can fail
+/// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it.
+/// A pure one fails where it was given every input and gave nothing; a `json_parse` with a reviver
+/// where its text isn't JSON. A call, or a read of the host's, is answered by nobody here, so it
+/// never fails.
+fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
+    let mut outs = vec![None; unit.outputs.len().max(1)];
+    // A throw, reached, fails with what it was handed (eval.rs's `Body::Fail`).
+    if name == "fail" {
+        if let Some(at) = crate::catalog::failed_output(unit) {
+            outs[at] = Some(crate::thrown(inputs.first().and_then(Option::as_ref)));
+        }
+        return outs;
+    }
+    if let (Some(at), Some((error, message))) = (crate::catalog::failed_output(unit), crate::catalog::can_fail(name)) {
+        // A reviver's parse is handed its trigger too, last; reached, as here (held otherwise).
+        let given = if reviver(unit) && inputs.len() == unit.inputs.len() && crate::takes_trigger(unit) { &inputs[..inputs.len() - 1] } else { inputs };
+        let nothing = crate::given_nothing(name).filter(|_| given.iter().any(Option::is_none));
+        let failed = match reviver(unit) {
+            true => given.iter().all(Option::is_some) && matches!(given.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
+            // A read of the host's that finds nothing gave no value and didn't fail; one it couldn't
+            // do fails by what the host said, which nobody says here (S2 step 4).
+            false => answer.is_none() && given.iter().all(Option::is_some) && !crate::CALLS.contains(&name) && !crate::is_read(name),
+        };
+        if let Some(nothing) = nothing {
+            outs[at] = Some(crate::catalog::failure(error, nothing));
+        } else if failed {
+            outs[at] = Some(crate::catalog::failure(error, message));
+        }
+    }
+    outs[0] = answer;
+    outs
+}
+
+/// Whether `unit` is a `json_parse` with a reviver.
+fn reviver(unit: &Unit) -> bool {
+    matches!(&unit.body, UnitBody::Primitive { name } if name == "json_parse") && unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty()))
 }
 
 fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {
@@ -42,7 +98,7 @@ fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl 
         "any" | "all" | "filter" | "find" | "find_index" | "find_last" | "find_last_index" => test(name, inputs, &unit.params, resolver),
         "sort_by" => sort_by(inputs, &unit.params, resolver),
         "group_by" => group_by(inputs, &unit.params, resolver),
-        "json_parse" | "json_stringify" if unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty())) => json(name, inputs, &unit.params, resolver),
+        "json_parse" | "json_stringify" if unit.params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty())) => json(name, inputs, unit, resolver),
         // The leaves that ask the host: nobody answers here.
         _ if crate::ASKS_HOST.contains(&name) => None,
         _ if crate::SOURCED.contains(&name) => crate::sourced_value(unit, resolver.sourced(unit)),
@@ -115,6 +171,8 @@ fn composite(children: &[Hash], edges: &[Edge], n_outputs: usize, inputs: &[Opti
 struct Made {
     items: Vec<Value>,
     stopped: bool,
+    /// The first failure an application gave at its function's `failed` output.
+    failure: Option<Value>,
 }
 
 thread_local! {
@@ -128,11 +186,17 @@ thread_local! {
 fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {
     let mut outs = eval_eager(unit, args, resolver);
     let ports: Vec<usize> = unit.outputs.iter().enumerate().skip(1).filter(|(_, p)| p.ty == crate::Type::Effect).map(|(i, _)| i).collect();
+    // A function that can fail: its failure taken, the first kept, nothing made after it.
+    let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
+    let failed = failed_at.and_then(|at| outs.get_mut(at).and_then(Option::take));
     let kept = MADE.with(|m| {
         let mut m = m.borrow_mut();
         let Some(Some(made)) = m.last_mut() else { return false };
+        if let Some(f) = failed {
+            made.failure.get_or_insert(f);
+        }
         if ports.is_empty() {
-            return false;
+            return failed_at.is_some();
         }
         if !made.stopped {
             made.items.extend(ports.iter().filter_map(|&p| outs.get_mut(p).and_then(Option::take)));
@@ -263,14 +327,18 @@ fn group_by(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver
 
 /// `json_parse` with a reviver, `json_stringify` with a replacer: the same walks, each application
 /// the function of the key and the value.
-fn json(name: &str, inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver) -> Option<Value> {
+fn json(name: &str, inputs: &[Option<Value>], leaf: &Unit, resolver: &impl Resolver) -> Option<Value> {
+    let params = &leaf.params[..];
     let Some(Some(first)) = inputs.first() else { return None };
-    let extra = &inputs[1..];
+    let unit = function(params, resolver)?;
+    // A parse's trigger, its reach last, is handed on only to a function that takes one.
+    let reached = name == "json_parse" && leaf.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) && inputs.len() == leaf.inputs.len();
+    let reach = reached && unit.inputs.last().is_none_or(|p| p.name != crate::TRIGGER);
+    let extra = if reach { &inputs[1..inputs.len() - 1] } else { &inputs[1..] };
     if extra.iter().any(Option::is_none) {
         return None;
     }
     let param = |k: &str| params.iter().find(|p| p.name() == k).and_then(|p| p.value()).unwrap_or("");
-    let unit = function(params, resolver)?;
     let mut answer = |key: &str, value: &Value| Ok::<_, ()>(apply(unit, &[&[Some(Value::Text(key.to_string())), Some(value.clone())][..], extra].concat(), resolver));
     if name == "json_parse" {
         let Value::Text(text) = first else { return None };

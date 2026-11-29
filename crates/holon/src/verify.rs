@@ -121,6 +121,11 @@ fn left_out(root: &holon_core::Unit, resolver: &impl Resolver, entry: &LogEntry,
     (!unrecorded.is_empty()).then(|| "it computed with a secret or a resume token at a node the log keeps no outputs for (too large, or too deep)".into())
 }
 
+/// Whether output `port` of `unit` is declared a true or false.
+fn port_is_boolean(unit: &holon_core::Unit, port: usize) -> bool {
+    unit.outputs.get(port).is_some_and(|p| p.ty == holon_core::Type::Boolean)
+}
+
 /// Why the log withheld what `entry`'s run computed from a secret, so that it isn't run again:
 /// which leaf, from which secret, and why no mark stands for what it gave. The leaf is one that
 /// computes something of its own from a secret (`SecretFed::computes`) and ran; one whose output
@@ -143,7 +148,9 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
     };
     // What a leaf's declared output says it gives, where that is no text.
     let gives = |unit: &holon_core::Unit, path: &[u32]| {
-        unit.outputs.iter().enumerate().filter(|(port, _)| fed.output(path, *port).is_derived()).find_map(|(_, port)| match &port.ty {
+        // (A true or false that only steers stands in the record: not why, S2 2i.)
+        let steers = |port: usize| port_is_boolean(unit, port) && fed.steers_only(path, port);
+        unit.outputs.iter().enumerate().filter(|(port, _)| fed.output(path, *port).is_derived() && !fed.is_failure(path, *port) && !steers(*port)).find_map(|(_, port)| match &port.ty {
             holon_core::Type::Number => Some("a number"),
             holon_core::Type::Boolean => Some("a true or false"),
             holon_core::Type::List(_) | holon_core::Type::Product(_) => Some("a list"),
@@ -1836,11 +1843,16 @@ fn rerun(
     let network = Answering::new(sent.iter().flat_map(|r| &r.exchanges).map(|x| (x.path.clone(), x.request.clone(), x.response.clone())).collect());
     // Its reads, its own first: a resumed part reads again what it shares (files, databases), and
     // its last part's answers are the ones it finished with.
-    let mut reads: Vec<(Vec<u32>, Value, Option<Value>)> = Vec::new();
+    let mut reads: Vec<LoggedRead> = Vec::new();
     // The texts of the files it read that the log keeps by their hash, as a node carries them.
     let mut kept: Vec<String> = Vec::new();
     let own = entry.reads.iter().map(|r| (r, entry.escaped));
     for (read, escaped) in own.chain(earlier.iter().rev().flat_map(|e| e.reads.iter().map(|r| (r, e.escaped)))) {
+        // One the host couldn't do fails again as it did, by its kind (S2 step 4).
+        if let Some(failed) = &read.failed {
+            reads.push((read.path.clone(), marks.read(&read.request, escaped), Err(failed.kind.clone())));
+            continue;
+        }
         let answer = match texts.answer(read, marks, escaped) {
             Ok(answer) => answer,
             Err(not) => return not,
@@ -1848,7 +1860,7 @@ fn rerun(
         if read.file.is_some() && read.answer.is_none() {
             kept.extend(answer.as_ref().and_then(carried_text));
         }
-        reads.push((read.path.clone(), marks.read(&read.request, escaped), answer));
+        reads.push((read.path.clone(), marks.read(&read.request, escaped), Ok(answer)));
     }
     let mut waits = Logged {
         reads,
@@ -1867,8 +1879,10 @@ fn rerun(
     let fed = if given_one { taint::SecretFed::of(root, resolver) } else { taint::SecretFed::default() };
     let mut observer = Asserting::from_timeline(&entry.timeline, marks, entry.escaped, fed.clone());
     // Its earlier tries hold back a call they don't answer from a node they called out from, as
-    // the server's did (R115): a run that failed so fails so again.
-    let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, tried, marks);
+    // the server's did (R115): a run that failed so fails so again. A retry's earlier parts
+    // (before a wait) hold back theirs too (firing.rs).
+    let held_by: &[Round] = if entry.retries > 0 { &prior } else { tried };
+    let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, held_by, marks);
     // A node computed on its placeholders gives what the run gave, written with them; the log
     // recording other for it is a record that isn't the run's.
     if observer.belied {
@@ -2603,12 +2617,16 @@ fn round_of(round: &recorder::LoggedRound, marks: &Marks, escaped: bool) -> Roun
     }
 }
 
+/// A read a run's log holds: where it was asked from, what was asked, and what it came to (its
+/// answer, or the kind of what kept the host from it, S2 step 4).
+type LoggedRead = (Vec<u32>, Value, Result<Option<Value>, String>);
+
 /// Answers a run's waiting points, collection reads and file reads from its log entries (a file's
 /// text from the export or `--files`); its tokens as their placeholder (`Marks`).
 struct Logged {
     /// The run's own reads first, then an earlier part's (a resumed part reads again only what it
     /// shares).
-    reads: Vec<(Vec<u32>, Value, Option<Value>)>,
+    reads: Vec<LoggedRead>,
     /// Which of its own reads a node asked for, the first that matches: one asked by none, a
     /// read put in twice among them, is one the run, run again, doesn't make.
     asked: Vec<bool>,
@@ -2627,8 +2645,8 @@ impl Logged {
 }
 
 impl Waits for Logged {
-    fn read(&mut self, path: &[u32], request: &Value) -> Option<Value> {
-        let at = self.reads.iter().position(|(p, r, _)| p == path && r == request)?;
+    fn read(&mut self, path: &[u32], request: &Value) -> Result<Option<Value>, String> {
+        let Some(at) = self.reads.iter().position(|(p, r, _)| p == path && r == request) else { return Ok(None) };
         if let Some(asked) = self.asked.get_mut(at) {
             *asked = true;
         }
@@ -2830,6 +2848,26 @@ impl Observer for Asserting {
         self.timer.failed(path, reason)
     }
     fn asserted(&mut self, path: &[u32], unit: &holon_core::Unit, inputs: &[Option<&Value>]) -> Option<Vec<Option<Value>>> {
+        // A pure leaf that can fail takes its reach last (core's `given_nothing`, S2): only
+        // whether it arrived is read, never its value (with no reviver, which is handed it). So
+        // what it carries (the request record, a secret's mark in it) isn't what the step was
+        // fed: it is held as `true`, which computes the same.
+        let reached = Value::Boolean(true);
+        let standing: Vec<Option<&Value>>;
+        let inputs = match &unit.body {
+            // A read of the host's takes its reach too (S2 step 4): whether it was reached, never
+            // what reached it.
+            holon_core::UnitBody::Primitive { name }
+                if ((holon_core::given_nothing(name).is_some() && !holon_core::tied_as_a_call(name, &unit.params)) || holon_core::is_read(name))
+                    && unit.inputs.last().is_some_and(|p| p.name == holon_core::TRIGGER)
+                    && inputs.len() == unit.inputs.len()
+                    && inputs.last().is_some_and(Option::is_some) =>
+            {
+                standing = inputs[..inputs.len() - 1].iter().copied().chain([Some(&reached)]).collect();
+                &standing[..]
+            }
+            _ => inputs,
+        };
         if matches!(unit.body, holon_core::UnitBody::Composite { .. }) || !inputs.iter().flatten().any(|v| self.marks.carried(v)) {
             return None;
         }
@@ -2887,10 +2925,16 @@ impl Observer for Asserting {
             let read = holon_core::eval(unit, &fed, &holon_core::MapResolver::new()).into_vec();
             let belies = match self.at(path) {
                 Ok(Some(recorded)) => {
+                    // Read here, it gave its value (and so no failure, core's `failed`, which is
+                    // nothing on both sides where they agree).
                     read.len() == recorded.len()
-                        && read.iter().all(Option::is_some)
+                        && read.first().is_some_and(Option::is_some)
                         && !read.iter().flatten().chain(recorded.iter().flatten()).any(|v| self.marks.in_a_key(v))
-                        && !read.iter().zip(recorded).all(|(r, l)| matches!((r, l), (Some(r), Some(l)) if self.marks.alike(r, l)))
+                        && !read.iter().zip(recorded).all(|(r, l)| match (r, l) {
+                            (Some(r), Some(l)) => self.marks.alike(r, l),
+                            (None, None) => true,
+                            _ => false,
+                        })
                 }
                 _ => false,
             };

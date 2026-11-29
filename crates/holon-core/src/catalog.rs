@@ -741,7 +741,244 @@ pub fn interface_of(name: &str) -> Option<Unit> {
     if takes_a_trigger(name) {
         unit.inputs.push(port(TRIGGER, Any));
     }
+    // A step that can fail says so on a second output, after its value: its failure, `{name,
+    // message}`, where it failed (the text-means-JavaScript design of 2026-11-24, decision 1).
+    if can_fail(name).is_some() {
+        unit.outputs.push(port(FAILED, Type::Record));
+    }
     Some(unit)
+}
+
+/// The output a step that can fail ([`CAN_FAIL`]) gives its failure on, after its value:
+/// `{name, message}` where it failed, nothing where it gave a value, wasn't given its inputs or
+/// wasn't reached. A step gives one or the other once it runs, never both.
+pub const FAILED: &str = "failed";
+
+/// The steps that can fail, each with the failure it gives, as `catch (e)` would see it: `name`
+/// as JavaScript names the error, `message` in fixed words. Nothing of what the step was given is
+/// in either, so a failure says the same whatever a secret made its input.
+///
+/// A pure step fails where it was given every input and gave nothing (a text that isn't JSON, a
+/// token that doesn't verify): what JavaScript throws there. A request fails where it got no
+/// answer, whatever the reason, and a call between flows where the host's answer says one of the
+/// kinds its table lists ([`CALL_FAILS`]): [`call_failure`]. Every other answer is a value.
+pub const CAN_FAIL: &[(&str, &str, &str)] = &[
+    ("json_parse", "SyntaxError", "JSON.parse: the text is not valid JSON"),
+    ("csv_parse", "Error", "csv_parse: the text is not valid CSV"),
+    ("xml_parse", "Error", "xml_parse: the text is not valid XML"),
+    ("uri_decode", "URIError", "URI malformed"),
+    ("base64", "InvalidCharacterError", "base64: the text is not valid base64"),
+    ("gunzip", "Error", "gunzip: the bytes are not gzip data"),
+    ("unzip", "Error", "unzip: the bytes are not a zip archive"),
+    ("jwt_decode", "Error", "jwt_decode: the text is not a JWT"),
+    ("jwt_verify", "Error", "jwt_verify: the token did not verify"),
+    ("pgp_verify", "Error", "pgp_verify: the signature did not verify"),
+    ("pgp_key", "Error", "pgp_key: the text is not a PGP public key"),
+    ("http_request", "TypeError", "fetch failed"),
+    ("http_upload", "TypeError", "fetch failed"),
+    ("http_stream", "TypeError", "fetch failed"),
+    ("flow_call", "Error", "the call failed"),
+    ("flow_start", "Error", "the start failed"),
+    // A read the host could not do ([`READS`], [`read_failure`]): the kind in fixed words.
+    ("collection_get", "Error", "the collection read failed"),
+    ("collection_list", "Error", "the collection read failed"),
+    ("file_read", "Error", "the file read failed"),
+    ("file_read_bytes", "Error", "the file read failed"),
+    ("file_list", "Error", "the file read failed"),
+    ("file_handle", "Error", "the file read failed"),
+    ("file_lines", "Error", "the file read failed"),
+    ("file_slice", "Error", "the file read failed"),
+    ("db_query", "Error", "the database read failed"),
+    ("db_one", "Error", "the database read failed"),
+    ("db_find", "Error", "the database read failed"),
+    ("db_find_one", "Error", "the database read failed"),
+    // `throw new Error(message)`: the one whose message is what it was handed ([`thrown`]), so
+    // its failure holds what made the message (taint.rs).
+    ("fail", "Error", ""),
+];
+
+/// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
+/// message as text (`""` where it was handed nothing, as `new Error(undefined)` has).
+pub fn thrown(message: Option<&crate::Value>) -> crate::Value {
+    let text = match message {
+        Some(crate::Value::Text(t)) => t.clone(),
+        Some(other) => match crate::primitives::compute("to_text", &[other], &[]) {
+            Some(crate::Value::Text(t)) => t,
+            _ => String::new(),
+        },
+        None => String::new(),
+    };
+    failure("Error", &text)
+}
+
+/// The failure leaf `name` gives, if it can fail ([`CAN_FAIL`]): its error's name and message.
+pub fn can_fail(name: &str) -> Option<(&'static str, &'static str)> {
+    CAN_FAIL.iter().find(|(leaf, _, _)| *leaf == name).map(|&(_, error, message)| (error, message))
+}
+
+/// The pure steps that can fail ([`CAN_FAIL`] but the [`CALLS`]), each with the message it fails
+/// with where it is reached and handed nothing (decision 2 of the text-means-JavaScript design:
+/// "once reached, such a step gives a value or a failure, never neither; not reached: nothing,
+/// and no failure"). Its error's name is the leaf's own ([`can_fail`]). Each takes a
+/// [`TRIGGER`] last, its reach: not reached, it gives nothing and no failure.
+pub const FAILS_WHEN_REACHED: &[(&str, &str)] = &[
+    ("json_parse", "JSON.parse: nothing to read"),
+    ("csv_parse", "csv_parse: nothing to read"),
+    ("xml_parse", "xml_parse: nothing to read"),
+    ("uri_decode", "uri_decode: nothing to read"),
+    ("base64", "base64: nothing to read"),
+    ("gunzip", "gunzip: nothing to read"),
+    ("unzip", "unzip: nothing to read"),
+    ("jwt_decode", "jwt_decode: nothing to read"),
+    ("jwt_verify", "jwt_verify: nothing to read"),
+    ("pgp_verify", "pgp_verify: nothing to read"),
+    ("pgp_key", "pgp_key: nothing to read"),
+    // A throw reached with a message of nothing throws `new Error(undefined)`, whose message is "".
+    ("fail", ""),
+];
+
+/// The message pure step `name` fails with where it is reached and handed nothing, if it is one
+/// ([`FAILS_WHEN_REACHED`]).
+pub fn given_nothing(name: &str) -> Option<&'static str> {
+    FAILS_WHEN_REACHED.iter().find(|(leaf, _)| *leaf == name).map(|&(_, message)| message)
+}
+
+/// The reads the host answers from what the run found: a collection's items, a folder's files, a
+/// database's rows. Each gives its value (nothing for an item, a file or a row that isn't there,
+/// as a property read of one that isn't gives undefined; an empty list or page where nothing
+/// matched) or, where the host could not do the read, its failure ([`read_failure`]), whatever
+/// kept it from it: a request with no answer fails as `fetch` does (S2 3a), and a read alike (S2
+/// step 4). Each takes its reach ([`takes_a_trigger`]): not reached, it isn't asked.
+pub const READS: &[&str] = &[
+    "collection_get", "collection_list", "file_read", "file_read_bytes", "file_list", "file_handle", "file_lines", "file_slice", "db_query", "db_one",
+    "db_find", "db_find_one",
+];
+
+/// Whether leaf `name` is a read of the host's ([`READS`]).
+pub fn is_read(name: &str) -> bool {
+    READS.contains(&name)
+}
+
+/// The kinds of read the host could not do, each in the fixed words a read's failure names
+/// ([`read_failure`]): what kept it from the read, never what it read or asked by (a name, a
+/// table, a value), which stay in the run's record of the read. The host gives one of these for
+/// every error its reads can meet (holon's `folders::ReadError`, by the form of its answer); a
+/// word not listed is said as `other`.
+pub const READ_KINDS: &[(&str, &str)] = &[
+    ("not_granted", "the deployment wasn't granted what it reads"),
+    ("not_bound", "nothing is bound on this server to the name it reads"),
+    ("bad_name", "a file's name that can't name a file in its folder"),
+    ("too_large", "more than a run may read (a file's size, rows, bytes)"),
+    ("too_many", "more reads than a run may make (files, statements)"),
+    ("not_text", "a file read as text that isn't text (UTF-8)"),
+    ("io", "the disk or the store couldn't be read"),
+    ("not_kept", "what was read couldn't be kept for the run's record"),
+    ("bad_query", "a query the host can't read (its SQL or its record)"),
+    ("connect", "the database couldn't be reached"),
+    ("query", "the database refused the query or failed in it"),
+    ("wrong_kind", "the database is of the other kind (SQL for a MongoDB, a find for SQL)"),
+];
+
+/// The failure read `leaf` ([`READS`]) gives where the host could not do it, for the reason of
+/// kind `kind` ([`READ_KINDS`]): `{name: "Error", message: "the file read failed (too_large)"}`.
+/// A kind not listed is said as `other`, so no word the host didn't fix reaches the message.
+pub fn read_failure(leaf: &str, kind: &str) -> Option<crate::Value> {
+    if !is_read(leaf) {
+        return None;
+    }
+    let (error, message) = can_fail(leaf)?;
+    let kind = READ_KINDS.iter().find(|(k, _)| *k == kind).map_or("other", |(k, _)| k);
+    Some(failure(error, &format!("{message} ({kind})")))
+}
+
+/// Whether leaf `name` is an outbound request (`http_request`, `http_upload`, `http_stream`): one
+/// that got no answer fails, by its answer's form ([`call_failure`]), whatever the reason.
+pub fn is_request(name: &str) -> bool {
+    matches!(name, "http_request" | "http_upload" | "http_stream")
+}
+
+/// The kinds of a call's `{error, message}` answer (holon's calls.rs `failure`) that are failures:
+/// `failed`, the action ran and failed (a line of it failed outside a `try`, or its run failed
+/// before it could settle), as an awaited async function that throws rejects in JavaScript (S2
+/// 2f). The other kinds (`waiting`, `refused`, `not_found`, …) are the owner's to decide, each one
+/// an entry here; every other answer is a value, as today.
+pub const CALL_FAILS: &[&str] = &["failed"];
+
+/// The kinds of a start's answer that are failures: none. A start isn't awaited where it is made
+/// (`const h = pay(x)`): in JavaScript a promise that rejects there doesn't stop the caller, so
+/// the starter goes on, its value the start's answer as before. What `await h` then does, and what
+/// a failed start leaves for `h.run`, are not designed yet (S2 2f).
+pub const START_FAILS: &[&str] = &[];
+
+/// The table of answer kinds that are failures for a call between flows (`leaf`, one of
+/// [`CALLS`] but a request: [`is_request`]): a start's ([`START_FAILS`]) or a call's
+/// ([`CALL_FAILS`]). A request has none: it fails by its answer's form ([`call_failure`]).
+pub fn call_fails(leaf: &str) -> &'static [&'static str] {
+    match leaf {
+        _ if is_request(leaf) => &[],
+        "flow_start" => START_FAILS,
+        _ => CALL_FAILS,
+    }
+}
+
+/// Whether leaf `name` is a step that can fail once it runs (S2): a pure one handed nothing or
+/// what it can't read ([`FAILS_WHEN_REACHED`]), or a call one of whose answers is a failure (its
+/// table, [`call_fails`], lists one). Outside a `try` such a step ends its handler's lines where
+/// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
+/// every answer as its value: no line ends at it.
+pub fn fails_once_run(name: &str) -> bool {
+    given_nothing(name).is_some() || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+}
+
+/// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]), or a
+/// list's method placed with an output `failed` (`has_failed`), which gives on its function's
+/// failure (eval.rs `Did`, S2 3).
+pub fn fails_with(name: &str, has_failed: bool) -> bool {
+    fails_once_run(name) || (has_failed && PASSES_EXTRA.contains(&name))
+}
+
+/// The kinds of a call's failure decided by what the call was given rather than by the far side
+/// (a header the request can't carry, a body past the limit): where one is listed, a call fed a
+/// secret gives a failure that is the secret's (taint.rs), so its failing or not decides nothing
+/// the host lets out. None yet: the owner's to decide, each one an entry here.
+pub const DECIDED_BY_CONTENT: &[&str] = &[];
+
+/// The failure a call (`leaf`, one of [`CALLS`]) gives for the host's `answer`: `{name, message}`,
+/// the answer's kind in the message, in fixed words (`fetch failed (dns)`).
+///
+/// A request ([`is_request`]) fails by its answer's form: every answer the host gives a request
+/// that got no answer is `{status: 0, error, message}` (holon's outbound.rs `failure`), whatever
+/// the reason (it couldn't connect, the host wouldn't send it, the reply was too large), and
+/// that is a failure, as JavaScript's `fetch` rejects (the owner, 2026-11-26: "Yes, every one").
+/// Any answer with a status is a value, whatever the status. No list of kinds: one added later
+/// fails as these do. Its `message` (what the transport said) isn't in the failure: the kind is.
+///
+/// A call between flows fails on an answer whose kind its table lists (`fails`,
+/// [`CALL_FAILS`], [`START_FAILS`]).
+pub fn call_failure(leaf: &str, answer: &crate::Value, fails: &[&str]) -> Option<crate::Value> {
+    use crate::Value;
+    let (error, message) = can_fail(leaf)?;
+    let Value::Record(r) = answer else { return None };
+    let Some(Value::Text(kind)) = r.get("error") else { return None };
+    if is_request(leaf) {
+        return (r.get("status") == Some(&Value::Number(0.0))).then(|| failure(error, &format!("{message} ({kind})")));
+    }
+    let kind = fails.iter().find(|k| **k == kind.as_str())?;
+    Some(failure(error, &format!("{message} ({kind})")))
+}
+
+/// A failure as `catch (e)` sees it: `{name, message}`.
+pub fn failure(name: &str, message: &str) -> crate::Value {
+    use crate::Value;
+    Value::Record(std::collections::BTreeMap::from([("name".to_string(), Value::Text(name.into())), ("message".to_string(), Value::Text(message.into()))]))
+}
+
+/// Which of `unit`'s outputs is its [`FAILED`] one, for a leaf that can fail.
+pub fn failed_output(unit: &Unit) -> Option<usize> {
+    match &unit.body {
+        UnitBody::Primitive { name } if can_fail(name).is_some() => unit.outputs.iter().position(|p| p.name == FAILED),
+        _ => None,
+    }
 }
 
 /// The input every sink takes last: the value that starts it (a route's request, a holon's own
@@ -788,9 +1025,19 @@ pub const TRIGGERED: &[&str] = &[
 /// where it is reached; not connected, never.
 pub const WAITS: &[&str] = &["await", "approval"];
 
-/// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]) or a wait ([`WAITS`]).
+/// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), a pure
+/// step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a failure)
+/// from "nobody asked" (nothing), or a read of the host's ([`READS`]), asked only where it is
+/// reached, so it fails only there.
 pub fn takes_a_trigger(name: &str) -> bool {
-    TRIGGERED.contains(&name) || WAITS.contains(&name)
+    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some() || is_read(name)
+}
+
+/// Whether leaf `name` is tied to its reach as a step that can fail is, where it is placed in a
+/// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]) or a read
+/// ([`READS`]). Neither is made for what it does: each is a value, computed where it is read.
+pub fn reach_tied(name: &str) -> bool {
+    given_nothing(name).is_some() || is_read(name)
 }
 
 /// The sinks that answer: each asks the far side to do something and gives back what it said.
@@ -804,6 +1051,13 @@ pub const CALLS: &[&str] = &["http_request", "http_upload", "http_stream", "flow
 /// and the editor's replay starts from it as the run does.
 pub fn made_when_tied(name: &str) -> bool {
     CALLS.contains(&name) || PASSES_EXTRA.contains(&name)
+}
+
+/// [`made_when_tied`] for a placed leaf `name` with `params`: a pure step that can fail is tied to
+/// its reach whatever it does ([`FAILS_WHEN_REACHED`]), so a `json_parse` is made as a call only
+/// with a function (`fn`, its reviver); without one it is a value, computed where it is read.
+pub fn tied_as_a_call(name: &str, params: &[crate::Param]) -> bool {
+    made_when_tied(name) && (given_nothing(name).is_none() || params.iter().any(|p| p.name() == "fn" && p.value().is_some_and(|f| !f.is_empty())))
 }
 
 /// The leaves whose value the host supplies as the run starts (`Resolver::sourced`): the clock, the

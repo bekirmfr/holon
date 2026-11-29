@@ -149,6 +149,14 @@ pub struct LogEntry {
     pub response_body: Option<String>,
     /// Why the run failed before it could settle, if it did.
     pub error: Option<String>,
+    /// Why its handler failed where a line of it failed outside a `try` (S2, 2f): the failure no
+    /// `try` caught, `Name: message`, for a handler that answers no request (a clock, a file, a
+    /// mail, a feed, a queue, a websocket's block, an action; a route's says so by its 500). What
+    /// it did before that line stands, as an uncaught exception leaves it in JavaScript.
+    /// `‹withheld›` in every run of a handler where whether it failed is a secret's to say, failed
+    /// or not. Absent where it didn't fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncaught: Option<String>,
     /// When each step ran, relative to the run's start (see [`Timer`]).
     #[serde(default)]
     pub timeline: Vec<NodeTiming>,
@@ -299,7 +307,8 @@ pub struct RunHead {
     pub route: Option<String>,
     pub method: Option<String>,
     pub status: Option<u16>,
-    /// Whether it failed before it could settle: not why, which may say a value.
+    /// Whether it failed: before it could settle, or (S2, 2f) a line of its handler failed outside
+    /// a `try`, where its record says so. Not why, which may say a value.
     pub failed: bool,
     /// Whether it left a state a restore can put back (its `state_after`): not the state, nor its
     /// hash, which would let a guess at the state be checked (state.view's, R56).
@@ -324,7 +333,7 @@ impl From<&LogEntry> for RunHead {
             route: e.route.clone(),
             method: e.method.clone(),
             status: e.status,
-            failed: e.error.is_some(),
+            failed: e.error.is_some() || e.says_uncaught(),
             left_state: e.state_after.is_some(),
             by: e.by.clone(),
             run_id: e.run_id.clone(),
@@ -357,7 +366,7 @@ pub fn brief(entry: &LogEntry) -> serde_json::Value {
     let mut v = serde_json::to_value(entry).unwrap_or_default();
     if let serde_json::Value::Object(fields) = &mut v {
         fields.remove("timeline");
-        for key in ["response_body", "error", "url"] {
+        for key in ["response_body", "error", "uncaught", "url"] {
             if let Some(serde_json::Value::String(s)) = fields.get_mut(key) {
                 cut_text(s);
             }
@@ -474,6 +483,12 @@ pub(crate) fn json_len(s: &str) -> usize {
 }
 
 impl LogEntry {
+    /// Whether its record says a line of its handler failed outside a `try` ([`LogEntry::uncaught`]):
+    /// not where that is withheld, as a secret's to say in every run.
+    pub fn says_uncaught(&self) -> bool {
+        self.uncaught.as_deref().is_some_and(|u| u != crate::taint::WITHHELD)
+    }
+
     /// The places its request's body is in: `request`'s `body` and the sourced `NetworkIngress`,
     /// each a text.
     fn body_places(&mut self) -> Vec<&mut String> {
@@ -548,7 +563,7 @@ impl LogEntry {
     /// have put a secret into: the rest hold none (`secrets.rs`,
     /// `every_text_a_log_entry_holds_is_redacted_or_named_as_no_run_data`).
     pub(crate) fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        [&mut self.response_body, &mut self.error, &mut self.method, &mut self.url]
+        [&mut self.response_body, &mut self.error, &mut self.uncaught, &mut self.method, &mut self.url]
             .into_iter()
             .flatten()
             .chain(self.timeline.iter_mut().filter_map(|t| t.reason.as_mut()))
@@ -660,6 +675,18 @@ pub struct LoggedRead {
     /// file, but a database's rows (those are the database's). Nothing can answer it again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld: bool,
+    /// Where the host couldn't do the read: the kind (core's `READ_KINDS`), which its failure
+    /// says in fixed words, and why in the host's own (a file's name, a table, the engine's
+    /// words), withheld as its request is where a secret reached what it asked by (S2 step 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<LoggedReadFailed>,
+}
+
+/// Why a read failed, as its log entry keeps it ([`LoggedRead::failed`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LoggedReadFailed {
+    pub kind: String,
+    pub why: String,
 }
 
 /// A file a run read, as its log entry keeps it: what `holon verify` checks a supplied file by.
@@ -1448,9 +1475,10 @@ struct LineAt {
     prev: String,
 }
 
-/// Whether a run failed: an error, or a 5xx it answered (the editor's `runOutcome`, runs.ts).
+/// Whether a run failed: an error, a 5xx it answered (the editor's `runOutcome`, runs.ts), or a
+/// line of its handler that failed outside a `try`, where its record says so (2f).
 pub fn ran_failed(entry: &LogEntry) -> bool {
-    entry.error.is_some() || entry.status.is_some_and(|s| s >= 500)
+    entry.error.is_some() || entry.status.is_some_and(|s| s >= 500) || entry.says_uncaught()
 }
 
 /// A line of a log file as [`lines_of`] reads it: its length, it opened with its entry, where it
@@ -3360,6 +3388,7 @@ mod tests {
             skipped: vec![],
             response_body: None,
             error: None,
+            uncaught: None,
             timeline: vec![],
             rounds: vec![],
             run_id: String::new(),

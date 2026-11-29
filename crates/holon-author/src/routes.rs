@@ -523,6 +523,9 @@ pub fn route_spec(spec: EncapSpec, group: &[&Node], label: &str, store: &impl Re
     if let Some(n) = group.iter().find(|n| n.data.body == PlacedBody::Primitive && matches!(n.data.name.as_str(), "await" | "approval" | "resume_token")) {
         return Err(format!("{label}: a route answers and is done, so it doesn't wait ({}): start an action that waits with a flow_start, and answer with what it says", n.data.name));
     }
+    if group.iter().any(|n| n.is_template("uncaught")) {
+        return Err(format!("{label}: a route answers its uncaught failure itself, 500 through its respond's failed: wire it there"));
+    }
     caller_spec(spec, group, label, "request", store)
 }
 
@@ -555,7 +558,8 @@ fn caller_spec(spec: EncapSpec, group: &[&Node], label: &str, trigger: &str, sto
         }
     }
     let is_respond = |child: u32| group[child as usize].is_template("respond");
-    let expose: Vec<_> = spec.expose.into_iter().filter(|x| is_respond(x.child) || is_effect(group, x.child, x.port, store)).collect();
+    let (exits, expose): (Vec<_>, Vec<_>) = spec.expose.into_iter().partition(|x| group[x.child as usize].is_template("uncaught"));
+    let expose: Vec<_> = expose.into_iter().filter(|x| is_respond(x.child) || is_effect(group, x.child, x.port, store)).collect();
     let (responses, effects): (Vec<_>, Vec<_>) = expose.into_iter().partition(|x| is_respond(x.child));
     let (calls, writes): (Vec<_>, Vec<_>) = effects.into_iter().partition(|x| is_call(group, x.child, x.port, store));
     if responses.len() > 1 {
@@ -570,8 +574,9 @@ fn caller_spec(spec: EncapSpec, group: &[&Node], label: &str, trigger: &str, sto
         });
     }
     // Output 0 is the answer: the respond's, or without one a write's (answered 204), never a
-    // call's. The calls come last, as effects the endpoint keeps no answer of.
-    Ok(EncapSpec { promote, expose: responses.into_iter().chain(writes).chain(calls).collect() })
+    // call's. The calls come next, as effects the endpoint keeps no answer of; last, the handler's
+    // uncaught failure (2f), which the host reads by its name (`templates::UNCAUGHT`).
+    Ok(EncapSpec { promote, expose: responses.into_iter().chain(writes).chain(calls).chain(exits).collect() })
 }
 
 /// Whether output `port` of node `child` answers a call ([`CALLS`]), made for what it does,
@@ -584,7 +589,7 @@ fn is_call(group: &[&Node], child: u32, port: u32, store: &impl Resolver) -> boo
             .is_some_and(|u| u.outputs.get(port as usize).is_some_and(|p| call_outputs(u, store).contains(&p.name))),
         // A list method whose function does something takes its trigger, and is made as a call is
         // (core's `default_spec`).
-        _ => CALLS.contains(&n.data.name.as_str()) || (port == 0 && PASSES_EXTRA.contains(&n.data.name.as_str()) && n.data.inputs.iter().any(|p| p.name == TRIGGER)),
+        _ => CALLS.contains(&n.data.name.as_str()) || (port == 0 && PASSES_EXTRA.contains(&n.data.name.as_str()) && (holon_core::given_nothing(&n.data.name).is_none() || crate::wire::frozen_value(&n.data.params, "fn").is_some_and(|f| !f.is_empty())) && n.data.inputs.iter().any(|p| p.name == TRIGGER)),
     }
 }
 
@@ -637,11 +642,13 @@ fn handler_spec(spec: EncapSpec, group: &[&Node], label: &str, who: &str, store:
     if let Some(n) = group.iter().find(|n| n.is_template("respond") || n.is_template("request")) {
         return Err(format!("{label}: {} is a route's; {who} answers nobody", n.data.name));
     }
-    let expose: Vec<_> = spec.expose.into_iter().filter(|x| is_effect(group, x.child, x.port, store)).collect();
+    let (exits, expose): (Vec<_>, Vec<_>) = spec.expose.into_iter().partition(|x| group[x.child as usize].is_template("uncaught"));
+    let expose: Vec<_> = expose.into_iter().filter(|x| is_effect(group, x.child, x.port, store)).collect();
     if expose.is_empty() {
         return Err(format!("{label}: it does nothing: write something (state, a collection, a channel)"));
     }
-    Ok(EncapSpec { promote, expose })
+    // Last, its uncaught failure (2f), which the host reads by its name (`templates::UNCAUGHT`).
+    Ok(EncapSpec { promote, expose: expose.into_iter().chain(exits).collect() })
 }
 
 /// Wrap a clock's handler as a clock handler unit (core's `read_clock`): no inputs, each of its
@@ -808,9 +815,11 @@ pub fn action_unit(handler: Hash, inputs: &[Port], outputs: &[Port], name: &str)
 }
 
 /// A handler wrapped for its caller: `input` fed to the handler's input if it has one, output 0
-/// (named `first`) its first output (its answer), then every other effect.
+/// (named `first`) its first output (its answer), then every other effect, and last its uncaught
+/// failure (S2 2f), which the host reads by its name (`UNCAUGHT`).
 fn caller_unit(handler: Hash, inputs: &[Port], outputs: &[Port], params: Vec<Param>, input: Port, first: &str) -> Unit {
-    let order: Vec<usize> = std::iter::once(0).chain((1..outputs.len()).filter(|&i| outputs[i].ty == Type::Effect)).collect();
+    let kept = |i: usize| outputs[i].ty == Type::Effect || outputs[i].name == crate::templates::UNCAUGHT;
+    let order: Vec<usize> = std::iter::once(0).chain((1..outputs.len()).filter(|&i| kept(i))).collect();
     let mut edges: Vec<Edge> = Vec::new();
     if inputs.len() == 1 {
         edges.push(Edge { from_child: BOUNDARY, from_port: 0, to_child: 0, to_port: 0 });

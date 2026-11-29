@@ -415,11 +415,11 @@ fn fire_one_arrival(
         record_trigger(deployments, slug, true);
         return;
     };
-    let epoch_seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let epoch_seconds = crate::firing::clock_seconds();
     let extra_sourced = [
         (Capability::FileArrival(folder.to_string()), handle),
         (Capability::Clock, Value::Number(epoch_seconds as f64)),
-        (Capability::Random, Value::Bytes(rand::random::<[u8; 32]>().to_vec())),
+        (Capability::Random, crate::firing::random_bytes()),
     ];
     let started = started_now();
     let channels = deployments.lock().unwrap().get(slug).map(|d| Arc::clone(&d.channels));
@@ -441,7 +441,7 @@ fn fire_one_arrival(
     }
     let which = label.as_ref().map(|l| format!(" {l}")).unwrap_or_default();
     println!("{} file [{slug}]{which} {folder}/{name}: {} effect(s) performed", event.name(), run.performed.len());
-    record_trigger(deployments, slug, false);
+    record_trigger(deployments, slug, run.failed_uncaught());
     // The state is kept by its head, written as the change landed (claims.rs); the deployments
     // file changes only with the deployment's definition, here its waiting runs.
     if parked_any {

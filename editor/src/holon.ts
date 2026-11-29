@@ -293,8 +293,8 @@ export function asksHostPrimitives(): Set<string> {
  * answer (core's `made_when_tied`: a call, or a list method whose function does something). The
  * run starts from such a leaf, so a replay does too. Call after {@link ensureReady}.
  */
-export function madeWhenTied(name: string): boolean {
-  return made_when_tied(name);
+export function madeWhenTied(name: string, reviver = false): boolean {
+  return made_when_tied(name, reviver);
 }
 
 /**

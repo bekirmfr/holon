@@ -191,7 +191,6 @@ derived from the leaves, never from the words.
 | Common-subexpression elimination | The text's structure is the graph's. Sharing is explicit (a binding), so the canvas shows what was written |
 | `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
 | Reading a collection or folder after writing it | A run reads its starting state and writes once, at its end, and the syntax looks like JavaScript's, where a write is seen at once. So a read after a write in the same handler is refused, per collection or folder, as it would mislead |
-| `catch (e)` | A failure is an absence (§6.3), which carries no reason: a throw's message goes to the run's log, and `catch { … }` is written without a name. The L4's slice 10 makes a failure carry its reason, which `catch (e)` reads |
 
 ## 3. A tour, by the samples
 
@@ -502,7 +501,9 @@ a `return` between two waits, or inside another expression is refused, as is an 
 whose `x` is there before the wait is answered (a read, `now`, `random`, what was sent). Two waits
 in a row still park together: the run waits at both from the start, asks for them in the order
 written (the order it lists them in), and what follows the second waits for both, whichever is
-answered first. A state key written before a wait and after it is written once, after it, with the
+answered first. A wait with a request (or another call awaited) written between it and the wait
+before is reached once that is answered, as JavaScript awaits in turn: a request can fail
+(§6.5a), so what follows it waits for its answer, a wait too. A state key written before a wait and after it is written once, after it, with the
 last value. `{ ...order, paid_via: … }` is `with_field` over an existing record (§5.5).
 
 `await approval("payout", { expires: "1d", people: 2 })` waits the same way, as
@@ -870,7 +871,7 @@ back; one its own runs wrote into the folder doesn't start it again (unless it c
 `file: h` in place of `body:` sends a file as the request's body, by handle:
 `http_upload{method, host}(path, headers, h)`. The server streams the bytes from the folder, never
 through the flow, checks before and as it sends that they still hash to the handle's hash (else
-the call answers `{status: 0, error: "changed"}`), and the run log keeps the request with the
+the call fails, `fetch failed (changed)`), and the run log keeps the request with the
 handle, never the bytes. The handle's folder must be one the deployment reads, or the one whose
 new file started the run.
 
@@ -1644,8 +1645,14 @@ route.post("/orders", (req) => {
   return status(201, order)
 })
 
-// Checks an order without keeping it.
-route.post("/check", (req) => status(200, { total: total(req.json) }) ?? status(422))
+// Checks an order without keeping it: 422 with what is wrong with it.
+route.post("/check", (req) => {
+  try {
+    return { total: total(req.json) }
+  } catch (e) {
+    return status(422, { error: e?.message ?? "not an order" })
+  }
+})
 
 // One order, as it was kept.
 route.get("/orders/:id", (req) => orders[req.params.id])
@@ -1654,12 +1661,17 @@ route.get("/orders/:id", (req) => orders[req.params.id])
 route.get("/stats", () => ({ tried: state.tried ?? 0 }))
 ```
 
-`throw new Error(message)` is the `fail` leaf: nothing, with its message given to the run's log.
-`total` answers nothing for an order without lines, and the try block fails at that line: the
+`throw new Error(message)` is the `fail` leaf: where it is reached, no value, and its failure
+`{ name: "Error", message }`, which `catch (e)` reads; the message goes to the run's log too.
+`total` fails for an order without lines, and the try block fails at that line: the
 write to `orders` is below it and isn't reached, so nothing is kept, and the catch's 400 answers. A body that isn't JSON fails it the same way, and so does a line without a
 price, whose sum has no value: catch catches a value that has none, as much as a throw (§6.5a).
-`finally` is tied to neither, so every attempt counts. `/check` has no try, and a throw nothing
-catches is nothing, which its `?? status(422)` answers.
+`finally` is tied to neither, so every attempt counts. `/check` answers 422 with what `total`
+threw, read from `e.message`; for a body with no `lines` at all nothing failed (the length has no
+value, so neither has the total), `e` is nothing, and it answers `"not an order"`. Without its try, the throw would end the route, as a throw nothing
+catches does in JavaScript, and it would answer 500 `{"error": "an order has lines"}`. (Until
+2026-11-26 a throw nothing caught was a value of nothing, and `/check` was written
+`status(200, { total: total(req.json) }) ?? status(422)`.)
 
 ### map and reduce
 
@@ -2043,7 +2055,7 @@ Every catalog leaf is callable by its own name with this rule (`concat(a, b)`, `
 | `xs.join()`, `xs.concat(ys, x)` | `join(xs, ",")`; on a value not known to be a text, `extend` for a list written as one, `append` for a literal that isn't one, and refused for anything else, which could be either |
 | `Array.isArray(x)`, `Array.of(a, b)`, `Array.from(xs)`, `Array.from(xs, f)`, `Array.from({ length: n }, (_, i) => …)` | `is_list(x)`, `[a, b]`, `xs`, `map{fn: f}(xs)`, `range(n).map((i) => …)` (the item, JavaScript's undefined, read as absent) |
 | `JSON.parse(t)`, `JSON.stringify(x)` | `json_parse(t)`, `json_stringify(x)` |
-| `JSON.parse(t, (k, v) => …)`, `JSON.stringify(x, (k, v) => …)` | `json_parse{fn}(t)`, `json_stringify{fn}(x)`: the reviver applied bottom-up, the replacer top-down, as JavaScript's; what the function gives nothing for is left out of a record and `null` in a list |
+| `JSON.parse(t, (k, v) => …)`, `JSON.stringify(x, (k, v) => …)` | `json_parse{fn}(t)`, `json_stringify{fn}(x)`: the reviver applied bottom-up, the replacer top-down, as JavaScript's; what the function gives nothing for is left out of a record and `null` in a list; a step of the function that fails fails the parse or the stringify there, as a list method's (§5.9), its failure at the leaf's `failed` |
 | `JSON.stringify(x, ["id", "name"], 2)`, `JSON.stringify(x, null, "\t")` | `json_stringify{keys: "[\"id\",\"name\"]", indent: "  "}(x)`: the keys a list of texts written in place, the indent a number written in place (that many spaces, ten at most) or a text; `null` and `undefined` leave either out |
 | `Object.keys(r)`, `Object.getOwnPropertyNames(r)` | `keys(r)` |
 | `Object.values(r)`, `Object.entries(r)`, `Object.fromEntries(pairs)` | `values(r)`, `entries(r)` (the `[key, value]` pairs, in key order), `from_entries(pairs)` (a later pair for a key replacing the earlier, a key a text) |
@@ -2138,7 +2150,7 @@ Each form is exactly one leaf. This table is exhaustive; nothing else is sugared
 | `updates.send(e)` (`import updates from "channel:updates"`) | `channel_send{channel: updates}(e)` | send `e` to the channel's subscribers once the run is over |
 | `payouts.send({ data, group })` (`import payouts from "queue:payouts"`) | `queue_send{queue: payouts}({ data, group })` | send a message to the queue once the run is over and its writes have landed; `group` a FIFO queue's |
 | `return updates.subscribe({ from: "kept" })` | `channel_subscribe{channel: updates, from: kept}` as `respond`'s body | answer with the channel's packs, as server-sent events (`from: "new"`, the default: only those sent from now on) |
-| `await api.get(path, { headers: h, body: b })` (`import api from "host:api.example.com"`), and `post`, `put`, `patch`, `delete`, `head` | `http_request{method, host: api.example.com}(path, h, b)` | a call to that host: `{status, headers, body}` |
+| `await api.get(path, { headers: h, body: b })` (`import api from "host:api.example.com"`), and `post`, `put`, `patch`, `delete`, `head` | `http_request{method, host: api.example.com}(path, h, b)` | a call to that host: `{status, headers, body}`, whatever the status; one that got no answer fails, `fetch failed (dns)` (§6.5a) |
 | `await api.put(path, { headers: h, file: f })` (`f` a handle), any method | `http_upload{method, host}(path, h, f)` | a call sending the file's bytes, streamed by the server |
 | `await api.post(path, { headers: h, body: b, stream: true })`, any method | `http_stream{method, host}(path, h, b)` | a call whose answer is forwarded to the route's caller as it arrives (`respond(sent.body, { stream: true })`) |
 | `updates.pipe(api.post(path, { headers: h, body: b }))`, any method | `http_stream{method, host, pipe: updates}(path, h, b)` | a call whose answer goes to the channel's subscribers as it arrives, piece by piece |
@@ -2157,10 +2169,21 @@ Rules the table implies:
   from "folder:inbox"`, and `FileRead("inbox")` from `file_read`. A file read whole is text (UTF-8,
   up to the deployment's `inline_file_bytes`, 1 MiB by default; a run reads 64 MiB in all,
   `max_file_read_bytes`, writes 1 GiB, `max_file_write_bytes`, and touches 1,000 files,
-  `max_files_per_run`); a read of anything else fails the run, and it writes nothing. A bigger one
-  is read by handle, lines or slice; a copy also asks `FileRead` of the folder its handle names.
-  A name no file can have (a `:`, a `<`, a `CON`) names no file: a read of it has no value. One
-  that would lead out of its folder (a `..` part, a leading `/`, a `\`) fails the run.
+  `max_files_per_run`); a read of anything else fails. A bigger one is read by handle, lines or
+  slice; a copy also asks `FileRead` of the folder its handle names. A name no file can have (a
+  `:`, a `<`, a `CON`) names no file: a read of it has no value, as a missing file has none. One
+  that would lead out of its folder (a `..` part, a leading `/`, a `\`) fails.
+- A read the host can't do fails its line, as a request with no answer does (S2 step 4): a file's,
+  a database's, a collection's, whatever kept it from the read (not granted, not bound, a name
+  leading out of its folder, past a limit, not text, the disk, the database refusing the query or
+  out of reach). Outside a `try` the handler ends there, as at a `throw`, with the lines above it
+  done; inside one, `catch (e)` reads `e.name`, `"Error"`, and `e.message` in fixed words: `the
+  file read failed (too_large)`, `the database read failed (query)`, `the collection read failed
+  (io)`, the kind one of `not_granted`, `not_bound`, `bad_name`, `too_large`, `too_many`,
+  `not_text`, `io`, `not_kept`, `bad_query`, `connect`, `query`, `wrong_kind`. What the disk or the
+  engine said stays in the run's record of the read. A read that finds nothing (a missing file, no
+  row from `one`, a missing item) is no failure: it has no value, `[]` from `query` and `{}` from
+  an empty listing, as before, in a `try` too.
 - A host is its import, because the host is the capability the deployment asks for: a request is
   a method of an imported host, never a host from a wire. The path, headers and body can come from
   anywhere. A database's SQL is a text literal for the same reason: its tables are
@@ -2554,12 +2577,17 @@ each item of an order). What it does is made once per item it is applied to, in 
 JavaScript calls the callback: from the first item; `find`, `findIndex`, `some` and `every` stop at
 the item that decides, `findLast` and `findLastIndex` go from the last, and an item whose function
 gives nothing (where JavaScript's callback would throw) stops the method there, so no item after it
-is applied. The writes, sends and log lines land in that order. The list call itself is reached as
+is applied. A step in the function that fails (`JSON.parse`, a function of the flow's that fails)
+fails the method at that item, as JavaScript's throw goes on through it: no item after it is
+applied, what the items before it did is kept, and the line holding the method fails as any step
+that can fail does, so a `try` around it catches it and, outside one, the handler ends there
+(§6.5a). The writes, sends and log lines land in that order. The list call itself is reached as
 any step that does something is: below a return that answered, in a branch not taken or an `if`
 not entered, nothing of it is made; bound to a name read only in a branch not taken, it is made,
 as JavaScript makes it. On the canvas the method's step takes a `trigger` input, tied as any such
-step's, and, when its function writes, sends or logs, a second output, `did`: its effects in the
-order made, which the host performs with the run's others. A function written in place whose answer is
+step's; when its function has a step that can fail outside a `try`, an output `failed`, the
+failure of the item it stopped at; and, when its function writes, sends or logs, a last output,
+`did`: its effects in the order made, which the host performs with the run's others. A function written in place whose answer is
 the write, send or log itself (`xs.map((x) => marks.put(x, x))`, where JavaScript keeps `undefined`
 for each item) is refused: the write goes in a function of the flow's, as a statement, which
 returns a value.
@@ -2950,13 +2978,190 @@ route.post("/n", (req) => {
 })
 ```
 
-`throw new Error(message)` is the `fail` leaf, which gives nothing and hands its message to the
-run's log (the observer, as a `js()` function's failure is). In a try block it is a value that
-never arrives, so the block fails where the throw is reached, and the statements after it in the
-block aren't reached. Elsewhere it ends the handler as a `return` of nothing: a route answers 404,
-or what its `?? status(…)` says; a function or an action gives nothing, which a caller's `??` or
-`try` reads; a clock's or a file's run ends there. `fail(m)` may be called as a leaf too, in an
-expression.
+`throw new Error(message)` is the `fail` leaf, a step that fails where it is reached: no value,
+and its failure `{ name: "Error", message }`, the message also handed to the run's log (the
+observer, as a `js()` function's failure is). In a try block the block fails where the throw is
+reached, the statements after it in the block aren't reached, and `catch (e)` reads the failure.
+Elsewhere it ends the handler as a step that fails does (below): a route answers 500 with the
+message (`{"error": "too much"}`), a function's caller ends there too, a clock's or a file's run
+ends there. `fail(m)` may be called as a leaf too, in an expression. (Until 2026-11-26 a throw
+nothing caught was a `return` of nothing: a route answered 404, or what its `?? status(…)` said.)
+
+**`catch (e)`** binds what failed: `{ name, message }` of the first line of the try block that
+failed, as JavaScript's `catch (e)` does. A throw gives `name: "Error"` and its message; a step that
+can fail gives its own fixed words (`SyntaxError`, "JSON.parse: the text is not valid JSON"), the
+same whatever it was handed. Where the catch runs though no line failed (a value the block makes
+didn't arrive, below), `e` is nothing, and so is `e.message`: a record holding it is nothing too,
+and an answer made of it answers 404, so say what to answer there, `e?.message ?? "…"` or
+`e ? … : …`. (In JavaScript a missing value read so throws a `TypeError`, and `e` is never
+nothing; Holon's missing value isn't a failure, §6.5a.)
+
+```ts
+route.post("/parse", (req) => {
+  try {
+    return JSON.parse(req.json.text)
+  } catch (e) {
+    return status(400, { error: e.message }) // "JSON.parse: the text is not valid JSON"
+  }
+})
+```
+
+The try block succeeds where every value it makes arrives and no line of it failed: a failure that
+no value it tests says (`typeof JSON.parse(t)`, which is `"undefined"` where the parse failed, or
+`JSON.parse(t) ?? 0`) runs the catch too, as in JavaScript.
+
+**A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
+`xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps) ends the handler
+where it fails, as JavaScript's throw does: the lines below it run only where it didn't fail, and
+those above it are kept. A line is read left to right, as JavaScript reads it: what the line itself
+does (`state.total = JSON.parse(text).n`, `audit.send(JSON.parse(text))`) is done only where its
+own step didn't fail; a call in an `if` or in a branch of `?:` below the step, only where the step
+didn't fail and the branch is taken. This holds in every handler (a route, a clock, a queue, a
+file, a mail, a feed, a socket, an action), in a function and in a list method's function
+(§5.9). A route answers 500 with the step's fixed words
+(`{"error": "JSON.parse: the text is not valid JSON"}`). A function's failure is its call's: the
+caller's lines below the call don't run, as JavaScript's exception goes on up, and a `try` with a
+catch around the call catches it. A `try` with a `finally` and no `catch` runs the `finally` and
+lets the failure go on, so the lines after the `try` don't run, and a route answers 500. A step in
+an `if` that isn't entered doesn't run and so doesn't fail, in a function's `try` as elsewhere.
+
+```ts
+function read(text) {
+  const parsed = JSON.parse(text)
+  ++state.inner // not run where the parse failed
+  return parsed
+}
+
+route.post("/", (req) => {
+  const got = read(req.json.text)
+  ++state.n // not run either: the failure ends the caller too
+  return got // a route answers 500 with the parse's words
+})
+```
+
+`runs --run` shows where it stopped: the parse's line gives the failure, `{ message: "JSON.parse:
+the text is not valid JSON", name: "SyntaxError" }`, and each line below it says it didn't run.
+
+**A handler other than a route's that fails.** A clock's, a queue's, a file's, a mail's, a feed's or
+a socket's run whose line fails outside a try is a failed run: `holon runs` lists it as failed with
+why (`— failed: SyntaxError: JSON.parse: the text is not valid JSON`), and so do `explain` and the
+editor's run list. Nothing else changes for it: a queue's message is not tried again for it, as a
+run that ended at a `return` isn't.
+
+**An action that fails** doesn't answer its `return`: its run is a failed one, with why, and
+whoever ran it is answered 500 with why (`{"error": "SyntaxError: …"}`), as a route's caller is. A
+flow that calls it does as JavaScript does with an async function that throws:
+
+```ts
+import { pay } from "flow:payments"
+
+route.post("/awaited", async (req) => {
+  const paid = await pay(req.json) // fails here, as the action did: a 500 where nothing catches it
+  return paid
+})
+
+route.post("/caught", async (req) => {
+  try {
+    const paid = await pay(req.json)
+    return paid.answer
+  } catch (e) {
+    return e.message // "the call failed (failed)": why is in the action's own log
+  }
+})
+
+route.post("/started", (req) => {
+  const h = pay(req.json) // not awaited: the route goes on, as an unhandled rejection doesn't
+  return "started"        // stop its caller; the action's run is listed as failed
+})
+```
+
+The caller is told that the action failed, not why: why is in the other flow's own log, under its
+grants. A call that fails ends its line where it is, as a throw does: in
+`await pay(a) ?? await pay(b)`, the second call is made only where the first gave nothing and
+didn't fail. An action whose `return` gives nothing is no failure: a call to it answers no value, as one
+to an action that only writes does (`await` on an async function that returns `undefined`
+resolves).
+
+**A request that got no answer fails,** as JavaScript's `fetch` rejects, whatever the reason: the
+host's name doesn't resolve, nothing answers there, it takes too long, or the host won't send it
+(a host not granted, a private address, a body or a reply past the limits, a secret bound
+elsewhere). Outside a try the handler ends there, and a route answers 500 with the failure's
+words; in a try, `catch (e)` reads them:
+
+```ts
+import { flow, route, status } from "holon"
+import rates from "host:rates.example.com"
+
+flow("rates", { port: 8190 })
+
+route.get("/rate", async () => {
+  try {
+    const r = await rates.get("/latest")
+    return JSON.parse(r.body)
+  } catch (e) {
+    return status(502, { error: e.message }) // "fetch failed (dns)", "fetch failed (timeout)", …
+  }
+})
+```
+
+The words are fixed for each kind: `fetch failed (` and the kind, `dns`, `connect`, `timeout`,
+`transport`, `bad_url`, `bad_header`, `bad_request`, `too_large`, `too_many_redirects`,
+`blocked_host`, `blocked_scheme`, `blocked_address`, `blocked_redirect`, `blocked_secret`,
+`blocked_file`, `blocked_channel`, `revoked`, `changed` or `file`, then `)`; what the far side or
+the network said is in the run's record of the call, not in the failure. An answer with a status
+is a value, any status (a 404, a 503), as `fetch` resolves with it: read `r.status`. Until
+2026-11-26 a request that got no answer gave `{status: 0, error, message}` as its value, and a
+flow read `r.status === 0`. Calls between flows answer as before (`refused`, `too_deep`,
+`waiting`); only a call whose action failed is a failure.
+
+Where a secret only decides whether the handler failed (a step handed a secret fails with its
+fixed words, as below, or `if (k.startsWith("x")) throw new Error("no")`), the run is listed as
+failed, with its reason, as any is. A message built from the secret (`throw new Error("bad " +
+k)`) is a value computed from it: its record says neither that it failed nor why, in every run
+(`‹withheld: computed from a secret›`). An action's caller sees its 500 either way, as a route's
+sees its own.
+
+**A step a secret can make fail.** In a route, a step that can fail outside a try ends the handler
+where it fails, as above, and the route answers 500 with the step's fixed words. When the step is
+handed a secret, or what was computed from one, the secret decides whether it fails, as it decides
+an `if` on a test of it. Holon hides a value computed from a secret, not what that value steers:
+the lines below the step run where it didn't fail, as in JavaScript, and what they write, send or
+start is kept, made and recorded like any other line's, since it carries nothing of the secret.
+Whoever reads the state, the record or the other flow's log can tell which way the run went, so
+`holon check` (and the deploy, beside what it may do) says so, one line for each such step:
+
+```
+with its secrets:
+  GET /encoded, line 10: may write its state "encoded" only where base64 above it didn't fail, which the secret "password" decides: it carries nothing of the secret, and whoever reads what the run did sees which way it went
+  GET /encoded, line 11: answers its caller with the secret "password" (approved apart, at deploy)
+```
+
+```ts
+import { base64, flow, route } from "holon"
+import state from "state"
+import password from "secret:password"
+
+flow("enc", { port: 18998 })
+
+route.get("/encoded", () => {
+  ++state.calls // kept: above the step
+  const basic = base64(`user:${password}`)
+  ++state.encoded // kept where base64 didn't fail: the secret steers it, check says so
+  return { basic }
+})
+```
+
+JavaScript runs it the same way: `btoa` throws on a character past Latin-1, and the lines after it
+don't run. The run's answer is marked in its record, as every text computed from a secret is, and
+`holon verify` runs it again; where the step failed, the record holds the 500 and its fixed words.
+Which way the secret steered stands in the record: a true or false computed from a secret that
+only steers (a condition, `!`, `&&`, `||`, a function's result used so) is kept as it is, and the
+run stays whole. Anything else made of the secret is a value and is hidden as before: answered,
+written or logged, a test's true or false is withheld, refused or withheld, and a number made of
+it (`text_length(k)`) has no mark, even where only its comparison steers, so that run's record
+withholds it (what the comparison steered is kept all the same). Whether a route may
+answer its caller is a question of its own: an answer a secret reaches or only chooses (`return
+k.startsWith("live_") ? "live" : "test"`) still asks the deploy to approve answering it.
 
 Where this differs from JavaScript, Holon's meaning holds, and each follows from a failure being an
 absence:
@@ -2971,9 +3176,18 @@ absence:
   what failed). So the requests a try block makes go one after another, each in a round of its
   own, where elsewhere those that don't read each other go together. Its answer's arriving is part
   of `ok`, so a failed request reaches the catch.
-- `catch (e)` is refused, "write `catch { … }`; the reason is in the run's log": a failure carries
-  no reason as a value yet (the L4's slice 10). A `return` or `throw` in `finally`, and a `switch`
-  that returns inside a try block, come in later slices.
+- A `return` or `throw` in `finally`, and a `switch` that returns inside a try block, come in
+  later slices. A `catch` names its error with a plain name, `catch (e)`; `catch ({ message })`
+  is refused.
+
+These differ from JavaScript today and are owed, each to be made to run as JavaScript or be
+refused:
+
+- **An action whose step failed still answers its start.** An action's lines below a failed step
+  don't run, but what it returns is still answered to the route that started it.
+- **A field of a function's one value.** A function that returns one name (`const p = …; return
+  p`) gives `p` itself, so a caller's `got.p` reads the whole value where JavaScript reads the
+  field `p`; a function that returns `{ p: x }` gives `x` where JavaScript gives the record.
 
 ### 6.6 Reads at the start, writes at the end
 
@@ -3127,7 +3341,7 @@ The error catalogue the reader and the lowering produce, each with the span it p
 | a method's function (`map`'s, `filter`'s…) isn't async | the function |
 | no leaf does `.m(…)`: do it in a `js()` function | the method |
 | a loop | the statement |
-| `catch (e)`: write `catch { … }`; the reason is in the run's log | the name |
+| catch takes a name, `catch (e)`: `e.name` and `e.message` are what failed | the name |
 | a throw throws `new Error(message)` | the throw |
 | nothing in this try can fail, so its catch never runs | the `try` |
 | a `finally` holds writes and calls: a return or a throw in it comes later | the `finally` |

@@ -4,8 +4,10 @@
 // 0, and the route's try { ... } catch { ... } answers 400 for that, or for a body that isn't JSON,
 // or for a line without a price (catch catches a value that has none, as much as a throw). The
 // order is stored on the block's last line, so only when every line above it succeeded. finally
-// counts every attempt, kept or not. A throw's message goes to the run's log. /check reads total() without a try: a throw
-// nothing catches is nothing, which its ?? answers.
+// counts every attempt, kept or not. A throw's message goes to the run's log. /check reads what
+// total() threw with catch (e) and answers it; a throw nothing catches would end the route, which
+// answers 500. For an order with no lines at all nothing failed, a value only never arrived: e is
+// nothing there, and e?.message ?? … answers for it.
 //
 // Try it: deploy it, then
 //   curl -X POST -d '{"id":"o1","lines":[{"price":2},{"price":3}]}' \
@@ -16,7 +18,8 @@
 //   curl http://127.0.0.1:8178/orders/o1                      the order
 //   curl http://127.0.0.1:8178/stats                          {"tried":3}
 //   curl -X POST -H "Content-Type: application/json" -d '{"lines":[]}' \
-//     http://127.0.0.1:8178/check                             422
+//     http://127.0.0.1:8178/check                    422 {"error":"an order has lines"}
+//   the same with -d '{}'                            422 {"error":"not an order"}
 import { flow, length, route, status } from "holon"
 import orders from "collection:orders"
 import state from "state"
@@ -47,8 +50,14 @@ route.post("/orders", (req) => {
   return status(201, order)
 })
 
-// Checks an order without keeping it.
-route.post("/check", (req) => status(200, { total: total(req.json) }) ?? status(422))
+// Checks an order without keeping it: 422 with what is wrong with it.
+route.post("/check", (req) => {
+  try {
+    return { total: total(req.json) }
+  } catch (e) {
+    return status(422, { error: e?.message ?? "not an order" })
+  }
+})
 
 // One order, as it was kept.
 route.get("/orders/:id", (req) => orders[req.params.id])

@@ -176,7 +176,39 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     // Each node to its block and statement (none: the block's trigger).
     let doc = &lowered.doc;
     let mut place: HashMap<&str, (usize, Option<usize>)> = HashMap::new();
+    let into = |id: &str, input: Option<&str>| doc.edges.iter().find(|w| w.target == id && input.is_none_or(|i| w.input() == i)).map(|w| w.source.as_str());
+    let is_coalesce = |id: &str| doc.nodes.iter().any(|m| m.id == id && m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce");
+    // Each `uncaught` end, with the `coalesce`s that join the failures it takes, the first first.
+    let ends: Vec<(&str, Vec<&str>, Option<&str>)> = doc
+        .nodes
+        .iter()
+        .filter(|n| n.is_template("uncaught"))
+        .map(|n| {
+            // The first failure is down the `a` side; the joins are every `coalesce` of the tree
+            // (lower.rs `uncaught_failure` nests the rest on `b`: three or more steps that can
+            // fail, such as a read below two others, S2 4).
+            let first = into(&n.id, None);
+            let mut from = first;
+            while let Some(id) = from.filter(|id| is_coalesce(id)) {
+                from = into(id, Some("a"));
+            }
+            let (mut joins, mut todo) = (Vec::new(), first.into_iter().collect::<Vec<_>>());
+            while let Some(id) = todo.pop() {
+                if is_coalesce(id) && !joins.contains(&id) {
+                    joins.push(id);
+                    todo.extend(["a", "b"].iter().filter_map(|i| into(id, Some(i))));
+                }
+            }
+            (n.id.as_str(), joins, from)
+        })
+        .collect();
     for n in &doc.nodes {
+        // The end a handler gives its failure outside a `try` (S2 2f) is no statement's, and not
+        // what starts its runs: it is placed below, with the failing line, and so are the joins
+        // of its failures where several steps can fail (their span is the handler's).
+        if n.is_template("uncaught") || ends.iter().any(|(_, joins, _)| joins.contains(&n.id.as_str())) {
+            continue;
+        }
         let Some(span) = lowered.spans.get(&n.id) else { continue };
         let p = span.start;
         let found = all.iter().enumerate().find_map(|(b, block)| {
@@ -192,6 +224,16 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             place.insert(n.id.as_str(), at);
         }
     }
+    // The end a handler gives its failure outside a `try` is on the row of the line whose failure
+    // it is: the first that can fail, where several can (their `coalesce`, first first).
+    for (end, joins, from) in &ends {
+        if let Some(at) = from.and_then(|id| place.get(id).copied()) {
+            place.insert(end, at);
+            for join in joins {
+                place.insert(join, at);
+            }
+        }
+    }
     let name_of = |id: &str| lowered.names.get(id).cloned().unwrap_or_else(|| id.to_string());
     let part_of = |id: &str| -> Option<Part> {
         let n = doc.nodes.iter().find(|n| n.id == id)?;
@@ -204,6 +246,7 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     };
     let effectful = |leaf: &str| leaf.starts_with("http") || leaf.starts_with("db_") || leaf == "await" || leaf == "approval" || leaf == "respond";
     let holds = lower::wait_holds(doc, &lowered.names);
+    let chain = lower::chain_steps(doc);
 
     let mut bands = vec![];
     for (b, block) in all.iter().enumerate() {
@@ -237,7 +280,11 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
                 continue;
             }
             let text = line_text(stmt.span.start.line);
-            let end = ids.iter().filter_map(|id| lowered.spans.get(*id)).map(|s| s.end).chain([stmt.span.end]).max_by_key(|p| (p.line, p.col)).unwrap_or(stmt.span.end);
+            // The failure's end and its joins, placed on the row from elsewhere, are written at
+            // the handler's span: they don't stretch the row to the handler's end (where the
+            // cursor on a line below would select this row).
+            let moved = |id: &&str| ends.iter().any(|(end, joins, _)| end == id || joins.contains(id));
+            let end = ids.iter().filter(|id| !moved(id)).filter_map(|id| lowered.spans.get(*id)).map(|s| s.end).chain([stmt.span.end]).max_by_key(|p| (p.line, p.col)).unwrap_or(stmt.span.end);
             let last = if end.col == 1 && end.line > stmt.span.start.line { end.line - 1 } else { end.line };
             let name = match &stmt.kind {
                 StmtKind::Bind { name, .. } => name.text.clone(),
@@ -295,8 +342,9 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
                 continue;
             }
             // Its outermost nodes: those feeding nothing else of the statement, a wait's hold
-            // left out (`wait_holds`: it is what follows the wait, not what the wait does).
-            let shown: Vec<&str> = ids.iter().copied().filter(|id| !holds.contains(id)).collect();
+            // left out (`wait_holds`: it is what follows the wait, not what the wait does), and a
+            // route's chain past a step that can fail (`chain_steps`: what follows the step).
+            let shown: Vec<&str> = ids.iter().copied().filter(|id| !holds.contains(id) && !chain.contains(id)).collect();
             let roots: Vec<&str> = shown.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && shown.contains(&w.target.as_str()))).collect();
             for id in &ids {
                 row_of.insert(id, rows.len());
@@ -437,7 +485,12 @@ mod tests {
         let payout = &g.bands[1];
         let names: Vec<&str> = payout.rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["action payout", "account", "decision", "cond_1", "sent", "bank.exec", "bank.exec", "return"]);
-        assert_eq!(payout.rows[1].does, "db_one");
+        // The database read can fail (S2 4): the end the action gives its failure outside a `try`
+        // is on the read's row.
+        assert_eq!(payout.rows[1].does, "db_one, uncaught");
+        // ... and stays the read's lines: the end is written at the action's, which would stretch
+        // the row over every line below it (the cursor there selected the read's row).
+        assert!(payout.rows[1].last < payout.rows[2].line, "{} .. {} past {}", payout.rows[1].line, payout.rows[1].last, payout.rows[2].line);
         assert_eq!(payout.rows[2].does, "approval");
         // `sent` takes from what was asked, the account, the decision and the condition it is made
         // under (after the return that declines); not from the plumbing.
@@ -498,7 +551,8 @@ mod tests {
         for s in crate::samples::samples() {
             let g = graph(s.text, false).unwrap_or_else(|e| panic!("{}: {e}", s.name));
             let heads: Vec<(&str, usize)> = g.bands.iter().map(|b| (b.title.as_str(), b.rows[0].parts.len())).collect();
-            assert!(heads.iter().all(|(title, parts)| *parts == 1 && !title.contains("=>")), "{}: {heads:?}", s.name);
+            let leaves: Vec<Vec<&str>> = g.bands.iter().map(|b| b.rows[0].parts.iter().map(|p| p.leaf.as_str()).collect()).collect();
+            assert!(heads.iter().all(|(title, parts)| *parts == 1 && !title.contains("=>")), "{}: {heads:?} {leaves:?}", s.name);
             assert!(g.bands.iter().flat_map(|b| &b.rows).all(|r| r.line > 0 && r.last >= r.line), "{}", s.name);
         }
         let titles: Vec<String> = graph(crate::samples::sample("file-audit").unwrap().text, false).unwrap().bands.into_iter().map(|b| b.title).collect();

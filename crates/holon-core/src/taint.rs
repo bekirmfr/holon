@@ -19,14 +19,19 @@
 //! character names it), and an outbound request's
 //! response or a database read's rows (what the far side said, not what was sent). Nothing else
 //! does: a Boolean computed from a secret (`k.startsWith(p)`) says something of it, so it is
-//! derived, as is whatever it chooses (`c ? a : b`, a write under `if (c)`). A leaf that isn't
-//! known to pass its inputs through as they are makes anything tainted derived, and so does one
-//! that is, for an input that only chooses what comes out ([`selects`]), and one that orders what
-//! it is handed ([`ORDERS`]). Which steps a run takes is chosen too: a choice decided by a
-//! secret (`guard`, `coalesce`, `and`, `or`) runs only the branch it takes, so the steps only it
-//! needs are [chosen](SecretFed::chosen), and the choice is one of the
-//! [deciders](SecretFed::deciders). A run's steps show which way it went, as any choice's do:
-//! the person approving a flow is told what it chooses by a secret.
+//! derived. What it only steers is not (S2 2i, the light way: "hide a value computed from a
+//! secret, not what that value steers"): the branch `c ? "a" : "b"` takes, a write under
+//! `if (c)`, is [steered](Taint::Steered), kept and written as any value, and `holon check` says
+//! the secret steers it. A leaf that isn't known to pass its inputs through as they are makes
+//! anything carrying the secret derived (and what is only steered, steered), and so does one
+//! that is, for an input that only chooses what comes out ([`selects`]) other than a condition
+//! or a trigger ([`steers`]), and one that orders what it is handed ([`ORDERS`]). Which steps a
+//! run takes is chosen too: a choice decided by a secret (`guard`, `coalesce`, `and`, `or`)
+//! runs only the branch it takes, so the steps only it needs are [chosen](SecretFed::chosen),
+//! and the choice is one of the [deciders](SecretFed::deciders). A run's steps show which way
+//! it went, as any choice's do: the person approving a flow is told what it chooses by a secret.
+//! Whether a derived value is only a choice's input ([`SecretFed::steers_only`]) is asked by the
+//! record: such a run is whole.
 //!
 //! The same walk, one secret at a time, finds what a route may answer its caller with
 //! ([`answered_secrets`]): each such secret is a permission of its own, `SecretAnswer("name")`,
@@ -64,6 +69,14 @@ use crate::{capabilities, capabilities_of, child_refs, declaration_of, kind::ide
 pub enum Taint {
     #[default]
     Clean,
+    /// It carries nothing of the secret, but the secret steered it: a branch it chose (`c ? "a" :
+    /// "b"` gives "a" or "b"), a step it decided to run (a write under `if (c)`), whether a step
+    /// fed it failed (a failure's fixed words, the chain past it, S2). The light way (S2 2i, the
+    /// owner's line "hide a value computed from a secret, not what that value steers"): it is no
+    /// value of the secret's, so it is kept, written, sent and shown, and `holon check` states
+    /// it. Not [`Taint::is_derived`]; but more than clean, so what asks a person about a
+    /// secret's reach of a caller (`answered_secrets`) or of a host (`sent`) still asks of it.
+    Steered,
     /// It may hold the secret as it is: redaction finds it.
     Literal,
     /// It may hold the secret whole in another spelling ([`RECODES`]: its base64, its bytes, the
@@ -80,6 +93,12 @@ impl Taint {
     /// value: a re-spelling of it whole, or anything else computed from it.
     pub fn is_derived(self) -> bool {
         self >= Taint::Recoded
+    }
+
+    /// Whether it carries something of the secret: as it is, spelled another way, or computed
+    /// from it. Not what a secret only steered ([`Taint::Steered`]).
+    pub fn carries(self) -> bool {
+        self >= Taint::Literal
     }
 }
 
@@ -148,10 +167,25 @@ fn selects(leaf: &str, port: &crate::Port) -> bool {
 /// tainted input is derived, never only literal.
 const ORDERS: &[&str] = &["sort", "unique"];
 
+/// Whether `port` of `leaf` only steers: a choice's condition (`guard`'s and `select`'s `cond`)
+/// or what starts a step (its trigger). What comes out is chosen by it and holds none of it, as
+/// any branch a run takes: a secret there makes what comes out [`Taint::Steered`] (S2 2i). The
+/// other inputs that only choose ([`selects`]: a position, a key) pick a value out of what is
+/// handed, which says what the secret is among them: derived, as before.
+fn steers(leaf: &str, port: &crate::Port) -> bool {
+    port.name == crate::TRIGGER || (matches!(leaf, "guard" | "select") && port.name == "cond")
+}
+
 /// How much of a secret the inputs of `leaf` (one of [`PASSES_LITERALLY`]) that only choose
-/// ([`selects`]) carry.
+/// ([`selects`]) and don't only steer ([`steers`]) carry: what picks a value out of the others.
 fn chose(leaf: &str, ports: &[crate::Port], inputs: &[Taint]) -> Taint {
-    inputs.iter().zip(ports).filter(|(_, port)| selects(leaf, port)).map(|(t, _)| *t).max().unwrap_or_default()
+    inputs.iter().zip(ports).filter(|(_, port)| selects(leaf, port) && !steers(leaf, port)).map(|(t, _)| *t).max().unwrap_or_default()
+}
+
+/// Whether any input of `leaf` that only steers ([`steers`]) has a secret reach it, as it is,
+/// computed from it, or itself steered.
+fn steered(leaf: &str, ports: &[crate::Port], inputs: &[Taint]) -> bool {
+    inputs.iter().zip(ports).any(|(t, port)| steers(leaf, port) && *t > Taint::Clean)
 }
 
 /// What a leaf does with a value it is handed whole, for a check that runs a recorded run again
@@ -323,6 +357,11 @@ pub struct SecretFed {
     /// The nodes that read the flow's own data (a collection's items, a folder's files) by what
     /// a secret reaches, and a node not followed that could ([`SecretFed::reads_by_a_secret`]).
     own_reads: BTreeSet<Vec<u32>>,
+    /// Each step's failure output, by the node's path and the port ([`SecretFed::is_failure`]).
+    failures: BTreeSet<(Vec<u32>, usize)>,
+    /// The outputs computed from a secret that only steer ([`SecretFed::steers_only`]), by the
+    /// node's path and the port.
+    steering: BTreeSet<(Vec<u32>, usize)>,
 }
 
 /// What a walk follows in place of the secret itself, from the nodes where it begins.
@@ -400,9 +439,9 @@ impl SecretFed {
         }
         let mut fed = SecretFed::default();
         let visits = Visits::default();
-        let mut walk = Walk { resolver, only: None, from: Some((echoed, Follow::Echoed)), ends: Some(ends), holds_secret: HashMap::new(), visits: &visits, capabilities: HashMap::new() };
+        let mut walk = Walk { resolver, only: None, from: Some((echoed, Follow::Echoed)), ends: Some(ends), holds_secret: HashMap::new(), visits: &visits, capabilities: HashMap::new(), steering: HashMap::new() };
         let inputs = vec![Taint::Clean; root.inputs.len()];
-        walk.unit(root, &inputs, &mut Vec::new(), &mut fed);
+        walk.unit(root, &inputs, &[], &mut Vec::new(), &mut fed);
         fed
     }
 
@@ -438,6 +477,9 @@ impl SecretFed {
         self.chosen.extend(other.chosen);
         self.deciders.extend(other.deciders);
         self.own_reads.extend(other.own_reads);
+        self.failures.extend(other.failures);
+        // Whether an output only steers is read off the graph, the same for both walks.
+        self.steering.extend(other.steering);
         self
     }
 
@@ -468,9 +510,10 @@ impl SecretFed {
 
     fn walk_from(root: &Unit, resolver: &impl Resolver, only: Option<&str>, from: Option<(&BTreeSet<Vec<u32>>, Follow)>, visits: &Visits) -> SecretFed {
         let mut fed = SecretFed::default();
-        let mut walk = Walk { resolver, only, from, ends: None, holds_secret: HashMap::new(), visits, capabilities: HashMap::new() };
+        let mut walk = Walk { resolver, only, from, ends: None, holds_secret: HashMap::new(), visits, capabilities: HashMap::new(), steering: HashMap::new() };
         let inputs = vec![Taint::Clean; root.inputs.len()];
-        walk.unit(root, &inputs, &mut Vec::new(), &mut fed);
+        // The run's own outputs are values: what it answers, what it returns.
+        walk.unit(root, &inputs, &[], &mut Vec::new(), &mut fed);
         fed
     }
 
@@ -518,9 +561,10 @@ impl SecretFed {
     /// Whether the node at `path` may give a secret on any of its outputs, as it is or computed
     /// from it, or is where the walk follows no steps. A run's record measures each such step
     /// as it writes it, each such value as its mark (`secrets::Measured` in holon), so that
-    /// whether it is kept says nothing of the secret.
+    /// whether it is kept says nothing of the secret. Not one a secret only steered
+    /// ([`Taint::Steered`]): it holds nothing of it.
     pub fn holds(&self, path: &[u32]) -> bool {
-        self.under_opaque(path) || self.opaque.iter().any(|o| o == path) || self.nodes.get(path).is_some_and(|(_, outs)| outs.iter().any(|t| *t > Taint::Clean))
+        self.under_opaque(path) || self.opaque.iter().any(|o| o == path) || self.nodes.get(path).is_some_and(|(_, outs)| outs.iter().any(|t| t.carries()))
     }
 
     /// Whether the node at `path` may produce something computed from a secret: the log keeps
@@ -587,6 +631,31 @@ impl SecretFed {
             return Some(Reach::Given);
         }
         (self.fed(path) > Taint::Clean || self.chosen(path)).then_some(Reach::Decided)
+    }
+
+    /// Whether output `port` of the node at `path` is a step's failure (`failed`, core's
+    /// [`CAN_FAIL`](crate::CAN_FAIL)): fixed words, given exactly where the step's value isn't.
+    /// Where it is derived, what is secret's in it is only that it is there, which the value's
+    /// absence already says: a record marks no text for it, as its value's mark (or the value's
+    /// absence) stands for both.
+    pub fn is_failure(&self, path: &[u32], port: usize) -> bool {
+        self.failures.contains(&(path.to_vec(), port))
+    }
+
+    /// Whether output `port` of the node at `path`, computed from a secret, only steers (S2 2i,
+    /// the coordinator's steering rule): every use of it is a choice's input (`guard`'s or
+    /// `select`'s condition, a trigger, the link a line that can fail holds the next by), or
+    /// `not`, `and` or `or`, or a function's input or output, whose own uses in turn only steer.
+    /// Those three leaves give nothing but a true or false made of their inputs: what comes out
+    /// steers just as what went in did, and says nothing more of it. Anything else makes it a
+    /// value: a comparison with something else, arithmetic, a text, a record, a sink, a list's
+    /// function (`map`, `fold`: not followed), the run's own outputs, and no use at all. One
+    /// rule, read off the graph ([`Walk::steering_of`]), no list of leaves but those.
+    ///
+    /// What the record makes of it (`secrets::born` in holon): a true or false that only steers
+    /// stands in it, as which way the run went does; it doesn't make the run less than whole.
+    pub fn steers_only(&self, path: &[u32], port: usize) -> bool {
+        !self.under_opaque(path) && self.steering.contains(&(path.to_vec(), port))
     }
 
     /// How much of a secret output `port` of the node at `path` may carry.
@@ -662,6 +731,9 @@ struct Walk<'r, R> {
     /// Each unit taken as not followed, by its place in memory (the resolver's, for the walk):
     /// what its closure could do, worked out once however many paths reach it.
     capabilities: HashMap<usize, Capabilities>,
+    /// Which inputs of a unit (by its place in memory) only steer, given which of its outputs
+    /// do ([`Walk::inputs_steering`]): worked out once for each.
+    steering: HashMap<(usize, Vec<bool>), Vec<bool>>,
 }
 
 impl<R: Resolver> Walk<'_, R> {
@@ -700,7 +772,9 @@ impl<R: Resolver> Walk<'_, R> {
     }
 
     /// The taint of `unit`'s outputs, given its inputs'; what it reaches is recorded in `fed`.
-    fn unit(&mut self, unit: &Unit, inputs: &[Taint], path: &mut Vec<u32>, fed: &mut SecretFed) -> Vec<Taint> {
+    /// `steer`: which of its outputs only steer where it is used ([`SecretFed::steers_only`]);
+    /// one not there doesn't.
+    fn unit(&mut self, unit: &Unit, inputs: &[Taint], steer: &[bool], path: &mut Vec<u32>, fed: &mut SecretFed) -> Vec<Taint> {
         self.visits.take();
         let most = inputs.iter().copied().max().unwrap_or_default();
         let reads = self.reads(unit) && self.from.is_none();
@@ -725,14 +799,23 @@ impl<R: Resolver> Walk<'_, R> {
                 // What a leaf that passes its inputs on gives: the most of what it holds of them,
                 // and derived if what only chooses is tainted at all.
                 let chose = chose(name, &unit.inputs, inputs);
+                let steered = steered(name, &unit.inputs, inputs);
                 let passed = || {
                     let held = inputs.iter().zip(&unit.inputs).filter(|(_, port)| !selects(name, port)).map(|(t, _)| *t).max().unwrap_or_default();
-                    if chose > Taint::Clean || (ORDERS.contains(&name.as_str()) && held > Taint::Clean) { Taint::Derived } else { held }
+                    let held = if steered { held.max(Taint::Steered) } else { held };
+                    if chose > Taint::Clean || (ORDERS.contains(&name.as_str()) && held.carries()) { Taint::Derived } else { held }
                 };
-                let outputs: Vec<Taint> = unit
-                    .outputs
-                    .iter()
-                    .map(|_| match name.as_str() {
+                // What a leaf computes from what a secret only steered is steered too: the
+                // length of a text a branch chose says which branch, no more. Its trigger only
+                // starts it, and is no part of what it computes.
+                let carried = inputs.iter().zip(&unit.inputs).filter(|(_, port)| !steers(name, port)).map(|(t, _)| *t).max().unwrap_or_default();
+                let computed = || match carried {
+                    Taint::Clean if steered => Taint::Steered,
+                    Taint::Clean => Taint::Clean,
+                    Taint::Steered => Taint::Steered,
+                    _ => Taint::Derived,
+                };
+                let value = || match name.as_str() {
                         "secret" if reads => Taint::Literal,
                         n if ANSWERED.contains(&n) && answering => Taint::Literal,
                         n if ANSWERED.contains(&n) => Taint::Clean,
@@ -745,6 +828,7 @@ impl<R: Resolver> Walk<'_, R> {
                         n if ONE_WAY.contains(&n) => Taint::Derived,
                         // The secret whole, spelled another way: still whole. Of a part of it,
                         // or fed it anywhere but as what it spells, it is computed like any other.
+                        n if RECODES.contains(&n) && most == Taint::Steered => Taint::Steered,
                         n if RECODES.contains(&n) && most > Taint::Clean => {
                             let whole = inputs.first().is_some_and(|t| *t <= Taint::Recoded) && inputs.iter().skip(1).all(|t| *t == Taint::Clean);
                             if whole { Taint::Recoded } else { Taint::Derived }
@@ -752,17 +836,52 @@ impl<R: Resolver> Walk<'_, R> {
                         // The token's payload comes out, nothing of the key: a shared secret's
                         // taint stops here, as at hmac_sha256; the token's goes on, decoded. A key
                         // or a clock computed from a secret is a part of it, as above.
-                        "jwt_verify" if inputs.first().is_some_and(|t| *t > Taint::Clean) || most == Taint::Derived => Taint::Derived,
+                        // Its reach (its trigger, S2) decides whether it runs at all: one decided by
+                        // a secret says so by whether a payload or a failure comes out.
+                        // (One a secret only steers there, S2 2i, gives what it would anyway:
+                        // steered, as any step a branch takes.)
+                        "jwt_verify" if inputs.first().is_some_and(|t| t.carries()) || most == Taint::Derived => Taint::Derived,
+                        "jwt_verify" if steered || inputs.contains(&Taint::Steered) => Taint::Steered,
                         "jwt_verify" => Taint::Clean,
                         n if PASSES_LITERALLY.contains(&n) => passed(),
-                        _ if most == Taint::Clean => Taint::Clean,
-                        _ => Taint::Derived,
-                    })
-                    .collect();
+                        _ => computed(),
+                    };
+                // A failure (`failed`, core's `CAN_FAIL`) holds nothing of what the step was
+                // given: fixed words. Whether it is there is decided as the value is: computed
+                // from a secret where the value is (a text from one that isn't JSON), clean where
+                // the value is (a token checked with a shared secret, as a signature that matches
+                // is what a signature is for). A call's is the far side's or the host's, clean as
+                // its answer is, unless a kind of failure the step's own content decides is listed
+                // (`DECIDED_BY_CONTENT`) and it was fed a secret.
+                // A throw's (`fail`) holds its message as it was handed: the message's taint, or
+                // derived where a secret decides whether the throw is reached (its trigger).
+                // Since S2 2i (the light way) both are steered where a secret only decides
+                // whether they come: a failure's fixed words, or a message the author fixed,
+                // say which way the run went, as a branch does. A message built from the secret
+                // is a value, the message's taint.
+                let thrown = || {
+                    let message = inputs.first().copied().unwrap_or_default();
+                    let reach = if crate::takes_trigger(unit) { inputs.last().copied().unwrap_or_default() } else { Taint::Clean };
+                    if reach > Taint::Clean { Taint::Steered.max(message) } else { message }
+                };
+                let failure = || match crate::CALLS.contains(&name.as_str()) {
+                    _ if name == "fail" => thrown(),
+                    true if !crate::DECIDED_BY_CONTENT.is_empty() && most > Taint::Clean => Taint::Derived,
+                    true => Taint::Clean,
+                    false if value() > Taint::Clean => Taint::Steered,
+                    false => Taint::Clean,
+                };
+                let fails = crate::can_fail(name).is_some();
+                let outputs: Vec<Taint> = unit.outputs.iter().map(|port| if fails && port.name == crate::FAILED { failure() } else { value() }).collect();
+                if let Some(at) = unit.outputs.iter().position(|port| fails && port.name == crate::FAILED) {
+                    fed.failures.insert((path.clone(), at));
+                }
                 // A function applied inside (`map`, `fold`) isn't followed: one that reads a
                 // secret, or is handed one, may compute anything with it.
                 let applies_secret = self.from.is_none() && child_refs(unit).iter().any(|r| self.holds(r));
-                if applies_secret || (!child_refs(unit).is_empty() && most > Taint::Clean) {
+                // (Handed only what a secret steered, it computes what it would on any list a
+                // branch chose: steered, as any leaf.)
+                if applies_secret || (!child_refs(unit).is_empty() && most.carries()) {
                     self.opaque(unit, path, fed);
                     vec![Taint::Derived; unit.outputs.len()]
                 } else {
@@ -776,10 +895,12 @@ impl<R: Resolver> Walk<'_, R> {
                         let sinks = caps.iter().filter(|c| is_sink(c) && !(name == "http_stream" && matches!(c, Capability::ChannelSend(_))));
                         fed.sinks.extend(sinks.map(|c| (path.clone(), c)));
                         // Fed on what it is given, or only on its trigger (the last input of a
-                        // sink that takes one, never read for its value).
+                        // sink that takes one, never read for its value). Given only what a
+                        // secret steered (a text a branch chose), it carries nothing of it: the
+                        // secret decided it (S2 2i).
                         let given = match crate::takes_trigger(unit) {
-                            true => inputs.iter().rev().skip(1).any(|t| *t > Taint::Clean),
-                            false => true,
+                            true => inputs.iter().rev().skip(1).any(|t| t.carries()),
+                            false => inputs.iter().any(|t| t.carries()),
                         };
                         if given {
                             fed.given.insert(path.clone());
@@ -813,7 +934,8 @@ impl<R: Resolver> Walk<'_, R> {
                     }
                     // What a check running the run again on marks takes from its record: all a
                     // secret reaches but a call and a leaf that only moves it ([`SecretFed::taken`]).
-                    if keeps && most > Taint::Clean && !ANSWERED.contains(&name.as_str()) && (!moves || name == "as_text") {
+                    // (What a secret only steered is computed again as any clean step is.)
+                    if keeps && most.carries() && !ANSWERED.contains(&name.as_str()) && (!moves || name == "as_text") {
                         fed.taken.insert(path.clone());
                     }
                     outputs
@@ -827,7 +949,7 @@ impl<R: Resolver> Walk<'_, R> {
                     vec![Taint::Clean; unit.outputs.len()]
                 }
             }
-            UnitBody::Composite { children, edges } => self.composite(unit, children, edges, inputs, path, fed),
+            UnitBody::Composite { children, edges } => self.composite(unit, children, edges, inputs, steer, path, fed),
         };
         // Following what is made, a Boolean ends it: whether a signature matches is what a
         // signature is for, however the flow compares it (`secure_equals`, `===`, a check of
@@ -866,7 +988,86 @@ impl<R: Resolver> Walk<'_, R> {
         }
     }
 
-    fn composite(&mut self, unit: &Unit, children: &[Hash], edges: &[crate::Edge], inputs: &[Taint], path: &mut Vec<u32>, fed: &mut SecretFed) -> Vec<Taint> {
+    /// For each child of a composite (its `children` and `edges`, in topological `order`) and
+    /// each of its outputs, whether every use of it only steers ([`SecretFed::steers_only`]),
+    /// given which of the composite's own outputs do (`steer`: none at the run's root, where
+    /// they are what it answers). Read from the last child back, so the uses of a `not`, `and`,
+    /// `or` or function are known before what feeds them. A composite is a graph without a
+    /// cycle (`topo_order`) and a function can't hold itself (it is named by its hash), so the
+    /// rule ends; past [`MAX_DEPTH`] a function's inputs are taken as values.
+    fn steering_of(&mut self, children: &[Hash], edges: &[crate::Edge], order: &[usize], steer: &[bool], depth: usize) -> Vec<Vec<bool>> {
+        let mut table: Vec<Vec<bool>> = vec![Vec::new(); children.len()];
+        for &ci in order.iter().rev() {
+            let resolver = self.resolver;
+            let Some(child) = resolver.resolve(&children[ci]) else { continue };
+            let mut ports = Vec::with_capacity(child.outputs.len());
+            for port in 0..child.outputs.len() {
+                let uses: Vec<&crate::Edge> = edges.iter().filter(|e| e.from_child != BOUNDARY && e.from_child as usize == ci && e.from_port as usize == port).collect();
+                ports.push(!uses.is_empty() && uses.into_iter().all(|e| self.use_steers(children, e, &table, steer, depth)));
+            }
+            table[ci] = ports;
+        }
+        table
+    }
+
+    /// Whether a value carried by `edge` only steers there: see [`SecretFed::steers_only`].
+    fn use_steers(&mut self, children: &[Hash], edge: &crate::Edge, table: &[Vec<bool>], steer: &[bool], depth: usize) -> bool {
+        if edge.to_child == BOUNDARY {
+            return steer.get(edge.to_port as usize).copied().unwrap_or(false);
+        }
+        let to = edge.to_child as usize;
+        let resolver = self.resolver;
+        let Some(target) = children.get(to).and_then(|h| resolver.resolve(h)) else { return false };
+        let Some(port) = target.inputs.get(edge.to_port as usize) else { return false };
+        // What starts a step, a choice's condition: the choice inputs.
+        if port.name == crate::TRIGGER {
+            return true;
+        }
+        match &target.body {
+            UnitBody::Primitive { name } if matches!(name.as_str(), "guard" | "select") => port.name == "cond",
+            // A true or false made of their inputs, nothing more: they steer as what fed them.
+            UnitBody::Primitive { name } if matches!(name.as_str(), "not" | "and" | "or") => {
+                let outs = table.get(to).map(Vec::as_slice).unwrap_or_default();
+                !outs.is_empty() && outs.iter().all(|s| *s)
+            }
+            // A condition the text left without a value reads as false: the lowering of a
+            // ternary or an early return puts `default` (false) between the condition and its
+            // `not` (`c ? a : b` is `guard(c, a) ?? guard(!default(c), b)`). What it gives is the
+            // condition or a fixed false, so it steers as what it feeds does.
+            UnitBody::Primitive { name } if name == "default" && port.name == "value" => {
+                let outs = table.get(to).map(Vec::as_slice).unwrap_or_default();
+                !outs.is_empty() && outs.iter().all(|s| *s)
+            }
+            UnitBody::Composite { .. } if depth < MAX_DEPTH => {
+                let outs = table.get(to).cloned().unwrap_or_default();
+                self.inputs_steering(target, &outs, depth + 1).get(edge.to_port as usize).copied().unwrap_or(false)
+            }
+            // Any other leaf computes a value of it (a list's function among them: not
+            // followed), and a module isn't followed.
+            _ => false,
+        }
+    }
+
+    /// Which inputs of the composite `unit` only steer, given which of its outputs do.
+    fn inputs_steering(&mut self, unit: &Unit, steer: &[bool], depth: usize) -> Vec<bool> {
+        let key = (std::ptr::from_ref(unit) as usize, steer.to_vec());
+        if let Some(known) = self.steering.get(&key) {
+            return known.clone();
+        }
+        let UnitBody::Composite { children, edges } = &unit.body else { return vec![false; unit.inputs.len()] };
+        let Some(order) = topo_order(children.len(), edges) else { return vec![false; unit.inputs.len()] };
+        let table = self.steering_of(children, edges, &order, steer, depth);
+        let mut inputs = Vec::with_capacity(unit.inputs.len());
+        for port in 0..unit.inputs.len() {
+            let uses: Vec<&crate::Edge> = edges.iter().filter(|e| e.from_child == BOUNDARY && e.from_port as usize == port).collect();
+            inputs.push(!uses.is_empty() && uses.into_iter().all(|e| self.use_steers(children, e, &table, steer, depth)));
+        }
+        self.steering.insert(key, inputs.clone());
+        inputs
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn composite(&mut self, unit: &Unit, children: &[Hash], edges: &[crate::Edge], inputs: &[Taint], steer: &[bool], path: &mut Vec<u32>, fed: &mut SecretFed) -> Vec<Taint> {
         let derived = vec![Taint::Derived; unit.outputs.len()];
         // Nothing tainted comes in and nothing inside reads a secret, or answers what one reached:
         // nothing to follow.
@@ -884,6 +1085,7 @@ impl<R: Resolver> Walk<'_, R> {
             return derived;
         };
         let mut outs: Vec<Option<Vec<Taint>>> = vec![None; children.len()];
+        let steering = self.steering_of(children, edges, &order, steer, path.len());
         let follows_answers = self.from.is_some_and(|(_, follow)| follow == Follow::Answers || follow == Follow::Echoed);
         // Each choice among the children, and the taint of each of its inputs.
         let mut choices: Vec<Option<(&'static str, Vec<Taint>)>> = vec![None; children.len()];
@@ -921,18 +1123,22 @@ impl<R: Resolver> Walk<'_, R> {
                 choices[ci] = Some((*choice, child_inputs.clone()));
             }
             path.push(ci as u32);
-            outs[ci] = Some(self.unit(child, &child_inputs, path, fed));
+            let given = self.unit(child, &child_inputs, &steering[ci], path, fed);
+            for (port, _) in given.iter().enumerate().filter(|(port, t)| t.is_derived() && steering[ci].get(*port).copied().unwrap_or(false)) {
+                fed.steering.insert((path.clone(), port));
+            }
+            outs[ci] = Some(given);
             path.pop();
         }
         chosen_among(children.len(), edges, &choices, path, fed);
         // A step a choice decided by a secret takes runs only when it does: an effect of a kind
-        // the host refuses a secret to ([`refuses_a_secret`]) made there, or not, says which way
+        // the host refused a secret to ([`refuses_a_secret`]) made there, or not, says which way
         // it went, as one in a `try` block after a line the secret can make fail does (or in its
-        // catch). So it is a sink the secret
-        // reaches, decided ([`SecretFed::reach`]): check marks it and the host refuses it, a
-        // write after the run ([`SecretFed::derives_effect`]) and a call or a start at its node.
-        // The secret's own walk only: what a call answered to it, or a hash made with it,
-        // deciding a step is another question.
+        // catch). So it is a sink the secret reaches, decided ([`SecretFed::reach`]): since S2
+        // 2i (the light way) made and stated, as what a secret steers is (`holon check` says
+        // it), no longer refused: it carries nothing of the secret, so it isn't one of
+        // [`SecretFed::derives_effect`]'s. The secret's own walk only: what a call answered to
+        // it, or a hash made with it, deciding a step is another question.
         if self.from.is_none() {
             for (ci, hash) in children.iter().enumerate() {
                 let at: Vec<u32> = path.iter().copied().chain([ci as u32]).collect();
@@ -949,7 +1155,6 @@ impl<R: Resolver> Walk<'_, R> {
                 };
                 for cap in caps.iter().filter(refuses_a_secret) {
                     fed.sinks.insert((at.clone(), cap.clone()));
-                    fed.effects.insert(cap);
                 }
             }
         }
@@ -983,6 +1188,11 @@ pub fn answered_secrets(root: &Unit, resolver: &impl Resolver) -> BTreeSet<Strin
                 && !answered.contains(&name)
             {
                 let fed = SecretFed::of_secret_within(endpoint, resolver, &name, &visits);
+                // An answer the secret only steered (`k.startsWith("a") ? "yes" : "no"`) is
+                // asked of too ([`Taint::Steered`] is more than clean): the approval is about the
+                // caller, who learns of the secret by which answer comes, while how much of it a
+                // value carries ([`Taint::is_derived`]) is about the record, which keeps it
+                // (S2 2i, ruling B). The two stay apart.
                 if fed.reaches_output(0) || fed.reads_by_a_secret() {
                     answered.insert(name);
                 }
@@ -1121,11 +1331,13 @@ fn is_sink(capability: &Capability) -> bool {
 /// Whether the host refuses an effect with `capability` a secret, or what is computed from one,
 /// wherever it reaches the node ([`SecretFed::reach`]): a write (state, a collection, a file, a
 /// database), a pack to a channel, a message to a queue, a mail, a call or a start of a flow's
-/// action. Each would keep it, or hand it on, where the flow's approval doesn't follow it; and
-/// where it only decides whether one is made, the one made, or not, says which way it went.
-/// One list: `holon check`, the canvas and the deploy approval say "the host refuses it" by it
-/// (holon-author's `describe_secret_sink`), and the host refuses by it (holon's `taint::refuses`,
-/// for its writes and its calls).
+/// action. Each would keep it, or hand it on, where the flow's approval doesn't follow it. Only
+/// what it is given counts ([`Reach::Given`]): where a secret only decides whether one is made
+/// or what a branch hands it ([`Reach::Decided`], S2 2i, the light way), it is made, and
+/// `holon check` and the deploy approval say the secret steers it. One list: `holon check`, the
+/// canvas and the deploy approval say "the host refuses it" by it (holon-author's
+/// `describe_secret_sink`), and the host refuses by it (holon's `taint::refuses`, for its
+/// writes and its calls).
 pub fn refuses_a_secret(capability: &Capability) -> bool {
     use Capability::*;
     matches!(capability, StateWrite(_) | CollectionWrite(_) | FileWrite(_) | DbWrite(_) | ChannelSend(_) | QueueSend(_) | MailSend(_) | RunsAction(_))
@@ -1138,7 +1350,9 @@ pub enum Reach {
     Given,
     /// Only in whether it runs: what it is given carries nothing of the secret, but whether it
     /// runs at all is decided by it, through its trigger (a statement in a `try` block after a
-    /// line a secret can make fail, or in its catch; one in `if (test)`) or by a choice it decides (`test ? start(x) : undefined`).
+    /// line a secret can make fail, or in its catch; one in `if (test)`) or by a choice it decides (`test ? start(x) : undefined`),
+    /// or handed only what a secret steered (`state.x = c ? "a" : "b"`). Made, and stated
+    /// (S2 2i): it carries nothing of the secret.
     Decided,
 }
 
@@ -1950,8 +2164,81 @@ mod tests {
         assert_eq!(destination_of(&Capability::DbWrite("shop/orders".into())), None, "a write isn't where a secret goes: the host refuses it");
     }
 
+    /// The outputs of `unit` that are values: all but the `failed` one of a leaf that can fail,
+    /// which holds fixed words and is checked on its own
+    /// ([`a_failure_is_the_secrets_where_its_value_is`]).
+    fn values(unit: &Unit) -> impl Iterator<Item = usize> + '_ {
+        let failed = crate::failed_output(unit);
+        (0..unit.outputs.len()).filter(move |o| Some(*o) != failed)
+    }
+
+    /// The pair-of-runs rule for a step that can fail (S2 step 1), every one of them, fed the
+    /// secret whole or a part of it at each input, or fed nothing of it: whatever its `failed`
+    /// output adds to a run's record reads the same for two runs that differ only in what a
+    /// secret computed. Its failure is fixed words (eval.rs's test of every such leaf), so only
+    /// whether it is there can differ; that is decided as the value is, and the host withholds a
+    /// step's outputs together where the step is computed from a secret (holon's
+    /// `without_secret_derived`). So the failure must be the secret's exactly where the value is:
+    /// a text from a secret that isn't JSON fails as the secret's, a token checked with a shared
+    /// secret fails clean (a signature that matches or not is what a signature is for, as
+    /// `secure_equals` says). A call's failure is the far side's or the host's, clean as its
+    /// answer is, while no kind of failure its own content decides is listed
+    /// (`DECIDED_BY_CONTENT`, the owner's to fill).
+    /// If it fails: a leaf's failure says something of a secret its value doesn't, or the other
+    /// way round: give the `failed` output the value's taint (`unit`, `failure`).
+    #[test]
+    fn a_failure_is_the_secrets_where_its_value_is() {
+        assert!(crate::DECIDED_BY_CONTENT.is_empty(), "a listed kind makes a call's failure the secret's where it is fed one: change the call rows below");
+        let all = |unit: &Unit, fed: &SecretFed, at: &[u32]| (0..unit.outputs.len()).map(|o| fed.output(at, o)).collect::<Vec<_>>();
+        for &(name, _, _) in crate::CAN_FAIL {
+            let unit = interface_of(name).unwrap();
+            let failed = crate::failed_output(&unit).unwrap_or_else(|| panic!("{name} can fail, and has no failed output"));
+            assert_eq!(failed, 1, "{name}: its failure comes right after its value");
+            let call = crate::CALLS.contains(&name);
+            for port in (0..unit.inputs.len()).filter(|&p| unit.inputs[p].name != crate::TRIGGER) {
+                for (how, fed, at) in [("the secret whole", "", [1u32]), ("a part of it", "trim", [2u32])] {
+                    let mut r = MapResolver::new();
+                    let secret = leaf(&mut r, "secret", vec![Param::frozen("name", "k")]);
+                    let node = r.insert(unit.clone()).unwrap();
+                    let (children, from) = match fed {
+                        "" => (vec![secret, node], 0),
+                        through => (vec![secret, r.insert(interface_of(through).unwrap()).unwrap(), node], 1),
+                    };
+                    let at_node = (children.len() - 1) as u32;
+                    let mut edges: Vec<Edge> = if from == 1 { vec![e(0, 0, 1, 0)] } else { vec![] };
+                    edges.extend((0..unit.inputs.len() as u32).map(|i| if i as usize == port { e(from, 0, at_node, i) } else { e(BOUNDARY, i, at_node, i) }));
+                    edges.extend((0..unit.outputs.len() as u32).map(|o| e(at_node, o, BOUNDARY, o)));
+                    let root = Unit { body: UnitBody::Composite { children, edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+                    let taints = all(&unit, &SecretFed::of(&root, &r), &at);
+                    let (value, failure) = (taints[0], taints[failed]);
+                    let at = format!("{name}.{}, fed {how}", unit.inputs[port].name);
+                    match call {
+                        true => assert_eq!(failure, Taint::Clean, "{at}: a call's failure is the far side's"),
+                        false => assert_eq!(failure > Taint::Clean, value > Taint::Clean, "{at}: its failure is the secret's where its value is ({value:?}, {failure:?})"),
+                    }
+                    // A throw's failure holds its message as it was handed (catalog `thrown`):
+                    // the secret itself where the message is, which redaction finds there.
+                    if name == "fail" {
+                        if port == 0 && fed.is_empty() {
+                            assert_eq!(failure, Taint::Literal, "{at}: a throw's message is what it was handed");
+                        }
+                        continue;
+                    }
+                    assert_ne!(failure, Taint::Literal, "{at}: a failure never holds the secret itself");
+                }
+            }
+            // Fed nothing of a secret: clean, both.
+            let mut r = MapResolver::new();
+            let node = r.insert(unit.clone()).unwrap();
+            let mut edges: Vec<Edge> = (0..unit.inputs.len() as u32).map(|i| e(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| e(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            assert!(all(&unit, &SecretFed::of(&root, &r), &[0]).iter().all(|t| *t == Taint::Clean), "{name}, fed nothing of a secret");
+        }
+    }
+
     /// `unit` alone under a root, a secret feeding its input `port` and the root's inputs the
-    /// rest, its outputs the root's: what each of its outputs carries of the secret.
+    /// rest, its outputs the root's: what each of its value outputs carries of the secret.
     fn fed_on(unit: &Unit, port: usize) -> Vec<Taint> {
         let mut r = MapResolver::new();
         let secret = leaf(&mut r, "secret", vec![Param::frozen("name", "k")]);
@@ -1960,7 +2247,7 @@ mod tests {
         edges.extend((0..unit.outputs.len() as u32).map(|o| e(1, o, BOUNDARY, o)));
         let root = Unit { body: UnitBody::Composite { children: vec![secret, node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
         let fed = SecretFed::of(&root, &r);
-        (0..unit.outputs.len()).map(|o| fed.output(&[1], o)).collect()
+        values(unit).map(|o| fed.output(&[1], o)).collect()
     }
 
     /// Guards: whatever a leaf is fed of a secret, on any of its inputs, comes out of it as
@@ -2023,7 +2310,7 @@ mod tests {
         edges.extend((0..unit.outputs.len() as u32).map(|o| e(2, o, BOUNDARY, o)));
         let root = Unit { body: UnitBody::Composite { children: vec![secret, part, node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
         let fed = SecretFed::of(&root, &r);
-        (0..unit.outputs.len()).map(|o| fed.output(&[2], o)).collect()
+        values(unit).map(|o| fed.output(&[2], o)).collect()
     }
 
     /// Guards: whatever a leaf is fed of something computed from a secret (a slice of it, a
@@ -2080,7 +2367,9 @@ mod tests {
             for port in 0..unit.inputs.len() {
                 let out = fed_through("base64", &unit, port);
                 let cut = ONE_WAY.contains(&name) || name == "jwt_verify" || ANSWERED.contains(&name);
-                assert!(cut || !out.iter().any(|t| *t <= Taint::Literal), "{name}.{}: of the secret's base64 it gave {out:?}", unit.inputs[port].name);
+                // A condition or a trigger only steers what comes out (S2 2i): steered.
+                let steering = steers(name, &unit.inputs[port]);
+                assert!(cut || out.iter().all(|t| t.is_derived() || (steering && *t == Taint::Steered)), "{name}.{}: of the secret's base64 it gave {out:?}", unit.inputs[port].name);
             }
         }
         assert!(Taint::Recoded.is_derived() && Taint::Derived.is_derived() && !Taint::Literal.is_derived() && !Taint::Clean.is_derived());
@@ -2094,8 +2383,9 @@ mod tests {
     /// Guards: a leaf that passes its inputs on as they are ([`PASSES_LITERALLY`]) says of each
     /// input either that its output may hold it (literal: redaction finds a secret there) or, for
     /// one that only chooses what comes out ([`selects`]: a condition, a position, a key to look
-    /// up or leave out, what starts a sink), that the output is derived. Running each leaf over
-    /// its inputs shows which of them ever come out in what it gives.
+    /// up or leave out, what starts a sink), that the output is derived (or, for a condition or
+    /// a trigger, which only steer, [`steers`], steered: S2 2i). Running each leaf over its
+    /// inputs shows which of them ever come out in what it gives.
     /// Why: an input that only chooses was taken as passed on as it is, so a secret used to choose
     /// (`rec[k]`, `list[i]`, `c ? a : b` with `c` a secret's text) left what it chose in the log in
     /// the clear, and that says something of the secret.
@@ -2189,7 +2479,7 @@ mod tests {
         edges.extend((0..unit.outputs.len() as u32).map(|o| e(1, o, BOUNDARY, o)));
         let root = Unit { body: UnitBody::Composite { children: vec![secret, node], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
         let (made, answers) = (SecretFed::made_of(&root, &r, "k"), SecretFed::answers_of(&root, &r, "k"));
-        (0..unit.outputs.len()).map(|o| made.output(&[1], o) > Taint::Clean || answers.output(&[1], o) > Taint::Clean).collect()
+        values(unit).map(|o| made.output(&[1], o) > Taint::Clean || answers.output(&[1], o) > Taint::Clean).collect()
     }
 
     /// A root in which the secret `k` feeds input 0 of the leaf `through` (a hash, a request),

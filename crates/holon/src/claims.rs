@@ -380,9 +380,9 @@ impl SharedReads {
     fn still_as_read(&mut self, read: &collections::Read) -> bool {
         let Value::Record(q) = &read.request else { return true };
         if q.contains_key("database") {
-            return self.databases.answer(&read.request).is_ok_and(|now| now == read.answer);
+            return read.same_now(self.databases.answer(&read.request));
         }
-        self.files.answer(&read.request, false).is_ok_and(|(now, _)| now == read.answer)
+        read.same_now(self.files.answer(&read.request, false).map(|(now, _)| now))
     }
 }
 
@@ -462,7 +462,7 @@ impl Claiming {
         let under: Vec<&collections::Read> = reads.iter().filter(|r| self.keys_of(std::slice::from_ref(r)).iter().any(|k| keys.iter().any(|c| c.conflicts(k)))).collect();
         under.into_iter().all(|r| match self.shared.as_mut() {
             Some(shared) if matches!(&r.request, Value::Record(q) if q.contains_key("database") || q.contains_key("folder")) => shared.still_as_read(r),
-            _ => now.answer(&r.request) == r.answer,
+            _ => r.same_now(now.answer(&r.request)),
         })
     }
 

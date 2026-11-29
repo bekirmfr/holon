@@ -857,7 +857,7 @@ declare module "holon" {
   export function uri_encode(...args: any[]): any
 
   /**
-   * `uri_decode(text: Text) -> out: Text  {set: component}`
+   * `uri_decode(text: Text, trigger: Any) -> out: Text, failed: Record  {set: component}`
    *
    * A text with its %XX escapes read back as UTF-8: decodeURIComponent, decodeURI (uri, which leaves ;/?:@&=+$,# escaped). Nothing for an escape that isn't valid.
    */
@@ -1207,7 +1207,7 @@ declare module "holon" {
   export function type_of(...args: any[]): any
 
   /**
-   * `json_parse(text: Text) -> out: Any  {fn}`
+   * `json_parse(text: Text, trigger: Any) -> out: Any, failed: Record  {fn}`
    *
    * Reads JSON text into a value (records, lists, numbers, text…); nothing when it isn't valid JSON. With fn, a function of each key and value, applied from the inside out, its answer standing in for the value (JSON.parse(t, reviver)); one it answers nothing for is left out.
    */
@@ -1305,7 +1305,7 @@ declare module "holon" {
   export function hex(...args: any[]): any
 
   /**
-   * `base64(text: Text) -> out: Text  {mode: encode, alphabet: standard, bytes: utf8}`
+   * `base64(text: Text, trigger: Any) -> out: Text, failed: Record  {mode: encode, alphabet: standard, bytes: utf8}`
    *
    * Encodes text as base64, or decodes it back; standard or URL-safe alphabet. Its bytes are the text's UTF-8, or with latin1 each character one byte: btoa(s), atob(s).
    */
@@ -1410,7 +1410,7 @@ declare module "holon" {
   export function decimal_compare(...args: any[]): any
 
   /**
-   * `csv_parse(text: Text) -> out: List<Any>  {header: first_row, separator: ,}`
+   * `csv_parse(text: Text, trigger: Any) -> out: List<Any>, failed: Record  {header: first_row, separator: ,}`
    *
    * Reads CSV (RFC 4180): with header first_row (the default), a list of records keyed by the first row's names; with none, a list of lists. Every field is a text. Nothing for a malformed file: a quote that never closes, a row with more or fewer fields than the header, a column named twice.
    */
@@ -1424,7 +1424,7 @@ declare module "holon" {
   export function csv_format(...args: any[]): any
 
   /**
-   * `xml_parse(text: Text) -> out: List<Any>`
+   * `xml_parse(text: Text, trigger: Any) -> out: List<Any>, failed: Record`
    *
    * Reads XML 1.0 into its root element, a list as JsonML writes one: the name, then a record of its attributes when it has any, then its children in order, each an element or a text. Names are kept as written, a prefix too; comments, instructions and the white space between elements are dropped. Nothing for text that isn't well-formed, or that has a DOCTYPE: no entity is ever defined or fetched.
    */
@@ -1466,7 +1466,7 @@ declare module "holon" {
   export function gzip(...args: any[]): any
 
   /**
-   * `gunzip(bytes: Bytes) -> out: Bytes`
+   * `gunzip(bytes: Bytes, trigger: Any) -> out: Bytes, failed: Record`
    *
    * The bytes inside a gzip, each member's joined. Nothing for a header, checksum or length that is wrong, bytes after the last member that aren't another, or past 64 MiB inflated.
    */
@@ -1480,21 +1480,21 @@ declare module "holon" {
   export function zip(...args: any[]): any
 
   /**
-   * `unzip(bytes: Bytes) -> out: Record`
+   * `unzip(bytes: Bytes, trigger: Any) -> out: Record, failed: Record`
    *
    * A zip's files, a record of name to bytes, its directories left out. Nothing for what isn't a zip, an entry encrypted or compressed other than stored or deflated, a checksum or size that doesn't match, two entries of one name, the 64-bit form, more than 10,000 files or past 64 MiB inflated.
    */
   export function unzip(...args: any[]): any
 
   /**
-   * `jwt_verify(token: Text, key: Any, now: Number) -> out: Record  {issuer, audience, leeway: 0}`
+   * `jwt_verify(token: Text, key: Any, now: Number, trigger: Any) -> out: Record, failed: Record  {issuer, audience, leeway: 0}`
    *
    * A JWT's claims, its payload as a record, when its signature verifies with key and they hold at now (seconds, as exp is): exp required and after now, nbf not after it, each widened by leeway; iss equal to issuer and aud holding audience, each when given. The key decides the algorithm, never the token: a shared secret (a text or bytes that isn't a public key, at least the hash's length) allows HS256, HS384 and HS512; an RSA key (2,048 to 4,096 bits) RS256 to PS512; a P-256 key ES256; an Ed25519 key EdDSA. A public key is a PEM (a text or bytes), a DER key (bytes) or a JWK (a record or its JSON), whatever whitespace or byte-order mark comes first, and never a secret; a JWKS gives the key the token's kid names. Nothing for a token that doesn't verify, alg none, or crit.
    */
   export function jwt_verify(...args: any[]): any
 
   /**
-   * `jwt_decode(token: Text) -> out: Record`
+   * `jwt_decode(token: Text, trigger: Any) -> out: Record, failed: Record`
    *
    * A JWT's header and payload, {header, payload}, verifying nothing: what it says before it is trusted, to pick the key that checks it. Nothing for what isn't three base64url parts whose header and payload are JSON objects.
    */
@@ -1508,14 +1508,14 @@ declare module "holon" {
   export function pgp_encrypt(...args: any[]): any
 
   /**
-   * `pgp_verify(data: Any, signature: Any, keys: Any, now: Number) -> out: Record`
+   * `pgp_verify(data: Any, signature: Any, keys: Any, now: Number, trigger: Any) -> out: Record, failed: Record`
    *
    * {signer, key, created} when one of signature's signatures (detached, armored or bytes) over data verifies with one of keys: the primary key's fingerprint, the signing key's, and when it signed. The key must be able to sign and be valid when it signed (not expired, not revoked; a subkey bound by its primary and its own back-signature), the signature made no later than now and not expired at it, over SHA-224 to SHA-512. A text signature is over the data with CR LF line endings. Nothing otherwise, SHA-1 signatures included.
    */
   export function pgp_verify(...args: any[]): any
 
   /**
-   * `pgp_key(key: Any) -> out: Record`
+   * `pgp_key(key: Any, trigger: Any) -> out: Record, failed: Record`
    *
    * What one public key says, as its own signatures bear out: {fingerprint, user_ids, created, expires, revoked}, its fingerprint as GnuPG writes it (40 hex digits, upper case), expires absent when it never does. What a person compares before trusting a key. Nothing for several keys at once, a secret key, or a key no self-signature holds for.
    */
@@ -1571,42 +1571,42 @@ declare module "holon" {
   export function equals(...args: any[]): any
 
   /**
-   * `fail(message: Text) -> out: Any`
+   * `fail(message: Text, trigger: Any) -> out: Any, failed: Record`
    *
-   * Nothing, with message given to the run's log as the reason: JavaScript's throw new Error(message). What reads it has no value, unless a ?? or a catch gives one.
+   * JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: "Error", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.
    */
   export function fail(...args: any[]): any
 
   /**
-   * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record  {method: GET, host: example.com}`
+   * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: GET, host: example.com}`
    *
-   * Calls the host set on the node (HTTPS) with the method, path, headers and body, and answers {status, headers, body}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
+   * Calls the host set on the node (HTTPS) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
    */
   export function http_request(...args: any[]): any
 
   /**
-   * `http_upload(path: Text, headers: Record, file: Record, trigger: Any) -> out: Record  {method: PUT, host: example.com}`
+   * `http_upload(path: Text, headers: Record, file: Record, trigger: Any) -> out: Record, failed: Record  {method: PUT, host: example.com}`
    *
    * Calls the host set on the node like http_request, with the file a handle names as the body: the server streams its bytes from the folder (one the deployment reads), never through the flow, and fails the call if the file changed since the run read it.
    */
   export function http_upload(...args: any[]): any
 
   /**
-   * `http_stream(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record  {method: POST, host: example.com, pipe}`
+   * `http_stream(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: POST, host: example.com, pipe}`
    *
    * Calls the host set on the node like http_request, and the server forwards the answer's body to the route's caller as it arrives (a 2xx answer; the reply is 200 with the answer's content type): a model's tokens, say, as they come. With pipe set to a channel's name, the pieces go to that channel's subscribers instead, as they arrive (a shared live transcript). The flow still gets the whole answer, as http_request's.
    */
   export function http_stream(...args: any[]): any
 
   /**
-   * `flow_call(input: Any, trigger: Any) -> out: Record  {flow: billing, action: charge}`
+   * `flow_call(input: Any, trigger: Any) -> out: Record, failed: Record  {flow: billing, action: charge}`
    *
    * Runs the action set on the node of the deployed flow set on the node, with the input (a value; {} when none is wired), and answers {answer, run} when it ran, or {error, message} when it didn't (not_found, not_running, no_action, waiting, failed, too_deep, refused). Performed by the server between rounds, in-process, as an ordinary action run of the other flow, logged there as run by this flow; the pair is a permission it asks for. Holds back when a wired input didn't arrive.
    */
   export function flow_call(...args: any[]): any
 
   /**
-   * `flow_start(input: Any, trigger: Any) -> out: Record  {flow: billing, action: charge}`
+   * `flow_start(input: Any, trigger: Any) -> out: Record, failed: Record  {flow: billing, action: charge}`
    *
    * Starts the action set on the node of the deployed flow set on the node (this flow's own, or another's), with the input (a value; {} when none is wired), and doesn't wait for it to end: the server runs it in-process until it finishes or first waits, and answers then, {answer, run} when it finished, {run, waiting} when it waits (waiting names each point it waits at, with the token that resumes it), or {error, message} when it didn't run. Never waits itself, so a route hands out the link of a run that waits. The pair is a permission it asks for. Holds back when a wired input didn't arrive.
    */
@@ -1690,14 +1690,14 @@ declare module "holon" {
   export function store_write(...args: any[]): any
 
   /**
-   * `collection_get(key: Text) -> out: Any  {collection: items}`
+   * `collection_get(key: Text, trigger: Any) -> out: Any, failed: Record  {collection: items}`
    *
    * The item of a collection under key, as the run found the collection; nothing when there is none. Reading it is a permission.
    */
   export function collection_get(...args: any[]): any
 
   /**
-   * `collection_list(prefix: Text, after: Text) -> out: Record  {collection: items, limit: 100}`
+   * `collection_list(prefix: Text, after: Text, trigger: Any) -> out: Record, failed: Record  {collection: items, limit: 100}`
    *
    * A record of a collection's items, by key, in key order, up to limit: those whose key starts with prefix, after the key after (both optional, for paging).
    */
@@ -1718,14 +1718,14 @@ declare module "holon" {
   export function collection_delete(...args: any[]): any
 
   /**
-   * `file_read(name: Text) -> out: Text  {folder: files}`
+   * `file_read(name: Text, trigger: Any) -> out: Text, failed: Record  {folder: files}`
    *
    * The text of the file name in a folder, as the run found it; nothing when there is none. The folder is a name an admin binds to a real folder. Reading it is a permission.
    */
   export function file_read(...args: any[]): any
 
   /**
-   * `file_list(prefix: Text, after: Text) -> out: Record  {folder: files, limit: 100}`
+   * `file_list(prefix: Text, after: Text, trigger: Any) -> out: Record, failed: Record  {folder: files, limit: 100}`
    *
    * A record of a folder's files (name, size, hash, modified) in name order, up to limit: those whose name starts with prefix, after the name after (both optional, for paging).
    */
@@ -1746,21 +1746,21 @@ declare module "holon" {
   export function file_delete(...args: any[]): any
 
   /**
-   * `file_handle(name: Text) -> out: Record  {folder: files}`
+   * `file_handle(name: Text, trigger: Any) -> out: Record, failed: Record  {folder: files}`
    *
    * A handle to the file name in a folder, of any size, without its bytes: {folder, name, size, hash, modified}; nothing when there is none. Copy it to another folder, or pass it on.
    */
   export function file_handle(...args: any[]): any
 
   /**
-   * `file_lines(name: Text, from: Number) -> out: List<Text>  {folder: files, limit: 100}`
+   * `file_lines(name: Text, from: Number, trigger: Any) -> out: List<Text>, failed: Record  {folder: files, limit: 100}`
    *
    * Up to limit lines of the file name in a folder, from line from (0 is the first; -100 is the 100th from the end), without their line endings. Only those lines are read into the flow; the log proves them part of the file.
    */
   export function file_lines(...args: any[]): any
 
   /**
-   * `file_slice(name: Text, offset: Number, length: Number) -> out: Text  {folder: files}`
+   * `file_slice(name: Text, offset: Number, length: Number, trigger: Any) -> out: Text, failed: Record  {folder: files}`
    *
    * length bytes of the file name in a folder from byte offset (from the end when negative), as text. Only those bytes are read into the flow; the log proves them part of the file.
    */
@@ -1774,7 +1774,7 @@ declare module "holon" {
   export function file_copy(...args: any[]): any
 
   /**
-   * `file_read_bytes(name: Text) -> out: Bytes  {folder: files}`
+   * `file_read_bytes(name: Text, trigger: Any) -> out: Bytes, failed: Record  {folder: files}`
    *
    * The bytes of the file name in a folder, any file, as the run found it; nothing when there is none. folder.bytes(name). Reading it is a permission.
    */
@@ -1795,14 +1795,14 @@ declare module "holon" {
   export function file_create_copy(...args: any[]): any
 
   /**
-   * `db_query(params: List<Any>) -> out: List<Record>  {database: db, sql: select * from t}`
+   * `db_query(params: List<Any>, trigger: Any) -> out: List<Record>, failed: Record  {database: db, sql: select * from t}`
    *
    * The rows sql selects from a database, as records by column name, as the run found them; params are its $1, $2, …. The database is a name an admin binds. Reading each table it names is a permission.
    */
   export function db_query(...args: any[]): any
 
   /**
-   * `db_one(params: List<Any>) -> out: Record  {database: db, sql: select * from t}`
+   * `db_one(params: List<Any>, trigger: Any) -> out: Record, failed: Record  {database: db, sql: select * from t}`
    *
    * The first row sql selects from a database, as a record by column name; nothing when there is none. params are its $1, $2, ….
    */
@@ -1816,14 +1816,14 @@ declare module "holon" {
   export function db_exec(...args: any[]): any
 
   /**
-   * `db_find(params: List<Any>) -> out: List<Record>  {database: db, collection: items, filter: {}, sort, limit}`
+   * `db_find(params: List<Any>, trigger: Any) -> out: List<Record>, failed: Record  {database: db, collection: items, filter: {}, sort, limit}`
    *
    * The documents filter selects from a collection of a document database (MongoDB), as records, as the run found them; params are its $1, $2, …. sort orders them and limit caps how many. Reading the collection is a permission.
    */
   export function db_find(...args: any[]): any
 
   /**
-   * `db_find_one(params: List<Any>) -> out: Record  {database: db, collection: items, filter: {}, sort}`
+   * `db_find_one(params: List<Any>, trigger: Any) -> out: Record, failed: Record  {database: db, collection: items, filter: {}, sort}`
    *
    * The first document filter selects from a collection, as a record; nothing when there is none. params are its $1, $2, ….
    */

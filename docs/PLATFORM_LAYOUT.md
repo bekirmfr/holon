@@ -221,14 +221,15 @@ Host defaults follow what the systems a flow talks to already expect:
 | Runs waiting at once, per deployment (`max_waiting_runs`) ✅ | 10,000 | 100,000 | Bounds what one deployment keeps on disk and lists; the old fixed cap is the default. |
 | Runs answered at once, per deployment (`max_concurrent_runs`) ✅ | 64 | 448 | A deployment's share of the data plane's 512 threads: a flood, or runs held on a slow upstream, get 503s to retry and leave the rest to other deployments. 448 is the data plane's whole share for runs. |
 | A file read whole, or a range of one (`inline_file_bytes`) ✅ | 1 MiB | 16 MiB | Its text enters the run and the log; a bigger file is read by handle, lines or slice. |
-| File reads per run (`max_file_read_bytes`) ✅ | 64 MiB | 1 GiB | Bounds what one run holds in memory; a read past it fails the run. |
+| File reads per run (`max_file_read_bytes`) ✅ | 64 MiB | 1 GiB | Bounds what one run holds in memory; a read past it fails its line (S2 step 4: a `try` catches it). |
 | File writes and copies per run (`max_file_write_bytes`) ✅ | 1 GiB | 1 TiB | A copy by handle is how a big file moves; a run past it fails before any write lands. |
 | Files a run reads, writes, copies or deletes (`max_files_per_run`) ✅ | 1,000 | 100,000 | One run is one unit of work; a batch over more files is several runs. |
 | A file a route answers with (`max_served_bytes`) ✅ | 1 GiB | 1 TiB | Streamed, never held whole; the limit keeps a folder's stray giant from being sent by accident. |
 | Wait for a key another run holds (`claim_wait_ms`) ✅ | 10 s | 60 s | A claim (`docs/L4s/key-claims-L4.md`) lasts one run, so the default need only exceed a run's budget to make "busy" mean contention, not slowness. |
 
-A request that breaks a limit doesn't fail the run: its node gets a response record
-`{status: 0, error: "timeout" | "too_large" | "blocked_host" | ...}`, and the flow decides. Breaking
+A request that breaks a limit, or gets no answer, fails as JavaScript's `fetch` rejects: the host
+answers `{status: 0, error: "timeout" | "too_large" | "blocked_host" | ...}`, which its node gives
+as its failure, `fetch failed (timeout)`, for a `try` to catch (S2 3a). Breaking
 the **run** budget does fail the run, and nothing is performed.
 
 #### 4.2.1 Manifests and permissions: the flow asks, the host grants
@@ -273,7 +274,7 @@ exactly when what the flow needs changes):
 4. **The host can change a grant at any time,** without a redeploy ✅: revoke a host or a secret, lower
    a limit, or lower a ceiling for everyone. The deployment is paused (the existing lifecycle) until
    its grant covers its manifest again, or, where the operator chooses, keeps running and the
-   revoked call fails with `{status: 0, error: "revoked"}`. Every change is logged.
+   revoked call fails with `fetch failed (revoked)`. Every change is logged.
    (`POST /deployments/<slug>/grant` with `revoke`, `grant` (back), `lower` and `keep_running`,
    applied whole or not at all; `POST /permissions/reload` reads `holon.toml` again and re-checks
    every deployment. A grant that covers it again resumes a deployment the grant paused, not one
@@ -343,7 +344,7 @@ only the editor.
   up to `--max-files-bytes`, or none with `--without-files`), and a write as `{name, size,
   hash}`; a node output carrying a text it keeps by hash is left out of the timeline. `holon
   verify --files DIR` answers reads a folder kept only by hash. A run
-  whose read fails answers 500 and performs nothing. Slice 2 (`holon/src/ranges.rs`): a file of
+  whose read fails fails at that line (S2 step 4): caught by a `try`, or the handler ends there, its lines above done, and a route answers 500. Slice 2 (`holon/src/ranges.rs`): a file of
   any size by handle (`{folder, name, size, hash, modified}`, its bytes hashed, none kept) and
   copied by handle at commit, streamed beside the target and renamed over it, refused if the file
   no longer has the handle's hash or its folder isn't one the deployment reads; and part of one,

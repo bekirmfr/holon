@@ -89,6 +89,10 @@ pub enum Answer {
     Value(Value),
     Absent,
     NotYet,
+    /// A read the host could not do ([`crate::READS`]), and the kind of what kept it from it
+    /// ([`crate::READ_KINDS`]): the read gives no value and its failure
+    /// ([`crate::read_failure`]). To any other node, nothing.
+    Failed(String),
 }
 
 impl From<Option<Value>> for Answer {
@@ -101,7 +105,7 @@ impl From<Answer> for Slot {
     fn from(a: Answer) -> Slot {
         match a {
             Answer::Value(v) => Slot::Value(v),
-            Answer::Absent => Slot::Absent,
+            Answer::Absent | Answer::Failed(_) => Slot::Absent,
             Answer::NotYet => Slot::Pending,
         }
     }
@@ -109,9 +113,10 @@ impl From<Answer> for Slot {
 
 /// Evaluate a unit against values for its input ports (index = input-port index;
 /// `None` = absent). Returns one slot per the unit's declared output — `unit.outputs.len()`
-/// entries, always, in order; each slot independently `Some`/`None` (P4.7: multi-output is a
-/// composite-only capability — every primitive declares exactly one output, so its arm always
-/// returns a 1-element vec; only a composite's own boundary can expose several).
+/// entries, always, in order; each slot independently `Some`/`None`. A primitive declares one
+/// value output, then the catalog's extras: `did` on the steps that pass one (`PASSES_EXTRA`),
+/// `failed` on the steps that can fail (`CAN_FAIL`, S2): reached with every input, such a step
+/// gives its value or its failure (`{name, message}`), never both and never neither.
 pub fn eval(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolver) -> EvalOutputs {
     eval_observed(unit, inputs, resolver, &mut NoObserver)
 }
@@ -446,11 +451,6 @@ fn owned(inputs: &[Option<&Value>]) -> Vec<Option<Value>> {
     inputs.iter().map(|o| o.cloned()).collect()
 }
 
-/// What the host answers to a node's request, or absent when the request can't even be built.
-fn ask(request: Option<Value>, observer: &mut impl Observer, path: &[u32]) -> Slots {
-    smallvec![request.map_or(Slot::Absent, |r| observer.answer(path, &r).into())]
-}
-
 fn eval_at(
     unit: &Unit,
     inputs: &[Option<&Value>],
@@ -474,6 +474,89 @@ struct NodeKind {
     choice: Option<Which>,
     /// Held back while a wired input is absent: a leaf with optional ports, or a sink.
     held_when_absent: bool,
+    /// A leaf that can fail ([`crate::CAN_FAIL`]): which of its outputs is its `failed` one, and
+    /// the failure it gives.
+    fails: Option<Fails>,
+}
+
+/// What a leaf that can fail gives where it fails ([`crate::CAN_FAIL`]): `{name, message}` on its
+/// `failed` output, at `at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fails {
+    at: usize,
+    name: &'static str,
+    message: &'static str,
+    /// What a pure one fails with where it is reached and handed nothing
+    /// ([`crate::FAILS_WHEN_REACHED`]); a call is held instead (`holds_back`).
+    nothing: Option<&'static str>,
+}
+
+/// Whether a pure step that can fail failed, and how.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Failed {
+    No,
+    /// Reached and handed nothing ([`crate::FAILS_WHEN_REACHED`]).
+    Nothing,
+    /// Given every input and giving nothing: what JavaScript throws there.
+    Bad,
+}
+
+impl Fails {
+    fn of(unit: &Unit) -> Option<Fails> {
+        let UnitBody::Primitive { name } = &unit.body else { return None };
+        let (error, message) = crate::catalog::can_fail(name)?;
+        crate::catalog::failed_output(unit).map(|at| Fails { at, name: error, message, nothing: crate::given_nothing(name) })
+    }
+
+    /// Its outputs for its value `value` and how it `failed`: reached and handed nothing, that
+    /// failure; giving nothing on what it was handed, its own.
+    fn of_failed(self, unit: &Unit, value: Slot, failed: Failed) -> Slots {
+        let failure = match failed {
+            Failed::No => None,
+            Failed::Nothing => self.nothing.map(|m| crate::catalog::failure(self.name, m)),
+            Failed::Bad => Some(self.failure()),
+        };
+        self.slots(unit, value, failure)
+    }
+
+    /// The outputs of a leaf whose value is `value`: its failure where it `failed`, nothing on
+    /// its `failed` output where it didn't (a pending value, pending there too).
+    fn slots(self, unit: &Unit, value: Slot, failed: Option<Value>) -> Slots {
+        let mut outs: Slots = smallvec![Slot::Absent; unit.outputs.len().max(self.at + 1)];
+        outs[self.at] = match (&value, failed) {
+            (Slot::Pending, _) => Slot::Pending,
+            (_, Some(f)) => Slot::Value(f),
+            (_, None) => Slot::Absent,
+        };
+        outs[0] = value;
+        outs
+    }
+
+    /// The failure itself, `{name, message}`.
+    fn failure(self) -> Value {
+        crate::catalog::failure(self.name, self.message)
+    }
+}
+
+/// Whether a node's outputs `outs` hold one that gave nothing, its `failed` one left out (it
+/// gives nothing wherever the node didn't fail).
+fn gave_nothing(kind: &NodeKind, outs: &[Slot]) -> bool {
+    outs.iter().enumerate().any(|(i, s)| *s == Slot::Absent && kind.fails.is_none_or(|f| f.at != i))
+}
+
+/// A call's outputs for the host's answer, its first output (`outs`): its failure where the
+/// answer is one ([`crate::call_failure`]: a request that got no answer, a call's answer whose
+/// kind [`crate::CALL_FAILS`] lists), the answer as its value otherwise.
+fn answered(fails: Fails, unit: &Unit, name: &str, outs: Slots) -> Slots {
+    let value = outs.into_iter().next().unwrap_or(Slot::Absent);
+    let table = crate::catalog::call_fails(name);
+    match &value {
+        Slot::Value(answer) => match crate::catalog::call_failure(name, answer, table) {
+            Some(failure) => fails.slots(unit, Slot::Absent, Some(failure)),
+            None => fails.slots(unit, value, None),
+        },
+        _ => fails.slots(unit, value, None),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -673,10 +756,10 @@ impl NodeKind {
                     _ => None,
                 };
                 let held_when_absent = holds_back(name);
-                NodeKind { body, takes_trigger, choice, held_when_absent }
+                NodeKind { body, takes_trigger, choice, held_when_absent, fails: Fails::of(unit) }
             }
-            UnitBody::Composite { .. } => NodeKind { body: Body::Composite, takes_trigger, choice: None, held_when_absent: false },
-            UnitBody::Module { .. } => NodeKind { body: Body::Module, takes_trigger, choice: None, held_when_absent: false },
+            UnitBody::Composite { .. } => NodeKind { body: Body::Composite, takes_trigger, choice: None, held_when_absent: false, fails: None },
+            UnitBody::Module { .. } => NodeKind { body: Body::Module, takes_trigger, choice: None, held_when_absent: false, fails: None },
         }
     }
 }
@@ -692,7 +775,8 @@ fn eval_as(
 ) -> Slots {
     // A sink's trigger only has to be there (the composite holds it back while a wired one is
     // absent): it is dropped here, so the leaf computes on its own inputs as it always did.
-    let inputs = if kind.takes_trigger && inputs.len() == unit.inputs.len() { &inputs[..inputs.len() - 1] } else { inputs };
+    // A `json_parse` with a reviver keeps it, for a function that does something (`eval_json`).
+    let inputs = if kind.takes_trigger && inputs.len() == unit.inputs.len() && !matches!(kind.body, Body::Json(_)) { &inputs[..inputs.len() - 1] } else { inputs };
     match (kind.body, &unit.body) {
         (Body::Map, _) => handed_out(unit, |fx| eval_map(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         // `fold` is the one iteration primitive (the universal list donor). It threads an
@@ -701,8 +785,21 @@ fn eval_as(
         (Body::Test(test), _) => handed_out(unit, |fx| eval_test(test, &mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::SortBy, _) => handed_out(unit, |fx| eval_sort_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut lent(inputs), &unit.params, resolver, observer, path, fx)),
-        (Body::Json(json), _) => handed_out(unit, |fx| eval_json(json, &mut lent(inputs), &unit.params, resolver, observer, path, fx)),
-        (Body::Ask(request), _) => ask(request.build(inputs, &unit.params), observer, path),
+        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut lent(inputs), unit, resolver, observer, path, fx, failed)),
+        (Body::Ask(request), _) => {
+            let answer = request.build(inputs, &unit.params).map(|r| observer.answer(path, &r));
+            match (kind.fails, &unit.body, answer) {
+                // A read the host could not do: its failure, by the kind the host said (S2 4).
+                (Some(fails), UnitBody::Primitive { name }, Some(Answer::Failed(why))) if crate::is_read(name) => {
+                    fails.slots(unit, Slot::Absent, crate::read_failure(name, &why).or_else(|| Some(fails.failure())))
+                }
+                // A read's every other answer is its value: an item or a row that isn't there is
+                // nothing, as a property read of one that isn't.
+                (Some(fails), UnitBody::Primitive { name }, answer) if crate::is_read(name) => fails.slots(unit, answer.map_or(Slot::Absent, Slot::from), None),
+                (Some(fails), UnitBody::Primitive { name }, answer) => answered(fails, unit, name, smallvec![answer.map_or(Slot::Absent, Slot::from)]),
+                (_, _, answer) => smallvec![answer.map_or(Slot::Absent, Slot::from)],
+            }
+        }
         (Body::Sourced, _) => smallvec![Slot::of(crate::sourced_value(unit, resolver.sourced(unit)))],
         // `coalesce` is the one leaf whose meaning is about absence: the first input that
         // arrived. The generic arm below would give the same answer today (it gathers present
@@ -721,21 +818,29 @@ fn eval_as(
                 Chosen::Need(_) => unreachable!("every input is given"),
             }
         }
-        // `fail` gives nothing, and the observer hears why, at this node, as for a module that
-        // can't run: the language's `throw new Error(message)`, its message for the run's log.
+        // `fail`, the language's `throw new Error(message)`, reached: no value, and its failure
+        // `{name: "Error", message}` (`thrown`), which a `catch (e)` reads and which, caught by
+        // nothing, ends the handler as any step's failure does. The observer hears the message
+        // too, at this node, for the run's log, as for a module that can't run.
         (Body::Fail, _) => {
-            if let Some(Some(message)) = inputs.first() {
+            let message = inputs.first().copied().flatten();
+            if let Some(message) = message {
                 // Its message written as text is `to_text`'s work, charged as it is.
-                if !charge(observer, primitives::reading(Op::ToText, [(*message, false)]).0) {
-                    return smallvec![Slot::Absent];
+                if !charge(observer, primitives::reading(Op::ToText, [(message, false)]).0) {
+                    return smallvec![Slot::Absent; unit.outputs.len().max(1)];
                 }
-                let reason = match message {
-                    Value::Text(t) => t.clone(),
-                    other => primitives::compute("to_text", &[other], &[]).map_or_else(String::new, |t| if let Value::Text(t) = t { t } else { String::new() }),
-                };
-                observer.failed(path, &reason);
             }
-            smallvec![Slot::Absent]
+            let failure = crate::thrown(message);
+            if let Value::Record(r) = &failure
+                && let Some(Value::Text(reason)) = r.get("message")
+                && message.is_some()
+            {
+                observer.failed(path, reason);
+            }
+            match kind.fails {
+                Some(fails) => fails.slots(unit, Slot::Absent, Some(failure)),
+                None => smallvec![Slot::Absent; unit.outputs.len().max(1)],
+            }
         }
         (Body::Leaf { variadic, op }, UnitBody::Primitive { name }) => {
             // Present values in port order **by reference** — `compute` borrows them, so an O(1)
@@ -747,17 +852,33 @@ fn eval_as(
             // `authenticated` and `list(a, <absent>, c)` would yield `[a, c]`. A variadic leaf
             // therefore fires only when every declared input is present, exactly as a
             // fixed-arity leaf already does.
+            let nothing = || smallvec![Slot::Absent; unit.outputs.len().max(1)];
+            // Reached and handed nothing, a pure step that can fail fails (decision 2).
+            if let Some(fails) = kind.fails.filter(|f| f.nothing.is_some())
+                && inputs.iter().any(Option::is_none)
+            {
+                return fails.of_failed(unit, Slot::Absent, Failed::Nothing);
+            }
             if variadic && inputs.iter().any(Option::is_none) {
-                return smallvec![Slot::Absent];
+                return nothing();
             }
             let present: SmallVec<[&Value; 4]> = inputs.iter().flatten().copied().collect();
             // Its work is charged as steps: what it reads before it reads it, what it makes once
             // made ([`primitives::reading`]).
-            let Some(op) = op else { return smallvec![Slot::Absent] };
+            let Some(op) = op else { return nothing() };
             if !charge(observer, primitives::reading(op, present.iter().map(|v| (*v, false))).0) {
-                return smallvec![Slot::Absent];
+                return nothing();
             }
-            smallvec![Slot::of(made(primitives::compute_op(op, name, &present, &unit.params), false, observer))]
+            let value = primitives::compute_op(op, name, &present, &unit.params);
+            match kind.fails {
+                // Given every input and giving nothing, it failed: what JavaScript throws there.
+                // (One that ran out of steps above gave nothing without failing.)
+                Some(fails) => {
+                    let failed = (value.is_none() && inputs.iter().all(Option::is_some)).then(|| fails.failure());
+                    fails.slots(unit, Slot::of(made(value, false, observer)), failed)
+                }
+                None => smallvec![Slot::of(made(value, false, observer))],
+            }
         }
         (_, UnitBody::Composite { children, edges }) => eval_composite(unit, children, edges, &mut lent(inputs), resolver, observer, path),
         // A module body: the engine behind the resolver runs it (docs/L4s/wasm-module-L4.md §5);
@@ -787,16 +908,17 @@ fn eval_as(
 #[inline(never)]
 fn eval_given<'r>(unit: &'r Unit, kind: &NodeKind, args: &mut Args<'_>, resolver: &'r impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>) -> Slots {
     // A sink's trigger only has to be there, as `eval_as` reads it.
-    let n = if kind.takes_trigger && args.len() == unit.inputs.len() { args.len() - 1 } else { args.len() };
+    let n = if kind.takes_trigger && args.len() == unit.inputs.len() && !matches!(kind.body, Body::Json(_)) { args.len() - 1 } else { args.len() };
     match (kind.body, &unit.body) {
         (Body::Map, _) => handed_out(unit, |fx| eval_map(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::Fold, _) => handed_out(unit, |fx| eval_fold(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::Test(test), _) => handed_out(unit, |fx| eval_test(test, &mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::SortBy, _) => handed_out(unit, |fx| eval_sort_by(&mut args[..n], &unit.params, resolver, observer, path, fx)),
         (Body::GroupBy, _) => handed_out(unit, |fx| eval_group_by(&mut args[..n], &unit.params, resolver, observer, path, fx)),
-        (Body::Json(json), _) => handed_out(unit, |fx| eval_json(json, &mut args[..n], &unit.params, resolver, observer, path, fx)),
+        (Body::Json(json), _) => json_out(unit, kind, |fx, failed| eval_json(json, &mut args[..n], unit, resolver, observer, path, fx, failed)),
         (_, UnitBody::Composite { children, edges }) => eval_composite(unit, children, edges, &mut args[..n], resolver, observer, path),
-        (Body::Leaf { variadic, op: Some(op) }, UnitBody::Primitive { name }) if args.iter().any(|a| matches!(a, Some(Cow::Owned(v)) if heavy(v))) => {
+        // A leaf that can fail is computed lent, where its failure is told apart.
+        (Body::Leaf { variadic, op: Some(op) }, UnitBody::Primitive { name }) if kind.fails.is_none() && args.iter().any(|a| matches!(a, Some(Cow::Owned(v)) if heavy(v))) => {
             smallvec![leaf_given(op, name, variadic, &mut args[..n], &unit.params, observer)]
         }
         // Nothing given worth building on (a `fold` of numbers), or a node that only reads: lent,
@@ -1764,7 +1886,10 @@ impl<'r> Prepared<'r> {
         let mut at = ci;
         loop {
             chain[at] = true;
-            if self.resolved[at].outputs.len() != 1 || root[at] || output[out_starts[at]] {
+            // One value: one output, or a value and a failure (`failed`) nothing reads.
+            let failure_unread = self.kinds[at].fails.as_ref().is_some_and(|f| !output[out_starts[at] + f.at] && readers_of(out_starts[at] + f.at).is_empty());
+            let one = self.resolved[at].outputs.len() == 1 || (self.resolved[at].outputs.len() == 2 && failure_unread);
+            if !one || root[at] || output[out_starts[at]] {
                 break;
             }
             let &[(g, q)] = readers_of(out_starts[at]) else { break };
@@ -2041,7 +2166,7 @@ impl<'r> Prepared<'r> {
         // An absence that began here: each wired input arrived, and it gave nothing.
         if kind.choice.is_none()
             && !matches!(kind.body, Body::Composite)
-            && outs.contains(&Slot::Absent)
+            && gave_nothing(kind, &outs)
             && gathered.iter().enumerate().all(|(p, v)| v.is_some() || !self.shape.incoming.wired(ci as u32, p as u32))
         {
             observer.began_absent();
@@ -2106,7 +2231,7 @@ impl<'r> Prepared<'r> {
             let (outs, back) = {
                 let mut args: Args = given.into_iter().enumerate().map(|(p, v)| v.map(Cow::Owned).or_else(|| self.read(ci, p, scratch, inputs).value().map(Cow::Borrowed))).collect();
                 match (kind.body, &child.body) {
-                    (Body::Leaf { variadic, op: Some(op) }, UnitBody::Primitive { name }) if !kind.takes_trigger => give_to_leaf(op, name, variadic, args, &child.params, observer),
+                    (Body::Leaf { variadic, op: Some(op) }, UnitBody::Primitive { name }) if !kind.takes_trigger && kind.fails.is_none() => give_to_leaf(op, name, variadic, args, &child.params, observer),
                     (Body::Composite, _) => match many.nested(ci, child, resolver) {
                         Some(nested) => (nested.run(child.outputs.len(), &mut args, resolver, observer, path), Back::new()),
                         None => (smallvec![Slot::Absent; child.outputs.len()], Back::new()),
@@ -2120,7 +2245,7 @@ impl<'r> Prepared<'r> {
             outs
         });
         // Its inputs aren't read again here: one that gave nothing is said whatever they were.
-        if !matches!(kind.body, Body::Composite) && outs.contains(&Slot::Absent) {
+        if !matches!(kind.body, Body::Composite) && gave_nothing(kind, &outs) {
             observer.began_absent();
         }
         outs
@@ -2451,7 +2576,7 @@ fn has_cycle(n: usize, edges: &[Edge]) -> bool {
 /// that does something (it takes a trigger) and one with optional ports (an `http_request`'s
 /// headers and body), whose wired port left absent means it doesn't fire.
 pub fn holds_back(name: &str) -> bool {
-    primitives::has_optional_ports(name) || crate::takes_a_trigger(name)
+    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && crate::given_nothing(name).is_none())
 }
 
 /// Whether a step is held back: core doesn't run it, and every output is absent. Its trigger is
@@ -2465,7 +2590,7 @@ pub fn holds_back(name: &str) -> bool {
 /// reader of a run (explain, `holon runs --run N`, the editor's view mode through the wasm) says
 /// a step it holds wasn't run, though the run's record, which notes the step, is left as it is.
 pub fn held<'a>(holds_back: bool, ports: impl IntoIterator<Item = &'a str>, wired: impl Fn(usize) -> bool, arrived: impl Fn(usize) -> bool) -> bool {
-    ports.into_iter().enumerate().any(|(p, name)| if wired(p) { holds_back && !arrived(p) } else { name == crate::TRIGGER })
+    ports.into_iter().enumerate().any(|(p, name)| if wired(p) { (holds_back || name == crate::TRIGGER) && !arrived(p) } else { name == crate::TRIGGER })
 }
 
 /// Kahn's algorithm over in-range child→child edges, emitting a deterministic order
@@ -2810,7 +2935,25 @@ fn eval_group_by(inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolv
 /// on that answer (a reviver's answer is part of the value its holder's application is given, a
 /// replacer's decides which members are visited). The `k`th application asks at the node's path
 /// then `k`, in the walk's order.
-fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param], resolver: &impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>, fx: Option<&mut Did>) -> Slot {
+#[allow(clippy::too_many_arguments)]
+fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], leaf: &Unit, resolver: &impl Resolver, observer: &mut impl Observer, path: &mut Vec<u32>, fx: Option<&mut Did>, failed: &mut Failed) -> Slot {
+    let params = &leaf.params[..];
+    // A parse is reached by its trigger, last (the composite held it where that didn't arrive):
+    // handed nothing there, it fails (decision 2). Its function is handed the trigger only where
+    // it does something and so takes one.
+    let reached = json == Json::Parse && leaf.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) && inputs.len() == leaf.inputs.len();
+    let inputs = match reached {
+        true => {
+            let k = inputs.len() - 1;
+            if inputs[..k].iter().any(Option::is_none) {
+                *failed = Failed::Nothing;
+                return Slot::Absent;
+            }
+            let takes = function(params, resolver).is_some_and(|f| f.inputs.last().is_some_and(|p| p.name == crate::TRIGGER));
+            if takes { inputs } else { &mut inputs[..k] }
+        }
+        false => inputs,
+    };
     if !matches!(inputs.first(), Some(Some(_))) || !present(&inputs[1..]) {
         return Slot::Absent;
     }
@@ -2846,7 +2989,11 @@ fn eval_json(json: Json, inputs: &mut [Option<Cow<'_, Value>>], params: &[Param]
     let done = match json {
         Json::Parse => {
             let Value::Text(text) = first else { return Slot::Absent };
-            let Some(parsed) = crate::json::parse(text) else { return Slot::Absent };
+            let Some(parsed) = crate::json::parse(text) else {
+                // A text that isn't JSON: the parse failed, whatever its function would do.
+                *failed = Failed::Bad;
+                return Slot::Absent;
+            };
             // Each answer stands where its value was, as deep as 64: what it built nests within
             // the bound, or nothing.
             crate::json::revive(parsed, &mut answer).map(|v| v.filter(|v| nests_within(v, MAX_VALUE_DEPTH)))
@@ -2965,14 +3112,29 @@ fn apply<'r>(unit: &Ready<'r>, args: &mut Args<'_>, resolver: &'r impl Resolver,
 /// output (or absent, as [`eval_one`]). A step ([`Observer::step`]), as a node is.
 fn at_item(k: usize, asks: &mut Asks, path: &mut Vec<u32>, eval: impl FnOnce(&mut Asks, &mut Vec<u32>) -> Slots) -> Slot {
     let Ok(k) = u32::try_from(k) else { return Slot::Absent };
+    // Past an application that failed, none is made, whichever way the leaf walks its items: as
+    // JavaScript's callback throws there, and the list method with it (S2 3).
+    if asks.fx.as_deref().is_some_and(|fx| fx.failure.is_some()) {
+        return Slot::Absent;
+    }
+    if asks.waiting {
+        return Slot::Pending;
+    }
     if !asks.step() {
         return Slot::Absent;
     }
     path.push(k);
     let mut outs = eval(asks, path);
     path.pop();
+    // Its failure not known yet: given none so far while something of it waits (a start, a
+    // request its line below waits on), it may still come.
+    asks.waiting = asks.fx.as_deref().and_then(|fx| fx.failed_at).is_some_and(|at| !matches!(outs.get(at as usize), Some(Slot::Value(_))) && outs.iter().any(|o| matches!(o, Slot::Pending)));
+    // A function whose line fails outside a `try` gives its failure at its `failed` output: the
+    // leaf keeps the first, and applies nothing after it, as JavaScript's callback throws there
+    // and the list method with it (S2 3, [`Did::failure`]).
+    let failed = asks.fx.as_deref_mut().is_some_and(|fx| fx.failed(&mut outs));
     let answer = at_answer(asks, &mut outs);
-    asks.stopped |= asks.stops && matches!(answer, Slot::Absent);
+    asks.stopped |= failed || (asks.stops && matches!(answer, Slot::Absent));
     answer
 }
 
@@ -2996,6 +3158,8 @@ fn at_answer(asks: &mut Asks, outs: &mut Slots) -> Slot {
             answer
         }
         _ if outs.len() == 1 => outs.pop().unwrap(),
+        // A function that can fail: its first output is its answer, its failure taken already.
+        Some(fx) if fx.failed_at.is_some() => std::mem::replace(&mut outs[0], Slot::Absent),
         // A function that does something: its first output is its answer, the others the answers
         // of the calls it makes (a start's handle, a request's response), made where they are.
         _ if asks.stops && !outs.is_empty() => std::mem::replace(&mut outs[0], Slot::Absent),
@@ -3014,30 +3178,91 @@ pub(crate) struct Did {
     /// The function's Effect outputs, after its answer.
     ports: SmallVec<[u32; 4]>,
     stopped: bool,
+    /// The function's [`crate::FAILED`] output, where a line of it can fail outside a `try`.
+    failed_at: Option<u32>,
+    /// The first failure an application gave there: the leaf's own, at its `failed` output.
+    failure: Option<Value>,
 }
 
 impl Did {
     /// Kept from the outputs of `unit`, the function applied.
     fn of(&mut self, unit: &Unit) {
         self.ports = unit.outputs.iter().enumerate().skip(1).filter(|(_, p)| p.ty == crate::Type::Effect).map(|(i, _)| i as u32).collect();
+        self.failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED).map(|i| i as u32);
+    }
+
+    /// Whether the application whose outputs are `outs` failed: its failure taken, the first kept.
+    fn failed(&mut self, outs: &mut Slots) -> bool {
+        let Some(at) = self.failed_at else { return false };
+        let Some(Slot::Value(v)) = outs.get_mut(at as usize).map(|s| std::mem::replace(s, Slot::Absent)) else { return false };
+        self.failure.get_or_insert(v);
+        true
     }
 }
 
 /// A higher-order leaf's outputs: its answer, and, where it is placed with a second output, what
 /// its function's applications made ([`Did`]): nothing while it waits or where nothing was made.
+/// A JSON leaf with its function ([`eval_json`]): its answer, its failure on its `failed` output
+/// where it is a `json_parse` given a text that isn't JSON, and what its function made on its
+/// `did` one when it has one, each at its own output.
+fn json_out(unit: &Unit, kind: &NodeKind, run: impl FnOnce(Option<&mut Did>, &mut Failed) -> Slot) -> Slots {
+    let did_at = unit.outputs.iter().position(|p| p.name == crate::DID);
+    let failed_at = unit.outputs.iter().position(|p| p.name == crate::FAILED);
+    let mut did = Did::default();
+    let mut failed = Failed::No;
+    let answer = run((did_at.is_some() || failed_at.is_some()).then_some(&mut did), &mut failed);
+    let pending = answer == Slot::Pending;
+    // Its function's first failure, where a line of it fails outside a `try`: the leaf's own, as
+    // JavaScript's reviver or replacer throws and `JSON.parse` or `JSON.stringify` with it, no
+    // value made (S2 3, as a list method's, [`handed_out`]). A text that isn't JSON fails first.
+    let thrown = if pending { None } else { did.failure.take() };
+    let answer = if thrown.is_some() { Slot::Absent } else { answer };
+    let mut outs: Slots = match kind.fails {
+        Some(fails) => fails.of_failed(unit, answer, failed),
+        None => {
+            let mut outs: Slots = smallvec![answer];
+            outs.resize(unit.outputs.len().max(1), Slot::Absent);
+            outs
+        }
+    };
+    if let (Some(at), Some(f)) = (failed_at, thrown) {
+        outs[at] = Slot::Value(f);
+    }
+    if let Some(at) = did_at {
+        outs[at] = match pending {
+            true => Slot::Pending,
+            false if did.made.is_empty() => Slot::Absent,
+            false => Slot::Value(Value::List(did.made)),
+        };
+    }
+    outs
+}
+
 fn handed_out(unit: &Unit, run: impl FnOnce(Option<&mut Did>) -> Slot) -> Slots {
     if unit.outputs.len() < 2 {
         return smallvec![run(None)];
     }
     let mut did = Did::default();
     let answer = run(Some(&mut did));
-    let made = match &answer {
-        Slot::Pending => Slot::Pending,
-        _ if did.made.is_empty() => Slot::Absent,
-        _ => Slot::Value(Value::List(did.made)),
-    };
-    let mut outs: Slots = smallvec![answer, made];
-    outs.resize(unit.outputs.len(), Slot::Absent);
+    let pending = answer == Slot::Pending;
+    // Its answer first; what its function made at `did`, and its failure at `failed`, each where
+    // it is placed with one (the failure after the answer, `did` last, as a `json_parse`'s).
+    let mut outs: Slots = smallvec![Slot::Absent; unit.outputs.len()];
+    if let Some(at) = unit.outputs.iter().position(|p| p.name == crate::FAILED) {
+        outs[at] = match (pending, did.failure.take()) {
+            (true, _) => Slot::Pending,
+            (false, Some(f)) => Slot::Value(f),
+            (false, None) => Slot::Absent,
+        };
+    }
+    if let Some(at) = unit.outputs.iter().position(|p| p.name == crate::DID) {
+        outs[at] = match pending {
+            true => Slot::Pending,
+            false if did.made.is_empty() => Slot::Absent,
+            false => Slot::Value(Value::List(did.made)),
+        };
+    }
+    outs[0] = answer;
     outs
 }
 
@@ -3063,6 +3288,11 @@ struct Asks<'a> {
     stops: bool,
     /// Whether an application of such a function gave nothing.
     stopped: bool,
+    /// Whether an application of a function that can fail waits, its failure not known yet: the
+    /// items after it aren't applied in this round, as JavaScript calls the callback on the next
+    /// item only once this one returned (S2 3). Each waits, its application not made, and is
+    /// applied in a later round once the one before it is known not to have failed.
+    waiting: bool,
 }
 
 /// The steps [`Asks`] takes from the observer outside at a time.
@@ -3071,7 +3301,7 @@ const STEPS_TAKEN: u32 = 256;
 impl<'a> Asks<'a> {
     fn new(outside: &'a mut dyn Observer) -> Asks<'a> {
         let at_most = outside.held_at_most();
-        Asks { outside, taken: 0, at_most, fx: None, stops: false, stopped: false }
+        Asks { outside, taken: 0, at_most, fx: None, stops: false, stopped: false, waiting: false }
     }
 
     /// The same, keeping what applications of `unit` make where the leaf hands it out ([`Did`]).
@@ -3273,6 +3503,190 @@ mod tests {
         for name in crate::ASKS_HOST {
             assert!(crate::GENESIS.contains(name), "{name} is no leaf");
         }
+    }
+
+    /// Every pure step that can fail (catalog's `CAN_FAIL`, S2 steps 1 and 2), on two inputs it
+    /// fails on, one it doesn't where one is easy to write, and with its first input missing:
+    /// reached, it gives its value or its failure, never both and never neither, a failure of its
+    /// own where it was handed nothing (`FAILS_WHEN_REACHED`); not reached, nothing and no failure
+    /// (decision 2). Its
+    /// failure is `{name, message}`, the same fixed words whatever it was given, so two runs that
+    /// differ only in what a secret made its input can't differ in it (taint.rs's
+    /// `a_failure_is_the_secrets_where_its_value_is` checks the rest). Alone, under a composite
+    /// (as a flow runs it) and by the eager oracle: the three agree.
+    /// If it fails: a leaf gives nothing where JavaScript doesn't throw, or a value where it does;
+    /// or an evaluator path computes a leaf that can fail without its failure.
+    #[test]
+    fn a_step_that_can_fail_gives_its_value_or_its_failure() {
+        let t = |s: &str| Value::Text(s.into());
+        let b = |s: &[u8]| Value::Bytes(s.to_vec());
+        type Case = (&'static str, Vec<Param>, Vec<Vec<Value>>, Option<Vec<Value>>);
+        let cases: Vec<Case> = vec![
+            ("json_parse", vec![], vec![vec![t("{bad")], vec![t("nope")]], Some(vec![t("1")])),
+            ("csv_parse", vec![], vec![vec![t("\"open")], vec![t("a,b\n1")]], Some(vec![t("a\n1")])),
+            ("xml_parse", vec![], vec![vec![t("<a>")], vec![t("<<")]], Some(vec![t("<a/>")])),
+            ("uri_decode", vec![], vec![vec![t("%zz")], vec![t("%E0%A4%A")]], Some(vec![t("a%20b")])),
+            ("base64", vec![Param::frozen("mode", "decode")], vec![vec![t("@@@@")], vec![t("!")]], Some(vec![t("aGk=")])),
+            ("gunzip", vec![], vec![vec![b(&[1, 2, 3])], vec![b(&[0x1f, 0x8b, 0])]], None),
+            ("unzip", vec![], vec![vec![b(&[1, 2])], vec![b(b"PK")]], None),
+            ("jwt_decode", vec![], vec![vec![t("x")], vec![t("a.b")]], None),
+            ("jwt_verify", vec![], vec![vec![t("x"), t("k"), num(0.0)], vec![t("a.b.c"), t("other"), num(1.0)]], None),
+            ("pgp_verify", vec![], vec![vec![t("d"), t("s"), t("k"), num(0.0)], vec![t("e"), t("t"), t("u"), num(1.0)]], None),
+            ("pgp_key", vec![], vec![vec![t("x")], vec![t("y")]], None),
+        ];
+        // A throw fails with what it is handed, not fixed words: its own test below. A read of the
+        // host's fails by what the host says (`read_failure`), not by what it is handed: its own
+        // test is holon's, which reads every kind off the host's source.
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n)).collect();
+        assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
+        for (name, params, failing, passing) in cases {
+            let base = crate::interface_of(name).unwrap();
+            let unit = Unit { params: params.into_iter().chain(base.params.iter().cloned()).fold(Vec::<Param>::new(), |mut ps, p| {
+                if !ps.iter().any(|q| q.name() == p.name()) {
+                    ps.push(p);
+                }
+                ps
+            }), ..base };
+            let (error, message) = crate::can_fail(name).unwrap();
+            let failure = crate::failure(error, message);
+            let failed = crate::failed_output(&unit).unwrap();
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                assert_eq!(alone, under, "{name} on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} on {inputs:?}: lazily and eagerly");
+                alone
+            };
+            // Reached: its trigger, last, arrived.
+            let reached = |inputs: &[Value]| inputs.iter().cloned().map(Some).chain([Some(Value::Boolean(true))]).collect::<Vec<_>>();
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            for inputs in &failing {
+                let outs = ways(&reached(inputs));
+                assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(failure.clone())), "{name} on {inputs:?}: its failure, and no value");
+            }
+            if let Some(inputs) = &passing {
+                let outs = ways(&reached(inputs));
+                assert!(outs[0].is_some() && outs[failed].is_none(), "{name} on {inputs:?}: its value, and no failure: {outs:?}");
+            }
+            // Reached and handed nothing: its failure for that, in its own fixed words.
+            let nothing = crate::failure(error, crate::given_nothing(name).expect("a pure one"));
+            let mut missing = reached(&failing[0]);
+            missing[0] = None;
+            let outs = ways(&missing);
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(nothing)), "{name}, reached and its first input missing: its failure");
+            // Not reached (its trigger wired and not arrived), as a flow runs it: nothing, and no
+            // failure, whatever it was handed.
+            for inputs in failing.iter().chain(&passing) {
+                let mut held = reached(inputs);
+                *held.last_mut().unwrap() = None;
+                let under = eval(&root, &held, &r).into_vec();
+                assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} not reached: lazily and eagerly");
+                assert!(under.iter().all(Option::is_none), "{name} not reached: nothing, and no failure: {under:?}");
+            }
+        }
+    }
+
+    /// **Guards:** `fail`, `throw new Error(message)`, reached, gives no value and its failure
+    /// `{name: "Error", message}`, the message as text (`""` handed nothing, as `new Error()`'s);
+    /// not reached, nothing and no failure. Alone, under a composite and by the eager oracle.
+    /// **Why:** `catch (e)` reads `e.message` of a throw, and a throw nothing catches ends its
+    /// handler by this failure (S2 2e).
+    /// **If it fails:** an evaluator path computes `fail` without its failure, or with another.
+    #[test]
+    fn a_throw_fails_with_its_message() {
+        let unit = crate::interface_of("fail").unwrap();
+        let failed = crate::failed_output(&unit).unwrap();
+        let mut r = MapResolver::new();
+        let h = r.insert(unit.clone()).unwrap();
+        let n_in = unit.inputs.len() as u32;
+        let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+        edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+        let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+        let ways = |inputs: &[Option<Value>]| {
+            let alone = eval(&unit, inputs, &r).into_vec();
+            assert_eq!(alone, eval(&root, inputs, &r).into_vec(), "{inputs:?}: alone and under a composite");
+            assert_eq!(alone, crate::eager::eval_eager(&unit, inputs, &r), "{inputs:?}: lazily and eagerly");
+            alone
+        };
+        let reached = Some(Value::Boolean(true));
+        for (message, said) in [(Some(Value::Text("too much".into())), "too much"), (Some(num(3.0)), "3"), (None, "")] {
+            let outs = ways(&[message.clone(), reached.clone()]);
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(crate::failure("Error", said))), "{message:?}");
+        }
+        let held = eval(&root, &[Some(Value::Text("x".into())), None], &r).into_vec();
+        assert!(held.iter().all(Option::is_none), "not reached: nothing, and no failure: {held:?}");
+    }
+
+    /// A request that got no answer fails, by its answer's form (`{status: 0, error}`), whatever
+    /// its kind: its failure names the kind in fixed words, without what the transport said. An
+    /// answer with a status is a value, whatever the status (S2 3a, the owner: "Yes, every
+    /// one"). A call between flows fails only on an answer whose kind its table lists
+    /// (`CALL_FAILS`: `failed`, 2f), and a start on none. A pending answer leaves it pending.
+    #[test]
+    fn a_request_with_no_answer_fails_and_a_call_on_what_its_table_lists() {
+        let rec = |fields: &[(&str, Value)]| Value::Record(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+        let no_answer = |kind: &str| rec(&[("status", num(0.0)), ("error", Value::Text(kind.into())), ("message", Value::Text("what the transport said".into()))]);
+        for leaf in ["http_request", "http_upload", "http_stream"] {
+            assert!(crate::fails_once_run(leaf), "{leaf}");
+            // Any kind: those the host makes today and one it may make later.
+            for kind in ["connect", "dns", "timeout", "blocked_host", "too_large", "a_kind_added_later"] {
+                assert_eq!(crate::call_failure(leaf, &no_answer(kind), &[]), Some(crate::failure("TypeError", &format!("fetch failed ({kind})"))), "{leaf} {kind}");
+            }
+            for status in [100.0, 200.0, 404.0, 503.0] {
+                let answered = rec(&[("status", num(status)), ("body", Value::Text("down".into())), ("error", Value::Text("a field of the body".into()))]);
+                assert_eq!(crate::call_failure(leaf, &answered, &[]), None, "{leaf}: a response that arrived is a value, whatever its status");
+            }
+        }
+        let call = rec(&[("error", Value::Text("refused".into())), ("message", Value::Text("not granted".into()))]);
+        assert_eq!(crate::call_failure("flow_call", &call, &["refused"]), Some(crate::failure("Error", "the call failed (refused)")));
+        assert_eq!(crate::call_failure("flow_call", &rec(&[("answer", num(1.0))]), &["refused"]), None);
+        // 2f: a call's `failed` (the action ran and failed) is its first entry; a start's table
+        // stays empty, as a promise not awaited stops nobody.
+        assert!(crate::CALL_FAILS == ["failed"] && crate::catalog::START_FAILS.is_empty(), "filled: answers below that are failures now");
+        for leaf in ["flow_call", "flow_start"] {
+            for kind in ["failed", "waiting", "refused", "not_found", "not_running", "no_action", "too_deep"] {
+                let answer = rec(&[("error", Value::Text(kind.into())), ("message", Value::Text("why".into())), ("run", num(3.0))]);
+                let table = if leaf == "flow_start" { crate::catalog::START_FAILS } else { crate::CALL_FAILS };
+                let want = (leaf == "flow_call" && kind == "failed").then(|| crate::failure("Error", "the call failed (failed)"));
+                assert_eq!(crate::call_failure(leaf, &answer, table), want, "{leaf} answered {kind}");
+            }
+        }
+
+        // Asked through the evaluator: no value, and the failure.
+        struct Says(Value);
+        impl Observer for Says {
+            fn answer(&mut self, _path: &[u32], _request: &Value) -> Answer {
+                Answer::Value(self.0.clone())
+            }
+        }
+        let mut r = MapResolver::new();
+        let unit = Unit { params: vec![Param::frozen("method", "GET"), Param::frozen("host", "api.example.com")], ..crate::interface_of("http_request").unwrap() };
+        let failed = crate::failed_output(&unit).unwrap();
+        let trigger = unit.inputs.iter().position(|p| p.name == crate::TRIGGER).unwrap() as u32;
+        let h = r.insert(unit.clone()).unwrap();
+        let root = Unit {
+            // Its path and its trigger wired: a wired input that didn't arrive holds it back, and
+            // an untied trigger never runs it.
+            body: UnitBody::Composite {
+                children: vec![h],
+                edges: [edge(BOUNDARY, 0, 0, 0), edge(BOUNDARY, 1, 0, trigger)].into_iter().chain((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o))).collect(),
+            },
+            params: vec![],
+            inputs: vec![unit.inputs[0].clone(), unit.inputs[trigger as usize].clone()],
+            outputs: unit.outputs.clone(),
+        };
+        let outs = eval_observed(&root, &[Some(Value::Text("/x".into())), Some(Value::Boolean(true))], &r, &mut Says(no_answer("connect"))).into_vec();
+        assert_eq!((outs[0].clone(), outs[failed].clone()), (None, Some(crate::failure("TypeError", "fetch failed (connect)"))));
+        let answered = rec(&[("status", num(503.0)), ("body", Value::Text("down".into()))]);
+        let outs = eval_observed(&root, &[Some(Value::Text("/x".into())), Some(Value::Boolean(true))], &r, &mut Says(answered.clone())).into_vec();
+        assert_eq!((outs[0].clone(), outs[failed].clone()), (Some(answered), None));
     }
 
     fn num(n: f64) -> Value { Value::Number(n) }
@@ -3712,7 +4126,7 @@ mod tests {
         }
         assert!(handed > 500, "{handed} plans turned around");
         let add = prim("add", 2, Type::Number);
-        let wrong = NodeKind { body: Body::Composite, takes_trigger: false, choice: None, held_when_absent: false };
+        let wrong = NodeKind { body: Body::Composite, takes_trigger: false, choice: None, held_when_absent: false, fails: None };
         let (a, b) = (num(1.0), num(2.0));
         assert_eq!(eval_as(&add, &wrong, &[Some(&a), Some(&b)], &r, &mut NoObserver, &mut Vec::new()).into_vec(), vec![Slot::Absent]);
     }
@@ -4691,6 +5105,10 @@ mod tests {
         let first = if name == "json_parse" { "text" } else { "value" };
         let mut inputs = vec![Port { name: first.into(), ty: Type::Any }];
         inputs.extend((0..extras).map(|i| Port { name: format!("extra{i}"), ty: Type::Any }));
+        // A parse takes its reach last (S2 step 2), handed to the reviver only where it takes one.
+        if name == "json_parse" {
+            inputs.push(Port { name: crate::TRIGGER.into(), ty: Type::Any });
+        }
         let mut params = vec![Param::frozen("fn", hex(fn_hash))];
         params.extend(more.iter().map(|&(k, v)| Param::frozen(k, v)));
         Unit { body: UnitBody::Primitive { name: name.into() }, params, inputs, outputs: vec![Port { name: "out".into(), ty: Type::Any }] }
@@ -4737,7 +5155,10 @@ mod tests {
             (json_leaf("json_stringify", &tens, 1, &[]), vec![crate::json::parse("[4]"), Some(num(10.0))], None),
             (json_leaf("json_stringify", &value_of, 0, &[("keys", r#"["a"]"#)]), vec![crate::json::parse(r#"{"a": 1}"#)], None),
         ];
-        for (unit, inputs, want) in cases {
+        for (unit, mut inputs, want) in cases {
+            if unit.inputs.last().is_some_and(|p| p.name == crate::TRIGGER) {
+                inputs.push(Some(Value::Boolean(true)));
+            }
             assert_eq!(eval(&unit, &inputs, &r).into_vec(), vec![want.clone()], "{unit:?} on {inputs:?}");
             assert_eq!(eval_eager(&unit, &inputs, &r), vec![want], "{unit:?} on {inputs:?}, eagerly");
         }

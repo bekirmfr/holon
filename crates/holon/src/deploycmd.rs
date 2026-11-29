@@ -129,6 +129,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         let starts: Vec<String> = if plan.routes.is_empty() { plan.document["trace"].as_object().map(|t| t.keys().cloned().collect()).unwrap_or_default() } else { plan.routes.clone() };
         let asks: Vec<String> = needs.iter().map(|cap| agent::describe_sending(cap, &plan.sent)).collect();
         let page = json!({
+            "steered": plan.steered,
             "slug": slug,
             "touches": crate::touches::text(&crate::touches::lines(&staged.touches, &staged.settings)),
             "starts": starts,
@@ -158,6 +159,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         for cap in &needs {
             println!("  - {}", agent::describe_sending(cap, &plan.sent));
         }
+        for line in steered_lines(&plan) {
+            println!("{line}");
+        }
         return 0;
     }
 
@@ -177,6 +181,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         eprintln!("It asks to:");
         for cap in &needs {
             eprintln!("  - {}", agent::describe_sending(cap, &plan.sent));
+        }
+        for line in steered_lines(&plan) {
+            eprintln!("{line}");
         }
         eprintln!("\nApprove it here with holon deploy --approve, or in the editor at {server}: open \"{slug}\" from the flows page and deploy it there.");
         return 1;
@@ -208,6 +215,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
             println!("    - {}", agent::describe_sending(cap, &plan.sent));
         }
     }
+    for line in steered_lines(&plan) {
+        println!("  {line}");
+    }
     // What starts its runs: its routes and its websockets' blocks (`WebSocket /room/:name open`),
     // else its other handlers (`every 10s`, `action reset`).
     let handlers: Vec<&String> = plan.document["trace"].as_object().map(|t| t.keys().collect()).unwrap_or_default();
@@ -218,6 +228,17 @@ pub(crate) fn run(args: &[String]) -> i32 {
         println!("  {r}");
     }
     0
+}
+
+/// What a secret only steers in the flow (`Plan::steered`, S2 2i), as `holon check` states it:
+/// said after what it may do, no approval of its own. Nothing when it steers nothing.
+pub(crate) fn steered_lines(plan: &agent::Plan) -> Vec<String> {
+    if plan.steered.is_empty() {
+        return vec![];
+    }
+    let mut out = vec!["As a secret steers it (stated, no approval of its own):".to_string()];
+    out.extend(plan.steered.iter().map(|s| format!("  - {s}")));
+    out
 }
 
 /// What `holon deploy` says of a version kept as `proposal` (proposals.rs): which version and
@@ -232,6 +253,7 @@ fn proposed_lines(slug: &str, server: &str, plan: &agent::Plan, proposal: &Value
         out.push("  it asks to:".into());
         out.extend(needs.iter().map(|cap| format!("    - {}", agent::describe_sending(cap, &plan.sent))));
     }
+    out.extend(steered_lines(plan).into_iter().map(|l| format!("  {l}")));
     out.push("  they approve it in the editor's Approvals, which deploys it, or decline it with a reason".into());
     out.push(format!("  holon wait {slug} --server {server} ends when they decide (exit 0 approved, 1 declined, with the reason)"));
     out

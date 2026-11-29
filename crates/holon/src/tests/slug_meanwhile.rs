@@ -4,6 +4,8 @@
 //! table's lock, which a deploy of a slug new to the table takes to make its keys and open its
 //! files. Each held at its step (`deploy::hold_here`), a deploy of the slug sent then waits for
 //! it, and what it then seals and writes all opens, on files of its own.
+//!
+//! **Marks:** docs/engineering/components/holon.md#2.6
 
 use super::*;
 use std::sync::mpsc;

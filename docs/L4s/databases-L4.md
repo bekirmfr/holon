@@ -112,8 +112,8 @@ Each point names where it is.
   again. After `OPTIMISTIC_ATTEMPTS` (4) it runs once more holding the lock.
 - **A run's reads go through its `RunWaits`** (`durable.rs`): `collections` and `files` answer
   them as the run found them, `reads` keeps each once with its answer (`collections::Read`, with
-  a file's hash, size and kept text in `file: Option<folders::Seen>`), and `failed` is a read that
-  fails the run (a file too big: `folders.rs`, `READ_FAILED`, answered as a 500).
+  a file's hash, size and kept text in `file: Option<folders::Seen>`), and a read the host
+  couldn't do keeps its kind and why in `Read::failed` (`folders::ReadError`); since S2 step 4 it fails its line, not the run.
 - **The log entry keeps them** (`recorder.rs`, `LogEntry`): `reads` (`LoggedRead`, a file's as
   `LoggedFile`: hash, size, the blob its text is in while the folder keeps it), `retries`,
   `claims` (`LoggedClaim`), `rounds`.
@@ -276,8 +276,8 @@ the editor shows the same manifest):
   database at hand.
 - **Limits:** a `DbLimits` beside `FileLimits` (`permissions.rs`): rows and bytes a run reads,
   each statement's time, statements per run, with defaults and ceilings and named in
-  `LIMIT_NAMES` so `[limits]` and grants set them as they set the others. A read past one **fails
-  the run** through `waits.failed`, as a file too big does (`READ_FAILED`); it is never cut short,
+  `LIMIT_NAMES` so `[limits]` and grants set them as they set the others. A read past one **fails its
+  line** (S2 step 4, `too_large`), as a file too big does; it is never cut short,
   since a flow that sums a truncated list is wrong without knowing.
 - **A run doesn't see its own writes:** they land when it finishes, as state writes do.
 - **Reads during a run are separate statements** at the engine's default isolation. What makes

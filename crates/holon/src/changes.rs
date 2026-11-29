@@ -143,7 +143,7 @@ fn changes(store: &SharedStore, target: &Target, entries: &[LogEntry], events: &
                 "method": e.method,
                 "url": e.url,
                 "status": e.status,
-                "failed": e.error.is_some(),
+                "failed": e.error.is_some() || e.says_uncaught(),
                 "unit": e.unit,
                 "by": e.by,
             });

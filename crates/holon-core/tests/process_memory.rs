@@ -1,5 +1,8 @@
 //! The process's memory count (holon_core::memory) against what its threads move: a test binary
 //! of its own, so no other test's memory moves the count as it is read.
+//!
+//! **Marks:** docs/engineering/themes/performance.md#The process's memory count (2026-11-15);
+//! docs/engineering/themes/resilience.md#G2b
 
 use holon_core::memory::{process_held, FLUSH};
 

@@ -1,6 +1,10 @@
 //! What a list method's function does, item by item, against what the same text does as
 //! JavaScript: the list block of reached.
 //!
+//! **Marks:** docs/LANGUAGE.md#5.9;
+//! docs/engineering/themes/testing.md#What a flow's text says is what it does;
+//! docs/engineering/themes/testing.md#5
+//!
 //! A list method's function (`xs.map((x) => send(x))`) compiles to a graph run once per item. What
 //! a function placed in it makes is made once per item it reaches, in order, as JavaScript makes
 //! it; and where the run doesn't go (past a return that answered, in a branch not taken, an `if`
@@ -22,7 +26,7 @@
 //! a list's function hands out what it makes (core's `did`) and its list call is tied as any step
 //! that does something, so the grid compares what each made where the text says.
 
-use super::reached::{Debt, A_FOLD_STOPS_AT_NOTHING, A_LISTS_FUNCTION_GOES_PAST_A_FAILURE, A_REVIVERS_NOTHING_IS_NULL};
+use super::reached::{Debt, A_FOLD_STOPS_AT_NOTHING};
 use super::*;
 
 /// The items a list holds, and a request holding them, `bad` no JSON for a try block to fail on.
@@ -144,6 +148,19 @@ fn arrow(form: &str, params: &str, answers: &str, kind: &str, statement: &str) -
         f if f.starts_with("fails at zz") => format!("({params}) => {}", answer(&format!("k{kind}f{}(x)", &f["fails at zz".len()..]))),
         _ => format!("({params}) => {}", answer(&format!("({statement})"))),
     }
+}
+
+/// A list case's fields, as `HOLON_GRID_ONLY` names them (tests/only.rs).
+fn list_fields(c: &ListCase) -> Vec<(&'static str, String)> {
+    vec![("shape", c.shape.to_string()), ("method", c.method.to_string()), ("form", c.form.to_string()), ("kind", c.kind.to_string())]
+}
+
+/// The keys of [`list_fields`].
+const LIST_KEYS: &[&str] = &["shape", "method", "form", "kind"];
+
+/// What reruns `c` alone, to end a line that names it.
+fn list_rerun(c: &ListCase) -> String {
+    super::only::Only::rerun(&[("shape", c.shape), ("method", c.method), ("form", c.form), ("kind", c.kind)])
 }
 
 pub(super) fn list_cases() -> Vec<ListCase> {
@@ -338,9 +355,11 @@ fn flow_does(state: &AppState, slug: &str, i: usize, seen: &mut Option<u64>) -> 
 
 /// The debts a list handler that differs is owed under, each matched by the one difference it
 /// names; any other difference fails.
+// "a list's function goes on past an item that fails" was struck by S2 3 (2026-11-27): the
+// method applies no item after the one whose function failed. "a reviver's nothing is null" was
+// struck by S2 3a (2026-11-27): a JSON.parse reviver or JSON.stringify replacer that fails on an
+// item fails the parse or the stringify there, as a list method does.
 const LIST_DEBTS: &[&Debt] = &[
-    &A_LISTS_FUNCTION_GOES_PAST_A_FAILURE,
-    &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
 ];
 
@@ -366,10 +385,9 @@ fn without_a_comparators_calls(case: &ListCase, made: &str) -> String {
 
 /// The debts (`LIST_DEBTS`) a differing list handler is owed under, kind by kind: each kind that
 /// differs must be explained by one, or the handler is wrong (None).
-fn list_debt(case: &ListCase, made: &str, answer: &str, js: &JsDid) -> Option<Vec<&'static Debt>> {
+fn list_debt(case: &ListCase, made: &str, js: &JsDid) -> Option<Vec<&'static Debt>> {
     let (ours, theirs) = (per_kind(made), per_kind(&js.made));
     let kinds: BTreeSet<&str> = ours.keys().chain(theirs.keys()).copied().collect();
-    let fails = case.form.starts_with("fails at");
     let mut owed: Vec<&'static Debt> = Vec::new();
     let mut owe = |d: &'static Debt| {
         if !owed.iter().any(|o| o.name == d.name) {
@@ -383,12 +401,7 @@ fn list_debt(case: &ListCase, made: &str, answer: &str, js: &JsDid) -> Option<Ve
             continue;
         }
         // The flow went on from where JavaScript stopped: JavaScript's items, then more.
-        let goes_on = o.len() > t.len() && o.starts_with(t);
-        if fails && goes_on && case.method.starts_with("JSON.") && answer.contains("null") {
-            owe(&A_REVIVERS_NOTHING_IS_NULL);
-        } else if fails && goes_on {
-            owe(&A_LISTS_FUNCTION_GOES_PAST_A_FAILURE);
-        } else if case.method.starts_with("reduce") && case.form == "in the arrow" && kind == "s" && o.len() == 1 && t.starts_with(o) {
+        if case.method.starts_with("reduce") && case.form == "in the arrow" && kind == "s" && o.len() == 1 && t.starts_with(o) {
             owe(&A_FOLD_STOPS_AT_NOTHING);
         } else {
             return None;
@@ -424,11 +437,14 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
     sqs.make("jobs");
     let (state, secrets) = super::semantics::grid_state(&sink, &sqs);
     let (host, _hits) = counting_server();
-    let all = list_cases();
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    // Some rows alone (`HOLON_GRID_ONLY`, tests/only.rs): what needs the whole grid is skipped.
+    let only = super::only::Only::from_env("list", LIST_KEYS);
+    let all = only.filter(list_cases(), list_fields);
+    let whole = !only.partial();
+    let workers = super::semantics::grid_workers();
     let mut wrong: Vec<String> = Vec::new();
     // The class, from core's own list: every leaf that takes a function is reached by a row.
-    for &leaf in holon_core::PASSES_EXTRA {
+    for &leaf in holon_core::PASSES_EXTRA.iter().filter(|_| whole) {
         if !all.iter().any(|c| c.leaf == leaf) {
             wrong.push(format!("{leaf} takes a function (PASSES_EXTRA) and no row reaches it: add the method that lowers to it to METHODS"));
         }
@@ -454,12 +470,12 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
             read_alone.push((*i, c));
             match ROUND_TRIP_DEBTS.iter().find(|(_, owes)| owes(c)) {
                 Some((debt, _)) => *round_trip_owed.entry(debt).or_default() += 1,
-                None => wrong.push(format!("{} | {} | {} | {} | the canvas can't write it back: {}", c.shape, c.method, c.form, c.kind, e.lines().next().unwrap_or(""))),
+                None => wrong.push(format!("{} | {} | {} | {} | the canvas can't write it back: {}{}", c.shape, c.method, c.form, c.kind, e.lines().next().unwrap_or(""), list_rerun(c))),
             }
             continue;
         }
         if e.contains("cycle") || e.contains("this statement makes none") {
-            wrong.push(format!("{} | {} | {} | {} | a graph that can't run: {e}", c.shape, c.method, c.form, c.kind));
+            wrong.push(format!("{} | {} | {} | {} | a graph that can't run: {e}{}", c.shape, c.method, c.form, c.kind, list_rerun(c)));
         }
         let first = e.lines().next().unwrap_or("");
         let why = first.strip_prefix("text:").and_then(|r| r.splitn(3, ':').nth(2)).map_or(first, str::trim_start).to_string();
@@ -516,20 +532,21 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
             continue;
         }
         let js = &JsDid { made: javascript, threw: js.threw, answer: js.answer.clone() };
-        match list_debt(case, &made, answer, js) {
+        match list_debt(case, &made, js) {
             Some(owing) => {
                 owed_runs += 1;
                 owing.iter().for_each(|d| *owed.entry(d.name).or_default() += 1);
             }
             None => wrong.push(format!(
-                "{}{} | {} | {} | {} | the flow made [{made}] answering {answer} | JavaScript makes [{}] answering {}",
+                "{}{} | {} | {} | {} | the flow made [{made}] answering {answer} | JavaScript makes [{}] answering {}{}",
                 if *alone { "[read alone] " } else { "" },
                 case.shape,
                 case.method,
                 case.form,
                 case.kind,
                 js.made,
-                js.answer
+                js.answer,
+                list_rerun(case)
             )),
         }
     }
@@ -552,6 +569,9 @@ fn a_list_methods_function_makes_what_it_says_item_by_item() {
     }
     let _ = std::fs::remove_dir_all(&secrets);
     assert!(wrong.is_empty(), "{} list handlers don't make what their text says:\n{}", wrong.len(), wrong.join("\n"));
+    if !whole {
+        return;
+    }
     for (debt, _) in ROUND_TRIP_DEBTS {
         assert!(round_trip_owed.contains_key(debt), "\"{debt}\": the canvas writes these back now: strike it from ROUND_TRIP_DEBTS");
     }

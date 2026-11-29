@@ -3,6 +3,9 @@
 //! server tells requests apart with each secret's value written as its name (`secrets::Named`),
 //! keeps that key with each exchange it sends (a waiting run's record), and `holon verify` and a
 //! replay ask the record by the same key, each secret's mark by its name alone.
+//!
+//! **Marks:** docs/engineering/capabilities/secrets.md#2;
+//! docs/engineering/capabilities/run-records-and-verify.md#An entry
 
 use super::*;
 

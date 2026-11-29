@@ -4,6 +4,8 @@
 //! runs (when, what started each, its status, how long, who by) stays `run.view`'s. The agent role
 //! doesn't hold it: a person gives it, binding a role that does where the flow is.
 //!
+//! **Marks:** docs/engineering/themes/security.md#2.1; docs/engineering/capabilities/secrets.md#4
+//!
 //! What a flow keeps in its state is `state.view`'s the same way (R56): no route answers a value of
 //! it, or one a run read or left, to whoever holds the flow's runs but not its state. Nor does a
 //! route that does something (R57): every route that answers anything is swept, a GET or not.
@@ -359,8 +361,18 @@ fn the_list_of_runs_says_what_it_names() {
     // A restore to a run needs to know it left a state, as `holon history` (the VS Code history)
     // offers one: whether, never which.
     assert_eq!(head["left_state"].as_bool(), Some(true));
-    let none = crate::recorder::RunHead::from(&crate::recorder::LogEntry { state_after: None, ..entry });
+    let none = crate::recorder::RunHead::from(&crate::recorder::LogEntry { state_after: None, ..entry.clone() });
     assert!(!none.left_state, "a run that left no state says so");
+    // A run whose handler's line failed outside a `try` is a failed one, never why (S2 2f); where
+    // whether it failed is a secret's to say, its record withholds it in every run, failed or not,
+    // and the list says neither.
+    let plain = crate::recorder::LogEntry { status: None, error: None, response_body: None, ..entry };
+    let said = |uncaught: Option<String>| serde_json::to_value(crate::recorder::RunHead::from(&crate::recorder::LogEntry { uncaught, ..plain.clone() })).unwrap();
+    assert_eq!(said(None)["failed"], json!(false));
+    let failed = said(Some(format!("SyntaxError: {CANARY}")));
+    assert_eq!(failed["failed"], json!(true));
+    assert!(!failed.to_string().contains(CANARY), "{failed}");
+    assert_eq!(said(Some(crate::taint::WITHHELD.into()))["failed"], json!(false));
 }
 
 /// A brief run (`GET …/log?brief=1`, `recorder::brief`) keeps each value's first part by one
@@ -395,6 +407,7 @@ fn a_brief_run_keeps_each_values_first_part() {
         performed: vec![PerformedEntry { capability: "FileWrite(\"out\")".into(), payload: SValue::Record(vec![("name".into(), SValue::Text("a.txt".into())), ("text".into(), SValue::Text(long.clone()))]) }],
         response_body: Some(long.clone()),
         error: Some("short".into()),
+        uncaught: Some(long.clone()),
         timeline: (0..25).map(|i| NodeTiming { path: vec![i], start_us: 0.0, end_us: 1.0, round: 0, outputs: Some(vec![Some(page.clone())]), reason: None }).collect(),
         ..Default::default()
     };
@@ -408,7 +421,7 @@ fn a_brief_run_keeps_each_values_first_part() {
     assert_eq!(b["request"]["value"][1][1]["value"].as_array().unwrap().len(), BRIEF_ITEMS, "a list in its request");
     assert_eq!(b["performed"][0]["payload"]["value"][1][1]["value"], json!(cut), "a text it wrote");
     assert_eq!(b["performed"][0]["payload"]["value"][0][1]["value"], json!("a.txt"), "a short one stays whole");
-    assert_eq!((b["response_body"].as_str(), b["error"].as_str()), (Some(cut.as_str()), Some("short")));
+    assert_eq!((b["response_body"].as_str(), b["error"].as_str(), b["uncaught"].as_str()), (Some(cut.as_str()), Some("short"), Some(cut.as_str())));
     assert!(b["url"].as_str().unwrap().ends_with('…') && b["url"].as_str().unwrap().chars().count() == BRIEF_TEXT + 1);
     let mut at = &b["outputs"][0];
     for _ in 0..BRIEF_DEPTH {

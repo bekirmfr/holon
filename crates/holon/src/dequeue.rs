@@ -441,11 +441,11 @@ fn fire_one_queue(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Depl
         record_trigger(deployments, slug, true);
         return None;
     };
-    let epoch_seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let epoch_seconds = crate::firing::clock_seconds();
     let extra_sourced = [
         (Capability::QueueMessage(handler.queue.clone()), message),
         (Capability::Clock, Value::Number(epoch_seconds as f64)),
-        (Capability::Random, Value::Bytes(rand::random::<[u8; 32]>().to_vec())),
+        (Capability::Random, crate::firing::random_bytes()),
     ];
     let started = started_now();
     let channels = deployments.lock().unwrap().get(slug.as_str()).map(|d| Arc::clone(&d.channels));
@@ -468,7 +468,7 @@ fn fire_one_queue(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Depl
         l.said(slug);
     }
     println!("queue message [{slug}] {label}: {} effect(s) performed", run.performed.len());
-    record_trigger(deployments, slug, false);
+    record_trigger(deployments, slug, run.failed_uncaught());
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
         let _ = persist_deployments(deployments_path, deployments);

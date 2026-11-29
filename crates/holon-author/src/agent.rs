@@ -38,6 +38,10 @@ pub struct Plan {
     /// Where each secret it reads is sent (core's `sent_secrets`): secret → hosts. Said beside the
     /// secret's item ([`describe_sending`]).
     pub sent: BTreeMap<String, BTreeSet<String>>,
+    /// What a secret only steers, each as `holon check` states it, under its handler ("POST /pay:
+    /// may write its state "x" as the secret "k" decides: …", S2 2i): no approval of its own, said
+    /// after what it may do.
+    pub steered: Vec<String>,
 }
 
 /// The text compiled into a [`Plan`]; or its mistakes, as `holon check` prints them.
@@ -67,7 +71,14 @@ pub fn plan(source: &str) -> Result<Plan, String> {
     may.extend(holon_core::module_limits_of(&root, &store).iter().map(|(name, n)| format!("Limit({name}={n})")));
     may.sort();
     let sent = holon_core::sent_secrets(&root, &store);
-    let units = closure_of(&[hash], &store).iter().filter_map(|h| store.resolve(h).and_then(|u| encode_preimage(u).ok())).collect();
+    let mut steered: Vec<String> = Vec::new();
+    for s in crate::flow::secret_lines(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit()).into_iter().filter(|s| s.steered) {
+        let line = if s.handler.is_empty() { s.line } else { format!("{}: {}", s.handler, s.line) };
+        if !steered.contains(&line) {
+            steered.push(line);
+        }
+    }
+    let units =closure_of(&[hash], &store).iter().filter_map(|h| store.resolve(h).and_then(|u| encode_preimage(u).ok())).collect();
     let mut document = serde_json::to_value(&c.doc).map_err(|e| e.to_string())?;
     document["trace"] = json!(trace);
     if !c.names.is_empty() {
@@ -84,6 +95,7 @@ pub fn plan(source: &str) -> Result<Plan, String> {
         browsers: settings.browsers.clone(),
         may,
         sent,
+        steered,
     })
 }
 
@@ -254,7 +266,10 @@ pub fn run_line(entry: &Value) -> String {
     if let Some(by) = s("by") {
         line.push_str(&format!(", sent by {by}"));
     }
-    if let Some(e) = s("error") {
+    // A line of its handler that failed outside a `try` (S2, 2f) says why as the run's error does;
+    // where that is withheld (a secret's to say), nothing is said of it.
+    let uncaught = s("uncaught").filter(|u| !u.starts_with("‹withheld"));
+    if let Some(e) = s("error").or(uncaught) {
         line.push_str(&format!(" — failed: {e}"));
     } else if entry.get("failed").and_then(Value::as_bool) == Some(true) {
         line.push_str(" — failed");
@@ -432,6 +447,22 @@ fn recorded(document: &Value, entry: &Value) -> Recorded {
     Recorded { values, ran, part, reasons }
 }
 
+/// Which of `node`'s outputs is its failure (core's `FAILED`), for a leaf that can fail.
+fn failed_port(node: &crate::canvas::Node) -> Option<usize> {
+    let leaf = matches!(node.data.body, crate::canvas::PlacedBody::Primitive) && holon_core::can_fail(&node.data.name).is_some();
+    leaf.then(|| node.data.outputs.iter().position(|p| p.name == holon_core::FAILED)).flatten()
+}
+
+/// A recorded failure, `{name, message}`, as one line: `SyntaxError: JSON.parse: …`.
+fn failure_words(failed: &Value) -> Option<String> {
+    if failed.get("type")?.as_str()? != "Record" {
+        return None;
+    }
+    let fields = failed.get("value")?.as_array()?;
+    let field = |k: &str| fields.iter().find(|kv| kv.get(0).and_then(Value::as_str) == Some(k)).and_then(|kv| kv.get(1)?.get("value")?.as_str());
+    Some(format!("{}: {}", field("name")?, field("message")?))
+}
+
 /// The error a js engine's step answered with, when its one output is the engine's record
 /// (`{ error }`, or `{ value }` with no error): a body's exception, as the engine worded it.
 fn engine_error(step: &Value) -> Option<String> {
@@ -590,7 +621,21 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
         ran.remove(id);
         values.remove(id);
     }
-    let has = |id: &str| values.get(id).is_some_and(|o| o.iter().any(|v| !v.is_null()));
+    // A step's failure (core's `FAILED` output) isn't a value: a step that failed gave nothing, and
+    // its failure, in its fixed words, is why. It is taken off the step's outputs here, so its
+    // statement shows the value alone, and the step that failed is the one that gave nothing.
+    let mut reasons = reasons;
+    for (id, outs) in values.iter_mut() {
+        let Some(n) = by_id.get(id.as_str()) else { continue };
+        let Some(at) = failed_port(n) else { continue };
+        if let Some(failed) = outs.get_mut(at) {
+            if let Some(why) = failure_words(failed) {
+                reasons.entry(id.clone()).or_insert(why);
+            }
+            *failed = Value::Null;
+        }
+    }
+    let has =|id: &str| values.get(id).is_some_and(|o| o.iter().any(|v| !v.is_null()));
     // What feeds each node, for why it has no value. Not its tie (its trigger): a step whose tie
     // didn't arrive wasn't reached, and didn't run itself, whatever held the tie back (a return
     // above it answered: a wait past it isn't asked).
@@ -598,6 +643,7 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
     for w in doc.edges.iter().filter(|w| w.input() != holon_core::TRIGGER) {
         feeds.entry(w.target.as_str()).or_default().push(w.source.as_str());
     }
+    let chain = crate::lang::lower::chain_steps(&doc);
     let mut on_line: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
     for (id, line) in &lines {
         on_line.entry(*line).or_default().push(id.as_str());
@@ -658,10 +704,13 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
         }
         if has(id) {
             let outs = &values[id];
-            if outs.len() == 1 {
-                return show(&outs[0]);
+            // Its value outputs: a step that can fail has its failure's beside them, never a value.
+            let failed = failed_port(node);
+            let kept: Vec<(&Value, &str)> = outs.iter().zip(&node.data.outputs).enumerate().filter(|(i, _)| Some(*i) != failed).map(|(_, (v, p))| (v, p.name.as_str())).collect();
+            if outs.len() == 1 || kept.len() == 1 {
+                return show(kept.first().map_or(&outs[0], |(v, _)| *v));
             }
-            let named: Vec<String> = outs.iter().zip(&node.data.outputs).filter(|(v, _)| !v.is_null()).map(|(v, p)| format!("{}: {}", p.name, show(v))).collect();
+            let named: Vec<String> = kept.iter().filter(|(v, _)| !v.is_null()).map(|(v, p)| format!("{p}: {}", show(v))).collect();
             return named.join(", ");
         }
         if ran.contains(id) && !values.contains_key(id) {
@@ -678,8 +727,9 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
     for (i, _) in text.lines().enumerate() {
         let n = (i + 1) as u32;
         let Some(ids) = on_line.get(&n) else { continue };
-        let here: HashSet<&str> = ids.iter().copied().collect();
-        let mut roots: Vec<&str> = ids.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && here.contains(w.target.as_str()))).collect();
+        // A route's chain past its steps that can fail is no line's value (`chain_steps`).
+        let here: HashSet<&str> = ids.iter().copied().filter(|id| !chain.contains(id)).collect();
+        let mut roots: Vec<&str> = here.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && here.contains(w.target.as_str()))).collect();
         roots.sort_by_key(|id| doc.nodes.iter().position(|n| n.id == *id));
         let here = notes.entry(n).or_default();
         for id in &roots {
@@ -724,6 +774,11 @@ pub fn run_view(name: &str, document: &Value, entry: &Value) -> Result<RunView, 
     }
     if let Some(e) = entry.get("error").and_then(Value::as_str) {
         out.push(format!("failed: {e}"));
+    }
+    // A line that failed outside a `try` (S2, 2f): what ran before it stands. Withheld, it says
+    // nothing, failed or not: whether it failed is a secret's to say.
+    if let Some(e) = entry.get("uncaught").and_then(Value::as_str).filter(|u| !u.starts_with("‹withheld")) {
+        out.push(format!("failed outside a try: {e}"));
     }
     // A held step took no part in the run: its line has no step of it.
     let line_of: HashMap<&str, u32> = lines.iter().filter(|(id, _)| !not_run.contains(id)).map(|(id, l)| (id.as_str(), *l)).collect();
@@ -1221,6 +1276,39 @@ mod tests {
         plain["timeline"].as_array_mut().unwrap().pop();
         let text = explain("nearest", &p.document, &plain).unwrap();
         assert!(text.contains("⇒ nothing: closest gave nothing\n"), "{text}");
+    }
+
+    /// A step that can fail gives its value or its failure (core's `FAILED` output): the failure is
+    /// never read as a value. A step that failed is the one that gave nothing, its failure the why,
+    /// and a step that gave its value shows that alone.
+    #[test]
+    fn a_steps_failure_is_why_it_gave_nothing_not_a_value() {
+        let p = plan("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 18650 })\n\nroute.post(\"/p\", (req) => {\n  const doc = JSON.parse(req.body)\n  const n = doc.a\n  return { n }\n})\n").unwrap();
+        let trace: Vec<String> = serde_json::from_value(p.document["trace"]["POST /p"].clone()).unwrap();
+        let nodes = p.document["nodes"].as_array().unwrap();
+        let named = |name: &str| nodes.iter().find(|n| n["data"]["name"] == name).unwrap()["id"].as_str().unwrap().to_string();
+        let (parse, field) = (named("json_parse"), named("field"));
+        let x = json!({ "type": "Text", "value": "x" });
+        let failure = json!({ "type": "Record", "value": [["message", { "type": "Text", "value": "JSON.parse: the text is not valid JSON" }], ["name", { "type": "Text", "value": "SyntaxError" }]] });
+        let run = |parsed: Value, got: Value| {
+            let timeline: Vec<Value> = trace
+                .iter()
+                .enumerate()
+                .map(|(k, id)| {
+                    let outputs = if *id == parse { parsed.clone() } else if *id == field { json!([got]) } else { json!([x]) };
+                    json!({ "path": [0, k], "round": 0, "start_us": 0.0, "end_us": 1.0, "outputs": outputs })
+                })
+                .collect();
+            let entry = json!({ "seq": 1, "kind": "request", "route": "POST /p", "method": "POST", "url": "/p", "status": 200, "duration_ms": 1.0, "at_ms": 0, "timeline": timeline });
+            explain("f", &p.document, &entry).unwrap()
+        };
+        let failed = run(json!([null, failure]), Value::Null);
+        assert!(failed.contains("⇒ nothing: json_parse gave nothing: SyntaxError: JSON.parse: the text is not valid JSON\n"), "{failed}");
+        assert_eq!(failed.matches("nothing: json_parse gave nothing").count(), 2, "the step reading it says the same: {failed}");
+        assert!(!failed.contains("failed:"), "{failed}");
+        let passed = run(json!([x, null]), x.clone());
+        assert!(passed.contains("const doc = JSON.parse(req.body)\n") && passed.contains("⇒ \"x\""), "{passed}");
+        assert!(!passed.contains("out:") && !passed.contains("nothing"), "{passed}");
     }
 
     #[test]

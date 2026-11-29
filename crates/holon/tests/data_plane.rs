@@ -2,6 +2,9 @@
 //! deployed with `holon deploy`, requests sent over sockets. A test binary of its own, so it runs
 //! after the unit tests rather than beside them: it keeps every core busy a while on purpose, and
 //! the unit tests' control plane gives a request's body 0.6 s to arrive.
+//!
+//! **Marks:** docs/engineering/capabilities/triggers-and-clocks.md#Routes: a port per deployment;
+//! docs/engineering/themes/performance.md#2
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};

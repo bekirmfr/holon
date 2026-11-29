@@ -454,88 +454,97 @@ pub(crate) mod sink {
         std::thread::spawn(move || {
             for conn in listener.incoming().flatten() {
                 let (kept, refusing) = (Arc::clone(&kept), Arc::clone(&refusing));
+                // Each conversation ended with no TIME_WAIT on either side, as a grid's mails
+                // would hold the machine's outgoing ports (tests.rs `close_without_time_wait`).
+                let ending = conn.try_clone().unwrap();
                 std::thread::spawn(move || {
-                    let mut w = conn.try_clone().unwrap();
-                    let mut r = BufReader::new(conn);
-                    let mut say = |s: &str| w.write_all(format!("{s}\r\n").as_bytes());
-                    let _ = say("220 sink ready");
-                    let mut mail = Got::default();
-                    let mut line = String::new();
-                    loop {
-                        line.clear();
-                        if r.read_line(&mut line).unwrap_or(0) == 0 {
-                            return;
-                        }
-                        let l = line.trim_end().to_string();
-                        let upper = l.to_ascii_uppercase();
-                        if upper.starts_with("EHLO") {
-                            let _ = if auth.is_empty() { say("250 sink") } else { say(&format!("250-sink\r\n250 AUTH {auth}")) };
-                        } else if upper.starts_with("AUTH PLAIN ") {
-                            mail.login = Some(l[11..].to_string());
-                            let _ = say("235 ok");
-                        } else if upper.starts_with("AUTH XOAUTH2 ") {
-                            let given = l[13..].to_string();
-                            if refusing.lock().unwrap().as_deref() == Some(given.as_str()) {
-                                let _ = say("334 eyJzdGF0dXMiOiI0MDAifQ==");
-                                let mut empty = String::new();
-                                r.read_line(&mut empty).unwrap();
-                                let _ = say("535 5.7.8 not accepted");
-                            } else {
-                                mail.login = Some(given);
-                                let _ = say("235 ok");
-                            }
-                        } else if upper == "AUTH LOGIN" {
-                            let _ = say("334 VXNlcm5hbWU6");
-                            let mut user = String::new();
-                            r.read_line(&mut user).unwrap();
-                            let _ = say("334 UGFzc3dvcmQ6");
-                            let mut password = String::new();
-                            r.read_line(&mut password).unwrap();
-                            mail.login = Some(format!("{}:{}", user.trim_end(), password.trim_end()));
-                            let _ = say("235 ok");
-                        } else if upper.starts_with("MAIL FROM:") {
-                            mail.from = l[10..].trim_matches(['<', '>']).to_string();
-                            let _ = say("250 ok");
-                        } else if upper.starts_with("RCPT TO:") {
-                            let to = l[8..].trim_matches(['<', '>']).to_string();
-                            let _ = if to.contains("reject") {
-                                say("550 5.1.1 no such user")
-                            } else if to.contains("later") {
-                                say("451 4.2.1 try again later")
-                            } else {
-                                mail.to.push(to);
-                                say("250 ok")
-                            };
-                        } else if upper == "DATA" {
-                            let _ = say("354 go on");
-                            let mut data = String::new();
-                            loop {
-                                let mut l = String::new();
-                                if r.read_line(&mut l).unwrap_or(0) == 0 {
-                                    return;
-                                }
-                                if l == ".\r\n" {
-                                    break;
-                                }
-                                data += l.strip_prefix('.').filter(|_| l.starts_with("..")).unwrap_or(&l);
-                            }
-                            mail.data = data;
-                            kept.lock().unwrap().push(std::mem::take(&mut mail));
-                            let _ = say("250 queued");
-                        } else if upper == "RSET" {
-                            mail = Got { login: mail.login.take(), ..Got::default() };
-                            let _ = say("250 ok");
-                        } else if upper == "QUIT" {
-                            let _ = say("221 bye");
-                            return;
-                        } else {
-                            let _ = say("502 not here");
-                        }
-                    }
+                    converse(conn, kept, refusing, auth);
+                    crate::tests::close_without_time_wait(ending);
                 });
             }
         });
         Sink { port, got, refuse }
+    }
+
+    /// One conversation, to its QUIT or its end.
+    fn converse(conn: std::net::TcpStream, kept: Arc<Mutex<Vec<Got>>>, refusing: Arc<Mutex<Option<String>>>, auth: &'static str) {
+        let mut w = conn.try_clone().unwrap();
+        let mut r = BufReader::new(conn);
+        let mut say = |s: &str| w.write_all(format!("{s}\r\n").as_bytes());
+        let _ = say("220 sink ready");
+        let mut mail = Got::default();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if r.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let l = line.trim_end().to_string();
+            let upper = l.to_ascii_uppercase();
+            if upper.starts_with("EHLO") {
+                let _ = if auth.is_empty() { say("250 sink") } else { say(&format!("250-sink\r\n250 AUTH {auth}")) };
+            } else if upper.starts_with("AUTH PLAIN ") {
+                mail.login = Some(l[11..].to_string());
+                let _ = say("235 ok");
+            } else if upper.starts_with("AUTH XOAUTH2 ") {
+                let given = l[13..].to_string();
+                if refusing.lock().unwrap().as_deref() == Some(given.as_str()) {
+                    let _ = say("334 eyJzdGF0dXMiOiI0MDAifQ==");
+                    let mut empty = String::new();
+                    r.read_line(&mut empty).unwrap();
+                    let _ = say("535 5.7.8 not accepted");
+                } else {
+                    mail.login = Some(given);
+                    let _ = say("235 ok");
+                }
+            } else if upper == "AUTH LOGIN" {
+                let _ = say("334 VXNlcm5hbWU6");
+                let mut user = String::new();
+                r.read_line(&mut user).unwrap();
+                let _ = say("334 UGFzc3dvcmQ6");
+                let mut password = String::new();
+                r.read_line(&mut password).unwrap();
+                mail.login = Some(format!("{}:{}", user.trim_end(), password.trim_end()));
+                let _ = say("235 ok");
+            } else if upper.starts_with("MAIL FROM:") {
+                mail.from = l[10..].trim_matches(['<', '>']).to_string();
+                let _ = say("250 ok");
+            } else if upper.starts_with("RCPT TO:") {
+                let to = l[8..].trim_matches(['<', '>']).to_string();
+                let _ = if to.contains("reject") {
+                    say("550 5.1.1 no such user")
+                } else if to.contains("later") {
+                    say("451 4.2.1 try again later")
+                } else {
+                    mail.to.push(to);
+                    say("250 ok")
+                };
+            } else if upper == "DATA" {
+                let _ = say("354 go on");
+                let mut data = String::new();
+                loop {
+                    let mut l = String::new();
+                    if r.read_line(&mut l).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if l == ".\r\n" {
+                        break;
+                    }
+                    data += l.strip_prefix('.').filter(|_| l.starts_with("..")).unwrap_or(&l);
+                }
+                mail.data = data;
+                kept.lock().unwrap().push(std::mem::take(&mut mail));
+                let _ = say("250 queued");
+            } else if upper == "RSET" {
+                mail = Got { login: mail.login.take(), ..Got::default() };
+                let _ = say("250 ok");
+            } else if upper == "QUIT" {
+                let _ = say("221 bye");
+                return;
+            } else {
+                let _ = say("502 not here");
+            }
+        }
     }
 }
 

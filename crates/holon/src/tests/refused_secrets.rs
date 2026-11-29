@@ -2,7 +2,10 @@
 //! Check (and the canvas, and the deploy approval) and the host read one rule: core's
 //! `refuses_a_secret` for the kinds, `SecretFed::reach` for whether a secret reaches the node,
 //! on any of its inputs, its trigger too. Held here over every sink core knows, each input in
-//! turn, and in runs.
+//! turn, and in runs. What a secret only steers (its trigger, a choice it decides) is made, and
+//! check states it (S2 2i, the light way).
+//!
+//! **Marks:** docs/engineering/capabilities/secrets.md#4; docs/engineering/themes/security.md#2.6
 
 use super::*;
 use holon_core::taint::{refuses_a_secret, Reach, SecretFed};
@@ -54,22 +57,24 @@ fn kind(cap: &Capability) -> String {
 /// choice takes;
 /// it says "the host refuses it" exactly when the host refuses that effect by the rule it refuses
 /// by (`taint::refuses`: a call or a start at its node, as calls.rs asks it; the rest after the
-/// run, as firing.rs does); and it says the secret only "decides" where it reaches the trigger
-/// alone or a choice takes it. And every kind of effect a sink has is either one the host
-/// refuses a secret to (`refuses_a_secret`) or named here with what the host does with one; and
-/// every leaf that does something outside the run is a sink (`TRIGGERED`), so none escapes this.
+/// run, as firing.rs does); and where the secret only "decides" (it reaches the trigger alone or
+/// a choice takes it), check states it and the host makes it (S2 2i, the light way: what a
+/// secret steers carries nothing of it). And every kind of effect a sink has is either one the
+/// host refuses a secret to (`refuses_a_secret`) or named here with what the host does with one;
+/// and every leaf that does something outside the run is a sink (`TRIGGERED`), so none escapes
+/// this.
 /// **Why:** check told a person approving a flow that a start in a `try` block a secret can fail
 /// "would hand the secret … to another flow …: the host refuses it", and the host made it
 /// whenever the secret parsed, and not when it didn't: calls.rs refused by what a start sends
 /// alone, so the other flow's log said which way the secret went. And check said a message to a
 /// queue was sent with the secret, which the host refused. Two lists, kept by hand (R165). And
 /// the same start spelled `test ? start(x) : undefined` was made by the host and marked by check
-/// as nothing at all.
+/// as nothing at all. Since S2 2i such a step is made, and check says so in the same words.
 /// **If it fails:** a sink, an input or a kind of effect the host and check say two things of.
 /// Make both read `refuses_a_secret` and `SecretFed::reach`; a new kind of effect goes in
 /// `refuses_a_secret`, or here with what the host does with a secret.
 #[test]
-fn what_check_says_the_host_refuses_of_a_secret_it_refuses_on_every_input_of_every_sink() {
+fn what_check_says_the_host_refuses_of_a_secret_it_refuses_and_what_a_secret_steers_it_makes() {
     let made_with_one: BTreeMap<&str, &str> = BTreeMap::from([
         ("HttpRequest", "sent where the deploy approval says the secret goes (sent_secrets): what a request with one is for"),
         ("DbRead", "a query's parameters, sent to the database the approval names, as a request's are"),
@@ -121,7 +126,10 @@ fn what_check_says_the_host_refuses_of_a_secret_it_refuses_on_every_input_of_eve
                 let node = holon_core::CALLS.contains(&name).then_some(&[2u32][..]);
                 let host = crate::taint::refuses(&fed, cap, node);
                 assert_eq!(said, host, "{at}: check says {line:?}, and the host {}", if host { "refuses it" } else { "makes it" });
-                assert_eq!(line.contains("as the secret \"k\" decides"), said && decided, "{at}: {line:?}");
+                // What a secret only steers is made, and stated (S2 2i, the light way).
+                assert_eq!(line.contains("as the secret \"k\" decides"), decided, "{at}: {line:?}");
+                assert!(!(decided && host), "{at}: the secret only steers it, and the host refuses it");
+                assert_eq!(line.ends_with(holon_author::describe::STEERED), decided, "{at}: {line:?}");
                 if said {
                     refused.insert(kind(cap));
                 }
@@ -169,18 +177,19 @@ fn trier(host: &str) -> String {
 }
 
 /// **Guards:** in runs, under a secret whose first four characters are JSON and one whose aren't:
-/// an effect check says "the host refuses it" of is made in neither run, whether the secret is
-/// in what it is given or only decides whether it runs (a statement in a `try` block below a
-/// line it can fail, in `if (test)` or a ternary on a test of it); one check says nothing of refusing is made
-/// where the secret lets it (a request is approved to go where the secret goes). And check's line
-/// says which: the secret kept, handed on, or deciding.
+/// an effect check says "the host refuses it" of (the secret in what it is given) is made in
+/// neither run; one the secret only decides (a statement in a `try` block below a line it can
+/// fail, in `if (test)` or a ternary on a test of it) is made where the secret lets it, in one
+/// run of the two, and check states it (S2 2i, the light way). And check's line says which: the
+/// secret kept, handed on, or deciding.
 /// **Why:** a start in a `try` block a secret can fail was made in one run and not the other,
 /// so the other flow's log said which way the secret went, while check told the approval the
-/// host refuses it (R165).
+/// host refuses it (R165). The owner's line since: "hide a value computed from a secret, not
+/// what that value steers": such a step is made, and said.
 /// **If it fails:** the host and check say two things of one effect: see
-/// `what_check_says_the_host_refuses_of_a_secret_it_refuses_on_every_input_of_every_sink`.
+/// `what_check_says_the_host_refuses_of_a_secret_it_refuses_and_what_a_secret_steers_it_makes`.
 #[test]
-fn an_effect_check_says_the_host_refuses_is_made_in_no_run_whatever_the_secret() {
+fn an_effect_check_says_the_host_refuses_is_made_in_no_run_and_one_a_secret_steers_where_it_lets_it() {
     let state = claims_state("");
     let (host, hits) = counting_server();
     let worker = format!("import {{ action, flow }} from \"holon\"\n\nflow(\"worker\", {{ port: {} }})\n\nexport const touch = action((asked) => {{\n  return \"touched\"\n}})\n", free_port());
@@ -193,17 +202,19 @@ fn an_effect_check_says_the_host_refuses_is_made_in_no_run_whatever_the_secret()
     let runs = || log_entries(&state, &worker).len();
     // Each route: the item its line in check names, and how many of its effects there are now.
     type Count<'a> = Box<dyn Fn() -> usize + 'a>;
-    let sent = format!("sends the secret \"k\" to https://{host}");
+    // What a secret only steers is stated (S2 2i): the step, then how.
+    let steered = format!("the secret \"k\" decides: {}", holon_author::describe::STEERED);
+    let host_named = format!("https://{host}");
     let rows: Vec<(&str, &str, &str, Count)> = vec![
-        ("/start-decided", "run the action touch of the flow worker as the secret \"k\" decides: the host refuses it", "decided", Box::new(runs)),
-        ("/start-chosen", "run the action touch of the flow worker as the secret \"k\" decides: the host refuses it", "decided", Box::new(runs)),
-        ("/start-if", "run the action touch of the flow worker as the secret \"k\" decides: the host refuses it", "decided", Box::new(runs)),
-        ("/start-given", "would hand the secret \"k\" to another flow (run the action touch of the flow worker): the host refuses it", "given", Box::new(runs)),
+        ("/start-decided", "run the action touch of the flow worker", &steered, Box::new(runs)),
+        ("/start-chosen", "run the action touch of the flow worker", &steered, Box::new(runs)),
+        ("/start-if", "run the action touch of the flow worker", &steered, Box::new(runs)),
+        ("/start-given", "would hand the secret \"k\" to another flow (run the action touch of the flow worker)", ": the host refuses it", Box::new(runs)),
         // A write in a `try` block is given its value through the block's choice (a `guard` on
-        // how it ends), so what it would keep is computed from the secret: kept, as check says.
-        ("/write-decided", "would keep the secret \"k\" (write its state \"decided\"): the host refuses it", "given", Box::new(|| kept("decided") as usize)),
-        ("/write-given", "would keep the secret \"k\" (write its state \"kept\"): the host refuses it", "given", Box::new(|| kept("kept") as usize)),
-        ("/request-decided", &sent, "made", Box::new(|| hits_of(&hits, "/ping"))),
+        // how it ends): the secret steers it, and it carries nothing of it.
+        ("/write-decided", "write its state \"decided\"", &steered, Box::new(|| kept("decided") as usize)),
+        ("/write-given", "would keep the secret \"k\" (write its state \"kept\")", ": the host refuses it", Box::new(|| kept("kept") as usize)),
+        ("/request-decided", &host_named, &steered, Box::new(|| hits_of(&hits, "/ping"))),
     ];
     let lines: Vec<&String> = checked.out.iter().skip_while(|l| *l != "with its secrets:").collect();
     // How many of each route's effects its own calls made.
@@ -220,13 +231,15 @@ fn an_effect_check_says_the_host_refuses_is_made_in_no_run_whatever_the_secret()
             *made.entry(path).or_default() += count() - before;
         }
     }
-    for (path, said, how, _) in &rows {
-        let line = lines.iter().find(|l| l.contains(&format!("POST {path}, line ")) && l.ends_with(said)).unwrap_or_else(|| panic!("{path}: check says {said:?}: {lines:#?}"));
+    for (path, what, how, _) in &rows {
+        let line = lines.iter().find(|l| l.contains(&format!("POST {path}, line ")) && l.contains(what) && l.ends_with(how)).unwrap_or_else(|| panic!("{path}: check says {what:?} … {how:?}: {lines:#?}"));
         let refused = line.ends_with(": the host refuses it");
         assert_eq!(made[path] == 0, refused, "{path}: made {} times, and check says {line:?}", made[path]);
-        assert_eq!(*how == "made", !refused, "{path}");
+        // Steered: made where the secret lets it, in one run of the two.
+        if !refused {
+            assert_eq!(made[path], 1, "{path}: made where the secret lets it: {made:?}");
+        }
     }
-    assert_eq!(made["/request-decided"], 1, "a request the secret decides goes where it lets it: {made:?}");
 }
 
 /// The flow `worker`, whose action `touch` answers what it was asked.
@@ -239,8 +252,9 @@ fn worker() -> String {
 /// one-way leaf, so the steps it decides are made and written with a good signature, none of
 /// them with a bad one, and check marks nothing. Three spellings: a `return` of 401 above the
 /// steps, the steps in `if (verified)`, a start in a ternary on it.
-/// **Why:** what a secret decides is refused (see the tests above); a webhook's verified steps
-/// aren't that, and refusing them would break every webhook.
+/// **Why:** what a secret decides was refused (see the tests above; since S2 2i it is made and
+/// stated); a webhook's verified steps aren't that, and refusing them, or saying the secret
+/// decides them, would break or cloud every webhook.
 /// **If it fails:** a one-way leaf's answer counts as computed from the secret
 /// (holon-core taint.rs, `ONE_WAY`), or a step a choice takes is refused whatever decides it.
 #[test]
@@ -312,13 +326,16 @@ route.post("/picked", async (req) => {{
 }
 
 /// **Guards:** two starts of one action in one route, one a secret decides (in a `try` block,
-/// below a line it can fail) and one it doesn't: the one it doesn't is made in every run and recorded as made,
-/// the other in none. The host refuses a call or a start by its own node, never by its action:
-/// a start is a request the host answers between rounds (eval.rs `Request::FlowStart`), never an
-/// effect performed after the run, where a write is refused by its kind for the whole flow.
+/// below a line it can fail) and one it doesn't: the one it doesn't is made in every run and
+/// recorded as made, the other where the secret lets it (S2 2i: what a secret steers is made),
+/// and neither is recorded as refused. The host refuses a call or a start by its own node, never
+/// by its action: a start is a request the host answers between rounds (eval.rs
+/// `Request::FlowStart`), never an effect performed after the run, where a write is refused by
+/// its kind for the whole flow.
 /// **Why:** a refusal by the action (`derives_effect(RunsAction(..))`) would refuse every start of
-/// it once one is decided by a secret.
-/// **If it fails:** a start is refused, or recorded as refused, by another node's secret.
+/// it once one is reached by a secret.
+/// **If it fails:** a start is refused, or recorded as refused, by another node's secret, or by
+/// a secret that only decides it.
 #[test]
 fn a_start_no_secret_decides_is_made_beside_one_a_secret_decides() {
     let state = claims_state("");
@@ -328,7 +345,8 @@ fn a_start_no_secret_decides_is_made_beside_one_a_secret_decides() {
     );
     let worker = deploy_text_to(&state, &worker(), &[]);
     let two = deploy_text_to(&state, &text, &[]);
-    for (secret, refused) in [("1234-dummy-value", 1), ("live-dummy-value", 0)] {
+    // How many starts each run makes: the second only where the secret's first four parse.
+    for (secret, starts) in [("1234-dummy-value", 2), ("live-dummy-value", 1)] {
         let set = req("POST", &format!("/deployments/{two}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
         assert_eq!(route(&state, &set).status_code, 200);
         let before = log_entries(&state, &worker);
@@ -336,11 +354,12 @@ fn a_start_no_secret_decides_is_made_beside_one_a_secret_decides() {
         assert_eq!(s, 200, "{b}");
         let after = log_entries(&state, &worker);
         let made: Vec<String> = after[before.len()..].iter().map(|e| e.to_string()).collect();
-        assert_eq!(made.len(), 1, "one start made: {made:?}");
+        assert_eq!(made.len(), starts, "{secret}: {made:?}");
         let n = |n: u8| format!("[\"n\",{{\"type\":\"Number\",\"value\":{n}.0}}]");
-        assert!(made[0].contains(&n(6)) && !made[0].contains(&n(7)), "the one no secret decides: {made:?}");
-        // Its own record: the clean start answered with the run it made; the other refused where
-        // the run reached it (the secret parsed), not asked where it didn't.
+        assert!(made.iter().any(|m| m.contains(&n(6))), "the one no secret decides: {made:?}");
+        assert_eq!(made.iter().any(|m| m.contains(&n(7))), starts == 2, "the one the secret decides, where it lets it: {made:?}");
+        // Its own record: each start answered with the run it made, where the run reached it;
+        // none refused.
         let entry = log_entries(&state, &two).into_iter().rfind(|e| e["kind"] == "request").unwrap();
         let exchanges: Vec<&serde_json::Value> = entry["rounds"].as_array().unwrap().iter().flat_map(|r| r["exchanges"].as_array().unwrap()).collect();
         // An answer is a typed record: `{ type: "Record", value: [[key, { type, value }], ..] }`.
@@ -350,7 +369,7 @@ fn a_start_no_secret_decides_is_made_beside_one_a_secret_decides() {
         let answered = |key: &str, is: &dyn Fn(&serde_json::Value) -> bool| {
             exchanges.iter().filter(|x| field(&x["response"], key).is_some_and(|v| is(&v))).count()
         };
-        assert_eq!(answered("run", &|_| true), 1, "{exchanges:?}");
-        assert_eq!(answered("error", &|v| v == "refused"), refused, "{exchanges:?}");
+        assert_eq!(answered("run", &|_| true), starts, "{exchanges:?}");
+        assert_eq!(answered("error", &|v| v == "refused"), 0, "{exchanges:?}");
     }
 }

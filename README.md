@@ -63,10 +63,10 @@ and what it may do:
 
 ```
 $ holon check hook.holon.ts
-stripe-to-slack: 18 nodes, 19 wires
+stripe-to-slack: 21 nodes, 24 wires
 a server on :8103
   POST /stripe
-unit 1b47339cc8a66087…
+unit 447b60d6a9c1891f…
 it may:
   read the clock
   call https://hooks.slack.com

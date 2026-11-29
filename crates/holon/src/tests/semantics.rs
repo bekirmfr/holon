@@ -1,5 +1,9 @@
 //! What a handler's text does, against what the same text does as JavaScript.
 //!
+//! **Marks:** docs/LANGUAGE.md#6;
+//! docs/engineering/themes/testing.md#What a flow's text says is what it does;
+//! docs/engineering/themes/testing.md#5
+//!
 //! A flow is written in TypeScript's syntax and is not run as TypeScript: it compiles to a graph,
 //! where what is done or not done is a matter of which node's trigger is tied to what. Its reader
 //! is a person approving it or an agent writing it, and both read it as the JavaScript it looks
@@ -37,9 +41,7 @@
 //! of `EFFECTS` (and its mark where the log is read, `flow_does`), a new condition a line of
 //! `CONDITIONS`, a new request a line of `REQUESTS`. None needs its answer written.
 
-use super::reached::{
-    Debt, AN_UNUSED_READ_IS_NOT_ASKED, A_CHOICES_TEST_IS_READ_PAST_A_RETURN, A_LINE_AFTER_A_FAILURE_RUNS, A_READ_IS_ASKED_PAST_A_RETURN,
-};
+use super::reached::Debt;
 use super::*;
 
 /// The kinds of thing a handler does: the mark each leaves, the statement that does it, and the
@@ -181,10 +183,12 @@ pub(super) fn grid_size() -> GridSize {
 }
 
 /// The requests (of `REQUESTS`, from 0) the small set runs the route's grid on: none of the
-/// conditions holding, and a body that isn't JSON. Between them every kind of finding the full set
-/// shows, shows (measured 2026-11-23); the full set checks so every time it runs, on its own runs
-/// on these requests, and fails naming a kind they lose.
-const SMALL_REQUESTS: &[usize] = &[1, 7];
+/// conditions holding, fields of other kinds than the conditions take (`"c":"yes"`, where "a
+/// function right of && or || is called by its kind" shows, S2 2g), and a body that isn't JSON.
+/// Between them every kind of finding the full set shows, shows (measured 2026-11-23, and again
+/// 2026-11-26); the full set checks so every time it runs, on its own runs on these requests, and
+/// fails naming a kind they lose.
+const SMALL_REQUESTS: &[usize] = &[1, 3, 7];
 
 /// The requests (of `REQUESTS`) `block`'s grid runs at `size`.
 fn grid_requests(block: Block, size: GridSize) -> Vec<usize> {
@@ -246,6 +250,13 @@ const SHAPES: &[(&str, &str)] = &[
     ("in a try without a catch, a return above", "if ({C}) return \"stopped\"\ntry {\n{E}\n} finally {\n++state.o\n}\nreturn \"end\""),
     ("a branch of ?:, read only in a branch", "const got = {C} ? {V} : undefined\nreturn req.json.d ? got : \"no\""),
     ("a branch of ?: past a return", "if (req.json.d) return \"stopped\"\nconst got = {C} ? {V} : undefined\nreturn \"end\""),
+    // A step that can fail in each place a text forces an order past it (S2 3): in an `if`, a line
+    // below it there; and before a branch of `?:`, the branch's call below it.
+    ("after a failure in an if, no try", "if ({C}) {\nconst parsed = JSON.parse(req.body)\n{E}\n}\nreturn \"end\""),
+    ("a branch of ?: after a failure, no try", "const parsed = JSON.parse(req.body)\nconst got = {C} ? {V} : undefined\nreturn \"end\""),
+    // A read that finds nothing, in a try (S2 step 4): a value, not a failure, as JavaScript's
+    // `undefined` is no throw. The lines below it go on and the catch doesn't run.
+    ("after a read that finds nothing in a try", "try {\nconst found = notes[req.json.k]\n{E}\nreturn found ?? \"nothing\"\n} catch {\nreturn \"bad\"\n}"),
 ];
 
 /// A handler of the grid: where it comes from, its body, and its body as a flow reads it.
@@ -256,6 +267,19 @@ struct Case {
     condition: &'static str,
     body: String,
     read: String,
+}
+
+/// A case's fields, as `HOLON_GRID_ONLY` names them (tests/only.rs).
+fn case_fields(c: &Case) -> Vec<(&'static str, String)> {
+    vec![("shape", c.shape.to_string()), ("mark", c.mark.to_string()), ("condition", c.condition.to_string())]
+}
+
+/// The keys of [`case_fields`].
+const CASE_KEYS: &[&str] = &["shape", "mark", "condition"];
+
+/// What reruns `c` alone, to end a line that names it.
+fn rerun(c: &Case) -> String {
+    super::only::Only::rerun(&[("shape", c.shape), ("mark", c.mark), ("condition", c.condition)])
 }
 
 fn cases() -> Vec<Case> {
@@ -284,9 +308,10 @@ fn cases() -> Vec<Case> {
                 // a flow goes on today, owed under its debt).
                 // A throw's message goes to the run's log wherever the throw is reached (`boom`).
                 let read = read.replace("throw new Error(\"boom\")", "{ boom(); throw new Error(\"boom\") }");
+                // Each ends the run as a failed one, saying why (S2 2f): JavaScript's own throw,
+                // and the parse's, by a word its failure says.
                 let read = match *shape {
-                    "after a throw, no try" => read.replace("throw new Error(\"no\")", "return"),
-                    "after a failure, no try" => read.replace("const parsed = JSON.parse(req.body)\n", "const parsed = PARSED(req.body)\nif (parsed === undefined) return\n"),
+                    "after a failure, no try" | "after a failure in an if, no try" | "a branch of ?: after a failure, no try" => read.replace("const parsed = JSON.parse(req.body)\n", "const parsed = PARSED(req.body)\nif (parsed === undefined) throw new Error(\"JSON.parse\")\n"),
                     _ => read,
                 };
                 out.push(Case { shape, mark, condition, body: fill(condition), read: neither(&read) });
@@ -393,6 +418,19 @@ impl Block {
         }
     }
 
+    /// Its grid's name, as a partial round says it.
+    fn grid_name(self) -> &'static str {
+        match self {
+            Block::Route => "route",
+            Block::Every => "clock",
+            Block::Queue => "queue",
+            Block::File => "file",
+            Block::Mail => "mail",
+            Block::Feed => "feed",
+            Block::Socket => "websocket",
+        }
+    }
+
     /// Whether its run answers nobody, so its returns are bare (`answers_nobody`).
     fn answers_nobody(self) -> bool {
         !matches!(self, Block::Route | Block::Socket)
@@ -416,7 +454,10 @@ fn grid_source(block: Block, w: usize, j: usize) -> String {
 const GRID_FOLDER: &str = "inbox";
 
 /// How many flows of a grid run side by side.
-fn grid_workers() -> usize {
+pub(super) fn grid_workers() -> usize {
+    if let Some(n) = std::env::var("HOLON_GRID_WORKERS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| *n > 0) {
+        return n;
+    }
     std::thread::available_parallelism().map_or(4, |n| n.get().min(8))
 }
 
@@ -645,6 +686,10 @@ thread_local! {
 struct Did {
     marks: String,
     threw: bool,
+    /// As a flow reads it: a `throw` nothing caught ended it, so its run failed (S2 2f).
+    boomed: bool,
+    /// Its words, which the failed run's record says.
+    said: String,
 }
 
 /// What JavaScript does with each of `handlers` on each of `requests` (of `REQUESTS`), as written
@@ -724,11 +769,12 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
         return ok ? "parsed" : "kept";
       }},
     }};
-    let threw = false;
-    // As a flow reads it, a throw outside a try ends the handler as a return of nothing.
-    try {{ make(env)(req) }} catch (e) {{ threw = !(asFlow && String(e).includes("boom")) }}
+    let threw = false, boomed = false, said = "";
+    // As a flow reads it, a throw outside a try ends the handler as a return of nothing, and its
+    // run is a failed one, saying why (S2 2f): the grid's own throws, each by its words.
+    try {{ make(env)(req) }} catch (e) {{ boomed = asFlow && ["boom", "no", "JSON.parse"].includes(e && e.message); said = boomed ? e.message : ""; threw = !boomed }}
     for (const k of Object.keys(state)) fx.push(k);
-    return {{ marks: fx.sort().join(""), threw }};
+    return {{ marks: fx.sort().join(""), threw, boomed, said }};
   }};
   return handlers.map(([written, read]) => requests.map((req) => [run(written, req, false), run(read, req, true)]));
 }}"#,
@@ -751,8 +797,8 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
     let Some(Value::List(per_handler)) = answer.get("value") else { panic!("JavaScript failed: {answer:?}") };
     let did = |v: &Value| {
         let Value::Record(r) = v else { panic!("{v:?}") };
-        let (Some(Value::Text(marks)), Some(Value::Boolean(threw))) = (r.get("marks"), r.get("threw")) else { panic!("{r:?}") };
-        Did { marks: marks.clone(), threw: *threw }
+        let (Some(Value::Text(marks)), Some(Value::Boolean(threw)), Some(Value::Boolean(boomed)), Some(Value::Text(said))) = (r.get("marks"), r.get("threw"), r.get("boomed"), r.get("said")) else { panic!("{r:?}") };
+        Did { marks: marks.clone(), threw: *threw, boomed: *boomed, said: said.clone() }
     };
     let list = |v: &Value| -> Vec<Value> {
         let Value::List(items) = v else { panic!("{v:?}") };
@@ -762,8 +808,12 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
 }
 
 /// The marks the run of `POST /r<i>` left, read from what the log gained: what the run performed,
-/// the requests it sent, and the runs of `ping` it started.
-fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usize), body: &str, seen: &mut Option<u64>) -> String {
+/// the requests it sent, and the runs of `ping` it started. Where its text logs a line
+/// (`line_expected`), that line is waited for.
+#[allow(clippy::too_many_arguments)]
+fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usize), body: &str, line_expected: bool, seen: &mut Option<u64>, failed: &mut Option<String>) -> String {
+    let lines_of = |seq: &serde_json::Value| body_json(route(state, &req("GET", &format!("/deployments/{slug}/logs?run={seq}"), vec![])));
+    *failed = None;
     run_one(state, slug, block, at, body);
     let after = seen.map(|seq| format!("after={seq}&")).unwrap_or_default();
     let read = || body_json(route(state, &req("GET", &format!("/deployments/{slug}/log?{after}limit=50"), vec![])));
@@ -773,7 +823,25 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
         let ran = |g: &serde_json::Value| g["entries"].as_array().is_some_and(|e| e.iter().any(|e| e["kind"] == "websocket"));
         assert!(soon(|| ran(&read())), "a websocket message to /r{} of {slug} wasn't run", at.0);
         gained = read();
-        SOCKETS.with(|s| s.borrow_mut().drain(..).for_each(|mut ws| drop(ws.close(None))));
+        // Its console lines are written beside its record after the record is in the log
+        // (firing.rs `push`, `logs.write` past `log.with`), on that thread too: where its text
+        // logs a line, they are waited for, up to `soon`'s limit. One that never comes shows
+        // below as a mark missing.
+        if line_expected {
+            let seq = gained["entries"].as_array().and_then(|e| e.iter().find(|e| e["kind"] == "websocket")).map(|e| e["seq"].clone()).expect("its run");
+            let _ = soon(|| lines_of(&seq)["lines"].as_array().is_some_and(|l| !l.is_empty()));
+        }
+        // Closed as a websocket closes, the server's close read before the socket is let go with
+        // a reset: neither side keeps the connection in TIME_WAIT, as the grid's tens of
+        // thousands of messages would hold the machine's outgoing ports (tests.rs
+        // `close_without_time_wait`).
+        SOCKETS.with(|s| {
+            s.borrow_mut().drain(..).for_each(|mut ws| {
+                let _ = ws.close(None);
+                while ws.read().is_ok() {}
+                let _ = socket2::SockRef::from(ws.get_ref()).set_linger(Some(std::time::Duration::ZERO));
+            })
+        });
     }
     let entries = gained["entries"].as_array().unwrap();
     let mut marks: Vec<&str> = Vec::new();
@@ -786,6 +854,10 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
         // clock's request.
         if !matches!(e["kind"].as_str(), Some("request" | "tick" | "queue" | "file" | "mail" | "feed" | "websocket")) || e["route"] == "POST /set" {
             continue;
+        }
+        // Why a line of it failed outside a `try`, where one did (S2 2f).
+        if let Some(why) = e["uncaught"].as_str() {
+            *failed = Some(why.to_string());
         }
         for p in e["performed"].as_array().into_iter().flatten() {
             match p["capability"].as_str().unwrap_or("") {
@@ -825,7 +897,7 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
             marks.push("k");
         }
         // A line is no effect a run performed: it is kept beside the runs, under its run's seq.
-        let lines = body_json(route(state, &req("GET", &format!("/deployments/{slug}/logs?run={}", e["seq"]), vec![])));
+        let lines = lines_of(&e["seq"]);
         if lines["lines"].as_array().is_some_and(|l| !l.is_empty()) {
             marks.push("l");
         }
@@ -838,16 +910,31 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
     marks.concat()
 }
 
+/// Found by the full grids (S2 2g, 2026-11-26), older than S2: on d6d0fdab, before S2's first
+/// step, the same twelve runs of every handler kind's grid, and twelve site runs read as made
+/// where not reached. `const got = x && f()` (or `x || f()`), `x` neither true nor false (`"yes"`,
+/// `0`), `f` one of the grid's functions the language takes there: the run calls `f` as
+/// JavaScript does (C3 ties the right side to `is_truthy(x)`), but the grid's rule for `&&` and
+/// `||` as a value (`ANDL`, `ORL`: Booleans only, anything else nothing and nothing called) and
+/// reached's definition (`lang/reached.rs`) both read the right side as not run. No run differs
+/// from JavaScript, so it has no row in `reached.rs` (whose rows are each a run that differs): the
+/// difference is between the run and the two readings of it, owned by text-means-javascript S3
+/// (operators on kinds that don't fit), which says what `&&` on such a value is.
+/// A read on the right (`rd`, `x && notes["k"]`) is one too since S2 step 4: it is asked where
+/// its line is reached, as JavaScript asks it, so `"yes" && notes["k"]` asks it as `f()` is called.
+pub(super) const A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT: Debt = Debt {
+    name: "a function right of && or || is called as JavaScript calls it",
+    says: "where the left of a && or || used as a value is neither true nor false (\"yes\", 0), the function on the right is called as JavaScript calls it, where the grid's rule for && and || as values and reached's definition read it as not called",
+};
+
 /// Where a flow doesn't yet do what it reads as, and why: debts, each to be paid by a change to
 /// the language and then struck from here. A difference outside these fails the test, and so does
 /// one of these that no longer differs anywhere. The debts are reached's (`reached.rs`, one smallest
-/// flow each). (S and the started half, what a failed try's functions and starts kept against its
-/// promise, were struck by C7: a try keeps what it did, as JavaScript's does.)
+/// flow each), but the one above, whose runs do as JavaScript. (S and the started half, what a
+/// failed try's functions and starts kept against its promise, were struck by C7: a try keeps what
+/// it did, as JavaScript's does.)
 const DEBTS: &[&Debt] = &[
-    &A_LINE_AFTER_A_FAILURE_RUNS,
-    &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
-    &A_READ_IS_ASKED_PAST_A_RETURN,
-    &AN_UNUSED_READ_IS_NOT_ASKED,
+    &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT,
 ];
 
 /// Where the compiler refuses a handler with a fault of its own (a graph that can't run), known and
@@ -856,11 +943,9 @@ const DEBTS: &[&Debt] = &[
 const KNOWN_FAULTS: &[(&str, &str, &str)] = &[
     // R174 (a list's function that starts an action, bound under a condition) compiles since C3:
     // the list call is a step that does something, so the condition's `after` ties it.
-    (
-        "tied to a value there",
-        "rd",
-        "a collection read bound under a condition (`if (v !== undefined) got = notes[\"k\"]`): \"`after` ties a write or a call to what it names: this statement makes none\" (found 2026-11-22 by the reads column)",
-    ),
+    // "a collection read bound under a condition" (`if (v !== undefined) got = notes["k"]`,
+    // found 2026-11-22 by the reads column) compiles since S2 4: a read takes a trigger, so the
+    // condition's `after` ties it.
 ];
 
 /// Handlers the reader takes and `lang::compile` refuses, as their steps written back as text read
@@ -869,11 +954,10 @@ const KNOWN_FAULTS: &[(&str, &str, &str)] = &[
 /// same steps; then the debt fails the test until it is struck.
 type Owes = fn(&Case) -> bool;
 const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
-    // Found by the websocket grid (2026-11-23): a message block whose answer, returned from a
-    // case, is a start, a request, an upload or another flow's action called.
-    ("a websocket's message returning a call from a case is written back as another flow", Some(Block::Socket), |c| {
-        c.shape == "returned from a case" && matches!(c.mark, "s" | "r" | "u" | "k")
-    }),
+    // Struck by S2 2e (2026-11-26): "a websocket's message returning a call from a case is written
+    // back as another flow" (found by the websocket grid, 2026-11-23: a start, a request, an
+    // upload or another flow's action called, returned from a case). The printer writes an
+    // action's and a socket's switch whose cases return as a route's, with `return` in each case.
     // Struck by C3 (2026-11-24), one mechanism for the three: "the printer writes && / || around
     // an awaited function", "… around a function with a try of its own" and "… around a function
     // that takes a trigger as other steps". The lowering now ties each to the truth of the left
@@ -883,6 +967,10 @@ const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
     // and mails is refused everywhere: "state.set(f, …)'s answer is used, which TypeScript can't
     // say".
     ("the printer can't write back a function that writes state and then sends, queues and mails", None, |c| matches!(c.mark, "fa" | "fa2")),
+    // Struck by S2 3 (2026-11-27): "the printer writes a line that can fail above an if's throw"
+    // (found by S2 2f, another flow's action called below `if (c) throw new Error("no")` outside a
+    // `try`). With a line's order tied by the lowering and written back by the printer as one
+    // rule, the route grid's round trip takes every such handler.
 ];
 
 /// The debt a run that differs is owed under, by its case and request and the difference, mark by
@@ -904,13 +992,15 @@ fn debt(case: &Case, request: &str, made: &str, missed: &str) -> Option<Vec<&'st
         }
     };
     let (shape, mark) = (case.shape, case.mark);
-    explain(shape == "after a failure, no try" && request == "not json", &A_LINE_AFTER_A_FAILURE_RUNS, "wofpcdgrslqmnhbuktx", "");
-    let reads_in_test = case.condition.starts_with("notes[");
-    explain(reads_in_test && shape.contains("?:"), &A_CHOICES_TEST_IS_READ_PAST_A_RETURN, "n", "");
-    explain(matches!(mark, "rd" | "pk"), &A_READ_IS_ASKED_PAST_A_RETURN, "n", "");
-    // Its folder's kind, seen by C1's site runs alone (`v`, `a_grids_sites_are_reached_as_its_debts_say`).
-    explain(mark == "u", &A_READ_IS_ASKED_PAST_A_RETURN, "v", "");
-    explain(true, &AN_UNUSED_READ_IS_NOT_ASKED, "", "n");
+    // The reads' three (an arm's test read past a return, a read asked where its statement isn't
+    // reached, a read nothing goes on to use not asked) were struck by S2 4 (2026-11-27): a read
+    // can fail, so it is tied to where its line is reached and asked there.
+    // A function the language takes right of `&&` / `||` as a value, the left neither true nor
+    // false (requests 3 and 4): called, as JavaScript calls it, where the grid's rule for the value
+    // calls nothing; what it does is made (its write, put, send, start, request), and a read on
+    // the right is asked (`n`).
+    let neither = REQUESTS[3..=4].contains(&request);
+    explain(matches!(shape, "after &&" | "after ||") && matches!(mark, "g" | "fr" | "ft" | "fu" | "fy" | "fe" | "rd") && case.condition == "req.json.c" && neither, &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT, "gscfpn", "");
     (made.is_empty() && missed.is_empty() && !owed.is_empty()).then_some(owed)
 }
 
@@ -1162,13 +1252,14 @@ fn site_mark(does: &str, written: &str) -> char {
 fn a_grids_sites_are_reached_as_its_debts_say() {
     use holon_author::reached_runs::{answer_ok, given_on, site_runs, Handler, PastNothing, Verdict, Watched};
     let size = grid_size();
+    let only = super::only::Only::from_env("sites", CASE_KEYS);
     for block in [Block::Route, Block::Socket] {
         let requests = grid_requests(block, size);
         if requests.is_empty() {
             println!("{block:?}: run on no request at this size ({size:?})");
             continue;
         }
-        let all = cases();
+        let all = only.filter(cases(), case_fields);
         let workers = grid_workers();
         let indexed: Vec<(usize, &Case)> = all.iter().enumerate().collect();
         let (read, wrong, owed): (usize, Vec<String>, BTreeMap<&'static str, usize>) = thread::scope(|s| {
@@ -1187,7 +1278,7 @@ fn a_grids_sites_are_reached_as_its_debts_say() {
                             if !takes && !alone {
                                 continue;
                             }
-                            let w = Watched::of(&text).unwrap_or_else(|e| panic!("{} | {} | {}: {e}", case.shape, case.mark, case.condition));
+                            let w = Watched::of(&text).unwrap_or_else(|e| panic!("{} | {} | {}: {e}{}", case.shape, case.mark, case.condition, rerun(case)));
                             read += 1;
                             for &r in requests {
                                 let request = REQUESTS[r];
@@ -1220,7 +1311,7 @@ fn a_grids_sites_are_reached_as_its_debts_say() {
                                 }
                                 match debt(case, request, &made, &missed) {
                                     Some(debts) => debts.iter().for_each(|d| *owed.entry(d.name).or_default() += 1),
-                                    None => wrong.push(format!("{block:?} | {} | {} | {} | {request} | {} (made {made:?}, missed {missed:?})", case.shape, case.mark, case.condition, said.join("; "))),
+                                    None => wrong.push(format!("{block:?} | {} | {} | {} | {request} | {} (made {made:?}, missed {missed:?}){}", case.shape, case.mark, case.condition, said.join("; "), rerun(case))),
                                 }
                             }
                         }
@@ -1252,7 +1343,8 @@ fn grid(block: Block) {
     let workers = grid_workers();
     let sources: Vec<String> = if block.source().is_some() { (0..workers).flat_map(|w| (0..GRID_QUEUES).map(move |j| grid_source(block, w, j))).collect() } else { Vec::new() };
     let (state, secrets) = grid_state_with(&sink, &sqs, block, &sources);
-    let (host, _hits) = counting_server();
+    let (host, hits) = counting_server();
+    let started = std::time::Instant::now();
     // A clock's grid has no `every` function of the flow's (`fa`, `fa2`): `every` is the clock.
     // A clock's or a queue's run answers nobody: its returns are bare (`answers_nobody`).
     let all: Vec<Case> = cases()
@@ -1260,6 +1352,11 @@ fn grid(block: Block) {
         .filter(|c| block != Block::Every || !c.mark.starts_with("fa"))
         .map(|c| if !block.answers_nobody() { c } else { Case { body: answers_nobody(&c.body), read: answers_nobody(&c.read), ..c } })
         .collect();
+    // Some rows alone (`HOLON_GRID_ONLY`): each checked as in the whole grid, and what needs the
+    // whole grid skipped, said at the start and the end.
+    let only = super::only::Only::from_env(block.grid_name(), CASE_KEYS);
+    let all = only.filter(all, case_fields);
+    let whole = !only.partial();
     let flow_text =|name: &str, port: u16, host: &str, handlers: &[(usize, &Case)]| flow_text(name, port, host, handlers, block);
     // Each block's flows on ports of their own. Only a websocket's are listened on, each on a
     // port free as it is deployed.
@@ -1285,9 +1382,9 @@ fn grid(block: Block) {
     });
     let fault = |e: &String| e.contains("cycle") || e.contains("this statement makes none");
     let known = |c: &Case| KNOWN_FAULTS.iter().any(|(shape, mark, _)| c.shape == *shape && c.mark == *mark);
-    let faults: Vec<String> = checked.iter().filter_map(|((_, c), r)| r.as_ref().err().filter(|e| fault(e) && !known(c)).map(|e| format!("{} | {} | {} | {e}", c.shape, c.mark, c.condition))).collect();
+    let faults: Vec<String> = checked.iter().filter_map(|((_, c), r)| r.as_ref().err().filter(|e| fault(e) && !known(c)).map(|e| format!("{} | {} | {} | {e}{}", c.shape, c.mark, c.condition, rerun(c)))).collect();
     assert!(faults.is_empty(), "{} handlers compile to a graph that can't run:\n{}", faults.len(), faults.join("\n"));
-    for (shape, mark, why) in KNOWN_FAULTS.iter().filter(|_| block == Block::Route) {
+    for (shape, mark, why) in KNOWN_FAULTS.iter().filter(|_| block == Block::Route && whole) {
         let still = checked.iter().any(|((_, c), r)| c.shape == *shape && c.mark == *mark && r.as_ref().err().is_some_and(fault));
         assert!(still, "\"{shape}\" with {mark} compiles now: strike it from KNOWN_FAULTS ({why})");
     }
@@ -1304,7 +1401,7 @@ fn grid(block: Block) {
             read_alone.push((*i, c));
             match ROUND_TRIP_DEBTS.iter().find(|(_, owed_by, owes)| owed_by.is_none_or(|b| b == block) && owes(c)) {
                 Some((debt, ..)) => *round_trip_owed.entry(debt).or_default() += 1,
-                None => unowed.push(format!("{} | {} | {} | {}", c.shape, c.mark, c.condition, holon_author::lang::compile(&text).map(|_| ()).unwrap_err())),
+                None => unowed.push(format!("{} | {} | {} | {}{}", c.shape, c.mark, c.condition, holon_author::lang::compile(&text).map(|_| ()).unwrap_err(), rerun(c))),
             }
         }
     }
@@ -1321,14 +1418,14 @@ fn grid(block: Block) {
         println!("  {block:?}: {n:5} refused: {why}");
     }
     let taken: Vec<(usize, &Case)> = checked.into_iter().filter(|(_, r)| r.is_ok()).map(|(c, _)| c).collect();
-    assert!(!taken.is_empty(), "{block:?}: the language takes none of the grid's handlers");
+    assert!(!whole || !taken.is_empty(), "{block:?}: the language takes none of the grid's handlers");
     assert!(unowed.is_empty(), "{} handlers the canvas can't write back, under no debt:\n{}", unowed.len(), unowed.join("\n"));
     // A debt only this block's handlers owe is held here, at check, at either size.
-    for (debt, ..) in ROUND_TRIP_DEBTS.iter().filter(|(_, owed_by, _)| *owed_by == Some(block)) {
+    for (debt, ..) in ROUND_TRIP_DEBTS.iter().filter(|(_, owed_by, _)| *owed_by == Some(block) && whole) {
         assert!(round_trip_owed.contains_key(debt), "\"{debt}\": the canvas writes these back now: strike it from ROUND_TRIP_DEBTS");
     }
     // The grid is no smaller than it was.
-    assert!(taken.len() > 600, "{block:?}: {} handlers taken", taken.len());
+    assert!(!whole || taken.len() > 600, "{block:?}: {} handlers taken", taken.len());
     // At a size that runs none of this block's handlers, what is held is what is said at check.
     if requests.is_empty() {
         println!("{block:?}: {} handlers, {} the language takes, run on no request at this size ({size:?})", all.len(), taken.len());
@@ -1365,7 +1462,7 @@ fn grid(block: Block) {
     let flows: Vec<GridFlow> = taken.chunks(40).map(|c| (c, false)).chain(read_alone.chunks(40).map(|c| (c, true))).enumerate().map(|(n, (c, alone))| (n, c, alone)).collect();
     let tallies: Vec<Tally> = thread::scope(|s| {
         let running: Vec<_> = flows
-            .chunks(flows.len().div_ceil(workers))
+            .chunks(flows.len().div_ceil(workers).max(1))
             .enumerate()
             .map(|(w, part)| {
                 let (state, host, requests) = (&state, &host, &requests);
@@ -1398,9 +1495,26 @@ fn grid(block: Block) {
                             for (&r, (written, read)) in requests.iter().zip(said) {
                                 let request = REQUESTS[r];
                                 let at = || format!("{}{} | {} | {} | request {r}, {request}", if *alone { "[read alone] " } else { "" }, case.shape, case.mark, case.condition);
-                                let did = flow_does(state, &slug, block, (*i, j, w), request, &mut seen);
+                                let mut failed = None;
+                                let did = flow_does(state, &slug, block, (*i, j, w), request, read.marks.contains('l'), &mut seen, &mut failed);
                                 t.runs += 1;
                                 assert!(!read.threw, "as a flow reads it, nothing throws: {} | {} | {request}", case.shape, case.condition);
+                                // A handler other than a route's whose throw nothing caught is a
+                                // failed run, its record saying why; one that didn't throw isn't
+                                // (S2 2f). A route's answers its 500 instead.
+                                if block != Block::Route {
+                                    let said = match (&failed, read.boomed) {
+                                        (Some(why), true) if why.contains(&read.said) => None,
+                                        (None, false) => None,
+                                        (Some(why), true) => Some(format!("failed, but its record says {why:?}")),
+                                        (Some(why), false) => Some(format!("didn't throw, but its run failed: {why:?}")),
+                                        (None, true) => Some("threw, but its run isn't a failed one".to_string()),
+                                    };
+                                    if let Some(said) = said {
+                                        t.wrong.push(format!("{} | {said}{}", at(), rerun(case)));
+                                        continue;
+                                    }
+                                }
                                 // Each run is counted under one heading: as JavaScript (the flow
                                 // does what the text and its reading both do), by a flow's own
                                 // rule (it does what the reading does, which isn't what the text
@@ -1425,14 +1539,15 @@ fn grid(block: Block) {
                                         }
                                     }
                                     None => t.wrong.push(format!(
-                                        "{}{} | {} | {} | {request} | it reads as {:?} | the flow did {did:?} | javascript {:?}{}",
+                                        "{}{} | {} | {} | {request} | it reads as {:?} | the flow did {did:?} | javascript {:?}{}{}",
                                         if *alone { "[read alone] " } else { "" },
                                         case.shape,
                                         case.mark,
                                         case.condition,
                                         read.marks,
                                         written.marks,
-                                        if written.threw { " (threw)" } else { "" }
+                                        if written.threw { " (threw)" } else { "" },
+                                        rerun(case)
                                     )),
                                 }
                             }
@@ -1467,6 +1582,15 @@ fn grid(block: Block) {
     }
     let by_rule = shows.values().sum::<usize>();
     println!("{block:?}: {} handlers, {} the language takes, {runs} runs: {as_javascript} as JavaScript, {by_rule} by a flow's own rule, {owed_runs} owed, {} wrong", all.len(), taken.len(), wrong.len());
+    // What it sent its far sides: calls, mails and queue requests (docs/engineering/themes/
+    // testing.md, section 5: the machine's ports), against the time it took.
+    let calls: usize = hits.lock().unwrap().values().sum();
+    let (mails, sends) = (sink.got.lock().unwrap().len(), sqs.asked().len());
+    let took = started.elapsed().as_secs_f64();
+    println!(
+        "{block:?}: sent its far sides, in {took:.0} s: {calls} calls, {mails} mails, {sends} queue requests ({:.0} a second)",
+        (calls + mails + sends) as f64 / took.max(1.0)
+    );
     assert_eq!(as_javascript + by_rule + owed_runs + wrong.len(), runs, "each run is counted under one heading");
     for (condition, n) in &shows {
         println!("  {n:4} runs where `{condition}` had nothing to go on");
@@ -1486,6 +1610,10 @@ fn grid(block: Block) {
     assert!(wrong.is_empty(), "{} runs don't do what their text says:
 {}", wrong.len(), wrong.join("
 "));
+    // Some rows alone: what needs the whole grid is not held (`only`'s banner says so).
+    if !whole {
+        return;
+    }
     // The grid is no smaller than it was, and most of it is plain JavaScript.
     assert!(runs > 5_000, "{block:?}: {runs} runs");
     // That most runs do as JavaScript is a claim about the whole grid's mix, held by the full set:

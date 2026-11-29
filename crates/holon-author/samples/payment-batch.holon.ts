@@ -160,7 +160,12 @@ route.post("/batch", (req) => {
 
 // The bank's pain.002 status report: the group's status, and each payment's.
 route.post("/status", (req) => {
-  const report = xml_parse(req.body)
+  let report
+  try {
+    report = xml_parse(req.body)
+  } catch {
+    return status(400, { error: "not a pain.002 status report" })
+  }
   if (
     !(xml_attribute(report, "xmlns") ?? "").startsWith("urn:iso:std:iso:20022:tech:xsd:pain.002.")
   ) {

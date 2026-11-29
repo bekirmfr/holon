@@ -1,6 +1,9 @@
 //! A flow travels and is kept as its text, with its hand-drawn layout beside it
 //! (docs/L4s/text-deploy-plan.md): the server compiles the text, with the compiler every client
 //! compiles with. The class tests of what that must keep.
+//!
+//! **Marks:** docs/manual/guides/deploying.md#What a deploy does;
+//! docs/engineering/themes/security.md#2.4
 
 use super::*;
 use holon_author::{agent, kept_layout};

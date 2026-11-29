@@ -30,7 +30,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::claims::ClaimKey;
 use crate::engines::{Failure, Remote};
 use crate::mongo::Mongo;
-use crate::folders::FolderAccess;
+use crate::folders::{FolderAccess, ReadError};
 use crate::http::{err, read_body};
 use crate::permissions::{DbLimits, Manifest, Permit};
 use crate::secret_sources::{Reference, Sources};
@@ -39,8 +39,6 @@ use crate::*;
 
 /// The table in each writable database where a run's commit marks it done (its id).
 pub(crate) const COMMITS_TABLE: &str = "holon_commits";
-/// What the error of a run whose database read failed starts with: it answers 500.
-pub(crate) const READ_FAILED: &str = "a database read failed: ";
 /// What the error of a run whose database writes didn't land starts with: it answers 500.
 pub(crate) const WRITE_FAILED: &str = "a database write didn't land: ";
 /// What the error of a run whose statement changed other than the rows it expects starts with:
@@ -807,11 +805,14 @@ pub(crate) struct Gather<'s> {
     bytes: u64,
     pub(crate) out: Vec<Value>,
     pub(crate) size: u64,
+    /// Whether it refused a row past a limit: the read's error is then a limit's
+    /// (`too_large`), whatever the engine made of it on the way out.
+    pub(crate) past: bool,
 }
 
 impl<'s> Gather<'s> {
     pub(crate) fn new(sql: &'s str, one: bool, rows: u64, bytes: u64) -> Gather<'s> {
-        Gather { sql, one, rows, bytes, out: Vec::new(), size: 0 }
+        Gather { sql, one, rows, bytes, out: Vec::new(), size: 0, past: false }
     }
 
     /// How many more rows it takes before it fails.
@@ -822,10 +823,12 @@ impl<'s> Gather<'s> {
     /// Take one row: whether to go on to the next. `Err` past a limit.
     pub(crate) fn take(&mut self, record: BTreeMap<String, Value>) -> Result<bool, String> {
         if self.out.len() as u64 >= self.rows {
+            self.past = true;
             return Err(format!("{:?} gives more than max_db_rows ({}) rows", self.sql, self.rows));
         }
         self.size += record.iter().map(|(name, v)| size_of(v) + name.len() as u64).sum::<u64>();
         if self.size > self.bytes {
+            self.past = true;
             return Err(format!("{:?} gives more than max_db_read_bytes ({})", self.sql, self.bytes));
         }
         self.out.push(Value::Record(record));
@@ -860,6 +863,21 @@ fn select(conn: &Connection, sql: &str, params: &[Value], until: Instant, g: &mu
     })
 }
 
+/// Whether a run's read `r` is asked again as it commits (`collections::Read::rechecked`): a
+/// failed one that is is as read where it fails again.
+fn rechecked(r: &collections::Read) -> bool {
+    r.rechecked()
+}
+
+/// A query's error `e` as a read's: past a limit where `g` refused a row (`too_large`, saying what
+/// was left), else the engine's (`query`: a table that isn't there, a timeout, a connection lost).
+fn gathered(g: &Gather, e: String) -> ReadError {
+    match g.past {
+        true => ReadError::new("too_large", e.replace("max_db_rows (", "max_db_rows (left: ").replace("max_db_read_bytes (", "max_db_read_bytes (left: ")),
+        false => ReadError::new("query", e),
+    }
+}
+
 /// What a query answers: its rows, or for `one` the first, or nothing when there is none.
 fn answer_of(asked: &Asked, rows: Vec<Value>) -> Option<Value> {
     if asked.one { rows.into_iter().next() } else { Some(Value::List(rows)) }
@@ -890,55 +908,55 @@ impl Readable {
     }
 
     /// The answer to a query (`{database, query, params, one}`), from the database as it is now,
-    /// within what the run may still read. `Err`: why it fails the run.
-    pub(crate) fn answer(&mut self, request: &Value) -> Result<Option<Value>, String> {
+    /// within what the run may still read. `Err`: a read it could not do, which fails the read (S2
+    /// step 4).
+    pub(crate) fn answer(&mut self, request: &Value) -> Result<Option<Value>, ReadError> {
         if matches!(request, Value::Record(r) if r.contains_key("find")) {
             return self.answer_find(request);
         }
-        let asked = asked(request)?;
+        let asked = asked(request).map_err(ReadError::of("bad_query"))?;
         let all = &self.folders.all.databases;
-        let database = all.resolve(&self.folders.deployment, asked.database).ok_or_else(|| unbound(asked.database, &self.folders.deployment))?;
-        let tables = holon_core::sql::tables(asked.sql, false)?;
+        let database = all.resolve(&self.folders.deployment, asked.database).ok_or_else(|| ReadError::new("not_bound", unbound(asked.database, &self.folders.deployment)))?;
+        let tables = holon_core::sql::tables(asked.sql, false).map_err(ReadError::of("bad_query"))?;
         if let Some(t) = tables.reads.iter().find(|t| !self.granted.contains(&format!("{}/{t}", asked.database))) {
-            return Err(format!("the table {t:?} of the database {:?} isn't granted to this deployment", asked.database));
+            return Err(ReadError::new("not_granted", format!("the table {t:?} of the database {:?} isn't granted to this deployment", asked.database)));
         }
         self.statements += 1;
         if self.statements > self.limits.max_db_statements {
-            return Err(format!("the run sends more than max_db_statements ({})", self.limits.max_db_statements));
+            return Err(ReadError::new("too_many", format!("the run sends more than max_db_statements ({})", self.limits.max_db_statements)));
         }
         let rows_left = self.limits.max_db_rows.saturating_sub(self.rows);
         let bytes_left = self.limits.max_db_read_bytes.saturating_sub(self.bytes);
         let mut g = Gather::new(asked.sql, asked.one, rows_left, bytes_left);
-        let read = match all.connection(&database, asked.database).map_err(crate::failing::Failed::said)? {
+        let read = match all.connection(&database, asked.database).map_err(|e| ReadError::new("connect", crate::failing::Failed::said(e)))? {
             Open::Sqlite(conn) => select(&conn.lock().unwrap(), asked.sql, asked.params, Instant::now() + self.limits.db_statement, &mut g),
             Open::Remote(remote) => remote.read(asked.sql, asked.params, &mut g, self.limits.db_statement),
-            Open::Mongo(_) => Err(format!("the database {:?} is a MongoDB: it is read with find, not SQL", asked.database)),
+            Open::Mongo(_) => return Err(ReadError::new("wrong_kind", format!("the database {:?} is a MongoDB: it is read with find, not SQL", asked.database))),
         };
-        read.map_err(|e| e.replace("max_db_rows (", "max_db_rows (left: ").replace("max_db_read_bytes (", "max_db_read_bytes (left: "))?;
+        read.map_err(|e| gathered(&g, e))?;
         self.rows += g.out.len() as u64;
         self.bytes += g.size;
         Ok(answer_of(&asked, g.out))
     }
 
     /// The answer to a find (`{database, find, filter, params, one, …}`), as [`answer`](Self::answer).
-    fn answer_find(&mut self, request: &Value) -> Result<Option<Value>, String> {
-        let f = crate::mongo::found(request)?;
+    fn answer_find(&mut self, request: &Value) -> Result<Option<Value>, ReadError> {
+        let f = crate::mongo::found(request).map_err(ReadError::of("bad_query"))?;
         let all = &self.folders.all.databases;
-        let database = all.resolve(&self.folders.deployment, f.database).ok_or_else(|| unbound(f.database, &self.folders.deployment))?;
+        let database = all.resolve(&self.folders.deployment, f.database).ok_or_else(|| ReadError::new("not_bound", unbound(f.database, &self.folders.deployment)))?;
         if !self.granted.contains(&format!("{}/{}", f.database, f.collection)) {
-            return Err(format!("the collection {:?} of the database {:?} isn't granted to this deployment", f.collection, f.database));
+            return Err(ReadError::new("not_granted", format!("the collection {:?} of the database {:?} isn't granted to this deployment", f.collection, f.database)));
         }
         self.statements += 1;
         if self.statements > self.limits.max_db_statements {
-            return Err(format!("the run sends more than max_db_statements ({})", self.limits.max_db_statements));
+            return Err(ReadError::new("too_many", format!("the run sends more than max_db_statements ({})", self.limits.max_db_statements)));
         }
         let what = f.what();
         let mut g = Gather::new(&what, f.one, self.limits.max_db_rows.saturating_sub(self.rows), self.limits.max_db_read_bytes.saturating_sub(self.bytes));
-        match all.connection(&database, f.database).map_err(crate::failing::Failed::said)? {
-            Open::Mongo(m) => m.read(&f, &mut g, self.limits.db_statement),
-            _ => Err(format!("the database {:?} isn't a MongoDB: it is read with SQL (query, one)", f.database)),
-        }
-        .map_err(|e| e.replace("max_db_rows (", "max_db_rows (left: ").replace("max_db_read_bytes (", "max_db_read_bytes (left: "))?;
+        match all.connection(&database, f.database).map_err(|e| ReadError::new("connect", crate::failing::Failed::said(e)))? {
+            Open::Mongo(m) => m.read(&f, &mut g, self.limits.db_statement).map_err(|e| gathered(&g, e))?,
+            _ => return Err(ReadError::new("wrong_kind", format!("the database {:?} isn't a MongoDB: it is read with SQL (query, one)", f.database))),
+        };
         self.rows += g.out.len() as u64;
         self.bytes += g.size;
         Ok(if f.one { g.out.into_iter().next() } else { Some(Value::List(g.out)) })
@@ -1010,7 +1028,9 @@ pub(crate) fn commit<T>(
         Ok(at)
     };
     let mut placed_reads = Vec::new();
-    for r in reads {
+    // A read it couldn't do that isn't asked again (`rechecked`) holds nothing here: its database
+    // may be one the server doesn't bind.
+    for r in reads.iter().filter(|r| rechecked(r)) {
         if let Value::Record(q) = &r.request
             && let Some(Value::Text(name)) = q.get("database")
         {
@@ -1070,12 +1090,16 @@ pub(crate) fn commit<T>(
                 held.push(Held::Sqlite(conn));
                 let Some(Held::Sqlite(conn)) = held.last() else { unreachable!("pushed") };
                 if check {
-                    for r in &w.reads {
+                    for r in w.reads.iter().filter(|r| rechecked(r)) {
                         let now = asked(&r.request).and_then(|a| {
                             let mut g = Gather::new(a.sql, a.one, lim.max_db_rows, lim.max_db_read_bytes);
                             select(conn, a.sql, a.params, Instant::now() + lim.db_statement, &mut g).map(|_| answer_of(&a, g.out))
                         });
-                        if now.as_ref().ok() != Some(&r.answer) {
+                        let same = match &r.failed {
+                            Some(_) => now.is_err(),
+                            None => now.as_ref().ok() == Some(&r.answer),
+                        };
+                        if !same {
                             undo(&mut held);
                             return Commit::Again(format!("a row it read in the database {:?} changed", w.name));
                         }
@@ -1130,12 +1154,13 @@ pub(crate) fn commit<T>(
                     Err(f) => return failed(&mut held, f),
                 };
                 if check {
-                    for r in &w.reads {
+                    for r in w.reads.iter().filter(|r| rechecked(r)) {
                         let Ok(a) = asked(&r.request) else { continue };
                         let mut g = Gather::new(a.sql, a.one, lim.max_db_rows, lim.max_db_read_bytes);
                         match tx.select(a.sql, a.params, &mut g) {
-                            Ok(()) if answer_of(&a, g.out) == r.answer => {}
+                            Ok(()) if r.failed.is_none() && answer_of(&a, g.out) == r.answer => {}
                             Err(f) if f.again => return failed(&mut held, f),
+                            Err(_) if r.failed.is_some() => {}
                             _ => {
                                 drop(tx);
                                 undo(&mut held);
@@ -1247,13 +1272,14 @@ fn commit_mongo<T>(mongo: &Mongo, w: &CommitWork, run_id: &str, permit: &Permit,
     let failed = |f: Failure| if f.again { Commit::Again(format!("the database {:?}: {}", w.name, f.why)) } else { Commit::Refused(format!("{WRITE_FAILED}the database {:?}: {}", w.name, f.why)) };
     let mut tx = mongo.begin(lim.db_statement).map_err(failed)?;
     if check {
-        for r in &w.reads {
+        for r in w.reads.iter().filter(|r| rechecked(r)) {
             let Ok(f) = crate::mongo::found(&r.request) else { continue };
             let what = f.what();
             let mut g = Gather::new(&what, f.one, lim.max_db_rows, lim.max_db_read_bytes);
             match tx.find(&f, &mut g) {
-                Ok(()) if (if f.one { g.out.into_iter().next() } else { Some(Value::List(g.out)) }) == r.answer => {}
+                Ok(()) if r.failed.is_none() && (if f.one { g.out.into_iter().next() } else { Some(Value::List(g.out)) }) == r.answer => {}
                 Err(f) if f.again => return Err(failed(f)),
+                Err(_) if r.failed.is_some() => {}
                 _ => return Err(Commit::Again(format!("a document it read in the database {:?} changed", w.name))),
             }
         }

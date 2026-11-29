@@ -57,13 +57,21 @@ same only if no file has that name. Reads ask `FileRead("logs")`, writes `FileWr
   elsewhere each folder is checked to be inside before one is made in it, and the file must be
   inside once links are followed.
 - **Reads** are answered on the spot from the folder as the run found it, as text (UTF-8, up to
-  `inline_file_bytes`; anything else fails the run, saying to read a handle), and kept with the
+  `inline_file_bytes`; anything else fails the read, saying in its record to read a handle), and
+  kept with the
   run's reads with the file's hash and size (`Seen`). A text up to `LOG_INLINE_BYTES` (4 KiB) is
   in the entry; past it, in the blob store, the entry naming it (`"blob"`). With `keep: hash`
   only the hash is kept; `keep: bytes for 30d` keeps the text for its window.
 - **A name no file can have** (`bad_file_name`: a `:`, a `<`, a reserved `CON`) names no file to
   a read (`existing` answers none); one that would lead out (a `..` part, a leading `/`, a `\`)
-  fails the run. A folder's own name is no file (`open_file`).
+  fails the read. A folder's own name is no file (`open_file`).
+- **A read the host can't do fails its line** (S2 step 4), never the whole run: every error a
+  read meets is a `ReadError` of one of core's `READ_KINDS` (`not_granted`, `not_bound`,
+  `bad_name`, `too_large`, `too_many`, `not_text`, `io`, `not_kept`), and the leaf's `failed` is
+  `{name: "Error", message: "the file read failed (<kind>)"}`, in fixed words; the system's own
+  words, which may name a path, stay in the run's record of the read (`LoggedRead.failed`). A
+  `try` catches it; outside one the handler ends there, its lines above done, and a route answers
+  500 with the fixed words. A missing file is no failure: no value, as before.
 - **Serving** (`file_serve`, `FileServe`): a route's answer that is a handle, sent by the host after
   the run (`listeners::serve_file`): a small file read and checked against the handle's hash, a
   big one opened, checked by size and time, and streamed by the data plane, its hash checked as it
@@ -80,7 +88,7 @@ same only if no file has that name. Reads ask `FileRead("logs")`, writes `FileWr
   size, never its text.
 - **Limits** (`FileLimits`, the host's): `inline_file_bytes` 1 MiB (ceiling 16 MiB),
   `max_file_read_bytes` 64 MiB (1 GiB), `max_file_write_bytes` 1 GiB (1 TiB), `max_files_per_run`
-  1,000 (100,000), `max_served_bytes` 1 GiB (1 TiB). A read past one fails the run as it reads; writes past one fail it before
+  1,000 (100,000), `max_served_bytes` 1 GiB (1 TiB). A read past one fails its line as it reads (`too_large`, `too_many`); writes past one fail the run before
   anything commits (`past_write_limits`). A write that didn't land (cap, changed source, name
   taken) answers 500 (`WRITE_FAILED`).
 - **Shared with other runs.** A file read and written is checked at commit (`still_as_read`

@@ -1,5 +1,7 @@
 //! holon-core — the pure evaluator substrate.
 //!
+//! **Marks:** docs/engineering/components/holon-core.md#5
+//!
 //! This crate is the canonical, deterministic core that compiles to both native
 //! and WASM. It must never gain an IO / async / networking dependency: the
 //! purity boundary (invariants I2 / I7) is enforced by this crate's dependency
@@ -111,7 +113,7 @@ pub use promote::{instantiate, open_param, open_params, ParamError};
 pub use eval::{choice_next, eval, eval_observed, eval_one, held, holds_back, node_path, would_plan,Answer, Budgeted, Choice, NoObserver, Observer, Resolved, Shape, Shapes, Slot, DEFAULT_MAX_FUEL, DEFAULT_MAX_MEMORY, DEFAULT_MAX_STEPS, MAX_FUEL_CEILING, MAX_MEMORY_CEILING, MAX_STEPS_CEILING};
 pub use fork::{refork, Refork};
 pub use advisory::{advise, Advisory};
-pub use catalog::{family_values, function_takes, genesis_units, interface_of, made_when_tied, sourced_value, takes_a_trigger, takes_trigger, ASKS_HOST, CALLS, DID, FAMILIES, GENESIS, PASSES_EXTRA, SOURCED, TRIGGER, TRIGGERED, VARIADIC, WAITS};
+pub use catalog::{call_failure, call_fails, can_fail, failed_output, fails_once_run, fails_with, failure, family_values, function_takes, genesis_units, given_nothing, FAILS_WHEN_REACHED, interface_of, is_read, is_request, made_when_tied, reach_tied, read_failure, sourced_value, takes_a_trigger, takes_trigger, thrown, tied_as_a_call, ASKS_HOST, CALLS, CALL_FAILS, CAN_FAIL, DECIDED_BY_CONTENT, DID, FAILED, FAMILIES, GENESIS, PASSES_EXTRA, READS, READ_KINDS, SOURCED, TRIGGER, TRIGGERED, VARIADIC, WAITS};
 pub use docs::describe;
 pub use manifest::{consent_name, manifest_items, permission_kind, reads_from_outside, trigger, PermissionKind};
 pub use inspect::{adoption_counts, child_refs, dependencies};

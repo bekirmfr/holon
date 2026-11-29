@@ -113,8 +113,8 @@ impl Waits for Reads {
     fn token(&mut self, _: &str) -> String {
         String::new()
     }
-    fn read(&mut self, _path: &[u32], _request: &Value) -> Option<Value> {
-        Some(Value::Number(4.0))
+    fn read(&mut self, _path: &[u32], _request: &Value) -> Result<Option<Value>, String> {
+        Ok(Some(Value::Number(4.0)))
     }
 }
 

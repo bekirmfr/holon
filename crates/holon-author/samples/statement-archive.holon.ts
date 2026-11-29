@@ -87,9 +87,14 @@ on.file.created(inbox, (f) => {
 
 route.get("/deliveries", () => deliveries.list())
 
-// A statement from its delivery's archive, gzipped when the client takes it.
+// A statement from its delivery's archive, gzipped when the client takes it. A delivery not
+// archived has no bytes, and unzip of nothing fails, as in JavaScript: caught, it leaves no
+// statement, and the route answers 404.
 route.get("/deliveries/:name/:file", (req) => {
-  const statement = unzip(archive.bytes(archived(req.params.name)))[req.params.file]
+  let statement
+  try {
+    statement = unzip(archive.bytes(archived(req.params.name)))[req.params.file]
+  } catch {}
   const gzipped = (req.headers["accept-encoding"] ?? "").includes("gzip")
   return respond(gzipped ? gzip(statement) : statement, {
     headers: gzipped

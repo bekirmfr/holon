@@ -6,6 +6,9 @@
 //! A summary and a check of the logs name only the deployments their caller may see (audit R51).
 //! The variables an env secret can name are sources too, and the dotenv file's path is where the
 //! server keeps its data (audit R94).
+//!
+//! **Marks:** docs/engineering/capabilities/triggers-and-clocks.md#2;
+//! docs/engineering/capabilities/secrets.md#2
 
 use super::access_table::{ask, error_of};
 use super::*;

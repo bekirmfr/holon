@@ -1,6 +1,9 @@
 //! Every sample's runs, as the server records them, for the editor's replay to be held to
 //! (`editor/src/recordedRuns.test.ts`, through `editor/src/recorded.fixture.json`, which this
 //! writes).
+//!
+//! **Marks:** docs/engineering/capabilities/run-records-and-verify.md#An entry;
+//! docs/engineering/components/editor.md#5
 
 use super::*;
 
@@ -44,6 +47,34 @@ fn for_editor(entry: &serde_json::Value) -> serde_json::Value {
     serde_json::Value::Object(kept)
 }
 
+/// When a file dropped here was last changed, and when a clock here ticks: one time, so a run of
+/// either writes the same record every time.
+fn fixed_time() -> std::time::SystemTime {
+    std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000)
+}
+
+/// A file name a handler's glob takes (empty: any): each `*` a word, each `?` a letter, a `{a,b}`
+/// its first choice.
+fn file_matching(glob: &str) -> String {
+    if glob.is_empty() {
+        return "dropped.csv".into();
+    }
+    let mut out = String::new();
+    let mut chars = glob.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' => out.push_str("tea"),
+            '?' => out.push('x'),
+            '{' => {
+                let inside: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                out.push_str(inside.split(',').next().unwrap_or(""));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// `text` with each resume token shown as a token: one is keyed by the host's key, drawn once per
 /// process, so its value changes from one test run to the next (as the server golden masks it).
 fn masked(text: &str) -> String {
@@ -65,10 +96,11 @@ fn masked(text: &str) -> String {
 }
 
 /// **Guards:** the editor's replay of a run is held to the run as the server made it, for every
-/// sample: this deploys each sample that needs nothing but the server and the hosts it calls
-/// (each host answered by a server of the test's, `outbound::stand_in`), sends each route the
-/// server golden's first two bodies and runs each action on them (so a route that keeps what it
-/// fetched answers the second from what it kept, as cache-aside does), and writes what the log holds
+/// sample: this deploys each sample that needs nothing but the server, the hosts it calls (each
+/// answered by a server of the test's, `outbound::stand_in`) and folders (each bound here), sends
+/// each route the server golden's first two bodies and runs each action on them (so a route that
+/// keeps what it fetched answers the second from what it kept, as cache-aside does), drops a file
+/// for each file handler and ticks each clock once, at a fixed time, and writes what the log holds
 /// of each run to `editor/src/recorded.fixture.json`. `recordedRuns.test.ts` replays each there as
 /// view mode does and fails where the replay runs other nodes than the run did, or answers
 /// otherwise. Beside each run it writes the steps explain reads as not run (`explain_not_run`:
@@ -81,7 +113,10 @@ fn masked(text: &str) -> String {
 /// make a call tied to a branch's trigger even where nothing reads its answer (S1's C4), the walk
 /// still skipped it, and view mode said cache-aside's run that took its collection's arm differed
 /// from itself (#158). Only an end-to-end test of that one sample saw it: the server's golden
-/// deploys no sample that calls a host, and no sweep held the walk to the server's runs.
+/// deploys no sample that calls a host, and no sweep held the walk to the server's runs. Runs
+/// with no answer to hold the replay to (a file's, a clock's) were left out until the replay
+/// said drop-box's run differed from itself, a browser test of that one sample again: the replay
+/// gave a request only its answer where it now has `failed` beside it.
 ///
 /// **If it fails:** a sample's runs changed, or the samples did: `HOLON_BLESS=1 cargo test -p
 /// holon --bin holon every_samples_runs_go_to_the_editor` writes the fixture again, and the
@@ -89,7 +124,12 @@ fn masked(text: &str) -> String {
 #[test]
 fn every_samples_runs_go_to_the_editor() {
     use std::io::Write;
-    const OUTSIDE: &[&str] = &["DbRead(", "DbWrite(", "FileRead(", "FileWrite(", "FileArrival(", "RunsAction("];
+    const OUTSIDE: &[&str] = &["DbRead(", "DbWrite(", "RunsAction("];
+    // Each folder a sample reads, writes or watches, bound here (read and write) under its name,
+    // once for every sample that names it.
+    const FOLDER: &[&str] = &["FileRead(\"", "FileWrite(\"", "FileArrival(\""];
+    let folders = std::env::temp_dir().join(format!("holon-recorded-{}-{}", std::process::id(), rand::random::<u32>()));
+    let mut bound = std::collections::BTreeSet::new();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -110,10 +150,32 @@ fn every_samples_runs_go_to_the_editor() {
     let mut runs = Vec::new();
     for sample in holon_author::samples::samples() {
         let Ok(plan) = holon_author::agent::plan(sample.text) else { continue };
+        // Each sample's runs from the same fixed sources, so a sample added or taken in leaves the
+        // others' runs as they were.
+        firing::fixed::from(Some(0));
         for u in &plan.units {
             route(&state, &req("POST", "/unit", u.clone()));
         }
-        let preview = body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": plan.name, "unit": plan.unit })).unwrap())));
+        let preview_of = || body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": plan.name, "unit": plan.unit })).unwrap())));
+        let mut preview = preview_of();
+        let named: Vec<String> = serde_json::from_value::<Vec<String>>(preview["needs_approval"].clone())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|a| FOLDER.iter().find_map(|f| a.strip_prefix(f)).and_then(|n| n.strip_suffix("\")")).map(str::to_string))
+            .filter(|n| !bound.contains(n))
+            .collect();
+        for name in &named {
+            let path = folders.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            let body = serde_json::json!({ "name": name, "path": path.display().to_string(), "access": "read-write" });
+            let r = route(&state, &req("POST", "/admin/folders", serde_json::to_vec(&body).unwrap()));
+            let status = r.status_code;
+            assert_eq!(status, 200, "the folder {name}: {}", String::from_utf8_lossy(&body_bytes(r)));
+            bound.insert(name.clone());
+        }
+        if !named.is_empty() {
+            preview = preview_of();
+        }
         let asked: Vec<String> = serde_json::from_value(preview["needs_approval"].clone()).unwrap_or_default();
         let own = format!("RunsAction(\"{}/", plan.name);
         if !preview["refused"].is_null() || asked.iter().any(|a| !a.starts_with(&own) && OUTSIDE.iter().any(|o| a.starts_with(o))) {
@@ -136,11 +198,20 @@ fn every_samples_runs_go_to_the_editor() {
             continue;
         }
         let slug = plan.name.clone();
-        let (routes, actions) = {
+        // Routes sorted (method, path) and actions by name, as the server golden sends them: the
+        // stored order follows the children's hashes, and would move the runs with them.
+        let (mut routes, mut actions, files, clocks) = {
             let table = state.deployments.lock().unwrap();
             let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
-            (server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(), server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>())
+            (
+                server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(),
+                server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+                server.files.iter().filter(|f| !f.trigger.deleted).map(|f| (f.trigger.folder.clone(), file_matching(&f.trigger.matching))).collect::<Vec<_>>(),
+                server.clocks.iter().map(|c| c.label.clone()).collect::<Vec<_>>(),
+            )
         };
+        routes.sort();
+        actions.sort();
         for (method, path) in &routes {
             let url: String = path.split('/').map(|seg| if seg.starts_with(':') || seg.starts_with('*') { "tea" } else { seg }).collect::<Vec<_>>().join("/");
             let url = if url.is_empty() { "/".to_string() } else { url };
@@ -154,6 +225,25 @@ fn every_samples_runs_go_to_the_editor() {
                 let input = holon_core::parse_json(if body.is_empty() { "{}" } else { body }).unwrap_or(Value::Record(BTreeMap::new()));
                 run_action(&state.store, &state.deployments, &state.deployments_path, &slug, name, Ok(input), None, None, None, &[]);
             }
+        }
+        // A file dropped in each watched folder, a name each handler takes, as a look that found
+        // it new runs them; then each clock ticks once.
+        for (folder, name) in &files {
+            let file = folders.join(folder).join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "region,amount\nnorth,10\nsouth,32\n").unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(fixed_time()).unwrap();
+            assert!(arrivals::fire_for_test(&state.store, &state.deployments, &state.deployments_path, &slug, folder, name), "{slug}: {name} in {folder} ran nothing");
+        }
+        // At a fixed time, as `POST /deployments/<slug>/tick` ticks it at the time it is asked.
+        for label in &clocks {
+            let (unit, cell, permit, secrets, clock) = {
+                let table = state.deployments.lock().unwrap();
+                let d = &table[&slug];
+                let clock = d.server.as_ref().and_then(|s| s.clocks.iter().find(|c| &c.label == label)).cloned().unwrap();
+                (d.unit, d.state.clone(), Arc::clone(&d.permit), Arc::clone(&d.secrets), clock)
+            };
+            scheduler::fire_one_clock_tick(&state.store, &state.deployments, &state.deployments_path, slug.clone(), unit, cell, &permit, &secrets, &clock, fixed_time());
         }
         let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
         // Beside each run, the steps explain (and `holon runs --run N`, which prints it) reads as
@@ -175,7 +265,12 @@ fn every_samples_runs_go_to_the_editor() {
         runs.push(format!("{{\"sample\":{},\"unit\":{},\"entries\":[\n{}\n]}}", serde_json::json!(sample.name), serde_json::json!(plan.unit), entries.join(",\n")));
     }
     firing::fixed::from(None);
+    let _ = std::fs::remove_dir_all(&folders);
     assert!(runs.iter().any(|r| r.starts_with("{\"sample\":\"cache-aside\"")), "cache-aside, which calls a host, is among them");
+    // A sample started by a file and one started by a clock are among them too.
+    for kind in ["drop-box", "heartbeat"] {
+        assert!(runs.iter().any(|r| r.starts_with(&format!("{{\"sample\":{kind:?}"))), "{kind} is among them");
+    }
     let written = masked(&format!("{{\"runs\":[\n{}\n]}}\n", runs.join(",\n")));
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../editor/src/recorded.fixture.json");
     let kept = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");

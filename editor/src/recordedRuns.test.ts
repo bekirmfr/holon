@@ -1,7 +1,8 @@
 // Every sample's recorded runs, replayed as view mode replays them.
 //
 // **Guards:** for each run holon's `every_samples_runs_go_to_the_editor` made of each sample it
-// deploys (every one that needs nothing but the server and the hosts it calls), the editor's
+// deploys (every one that needs nothing but the server, the hosts it calls and folders; its
+// routes, actions, a file dropped for each file handler and a tick of each clock), the editor's
 // replay over the sample as the editor builds it runs the nodes the run's timeline ran, and view
 // mode's verdict is not "replay differs from the run". And every step core held back (core's
 // `held`: its tie didn't arrive, or a wired input it needs didn't) is shown not run, never as run,
@@ -18,7 +19,11 @@
 // the record notes a held call as a step (it gave nothing, made nothing): the owner's word is that
 // such a step is "not run", so every reader says so from the one rule, and the record stays as it
 // is (a record without the step changed what a secret-decided run's record says of an effect it
-// skipped: "withheld" became "missing", with where).
+// skipped: "withheld" became "missing", with where). Runs with no answer, a file's and a clock's,
+// came in when view mode said drop-box's run differed from itself (again a browser test of one
+// sample): the replay gave a request its answer alone, where S2 put `failed` beside it; with them
+// came two more, bytes compared in two forms (file-checksums) and a step run for its unwired
+// `failed` that the run never made (statement-archive).
 //
 // **If it fails:** a run names its sample, route and the nodes the two disagree on. Where the
 // replay skipped or added a node, its roots or its choices (replay.ts `replay`) no longer match

@@ -1,6 +1,9 @@
 //! Where a flow's step runs on a path its text says the run never takes, or doesn't run where it
 //! says it does: the debts of "reached", one smallest flow each.
 //!
+//! **Marks:** docs/LANGUAGE.md#6.1;
+//! docs/engineering/themes/testing.md#What a flow's text says is what it does
+//!
 //! A flow reads as JavaScript and is run as a graph, where a step not reached is one whose
 //! trigger was tied to what skips it. Where the tie is missing, or tied to the wrong thing, the
 //! flow does what its text doesn't say. Each such difference is a named debt here, with the
@@ -34,18 +37,16 @@ pub(super) struct Debt {
 // failed, a function's writes and starts with the rest, so neither is a difference any more.
 // L (what a list's function makes is dropped) was struck by C3: a list's function hands out
 // what it makes, once per item (core's `did`).
-/// G, new in the list grid (2026-11-22): a list's function goes on past an item that fails.
-pub(super) const A_LISTS_FUNCTION_GOES_PAST_A_FAILURE: Debt = Debt {
-    name: "a list's function goes on past an item that fails",
-    says: "map, filter, groupBy and the others call their function on the items after one whose function fails, and make its starts and requests there, where JavaScript stops at the item that throws",
-};
+// G (a list's function goes on past an item that fails, new in the list grid 2026-11-22) was
+// struck by S2 3 (2026-11-27): a list method's function whose line fails outside a `try` gives its
+// failure through the method, which applies no item after it, and the line holding the method
+// fails as any step that can fail does (core's `Did::failure`, lower.rs `lambda`).
 // "a findLast starts and asks in the items' order" was struck by C3: each application asks at
 // the order it is made in.
-/// New in the list grid (2026-11-22): a reviver or replacer that gives nothing puts null there.
-pub(super) const A_REVIVERS_NOTHING_IS_NULL: Debt = Debt {
-    name: "a reviver's nothing is null",
-    says: "a JSON.parse reviver or JSON.stringify replacer whose function fails on an item puts null there and the whole succeeds, so a catch around it isn't reached and the items after it are called, where JavaScript throws",
-};
+// "a reviver's nothing is null" (new in the list grid 2026-11-22) was struck by S2 3a
+// (2026-11-27): a JSON.parse reviver or JSON.stringify replacer whose function fails on an item
+// gives that failure through the parse or the stringify, which calls it for no item after, and the
+// line fails as step A's list methods do (core's `json_out`, through `Did::failure`).
 /// New in the list grid (2026-11-22): a fold stops calling its function once the result so far
 /// is nothing.
 pub(super) const A_FOLD_STOPS_AT_NOTHING: Debt = Debt {
@@ -67,38 +68,47 @@ pub(super) const A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING: Debt = Debt {
 // P+R (a wait past a return that answered still waits) and its sibling (a wait past a test with
 // no value still waits) were struck by C6: a wait is a step that does something, tied to where its
 // line is reached, so a run that answered above it, or ended there, isn't parked.
-/// A: an arm's test is read before its statement is reached.
-pub(super) const A_CHOICES_TEST_IS_READ_PAST_A_RETURN: Debt = Debt {
-    name: "the arm's test is read before the statement's reached",
-    says: "a ?: whose test reads a collection asks that read below a return that answered",
+// A (an arm's test is read before its statement is reached), R (a read is asked where its
+// statement isn't reached) and R's other side (a read nothing reached goes on to use isn't asked)
+// were struck by S2 4 (2026-11-27): a read can fail, so it is a step tied to where its line is
+// reached, as a write or a start is, and asked there whether its value is used or not.
+/// New in S2 2b (2026-11-26): a write whose value didn't arrive is not made, where JavaScript
+/// writes `undefined`. Shown by a `finally` writing what its `try` failed to make (the canvas
+/// piece of piece-examples.md's example 2, written back as its text). Not a reached difference:
+/// what a missing value is belongs to the stages that say it (text-means-javascript S3, S5).
+pub(super) const A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE: Debt = Debt {
+    name: "a write of a value that isn't there is not made",
+    says: "a state write whose value didn't arrive (a finally writing what its try failed to parse) writes nothing, where JavaScript writes undefined there",
 };
-/// New in the grid (2026-11-22): R's other side, a read left unasked where JavaScript asks it.
-pub(super) const AN_UNUSED_READ_IS_NOT_ASKED: Debt = Debt {
-    name: "a read nothing reached goes on to use isn't asked",
-    says: "a collection read whose value is read only in a branch not taken, or an if's test read where nothing in the if is made, is not asked, where JavaScript asks it",
+/// Found in S2 2b (2026-11-26), older than S2: a function's returned names are its outputs, and a
+/// caller's `got.p` reads output `p`, so where the function has one output named `p` the field read
+/// gives the whole value. Not a reached difference, and no stage of text-means-javascript names it:
+/// what a function hands back is the owner's to place.
+pub(super) const A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE: Debt = Debt {
+    name: "a field of a one-output function's value is the whole value",
+    says: "a function that returns one name (const p = …; return p) is called as a step with the output p, so got.p is p itself, where JavaScript reads the field p of what the function returned",
 };
-/// R: a read is asked where its statement isn't reached.
-pub(super) const A_READ_IS_ASKED_PAST_A_RETURN: Debt = Debt {
-    name: "a read is asked where its statement isn't reached",
-    says: "a collection read in a send's content is asked below a return that answered, though the send is held; so is a folder's file read for an upload under an if that doesn't hold (C1's site runs, 2026-11-23)",
+/// Found in S2 2b (2026-11-26), older than S2: `return { p: x }` names the function's outputs, so
+/// a record of one field is returned as that field. Not a reached difference, and no stage of
+/// text-means-javascript names it: what a function hands back is the owner's to place.
+pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
+    name: "a record of one field returned by a function is that field",
+    says: "a function that returns { p: x } has the one output p, so its caller gets x, where JavaScript gets the record { p: x }",
 };
-/// B: a line after a failure outside a try still runs. The owner's question, rule or debt: a debt
-/// until it is decided.
-pub(super) const A_LINE_AFTER_A_FAILURE_RUNS: Debt = Debt {
-    name: "a line after a failure outside a try still runs",
-    says: "a write on the line after a JSON.parse that fails, with no try around them, is made, where JavaScript throws first",
-};
+// B, "a line after a failure outside a try still runs", struck by S2 (2a, 2026-11-25): in a route,
+// a step that can fail outside a `try` ends the route where it fails, as JavaScript's throw does,
+// and the route answers 500 (row 11 does as JavaScript does; the grids' 15 site runs and 30 runs
+// owed under it before are none). Since 2b (2026-11-26) a function's body, an action's and every
+// other handler's too, and a function's failure ends its caller (rows 24 to 27). Since S2 3
+// (2026-11-27) a list method's function too, through the method (row 16).
 
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
-    &A_CHOICES_TEST_IS_READ_PAST_A_RETURN,
-    &A_READ_IS_ASKED_PAST_A_RETURN,
-    &A_LINE_AFTER_A_FAILURE_RUNS,
-    &AN_UNUSED_READ_IS_NOT_ASKED,
-    &A_LISTS_FUNCTION_GOES_PAST_A_FAILURE,
-    &A_REVIVERS_NOTHING_IS_NULL,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
+    &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
+    &A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE,
+    &A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD,
 ];
 
 /// How a row stands today.
@@ -237,7 +247,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"stop":true,"k":"a"}"#,
             answer: true,
             javascript: "answers \"stopped\"",
-            today: Today::Differs(&A_CHOICES_TEST_IS_READ_PAST_A_RETURN, "answers \"stopped\"; reads notes"),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -258,22 +268,71 @@ fn rows() -> Vec<Row> {
             request: r#"{"stop":true}"#,
             answer: true,
             javascript: "answers \"stopped\"",
-            today: Today::Differs(&A_READ_IS_ASKED_PAST_A_RETURN, "answers \"stopped\"; reads notes"),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
             name: "a write on the line after one that fails, with no try",
             text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11\", { port: 19611 })\n\nroute.post(\"/go\", (req) => {\n  const parsed = JSON.parse(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
-            // JavaScript throws here; what the route should answer is the owner's open decision,
-            // so only what it does is compared.
+            // JavaScript throws here, and nothing below runs. Since S2 (2a, 2026-11-25) the route
+            // does the same, and answers the failure's 500; only what it does is compared.
             answer: false,
             javascript: "does nothing",
-            today: Today::Differs(&A_LINE_AFTER_A_FAILURE_RUNS, "writes n = 1"),
+            today: Today::AsJavascript,
             long: Some((
                 "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11-long\", { port: 19631 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
                 "answers \"failed\"",
             )),
+        },
+        Row {
+            name: "a function that fails, its own line below and its caller's",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24\", { port: 19645 })\n\nfunction read(t) {\n  const parsed = JSON.parse(t)\n  ++state.inner\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            // JavaScript throws in the function, and nothing below runs in it or in its caller.
+            // Since S2 (2b, 2026-11-26) the function's failure ends its caller as a throw does,
+            // and the route answers the failure's 500; only what it does is compared.
+            answer: false,
+            javascript: "does nothing",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24-long\", { port: 19646 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.inner\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
+                "answers \"failed\"",
+            )),
+        },
+        Row {
+            name: "a function whose step that can fail is under an if that doesn't hold",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-27\", { port: 19649 })\n\nfunction maybe(go, t) {\n  if (go) {\n    const p = JSON.parse(t)\n    state.p = p\n  }\n  state.fn = \"ran\"\n  return 1\n}\n\nroute.post(\"/go\", (req) => {\n  const got = maybe(req.json.go, req.json.text)\n  return \"end\"\n})\n",
+            request: r#"{"go":false,"text":"{bad"}"#,
+            // Not reached, the parse doesn't run, so it doesn't fail (S2 2b: a function's, as a
+            // route's since 2a).
+            answer: true,
+            javascript: "answers \"end\"; writes fn = \"ran\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "an action whose step fails, with a line below it",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-25\", { port: 19647 })\n\nexport const pay = action((input) => {\n  const parsed = JSON.parse(input.text)\n  ++state.n\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            // JavaScript throws in pay, and its line below doesn't run (S2 2b). What a starter
+            // sees of a run that failed is Holon's own (§8.4), so only what it does is compared.
+            answer: false,
+            javascript: "starts pay",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a try with a finally and no catch, its step failing",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-26\", { port: 19648 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            // JavaScript doesn't catch the failure: the finally's line runs, then the route ends,
+            // the line below the try not run. The route answers the failure's 500 (S2 2b); only
+            // what it does is compared.
+            answer: false,
+            javascript: "writes fin = 1",
+            today: Today::AsJavascript,
+            long: None,
         },
         Row {
             name: "a list's function that starts something, the list read only in a branch not taken",
@@ -299,7 +358,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"c":false}"#,
             answer: true,
             javascript: "answers \"no\"; reads notes",
-            today: Today::Differs(&AN_UNUSED_READ_IS_NOT_ASKED, "answers \"no\""),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -310,7 +369,7 @@ fn rows() -> Vec<Row> {
             // question (B), so only what it does is compared.
             answer: false,
             javascript: "starts ping; writes pinged = 1",
-            today: Today::Differs(&A_LISTS_FUNCTION_GOES_PAST_A_FAILURE, "starts ping, ping; writes pinged = 1, pinged = 2"),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -328,7 +387,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"text":"[\"a\",\"b\"]"}"#,
             answer: true,
             javascript: "answers \"bad\"",
-            today: Today::Differs(&A_REVIVERS_NOTHING_IS_NULL, "answers \"[null,1]\""),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -374,6 +433,117 @@ fn rows() -> Vec<Row> {
             answer: true,
             javascript: "answers \"bad\"",
             today: Today::WaitsForTheOwner(OWN_LINE_FAILURE_RUNS_THE_CATCH, "answers \"end\""),
+            long: None,
+        },
+        Row {
+            name: "a finally that writes what its try failed to make",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-28\", { port: 19650 })\n\nroute.post(\"/go\", (req) => {\n  let p\n  try {\n    p = JSON.parse(req.json.text)\n  } finally {\n    state.got = p\n  }\n  return \"end\"\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers 500; writes got = undefined",
+            today: Today::Differs(&A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE, "answers 500"),
+            long: None,
+        },
+        Row {
+            name: "a function's try with a finally and no catch, its parse under an if failing",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31\", { port: 19653 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json)\n  return got\n})\n",
+            request: r#"{"go":true,"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers 500; writes f = 1",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31-long\", { port: 19654 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read({ go: false, text: req.json.text })\n  return got\n})\n",
+                "answers \"skipped\"; writes f = 1",
+            )),
+        },
+        Row {
+            name: "a field read of what a function returned, the function returning one name",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-29\", { port: 19651 })\n\nfunction read(t) {\n  const p = JSON.parse(t)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  return got.p\n})\n",
+            request: r#"{"text":"{\"p\":5}"}"#,
+            answer: true,
+            javascript: "answers \"5\"",
+            today: Today::Differs(&A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE, "answers \"{\\\"p\\\":5}\""),
+            long: None,
+        },
+        Row {
+            name: "a function returning a record of one field",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-30\", { port: 19652 })\n\nfunction plain(t) {\n  const n = t + \"!\"\n  return { p: n }\n}\n\nroute.post(\"/go\", (req) => {\n  const got = plain(req.json.text)\n  return got\n})\n",
+            request: r#"{"text":"a"}"#,
+            answer: true,
+            javascript: "answers \"{\\\"p\\\":\\\"a!\\\"}\"",
+            today: Today::Differs(&A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD, "answers \"a!\""),
+            long: None,
+        },
+        // S2 2e: `catch (e)` gives what failed, and a try's catch runs where a step in it failed,
+        // whether or not what the try returns says so.
+        Row {
+            name: "catch (e) answering the name of what failed",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-32\", { port: 19655 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = JSON.parse(req.json.text)\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"SyntaxError\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "typeof of a parse that fails, in a try",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-33\", { port: 19656 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n",
+            request: r#"{"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"caught\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "catch (e) of a parse in a branch of a choice",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-34\", { port: 19657 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+            request: r#"{"raw":true,"text":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"SyntaxError\"",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\n\nflow(\"reached-34-long\", { port: 19658 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = !req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+                "answers \"{bad\"",
+            )),
+        },
+        Row {
+            name: "the second of two parses failing, the catch writing the name of what failed",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-35\", { port: 19659 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const a = JSON.parse(req.json.a)\n    state.a = a\n    const b = JSON.parse(req.json.b)\n    return \"both\"\n  } catch (e) {\n    state.err = e.name\n    return \"bad\"\n  }\n})\n",
+            request: r#"{"a":"1","b":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"bad\"; writes a = 1, err = \"SyntaxError\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        // S2 2e: a throw is a step that fails where it is reached.
+        Row {
+            name: "a throw nothing catches, in a route",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36\", { port: 19660 })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
+            request: r#"{"bad":true}"#,
+            answer: true,
+            javascript: "answers 500; writes before = 1",
+            today: Today::AsJavascript,
+            long: Some((
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36-long\", { port: 19661 })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (!req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
+                "answers \"fine\"; writes after = 1, before = 1",
+            )),
+        },
+        Row {
+            name: "a function's throw, caught by its caller with catch (e)",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-37\", { port: 19662 })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    return check(req.json.n)\n  } catch (e) {\n    return e.name + \": \" + e.message\n  }\n})\n",
+            request: r#"{"n":5}"#,
+            answer: true,
+            javascript: "answers \"Error: over 5\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function's throw nothing catches, a write below its call",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-38\", { port: 19663 })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  const n = check(req.json.n)\n  ++state.c\n  return n\n})\n",
+            request: r#"{"n":5}"#,
+            answer: true,
+            javascript: "answers 500",
+            today: Today::AsJavascript,
             long: None,
         },
     ]
@@ -749,6 +919,108 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A canvas's shape the text can't write, owed by name (S2 step 2a, 2026-11-25): past a step that
+/// can fail outside a `try`, the lines below are reached only where it didn't fail, and the text
+/// says that by line order alone. A doing step the canvas ties beside such a step (made whether or
+/// not it fails) has no line to go on, and waits for the piece rule of S2 step 7, which the owner
+/// decides on examples first. Two such shapes are not pieces but texts, whose graph the printer
+/// writes back as they are written (2b2, 2026-11-26): a `try` with a `finally` and no catch, the
+/// `finally`'s lines beside the failure; and in a function a doing line above a step that can fail.
+pub(super) const INDEPENDENT_PIECES_WAIT: &str = "independent pieces wait for the piece rule (S2 step 7, Promise.allSettled)";
+
+/// The flow unit a document deploys as.
+fn unit_of(doc: &holon_author::builder::FlowDocument) -> String {
+    let mut store = holon_core::MapResolver::new();
+    holon_author::text::restore(doc, &mut store, &holon_author::composites::Names::new());
+    let port = doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
+    holon_author::flow::flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| format!("{h:?}")).expect("the flow builds")
+}
+
+/// A wire a person moves: `(to, i, from, j)` moves the trigger of the `i`-th node named `to` onto
+/// what the `j`-th named `from` is triggered by.
+type Rewire<'a> = (&'a str, usize, &'a str, usize);
+
+/// `text` read, then rewired as a person moves a wire, by each of `moves` ([`Rewire`]).
+fn rewired(text: &str, moves: &[Rewire]) -> (holon_author::lang::Lowered, holon_author::builder::FlowDocument) {
+    let l = holon_author::lang::ts::compile(text).expect("read");
+    let mut canvas = l.doc.clone();
+    for (to, i, from, j) in moves {
+        let nth = |name: &str, k: usize| canvas.nodes.iter().filter(|n| n.data.name == name).nth(k).unwrap_or_else(|| panic!("no {name} #{k}")).id.clone();
+        let (t, f) = (nth(to, *i), nth(from, *j));
+        let (src, handle) = canvas.edges.iter().find(|w| w.target == f && w.input() == "trigger").map(|w| (w.source.clone(), w.source_handle.clone())).expect("its trigger");
+        for w in canvas.edges.iter_mut().filter(|w| w.target == t && w.input() == "trigger") {
+            w.source = src.clone();
+            w.source_handle = handle.clone();
+        }
+    }
+    (l, canvas)
+}
+
+/// **Guards:** a doing step the canvas wires beside a step that can fail, where no JavaScript text
+/// makes that graph, is refused in the piece rule's words ([`INDEPENDENT_PIECES_WAIT`]), never
+/// written as another flow nor printed without end: two independent pieces (a parse and its send,
+/// twice, side by side), a piece beside a parse inside an `if` (its hold past the parse left read
+/// by nothing), and an action's send moved beside its parse (the link it was tied to left read by
+/// nothing). And the one shape that is a text an author writes, a send beside a parse in a route,
+/// is written as that text, `try { … } finally { send }`, which is the canvas's own flow, prints
+/// the same twice and runs as JavaScript runs it.
+///
+/// **Why:** the owner decides the piece rule on examples first (piece-examples, 2026-11-26): the
+/// printer writes a piece only where the text forces it. Before 2b2 the second shape looped the
+/// printer until memory ran out, and the third was refused as "the input value of has_value
+/// isn't wired".
+///
+/// **If it fails:** a refusal in other words means a shape lost its sentence; a text for a refused
+/// shape means a piece is written that no text makes (read whether it is the canvas's flow); a text
+/// other than the `finally` for the first means the forced writing changed.
+#[test]
+fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
+    use holon_author::lang::print;
+    let head = "import { action, flow, route } from \"holon\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { port: 19644 })\n\n";
+    let refused: [(&str, String, &[Rewire]); 3] = [
+        (
+            "two independent pieces",
+            format!("{head}route.post(\"/go\", (req) => {{\n  const a = JSON.parse(req.json.a)\n  audit.send({{ a }})\n  const b = JSON.parse(req.json.b)\n  other.send({{ b }})\n  return \"end\"\n}})\n"),
+            &[("json_parse", 1, "json_parse", 0), ("channel_send", 0, "json_parse", 0), ("channel_send", 1, "json_parse", 0)],
+        ),
+        (
+            "a piece beside a parse inside an if",
+            format!("{head}route.post(\"/go\", (req) => {{\n  if (req.json.go) {{\n    const p = JSON.parse(req.json.text)\n    audit.send({{ after: 1 }})\n  }}\n  return \"end\"\n}})\n"),
+            &[("channel_send", 0, "json_parse", 0)],
+        ),
+        (
+            "an action's send beside its parse",
+            format!("{head}export const pay = action((input) => {{\n  const p = JSON.parse(input.text)\n  audit.send({{ after: 1 }})\n  return \"done\"\n}})\n"),
+            &[("channel_send", 0, "json_parse", 0)],
+        ),
+    ];
+    for (name, text, moves) in &refused {
+        assert!(holon_author::lang::compile(text).is_ok(), "{name}: the text's own graph writes back");
+        let (l, canvas) = rewired(text, moves);
+        match print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names) {
+            Err(e) => assert!(e.contains(INDEPENDENT_PIECES_WAIT), "{name}: refused in other words: {e}"),
+            Ok(written) => panic!("{name}: written, where no text makes it:\n{written}"),
+        }
+    }
+    let text = format!("{head}route.post(\"/go\", (req) => {{\n  const p = JSON.parse(req.json.text)\n  audit.send({{ after: 1 }})\n  return \"end\"\n}})\n");
+    // The send tied where the parse is, the request: made whether or not the parse fails.
+    let (l, canvas) = rewired(&text, &[("channel_send", 0, "json_parse", 0)]);
+    let written = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).unwrap_or_else(|e| panic!("refused: {e}"));
+    assert!(written.contains("} finally {\n    audit.send({ after: 1 })"), "{written}");
+    assert!(holon_author::lang::compile(&written).is_ok(), "the finally writes back: {:?}", holon_author::lang::compile(&written).err());
+    // Read again, it is the canvas's flow, and written again, the same text.
+    let again = holon_author::lang::ts::compile(&written).expect("read again");
+    assert_eq!(unit_of(&again.doc), unit_of(&canvas), "the text is another flow than the canvas's:\n{written}");
+    let rewritten = print(Some("pieces"), &again.doc, &mut holon_core::MapResolver::new(), &Default::default(), &again.names).expect("written again");
+    assert_eq!(written, rewritten);
+    // And it runs as JavaScript runs it.
+    let state = claims_state("");
+    let (host, _hits) = counting_server();
+    let slug = deploy_text(&state, &written, &host);
+    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{bad"}"#, true), "answers 500; sends audit");
+    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{}"}"#, true), "answers \"end\"; sends audit");
+}
+
 /// **Guards:** a loop is refused, in plain words, as the language says (docs/LANGUAGE.md: until
 /// the L4's slice 6 a loop is refused): the reached rule has no loop to reach into.
 #[test]
@@ -776,21 +1048,17 @@ enum Column {
 
 /// Each debt's column.
 const COLUMNS: &[(&str, Column)] = &[
-    (A_CHOICES_TEST_IS_READ_PAST_A_RETURN.name, Column::Reached),
-    (A_READ_IS_ASKED_PAST_A_RETURN.name, Column::Reached),
-    (A_LINE_AFTER_A_FAILURE_RUNS.name, Column::Reached),
-    (AN_UNUSED_READ_IS_NOT_ASKED.name, Column::Reached),
-    (A_LISTS_FUNCTION_GOES_PAST_A_FAILURE.name, Column::ListOrder),
-    (A_REVIVERS_NOTHING_IS_NULL.name, Column::ListOrder),
     (A_FOLD_STOPS_AT_NOTHING.name, Column::ListOrder),
     (A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING.name, Column::Value),
+    (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),
+    (A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE.name, Column::Value),
+    (A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD.name, Column::Value),
 ];
 
 /// The rows whose difference site runs don't read yet, by name, and why. The list only shrinks:
 /// a row on it that shows its difference fails, to be taken off.
 const NOT_READ_YET: &[(&str, &str)] = &[
     ("a list's function that starts something and then fails, on the first item", "list order"),
-    ("a reviver that fails on an item, in a try", "list order: a function JSON.parse calls per item"),
     ("a reduce that adds a start's handle to a text", "list order"),
 ];
 
@@ -849,7 +1117,7 @@ fn every_site_is_reached_as_its_row_says() {
             }
         }
     }
-    println!("samples: {past_nothing} site runs past a line that gave nothing (\"{}\")", A_LINE_AFTER_A_FAILURE_RUNS.name);
+    println!("samples: {past_nothing} site runs past a line that gave nothing (`PAST_NOTHING`)");
     // Every row of the table, on its request.
     let names: Vec<&str> = rows().iter().map(|r| r.name).collect();
     for (name, _) in NOT_READ_YET {

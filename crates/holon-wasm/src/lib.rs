@@ -1,5 +1,7 @@
 //! holon-wasm — the WASM bridge (P4.2).
 //!
+//! **Marks:** docs/engineering/components/holon-wasm.md#5
+//!
 //! Exposes `holon-core`'s pure operations to JavaScript so the editor runs the **same** core,
 //! compiled to wasm32 — one evaluator, one encoder, never a second (I5/I2). Depends on the pure
 //! crates only, `holon-core`, `holon-author` (the language, the canvas's operations, the samples)
@@ -332,10 +334,12 @@ pub fn passes_extra_primitives() -> Vec<String> {
 }
 
 /// Whether leaf `name`, tied to a trigger, is made when the trigger arrives whatever reads its
-/// answer (core's `made_when_tied`): a replay starts from it, as the run does.
+/// answer (core's `tied_as_a_call`, `reviver` whether its `fn` is set): a replay starts from it,
+/// as the run does.
 #[wasm_bindgen]
-pub fn made_when_tied(name: &str) -> bool {
-    holon_core::made_when_tied(name)
+pub fn made_when_tied(name: &str, reviver: bool) -> bool {
+    let params = if reviver { vec![holon_core::Param::frozen("fn", "set")] } else { vec![] };
+    holon_core::tied_as_a_call(name, &params)
 }
 
 /// Whether a step is held back, so core doesn't run it (core's `held`, the one rule): `leaf` is
@@ -1770,7 +1774,8 @@ fn check_signature_parity() {
     let mac = txt("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
     assert_eq!(run("hmac_sha256", &[txt("Jefe"), txt("what do ya want for nothing?")]), vec![Some(mac.clone())]);
     assert_eq!(run("sha256", &[txt("abc")]), vec![Some(txt("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))]);
-    assert_eq!(run("base64", &[txt("foobar")]), vec![Some(txt("Zm9vYmFy"))]);
+    // Its failure (core's `failed`) beside it: none, as it encoded.
+    assert_eq!(run("base64", &[txt("foobar")]), vec![Some(txt("Zm9vYmFy")), None]);
     assert_eq!(run("hex", &[txt("foobar")]), vec![Some(txt("666f6f626172"))]);
     assert_eq!(run("secure_equals", &[mac.clone(), mac]), vec![Some(Value::Boolean(true))]);
     // And split, which takes a signature header apart.

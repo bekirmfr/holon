@@ -317,3 +317,112 @@ Known, and not yet covered:
 10. The plan against the walk on generated graphs draws only `add`, `subtract`, `divide` and
     `guard`, with fixed inputs: nested composites, folds and maps, `coalesce`, text and drawn
     inputs (NaN, `-0`, absent) are held only by the samples (G4).
+
+## 5. Working on a grid
+
+A fix loop runs only what the change touches; the complete round runs before the commit.
+
+### Some rows alone: `HOLON_GRID_ONLY`
+
+The grids (the handler grid of each block in `semantics.rs`, its sites, the list grid, the waits
+grid) take `HOLON_GRID_ONLY="key=value;key=value"`: only the rows whose fields have those values
+run, each checked as in the whole grid. A row's fields:
+
+| Grid | Keys |
+|---|---|
+| handler grids, sites | `shape`, `mark`, `condition` |
+| list grid | `shape`, `method`, `form`, `kind` |
+| waits grid | `above`, `wait`, `past`, `uses`, `starter` |
+
+```
+HOLON_GRID_ONLY='shape=before a return;condition=notes[req.json.k] === "v"' \
+  cargo test -p holon --bin holon -- --ignored --exact --nocapture \
+  tests::semantics::a_clocks_handler_does_what_its_text_says
+```
+
+Each failing row ends with the value that reruns it alone (`[rerun alone: HOLON_GRID_ONLY='…']`).
+A key the grid doesn't have, or values no row has, fail at once. Such a run is a partial round:
+it says so in a banner at its start and its end, and skips what needs the whole grid (a debt or
+a known fault still seen somewhere, the grid's size, every kind of finding still shown). It fails
+under CI (`CI` set), so it never stands for a complete round there; a check script runs the
+grids with `env -u HOLON_GRID_ONLY`. The 35 clock rows above take 10 s; the nine full grids
+together took 65 minutes (debug, 2026-11-28).
+
+### The complete round's grids: `--profile grids`
+
+The grids run in the `grids` profile (the workspace's `Cargo.toml`): release's optimisation with
+the debug build's own checks kept for the workspace's crates (`debug_assert!`, overflow checks),
+so a grid run there catches what a run in debug catches. The dependencies' debug assertions stay
+off: on under optimisation, they overflowed a test thread's 2 MiB stack
+(`a_flow_reads_and_writes_bound_folders_and_its_runs_verify` and the small grids, 2026-11-28;
+plain release, release with overflow checks, and the checks on for the workspace alone all
+passed). Which dependency is unchecked. Give it its own target folder, as it builds apart:
+
+```
+CARGO_TARGET_DIR=…/hg cargo test -p holon --bin holon --profile grids -- --ignored --exact …
+```
+
+Times on this machine (16 cores, 2026-11-28, each alone unless said):
+
+| What | debug | `grids` profile |
+|---|---|---|
+| A fresh build of the workspace's tests | (incremental, 133 s) | 639 s |
+| The small grids (nine) | 1,143 s | 190 s (172 s with 16 workers) |
+| The full grids (nine) | 3,917 s | 2,341 s (1,859 s with 16 workers) |
+| The full route grid alone (84,000 runs) | — | 117 s |
+| `audit_leaves` | 279 s | 142 s |
+| The server's unit tests | 292 s | 84 s |
+| `printer_ends` | 251 s | 216 s |
+
+The full grids gain less than the small ones because the nine run at once, each with its own
+workers, on the same cores: the route grid takes 117 s alone and 1,930 s beside the others. `HOLON_GRID_WORKERS=N`
+sets a grid's workers (default: the cores, at most 8).
+
+### The machine's ports
+
+A connection a grid's run opens takes one of the machine's outgoing ports (16,384 here, from
+49152), and a connection closed the plain way keeps its port two minutes after (TIME_WAIT). A
+grid's runs talk to the tests' far sides (the counting server, the queue and mail stand-ins): the
+full route grid's 84,000 runs make 4,640 calls, 2,631 queue requests and 2,630 mails (alone, in
+two minutes), and each grid prints its count. The grids' own requests to the server go in process
+and open none, but for the websocket grid's: a connection a message, 85,240 of them. While the far
+sides closed the plain way, the nine grids run fast held every port, a call failed to connect (os
+error 10048, `AddrInUse`, shown by a probe of the counting server: 6,497 of 43,000 calls in 20 s),
+and other work on the machine could not connect either. So every far side of the tests ends a
+connection with a reset once its client has closed (tests.rs `close_without_time_wait`,
+`serve_closing`; the SMTP sink; the websocket grid's client): no side keeps it in TIME_WAIT, and no
+answer is lost, since the client has read it whole before it closes. A grid then holds a port only
+while a connection is open: at most its workers times a run's calls at once to one host (6), plus a
+websocket each, some 900 for the nine grids at 16 workers, whatever the speed. Checked: the full
+route grid alone left no TIME_WAIT at its far sides' ports (sampled every 10 s), where before the
+change it left 8,400 and rising; all nine full grids together then left the machine at 113 to 2,205
+TIME_WAITs, nearly all other work's, and 622 once at a stand-in of their own as they began. A test
+that adds a far side of its own ends its connections the same way. The tests leave the machine's
+TCP settings (port range, wait) as they are.
+
+### The marks: what a group of tests holds true
+
+Every group of tests names the documents it holds true, in a `**Marks:**` line at its head: a
+document under docs/ and a heading in it, by the heading's number or its words, several parted
+by `;`:
+
+```
+//! **Marks:** docs/LANGUAGE.md#6; docs/engineering/themes/testing.md#5
+```
+
+A group is an integration-test file (`crates/*/tests/*.rs`), a module of the server's tests
+(`crates/holon/src/tests.rs` and each `crates/holon/src/tests/*.rs`), a crate's tests in its own
+source (marked at the crate's root, `lib.rs` or `main.rs`), or the vendored tiny_http (marked in
+its `PATCHED.md`). A group with no mark, or a mark naming a document that isn't there, one marked
+`holon:dev-phase-only`, or a heading the document lacks, fails
+`cargo test -p holon-author --test marks`. A group's **Guards:** notes stay as they are; its mark
+says which documents they hold true. The groups of one mark, each with the command that runs it:
+
+```
+HOLON_MARK=docs/LANGUAGE.md#6 cargo test -p holon-author --test marks -- --nocapture
+```
+
+A document alone (`HOLON_MARK=docs/LANGUAGE.md`) takes all its headings. A mark on each single
+test is left for later; the editor's tests (vitest, Playwright) are not marked yet either.
+.github/what-changed.sh still decides by its file rules, not by marks: a document changed runs no
+test, and a test's mark doesn't make the files it reads run it.

@@ -7,6 +7,9 @@
 //! of it). Each reader a source reaches answers 500 in fixed words, with no place on the server's
 //! disk, and the admin's warnings name the cause the moment it has answered; the others answer as
 //! they did. Readable again, every reader answers as it did, and the warning goes.
+//!
+//! **Marks:** docs/engineering/capabilities/run-records-and-verify.md#Keeping and cutting back;
+//! docs/engineering/themes/resilience.md#G11
 
 use super::*;
 use crate::recorder::{Log, LogCell, RUNS_UNREAD, RUNS_UNREAD_AT_START};

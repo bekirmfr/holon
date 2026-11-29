@@ -701,7 +701,8 @@ mod tests {
         let signs = marks_of(include_str!("../samples/sign-payload.holon.ts"));
         assert_eq!(signs.into_values().collect::<Vec<_>>(), vec![vec!["answers its caller with a hash or signature made with the secret \"signing_key\"".to_string()]]);
         let echoed = marks_of(include_str!("../samples/echoed-key.holon.ts"));
-        assert_eq!(echoed.get("passed"), Some(&vec!["sends what is answered to the secret \"demo_key\" to https://postman-echo.com".to_string()]), "{echoed:?}");
+        // The second request is `sent` (a try around it reads its failure into `passed`).
+        assert_eq!(echoed.get("sent"), Some(&vec!["sends what is answered to the secret \"demo_key\" to https://postman-echo.com".to_string()]), "{echoed:?}");
 
         // A database read the key is a parameter of: the key goes to the database.
         let license = marks_of(include_str!("../samples/license-check.holon.ts"));

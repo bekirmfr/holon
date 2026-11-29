@@ -2,6 +2,252 @@
 
 ## Unreleased
 
+- **A file sent where the connection fails says the connection failed, not that the file
+  changed.** In `await api.put("/up", { file: files.file("a.txt") })`, a host that refused the
+  connection made the call fail with `fetch failed (changed)` and the record said "the file
+  changed while it was sent", though nothing of the file was read and it hadn't changed. Now it
+  fails as any call that can't connect does: `fetch failed (connect)`, the record saying what the
+  connection met. A file that changes, or ends early, while it is sent still fails as `changed`.
+  Who notices: a flow that tells the two apart, and whoever reads its runs.
+
+- **A read that can't be done fails its line, as a request with no answer does.** In
+  `notes[req.query.k] = "seen"; return inbox[req.query.n] ?? "NOTHING"`, a file past the size limit
+  used to end the whole run: nothing it did stayed, no `try` could catch it, and the route answered
+  500 "a file this flow reads couldn't be read: its run log says why", the note not written. Now
+  the read fails on its line, as `fetch` does: outside a `try` the handler ends there with the
+  lines above it kept (the note stays written), and a route answers 500 `{"error": "the file read failed
+  (too_large)"}` as it answers any failure; inside one, `catch (e)` reads `e.message`. This holds
+  for every read of a file, a database and a collection, whatever kept it from being done: not
+  granted, not bound, a name leading out of its folder, past a limit, not text, the disk, the
+  database out of reach or refusing the query. The words are fixed for each kind, `the file read
+  failed (`, `the database read failed (` or `the collection read failed (` and the kind
+  (`not_granted`, `not_bound`, `bad_name`, `too_large`, `too_many`, `not_text`, `io`, `not_kept`,
+  `bad_query`, `connect`, `query`, `wrong_kind`); what the disk or the engine said stays in the
+  run's record of the read. A read that finds nothing is no failure, as before: a missing file, no
+  row from `one()`, a missing collection item has no value, `query` gives `[]` and an empty listing
+  `{}`. A collection the flow isn't granted, or whose store fails, used to read as nothing; it now
+  fails too. A run whose read failed is no longer run again four times as if a row it read had
+  changed: it fails once. And a read is now asked where its line is reached, as JavaScript asks
+  it: not below a `return` that answered (it used to be asked there), and asked where its value is
+  used only in a branch not taken, or by nothing at all, as the test of a clock's last `if
+  (notes[k] === "v") return` (it used to be skipped). Fixed with it: in a `try`, a read that finds
+  nothing followed by `??` made the route answer 404 where it answers the `??`'s value outside one.
+  Who notices: a flow whose route answered the old 500 words, or that counted on a read failing the
+  whole run; it now keeps what it did above the read, and may catch it.
+
+- **A run that goes on after a wait and has to run again sends nothing twice.** An action that
+  reads a price, calls `/before` with it, waits for an event or an approval, then calls `/slow`
+  with it, runs again when the price changes while `/slow` is out. It used to send `/before` a
+  second time, with the new price, before it failed at `/slow`; now that try holds back the call
+  before the wait too, and the run fails at once, held back, keeping nothing, each far side asked
+  once. The same after a restart. A price that changes while the run waits still sends `/before`
+  again when the run goes on, with the new price, as before. Who notices: the far side of such a
+  call, asked once where it was asked twice; the run's answer and what it keeps are unchanged.
+
+- **A request that gets no answer fails, as `fetch` does in JavaScript.** In
+  `const r = await rates.get("/latest"); return { status: r.status }`, a host whose name doesn't
+  resolve used to give the flow an answer, `{status: 0, error: "dns", message}`, and the route
+  answered 200 `{"status": 0}`. Now the request fails, whatever kept the answer away: the name
+  doesn't resolve, nothing answers, it takes too long, or Holon won't send it (a host not
+  granted, a private address, a body or a reply past the limits, a secret bound for another
+  host). Outside a `try` the handler ends at that line and a route answers 500
+  `{"error": "fetch failed (dns)"}`; inside one, `catch (e)` reads `e.message`,
+  `"fetch failed (dns)"`. The words are fixed for each kind, `fetch failed (` and the kind
+  (`dns`, `connect`, `timeout`, `blocked_host`, `too_large`, …), and what the network said stays
+  in the run's record of the call. An answer with a status is still a value, any status: a 404 or
+  a 503 is read from `r.status` as before. The `chess`, `dexpaprika` and `echoed-key` samples
+  now catch it where they used to read `status === 0` or `error`; in `restock`, a line whose
+  request gets no answer ends the order there, as `map` stops at a callback that throws: the
+  lines after it aren't asked and the route answers 500. Calls between flows answer as before.
+  Since a request can fail, what is written after it waits for its answer, a wait too: in an
+  action with `await event("go")`, then a request, then `await event("next")`, the run used to
+  wait at both from the start and hand out both tokens; now it waits at `go`, and reaches `next`,
+  with its token, once the request is answered, as JavaScript awaits in turn. Two waits in a row
+  still wait together. Who notices: a flow that reads `r.status === 0` or `r.error` after a
+  request; it now needs a `try` around the request, or its route answers 500 where it used to
+  answer its own way. And a flow that hands out the token of a wait written after a request when
+  the run starts: the token isn't there yet.
+
+- **A list method stops at the item whose function fails, and fails its line.** In
+  `req.json.map((t) => JSON.parse(t).k)`, or `items.map((x) => go(x))` where `go` parses, an item
+  whose parse failed used to give nothing there while the method went on to the items after it:
+  a route returning the list answered 404, one that didn't read it answered 200, and what the
+  function did for each later item (a start of an action, a request, a write) was made too. Now
+  it runs as JavaScript's throw goes through `map`: no item after the one that failed is
+  applied, what the items before it did is kept, and the line holding the method fails as any step that can fail does, so the route
+  answers 500 with the step's words (`{"error": "JSON.parse: the text is not valid JSON"}`), a
+  clock's or a queue's run is a failed run, and a `try` around the line catches it. The same holds
+  for `filter`, `find`, `some`, `every`, `reduce`, `toSorted` and `Object.groupBy`'s function,
+  and for `JSON.parse`'s reviver and `JSON.stringify`'s replacer, which used to leave `null`
+  where they failed and go on.
+  On the canvas the method's step has an output `failed`, before `did`. A `try` around a line
+  with such a method, or one in an `if` with a line below it, deploys; before, some such texts
+  were refused at deploy as reading "as another flow". Who notices: a flow whose list function
+  can fail on some items: where it answered 404 or 200 for such a request, it answers 500,
+  and an action the function starts is started for the items up to the failing one only.
+
+- **A step that can fail inside an `if`, or above a branch that calls a function, deploys.**
+  A route with `if (req.json.c) { const parsed = JSON.parse(req.json.text); ++state.w }`, or with
+  `const got = req.json.c ? rec("a") : undefined` below a `JSON.parse`, used to be refused at
+  deploy: "written back from its steps, this text reads as another flow". Now it deploys and runs
+  as JavaScript runs it: where the text isn't JSON the route answers 500 and neither the write
+  nor the call is made; where it is, both are. A line is also read left to right: in
+  `state.total = JSON.parse(text).n` or `audit.send(JSON.parse(text))` the write or the send isn't
+  reached where that line's own parse fails, so the run's record no longer lists it as held for a
+  value that didn't arrive, as it lists nothing below a `return`. Who notices: an author whose
+  text put a step that can fail in one of these places, refused before; nothing that deployed
+  before answers differently.
+
+- **What a secret only steers is kept, and said.** In
+  `if (text_length(k) > 10) { ++state.long }`, or below `const t = base64(k)` (which fails on a
+  character past Latin-1), the write used to be refused, and `holon check` said "would write its
+  state "long" as the secret "k" decides: the host refuses it". The same held for a send, a mail,
+  a start of another flow's action, and a write of a text a test chose
+  (`state.mode = k.startsWith("live_") ? "live" : "test"`). Now each is made and kept, as it is in
+  JavaScript, because it carries nothing of the secret; `holon check`, the canvas and the deploy
+  (beside what it may do) say so instead: "may write its state "long" as the secret "k" decides:
+  it carries nothing of the secret, and whoever reads what the run did sees which way it went".
+  A value computed from the secret is hidden as before: the test's true or false answered,
+  written or logged, a part of the secret, its length. A run whose test of the secret only steers
+  (`k.startsWith("live_")`, negated, with `&&` or `||`, or returned by a function) is whole: its
+  true or false, its steps and its answer are in its record, and `holon verify` runs it again; one
+  that also computes a number from the secret (`text_length(k)`) still withholds that number in
+  its record, as before, since no mark stands for a number. A handler that fails where the secret decides (a step's fixed words, or a throw whose
+  words the author wrote) is listed as failed with its reason, and a route's 500 and its reason
+  are in the record. An answer the secret reaches or only chooses still asks its approval at
+  deploy. The `basic-auth` sample builds its header in place again, without a `try`.
+  Who notices: a flow that writes, sends or starts something under a test of a secret or below a
+  step a secret can make fail; that is now made, and the state, the records and the other flow's
+  log show which way the secret went. Anyone who reads them should be someone the flow's owner
+  means to tell that.
+
+- **A canvas is written as text only when that text runs as the canvas does.** Rewire a step on
+  the canvas so that no line of text can say it (for example, in the `cache-aside` sample, wire
+  the `JSON.parse` of the fetched id straight from the request, out of the branch that fetches
+  only for a name with no id yet), and the text pane used to show a text anyway: one that fetches
+  on every request, which, saved and deployed, would run another flow than the canvas shows. Now
+  the text is read back as it is written and compared with the canvas; when they differ, the pane
+  says so instead of showing a text: "the text written for this canvas would read back with
+  http_request's trigger (line 10) wired otherwise than the canvas has it, and run another flow
+  than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the
+  step you moved onto the step written above it". A canvas that doesn't build, whose text would,
+  is refused the same way, with its own mistake. An agent's prints go through the same check, and
+  the code change shown before a deploy is left out when the canvas is refused. Who notices: someone who rewires a canvas into a shape the text
+  can't write; before, they got a wrong text, now a refusal. Writing a canvas as text takes about
+  half as long again (the largest sample, chess, 98 ms to 144 ms natively).
+
+- **A line that fails ends its handler, as a throw does in JavaScript.** In
+  `const order = JSON.parse(req.body); ++state.orders; return "kept"`, a body that isn't JSON used
+  to count the order anyway and answer "kept". Now nothing below the failing line runs, and the route
+  answers 500 with the step's own words: `{"error": "JSON.parse: the text is not valid JSON"}`.
+  The same holds for every step that can fail (`csv_parse`, `xml_parse`, `base64`, `uri_decode`,
+  `gunzip`, `unzip`, the JWT and PGP steps). Writes above the failing line are kept. A step in an
+  `if` that isn't entered doesn't fail, and a `try { … } catch { … }` around it catches the failure
+  as before. When the step is handed a secret, the secret decides whether it fails: the lines
+  below it run where it didn't, and what they write, send or start is kept and made, as for any
+  line, and `holon check` says the secret steers it (see "What a secret only steers is kept, and
+  said"). The `payment-batch` sample's `POST /status` now reads its XML in a `try`, so a
+  body that isn't XML still answers its 400. `idempotent` reads the processor's answer inside the
+  `if` that called it, and `statement-archive` reads an archived statement in a `try`, so a replay
+  and a delivery not archived answer as before.
+  Who notices: a route with a step that can fail outside a `try`, and lines below it that write,
+  send or answer; for a body the step can't read, they no longer run and the caller gets 500, not
+  the route's answer. So does a route that reads a call's answer the run didn't get (its secret
+  not set yet, so the call is held): it answers 500 `JSON.parse: nothing to read` where it
+  answered 404.
+  The same holds in every other handler (a clock, a queue, a file, a mail, a feed, a socket, an
+  action) and in a function: the lines below a failing step don't run. A function's failure ends
+  its caller too, as an exception goes on up in JavaScript: in
+  `function read(t) { const p = JSON.parse(t); ++state.inner; return p }` called by a route as
+  `const got = read(req.json.text); ++state.n; return got`, text that isn't JSON leaves both counts
+  as they were, and the route answers 500 with the parse's words. A `try` around the call catches
+  it. A `try { … } finally { … }` with no `catch` runs the `finally` and lets the failure go on, so
+  the lines after it don't run. The `dexpaprika` sample reads its answer's body in a
+  `try { … } catch { … }`, so a body that isn't JSON is still answered as its text.
+  Who notices: a handler or function with such a step outside a `try` and lines below it; for
+  text the step can't read, those lines no longer run. Flows with such a step get a new
+  fingerprint.
+
+- **`catch (e)` says what failed, and a `throw` nothing catches is a failure.** In
+  `try { const o = JSON.parse(req.body); return o.id } catch (e) { return status(400, { error: e.message }) }`,
+  `e.name` and `e.message` are what failed: `SyntaxError` and the parse's words for a body that
+  isn't JSON, `Error` and the throw's text for `throw new Error("…")`. Before, a catch could take
+  no name (`catch (e)` was refused). A `throw` outside a `try` now ends its handler and every
+  function that called it, as an exception does in JavaScript: a route whose function throws for
+  an order with no lines answered 404 and let the lines after the call run; now nothing below the
+  throw runs, writes above it are kept, and the route answers 500 with the throw's text
+  (`{"error": "an order has lines"}`). A `try` around it catches it, and `catch (e)` reads the
+  text. A `try` whose failing line still gives a value (`return typeof JSON.parse(t)`, or
+  `JSON.parse(t) ?? 0`) now runs its catch when the line fails, as in JavaScript; before, the
+  block succeeded with `"undefined"` or `0`. When the thrown text is computed from a
+  secret, `e.message` is the secret's, held as any value made from it is. Where the catch runs
+  though no line failed (a value the block makes never arrived, as `req.json.a.b` with no `a`),
+  `e` is nothing: write `e?.message ?? "…"` to answer for it, or the answer is nothing and the
+  route answers 404. Only `catch (e)` is taken: `catch ({ message })` is refused, naming
+  `catch (e)`. The `intake` sample's `/check` answers what the throw said
+  (`422 {"error":"an order has lines"}`, and `422 {"error":"not an order"}` for a body with no
+  lines at all, where both answered `422 {"error":"no value to answer with"}`), and the new
+  `error-reasons` sample shows `catch (e)`, a caught `throw` and a route whose failure nothing
+  catches. A canvas with a step that can fail under an `if` in a `try`, and a write after the
+  `if` (`try { if (x) JSON.parse(t); state.k = 1 } catch {}`), was refused as text that would run
+  another flow; it is now written, the write in a `try` of its own. The `tsconfig.json` that
+  `holon types` writes sets `useUnknownInCatchVariables` off, so TypeScript reads `e.message` in
+  a catch as Holon does.
+  Who notices: a flow with a `throw` outside a `try`; a route that answered 404 for it, or a
+  caller that went on past it, now answers 500 and stops. Flows with a `throw` get a new
+  fingerprint.
+
+- **An action whose line fails is a failed run, and fails whoever awaited it.** In
+  `export const pay = action((input) => { const p = JSON.parse(input.text); ++state.n; return p })`,
+  text that isn't JSON used to end the run with nothing to answer, a 404, and a route that ran
+  `const paid = await pay(req.json)` went on as if `pay` had answered nothing. Now the run is listed
+  as failed with the line's words (`SyntaxError: JSON.parse: the text is not valid JSON`), in
+  `holon runs`, in `holon explain` and in the editor's run list; a person who runs the action gets
+  500 with those words; and `await pay(…)` fails where it is awaited, as an awaited promise that
+  rejects does in JavaScript: the lines below it don't run, and a route answers 500
+  `{"error":"the call failed (failed)"}`. A `try` around the call catches it, and `catch (e)`
+  gives `Error` and `the call failed (failed)`: the caller learns that the action failed, not
+  why, which only the action's own run says. In `await pay(a) ?? await pay(b)`, a first call
+  that fails ends the line there, so the second isn't made, as in JavaScript. A start that isn't awaited (`pay(req.json)` alone)
+  isn't stopped by it: the lines after it run and the route answers as written, and the action's
+  run is listed as failed
+  (in JavaScript the rejection is unhandled, which Node treats as an error of the process). An action that answers a status of its own
+  outside 2xx, or that the server could not run to the end, is a failure of the call too. An
+  action whose return gives nothing (it returns a field that isn't there) is not a failure: the
+  call answers `{run}`, as an async function that returns `undefined` resolves. A clock, queue,
+  file, mail, feed or socket handler whose line fails is listed as failed with its reason the same
+  way, and does nothing else differently. In such a handler, `if (c) throw new Error("no")` fails
+  the run only where `c` holds, and the lines below it run where it doesn't. Where a secret only
+  decides whether the line fails, the run is listed as failed with its words all the same; where
+  the thrown text is built from a secret (`throw new Error("bad " + k)`), the failure's words are
+  withheld (`‹withheld: computed from a secret›`) in every run of that handler, failed or not, and
+  the run isn't marked failed in the list.
+  Who notices: a flow that awaits another flow's action that can fail (the `shop` sample awaiting
+  `billing` gets a new fingerprint, and answers as before); someone reading the list of runs,
+  where handlers that failed now say so; and a flow whose action ends on a failing line
+  (`trading-bot`'s `reconcile`, which reads an answer that didn't come, is now a failed run).
+  Flows that await an action, and actions and handlers with a line that can fail, get a new
+  fingerprint.
+- **A request's body is parsed only by a route that reads it.** `route.get("/hit", () => "hit")`,
+  sent a request with no body, used to parse that empty body as JSON anyway, and its run's steps
+  held a failed parse, `SyntaxError: JSON.parse: the text is not valid JSON`, though nothing in the
+  route reads `req.json`. Now the body is parsed only in a route that reads `req.json`, as
+  JavaScript's `await req.json()` throws only where it is called: a route that never reads it has
+  no parse in its runs, whatever is sent. The same for a websocket's `message` block: its text is
+  parsed only where the block reads `m.json`. What a route or a block answers doesn't change.
+  Who notices: someone reading a run's steps, which no longer show a parse the flow never asked
+  for. Every route and websocket block that doesn't read the parsed body gets a new fingerprint.
+
+- **The same flow is now taken or refused the same way every time.** A line like
+  `const got = (JSON.parse(req.body) ?? true) ? await pay({ text: "3" }) : "no"`, where `pay` is
+  another flow's action, was taken by `holon check` and `holon deploy` about one time in five, and
+  refused the other times with "flow_call runs whether or not json_parse before it fails…",
+  because the step that writes a flow back as text looked at the call's uses in no fixed order.
+  Now it looks at them in a fixed order, and at where the call's value goes, not where its
+  failure goes: such a line is always refused, with that message. Who notices: someone who
+  awaits another flow's action in an arm of a `?:` whose test can fail; write the call on a line
+  of its own above it. Nothing else that was taken is refused now.
+
 - **A flow is sent and kept as its text, and the server compiles it.** The editor, `holon deploy`,
   `holon flows save` and an agent through `holon mcp` send a flow's text, not its drawing; when you
   moved boxes on the canvas by hand, where each one is goes with it, compressed. The server

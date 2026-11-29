@@ -12,8 +12,12 @@
 //! - HTTPS only, with certificate checks;
 //! - the request's limits: timeouts, request, response and header sizes, redirects.
 //!
-//! A request that breaks a rule or a limit, or fails, gets a response `{status: 0, error, message}`
-//! rather than failing the run: the flow decides what to do with it.
+//! A request that breaks a rule or a limit, or fails, gets no answer: the host gives
+//! `{status: 0, error, message}` ([`failure`]), and core reads that form as the request's
+//! failure (`holon_core::call_failure`): `fetch failed (error)`, as JavaScript's `fetch` rejects,
+//! which a `try` catches and which ends the handler outside one (S2 3a). Each `error` is a word
+//! of its own, written where it is made (`failure("dns", …)`); the transport's `message` stays in
+//! the run's record of the call, not in the failure.
 //!
 //! A body is text, or a file (`http_upload`): its bytes are read from the folder as they are sent,
 //! never held whole, and must still hash to what the run's handle says.
@@ -94,13 +98,25 @@ pub(crate) enum Body<'a> {
 /// Reads through, hashing what it reads.
 struct Hashing<R> {
     inner: R,
-    hasher: std::sync::Arc<crate::sync::Mutex<blake3::Hasher>>,
+    seen: std::sync::Arc<crate::sync::Mutex<Seen>>,
+}
+
+/// What a file body's reader has given so far: its hash, how many bytes, and whether it has
+/// ended (at the file's size, or before it if the file shrank).
+#[derive(Default)]
+struct Seen {
+    hasher: blake3::Hasher,
+    bytes: u64,
+    ended: bool,
 }
 
 impl<R: Read> Read for Hashing<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let n = self.inner.read(buf)?;
-        self.hasher.lock().unwrap().update(&buf[..n]);
+        let mut seen = self.seen.lock().unwrap();
+        seen.hasher.update(&buf[..n]);
+        seen.bytes += n as u64;
+        seen.ended |= n == 0 && !buf.is_empty();
         Ok(n)
     }
 }
@@ -266,26 +282,31 @@ impl Outbound {
                     call = call.set(name, v);
                 }
             }
-            let mut sent_hash = None;
+            let mut sent_seen = None;
             let sent = match &body {
                 Some(Body::File(f)) => {
                     let reader = match f.open() {
                         Ok(r) => r,
                         Err(refused) => return refused,
                     };
-                    let hasher = std::sync::Arc::new(crate::sync::Mutex::new(blake3::Hasher::new()));
-                    sent_hash = Some(std::sync::Arc::clone(&hasher));
-                    call.set("Content-Length", &f.size().to_string()).send(Hashing { inner: reader.take(f.size()), hasher })
+                    let seen = std::sync::Arc::new(crate::sync::Mutex::new(Seen::default()));
+                    sent_seen = Some(std::sync::Arc::clone(&seen));
+                    call.set("Content-Length", &f.size().to_string()).send(Hashing { inner: reader.take(f.size()), seen })
                 }
                 Some(Body::Text(t)) if !t.is_empty() || method == "POST" || method == "PUT" || method == "PATCH" => call.send_bytes(t.as_bytes()),
                 _ if method == "POST" || method == "PUT" || method == "PATCH" => call.send_bytes(&[]),
                 _ => call.call(),
             };
-            // A file that changed while it was sent: the call fails, whatever came back.
-            if let (Some(hasher), Some(Body::File(f))) = (sent_hash, &body)
-                && hasher.lock().unwrap().finalize().to_hex().as_str() != f.hash()
-            {
-                return failure("changed", "the file changed while it was sent: it no longer hashes to the run's handle");
+            // A file that changed while it was sent: the call fails, whatever came back. A send
+            // the connection ended before the file was read through (nothing listening, a reset)
+            // is that failure, not a change: an empty hash differs from every file's.
+            if let (Some(seen), Some(Body::File(f))) = (sent_seen, &body) {
+                let seen = seen.lock().unwrap();
+                let shrank = seen.ended && seen.bytes < f.size();
+                let cut_off = matches!(sent, Err(ureq::Error::Transport(_))) && seen.bytes < f.size() && !shrank;
+                if !cut_off && (shrank || seen.hasher.finalize().to_hex().as_str() != f.hash()) {
+                    return failure("changed", "the file changed while it was sent: it no longer hashes to the run's handle");
+                }
             }
             let response = match sent {
                 Ok(response) | Err(ureq::Error::Status(_, response)) => response,
@@ -366,7 +387,8 @@ fn read_response(response: ureq::Response, limits: &Limits, forward: Option<&dyn
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return failure(if e.kind() == std::io::ErrorKind::TimedOut { "timeout" } else { "transport" }, e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return failure("timeout", e.to_string()),
+            Err(e) => return failure("transport", e.to_string()),
         }
     }
     if bytes.len() > limits.max_response_bytes {
@@ -826,6 +848,40 @@ mod tests {
         assert_eq!(field(&out, "error"), &Value::Text("too_large".into()), "a file counts as a body");
     }
 
+    /// A file sent where nothing listens fails as the connection did, not as a file that changed
+    /// (nothing of it was read, and an empty hash is no file's); a file that ends before its size
+    /// still changed, whatever the connection then did.
+    #[test]
+    fn a_file_whose_send_cannot_connect_fails_as_connect_and_a_shrunk_file_as_changed() {
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = closed.local_addr().unwrap().to_string();
+        drop(closed);
+        let limits = Limits::request_run();
+        let bytes = b"a,b\n1,2\n".to_vec();
+        let file = Bytes(bytes.clone(), blake3::hash(&bytes).to_hex().to_string());
+        let out = local(&addr).send("PUT", &format!("https://{addr}/up"), &BTreeMap::new(), Body::File(&file), &limits, None);
+        assert_eq!(field(&out, "error"), &Value::Text("connect".into()), "{out:?}");
+
+        /// A file that says it is longer than it reads.
+        struct Shrunk(Vec<u8>, String);
+        impl FileBody for Shrunk {
+            fn size(&self) -> u64 {
+                self.0.len() as u64 + 4
+            }
+            fn hash(&self) -> &str {
+                &self.1
+            }
+            fn open(&self) -> Result<Box<dyn Read + Send + '_>, Value> {
+                Ok(Box::new(&self.0[..]))
+            }
+        }
+        let addr = serve(|line| ok(&format!("got {line}")));
+        let shrunk = Shrunk(bytes.clone(), blake3::hash(&bytes).to_hex().to_string());
+        let limits = Limits { request_timeout: std::time::Duration::from_secs(5), ..Limits::request_run() };
+        let out = local(&addr).send("PUT", &format!("https://{addr}/up"), &BTreeMap::new(), Body::File(&shrunk), &limits, None);
+        assert_eq!(field(&out, "error"), &Value::Text("changed".into()), "{out:?}");
+    }
+
     /// **Guards:** a cloud's metadata service is never reached by a flow, whatever it was granted:
     /// each way its addresses can be spelled is one, those that aren't stay reachable with private
     /// addresses granted, and a request to one is refused before anything is sent.
@@ -869,6 +925,78 @@ mod tests {
         // A public IPv4 address inside 6to4 or IPv4-compatible is the public host.
         for ip in ["8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700::1111", "2002:0808:0808::1", "::8.8.8.8", "2001:4860:4860::8888"] {
             assert!(!is_private(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    /// The kinds of answer the host gives a request that got none, read off its own code: every
+    /// `failure("kind", …)` in this file, every `outbound::failure("kind", …)` in any other, and
+    /// the kinds `transport_failure` gives `error`. A `failure(` whose kind isn't written where
+    /// it is made fails the reading, so none is made where it can't be read.
+    fn kinds_the_host_makes() -> BTreeSet<String> {
+        let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        let written = |after: &str| after.strip_prefix('"').and_then(|a| a.split_once('"')).map(|(k, _)| k.to_string()).filter(|k| word(k));
+        let whole = include_str!("outbound.rs");
+        let own = &whole[..whole.find("#[cfg(test)]\nmod tests").expect("the tests' start")];
+        let transport = &own[own.find("fn transport_failure").unwrap()..];
+        let transport = &transport[..transport.find("\n}\n").unwrap()];
+        let mut kinds = BTreeSet::new();
+        for (at, _) in own.match_indices("failure(") {
+            // `fn failure(`, `transport_failure(`: not a failure made.
+            if own[..at].ends_with("fn ") || own[..at].ends_with('_') {
+                continue;
+            }
+            let after = &own[at + "failure(".len()..];
+            match written(after) {
+                Some(kind) => {
+                    kinds.insert(kind);
+                }
+                None => assert!(after.starts_with("error, transport_said(t))"), "a failure whose kind isn't written where it is made: {}", &own[at..(at + 80).min(own.len())]),
+            }
+        }
+        let named = &transport[transport.find("let error =").unwrap()..transport.find("failure(error").unwrap()];
+        kinds.extend(named.split('"').skip(1).step_by(2).filter(|p| word(p)).map(str::to_string));
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = dirs.pop() {
+            for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("outbound.rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    for (at, _) in text.match_indices("outbound::failure(") {
+                        let after = &text[at + "outbound::failure(".len()..];
+                        let kind = written(after).unwrap_or_else(|| panic!("{}: a failure whose kind isn't written where it is made: {}", path.display(), holon_author::first_chars(after, 60)));
+                        kinds.insert(kind);
+                    }
+                }
+            }
+        }
+        kinds
+    }
+
+    /// **Guards:** every answer the host gives a request that got none, of every kind it can make
+    /// (read off its code, [`kinds_the_host_makes`], so a kind added later is in), is that
+    /// request's failure in each request leaf: `fetch failed (kind)`, the same words whatever the
+    /// transport said; and an answer with a status is a value, whatever the status.
+    /// **Why:** S2 3a, the owner: "Yes, every one": a request that got no answer fails as
+    /// JavaScript's `fetch` rejects, whatever the reason.
+    /// **If it fails:** a kind is made without the `{status: 0, error}` form core reads
+    /// (`holon_core::call_failure`), or core reads the form otherwise.
+    #[test]
+    fn every_kind_of_request_that_got_no_answer_is_a_failure() {
+        let kinds = kinds_the_host_makes();
+        for known in ["dns", "connect", "timeout", "transport", "blocked_host", "blocked_address", "too_large", "blocked_secret", "changed", "blocked_file"] {
+            assert!(kinds.contains(known), "the reading of the code missed {known}: {kinds:?}");
+        }
+        for kind in &kinds {
+            for leaf in ["http_request", "http_upload", "http_stream"] {
+                let answer = failure(kind, "what the transport said, which the failure doesn't carry");
+                assert_eq!(holon_core::call_failure(leaf, &answer, &[]), Some(holon_core::failure("TypeError", &format!("fetch failed ({kind})"))), "{leaf} {kind}");
+            }
+        }
+        println!("{}", kinds.iter().map(|k| format!("{k}: fetch failed ({k})")).collect::<Vec<_>>().join("\n"));
+        for status in [200.0, 404.0, 502.0] {
+            let answered = Value::Record(BTreeMap::from([("status".to_string(), Value::Number(status)), ("error".to_string(), Value::Text("bad_gateway".into()))]));
+            assert_eq!(holon_core::call_failure("http_request", &answered, &[]), None, "an answer with a status is a value");
         }
     }
 }

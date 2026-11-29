@@ -1,6 +1,10 @@
 //! A run tried again sends no call twice (R115, the release's R4): a try after the first holds
 //! back a call its earlier tries' record doesn't answer, from a node one of them called out from,
-//! and the run fails, keeping nothing.
+//! and the run fails, keeping nothing. A run that goes on after a wait and runs again holds back
+//! a call from a node its part before the wait called out from too.
+//!
+//! **Marks:** docs/engineering/capabilities/durable-runs.md#Resume;
+//! docs/engineering/capabilities/outbound-requests.md#2
 
 use super::*;
 
@@ -166,104 +170,176 @@ fn a_run_that_changes_what_it_read_starts_its_action_once() {
     }
 }
 
-/// A flow whose action reads the price, calls `/before` with it, waits for the event "paid", then
-/// calls `/slow` with it and writes a sale. `needs_before`: `/slow` also carries `/before`'s status,
-/// so a run that asks `/before` again asks `/slow` only in the round after.
-fn waiter(host: &str, needs_before: bool) -> String {
+/// How a run's wait ends: its event's link opened; its approval decided by a person; or its
+/// event's link opened after a restart, the run read back from the deployments file. Each goes on
+/// through the record of what the run did before it (`durable::Waiting::resume`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ends {
+    Event,
+    Approval,
+    Restart,
+}
+
+/// A flow whose action reads the price, calls `/before` with it, waits (`ends`: for the event
+/// "paid", or the approval "ok"), then calls `/slow` with it and what the wait gave, and writes a
+/// sale. `needs_before`: `/slow` also carries `/before`'s status.
+fn waiter(host: &str, needs_before: bool, ends: Ends) -> String {
     let before = if needs_before { ", \"x-before\": `${before}`" } else { "" };
+    let (kind, wait, gave, link) = match ends {
+        Ends::Approval => ("approval", "approval(\"ok\", { expires: \"1h\" })", "JSON.stringify(paid.by)", ""),
+        Ends::Event | Ends::Restart => ("event", "event(\"paid\", { expires: \"1h\" })", "JSON.stringify(paid.body)", "\nroute.get(\"/paid/:token\", () => \"ok\", { resumes: \"paid\" })\n"),
+    };
     format!(
-        r#"import {{ action, event, flow, route }} from "holon"
+        r#"import {{ action, {kind}, flow, route }} from "holon"
 import shop from "database:shop"
 import host from "host:{host}"
 
 flow("waiter", {{ port: {} }})
 
 route.post("/sell", () => {{
-  const started = sell()
-  return {{ token: started.waiting.paid }}
+  sell()
+  return "started"
 }})
 
 export const sell = action(async () => {{
   const row = shop.one("select price from prices where id = $1", 1)
   const before = (await host.get("/before", {{ headers: {{ "x-price": `${{row.price}}` }} }})).status
-  const paid = await event("paid", {{ expires: "1h" }})
-  const after = (await host.get("/slow", {{ headers: {{ "x-price": `${{row.price}}`, "x-paid": JSON.stringify(paid.body){before} }} }})).body
+  const paid = await {wait}
+  const after = (await host.get("/slow", {{ headers: {{ "x-price": `${{row.price}}`, "x-paid": {gave}{before} }} }})).body
   shop.exec("insert into sales (price) values ($1)", row.price)
   return [before, after]
 }})
-
-route.get("/paid/:token", () => "ok", {{ resumes: "paid" }})
-"#,
+{link}"#,
         free_port()
     )
 }
 
-/// **Guards:** what the databases guide says of a run that waits and runs again. A call it made
-/// before its wait, built from a row that changed while it waited, is made again with the new
-/// value: the resumed part's earlier part isn't one of its tries (R115's resume half isn't
-/// built). A row changed after it went on fails the run, the call made since held back, nothing
-/// kept; the call made before the wait goes out again first only where the run asks it in an
-/// earlier round than the one held back (on main nothing ties what follows an `await` to it, so
-/// both are asked at the resume's first round unless one needs the other's answer).
+/// `run` of `slug`, waiting at the approval `ok`, approved by one person and resumed, as the
+/// decide route does (`durable::decide`, then `durable::resume_parked`): what the resumed part
+/// says, an error where it failed.
+fn approve(state: &AppState, slug: &str, run: &str) -> Result<(), String> {
+    let holds = |_: Option<&str>| -> Option<crate::bindings::Bound> { Some(crate::bindings::Bound { binding: 0, access: 0 }) };
+    let by = durable::Decider { who: "bob", kind: crate::accounts::Kind::Person, holds: &holds, via: None };
+    let decision = durable::Decision { approve: true, slot: None, reason: None, note: None, at: epoch_now() };
+    match durable::decide(&state.deployments, slug, run, "ok", &by, decision, &durable::Rules::of(state)) {
+        Ok(durable::Outcome::Decides { claimed, event, .. }) => durable::resume_parked(&state.store, &state.deployments, &state.deployments_path, slug, claimed, "ok", event).map(|_| ()),
+        Ok(durable::Outcome::Waits { .. }) => panic!("{slug} {run}: one approval doesn't decide it"),
+        Err((code, why)) => panic!("{slug} {run}: {code} {why}"),
+    }
+}
+
+/// A restart: every deployment read back from the deployments file, its waiting runs opened with
+/// its vault, and its folders and databases its own again, as a server starting does (main.rs).
+fn restart(state: &AppState) {
+    let mut reloaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    for (slug, dep) in reloaded.iter_mut() {
+        dep.secrets = state.secrets.vault(slug);
+        let keys = dep.secrets.lock().unwrap().keys.clone();
+        for run in dep.parked.values_mut() {
+            run.open(slug, keys.as_deref()).unwrap();
+        }
+        persist::seal_opened(slug, dep);
+        dep.folders = Arc::new(folders::Scoped::new(Arc::clone(&state.folders), slug));
+    }
+    *state.deployments.lock().unwrap() = reloaded;
+}
+
+/// **Guards:** what the databases guide says of a run that waits and runs again, for every way a
+/// wait ends (an event, an approval, an event after a restart). A call it made before its wait,
+/// built from a row that changed while it waited, is made again with the new value: the run's
+/// first try after the wait isn't a retry (the resume design's stage 1 takes that one). A row
+/// changed after it went on makes it run again, and the retry sends again from no place the run
+/// already sent from, before the wait or after it: the call before the wait and the one after it
+/// are each held back, the run fails, nothing kept, each far side asked once. Whether or not
+/// `/slow` reads `/before`'s answer: since S2 3a every line after a request waits for its answer,
+/// so the retry asks `/before` first.
 ///
-/// **Why:** the guide's "Runs that wait" names each case; each sentence is a claim this test
-/// holds. A first draft expected `/before` again in the second row: the run showed one round
-/// held back whole, `/before` with it.
+/// **Why:** the owner's rule (2026-11-27), "when a run goes on after a wait and has to retry, it
+/// never sends again from a place it already sent from": before it, the retry held back only its
+/// own part's calls and sent `/before` a second time, with the new price, before it failed.
 ///
-/// **If it fails:** a `/before` count of 1 in the first or third row means a resumed part holds
-/// back its earlier part's calls (the resume half, built: the guide's sentence goes). 2 in the
-/// second: either a round sends what it can before one is held back (a bug), or the event's
-/// `await` now waits for the awaited call above it, as TypeScript runs two awaits in turn (the
-/// wait work's host half, wait-order-lang; R7's tie of what follows a wait doesn't order the
-/// wait itself, PR 2026-11-19): then 2 is right, as in the third row. A `/slow` count of 2 is
-/// R115's double send back for a resumed part's own tries.
+/// **If it fails:** a `/before` count of 2 in a row run again is that double send back (firing.rs
+/// passes only the part's own tries as what holds back); a `/before` count of 1 in the first row
+/// means a first try after the wait holds back its earlier part's calls, which stage 1 of the
+/// resume design builds (the guide's sentence goes with it). A `/slow` count of 2 is R115's
+/// double send back for a resumed part's own tries.
 #[test]
-fn a_run_that_waits_sends_again_only_what_it_sent_before_its_wait() {
+fn a_run_that_waits_and_runs_again_sends_from_no_place_twice() {
     // (why, the price changed while the run waits, or while its call after the wait is out;
     //  /slow needs /before's answer; /before's calls, held back, sales)
-    for (why, while_out, needs_before, before, held, sales) in [
+    let rows = [
         ("changed while it waits: its call before the wait made again", false, false, 2, false, vec![7i64]),
-        ("changed while its call after the wait is out: held back, the round with it", true, false, 1, true, vec![]),
-        ("the same, the call after needing the one before: that one goes out again first", true, true, 2, true, vec![]),
-    ] {
-        let (host, hits, gate) = gated_counting_server();
-        let state = claims_state("");
-        let dir = std::env::temp_dir().join(format!("holon-waits-again-{}-{}", std::process::id(), rand::random::<u32>()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("shop.db");
-        let bound = serde_json::json!({ "name": "shop", "path": file.display().to_string(), "access": "read-write", "schema": SCHEMA });
-        assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&bound).unwrap())).status_code, 200, "{why}");
-        let reader = deploy_text(&state, &waiter(&host, needs_before), &host);
-        let writer = deploy_text(&state, &writer("shop.exec(\"update prices set price = $1 where id = $2\", 7, 1, { expect: 1 })"), &host);
-        let (status, held_body, _) = data_call(&state, &reader, "POST", "/sell", "");
-        assert_eq!(status, 200, "{why}: {held_body}");
-        let token = serde_json::from_str::<serde_json::Value>(&held_body).unwrap()["token"].as_str().unwrap().to_string();
-        assert_eq!((hits_of(&hits, "/before"), hits_of(&hits, "/slow")), (1, 0), "{why}: it called out and waits");
-        let paid = || data_call(&state, &reader, "GET", &format!("/paid/{token}"), "");
-        let change = || data_call(&state, &writer, "POST", "/change", "");
-        match while_out {
-            false => {
-                assert_eq!(change().0, 200, "{why}");
-                assert_eq!(paid().0, 200, "{why}");
+        ("changed while its call after the wait is out: held back, the call before the wait not sent again", true, false, 1, true, vec![]),
+        ("the same, the call after needing the one before: that one isn't sent again either", true, true, 1, true, vec![]),
+    ];
+    for ends in [Ends::Event, Ends::Approval, Ends::Restart] {
+        for (why, while_out, needs_before, before, held, sales) in rows.clone() {
+            let why = format!("{ends:?}: {why}");
+            let (host, hits, gate) = gated_counting_server();
+            let state = match ends {
+                Ends::Restart => test_state_at(unique_temp_path("waits-again").into()),
+                _ => test_state(),
+            };
+            *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
+            let dir = std::env::temp_dir().join(format!("holon-waits-again-{}-{}", std::process::id(), rand::random::<u32>()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("shop.db");
+            let bound = serde_json::json!({ "name": "shop", "path": file.display().to_string(), "access": "read-write", "schema": SCHEMA });
+            assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&bound).unwrap())).status_code, 200, "{why}");
+            let reader = deploy_text(&state, &waiter(&host, needs_before, ends), &host);
+            let writer = deploy_text(&state, &writer("shop.exec(\"update prices set price = $1 where id = $2\", 7, 1, { expect: 1 })"), &host);
+            let (status, held_body, _) = data_call(&state, &reader, "POST", "/sell", "");
+            assert_eq!(status, 200, "{why}: {held_body}");
+            let run = state.deployments.lock().unwrap()[&reader].parked.keys().next().cloned().unwrap_or_else(|| panic!("{why}: it waits: {held_body}"));
+            assert_eq!((hits_of(&hits, "/before"), hits_of(&hits, "/slow")), (1, 0), "{why}: it called out and waits");
+            let go_on = || match ends {
+                // Held back or not, the resumed part's failure is the run's, read from its log
+                // below; the link that resumed it answers as its route does.
+                Ends::Approval => {
+                    let resumed = approve(&state, &reader, &run);
+                    assert_eq!(resumed.as_ref().err().is_some_and(|e| e.contains(holon_host::HELD_BACK)), held, "{why}: {resumed:?}");
+                }
+                Ends::Event | Ends::Restart => {
+                    let (code, said, _) = data_call(&state, &reader, "GET", &format!("/paid/{}", durable::token_for(&run, "paid")), "");
+                    assert_eq!(code, 200, "{why}: {said}");
+                }
+            };
+            let change = || data_call(&state, &writer, "POST", "/change", "");
+            match while_out {
+                false => {
+                    assert_eq!(change().0, 200, "{why}");
+                    if ends == Ends::Restart {
+                        restart(&state);
+                    }
+                    go_on();
+                }
+                true => {
+                    if ends == Ends::Restart {
+                        restart(&state);
+                    }
+                    let ((), set) = second_while_first_is_out(&gate, go_on, change);
+                    assert_eq!(set.0, 200, "{why}: {set:?}");
+                }
             }
-            true => {
-                let (went_on, set) = second_while_first_is_out(&gate, paid, change);
-                assert_eq!((went_on.0, set.0), (200, 200), "{why}: {went_on:?} {set:?}");
+            assert!(soon(|| log_entries(&state, &reader).iter().any(|e| e["kind"] == "resume")), "{why}: it went on");
+            let entries = log_entries(&state, &reader);
+            let resumed = entries.iter().find(|e| e["kind"] == "resume").unwrap();
+            let error = resumed["error"].as_str().unwrap_or("").to_string();
+            assert_eq!((hits_of(&hits, "/before"), hits_of(&hits, "/slow")), (before, 1), "{why}: {resumed}");
+            assert_eq!(error.starts_with(holon_host::HELD_BACK), held, "{why}: {error}");
+            assert_eq!(resumed["retries"].as_u64().unwrap_or(0), u64::from(while_out), "{why}: {resumed}");
+            assert!(state.deployments.lock().unwrap()[&reader].parked.is_empty(), "{why}: it waits no more");
+            let kept: Vec<i64> = rusqlite::Connection::open(&file).unwrap().prepare("select price from sales").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+            assert_eq!(kept, sales, "{why}: what it kept");
+            let export = body_json(route(&state, &req("GET", &format!("/deployments/{reader}/export"), vec![])));
+            let report = verify::check(&serde_json::from_value(export).unwrap(), None, &BTreeMap::new());
+            let said = verify::describe(&report, None);
+            assert!(!said.contains("DIFFERS") && !said.contains("FAILED"), "{why}: {said}");
+            let _ = std::fs::remove_dir_all(&dir);
+            if ends == Ends::Restart {
+                let _ = std::fs::remove_file(state.deployments_path.at().unwrap());
+                let _ = std::fs::remove_dir_all(state.deployments_path.beside("logs").unwrap());
             }
         }
-        assert!(soon(|| log_entries(&state, &reader).iter().any(|e| e["kind"] == "resume")), "{why}: it went on");
-        let entries = log_entries(&state, &reader);
-        let resumed = entries.iter().find(|e| e["kind"] == "resume").unwrap();
-        let error = resumed["error"].as_str().unwrap_or("").to_string();
-        assert_eq!((hits_of(&hits, "/before"), hits_of(&hits, "/slow")), (before, 1), "{why}: {resumed}");
-        assert_eq!(error.starts_with(holon_host::HELD_BACK), held, "{why}: {error}");
-        assert_eq!(resumed["retries"].as_u64().unwrap_or(0), u64::from(while_out), "{why}: {resumed}");
-        let kept: Vec<i64> = rusqlite::Connection::open(&file).unwrap().prepare("select price from sales").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-        assert_eq!(kept, sales, "{why}: what it kept");
-        let export = body_json(route(&state, &req("GET", &format!("/deployments/{reader}/export"), vec![])));
-        let report = verify::check(&serde_json::from_value(export).unwrap(), None, &BTreeMap::new());
-        let said = verify::describe(&report, None);
-        assert!(!said.contains("DIFFERS") && !said.contains("FAILED"), "{why}: {said}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

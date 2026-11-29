@@ -36,6 +36,13 @@ pub struct Name {
 pub struct File {
     pub headers: Vec<Header>,
     pub items: Vec<Item>,
+    /// Where each `try` block with a catch is written: a step that can fail there is caught, and
+    /// one outside every one is not (S2: an uncaught failure ends its handler).
+    pub tries: Vec<Span>,
+    /// Each `try` without a catch that has a `finally`: its block, and its `finally`'s. A failure
+    /// in the block isn't caught, and the `finally` runs whether it came or not, as JavaScript's
+    /// does; then the failure goes on (S2, 2b).
+    pub finallies: Vec<(Span, Span)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -398,6 +405,9 @@ pub enum ExprKind {
     /// `( expr )`, kept: parentheses are the author saying "two nodes" where an operator chain
     /// would otherwise flatten.
     Paren(Box<Expr>),
+    /// What `catch (e)` binds: the failure of the `try` block written at `tried`, `{name,
+    /// message}` of the step in it that failed; nothing where none did (S2 2e).
+    Caught { tried: Span },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

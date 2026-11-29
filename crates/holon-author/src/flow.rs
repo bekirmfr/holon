@@ -52,7 +52,15 @@ pub fn unit_for(node: &Node, store: &mut MapResolver) -> Result<Hash, String> {
 /// output.
 pub fn group_of(group: &[&Node], wires: &[Wire], store: &mut MapResolver) -> Result<(Vec<Hash>, Vec<Edge>), String> {
     let index: HashMap<&str, usize> = group.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
-    let children = group.iter().map(|n| unit_for(n, store)).collect::<Result<Vec<_>, _>>()?;
+    // A route's body, a websocket's message: parsed only where the flow reads it (`reads_json`).
+    let each = |n: &Node, store: &mut MapResolver| match &n.data.body {
+        PlacedBody::Template if templates::PARSE_JSON.contains(&n.data.name.as_str()) => {
+            let unit = templates::build_reading(&n.data.name, &n.data.params, templates::reads_json(&n.id, wires), store).map_err(|e| format!("{}: {e}", n.data.name))?;
+            put(store, unit)
+        }
+        _ => unit_for(n, store),
+    };
+    let children = group.iter().map(|n| each(n, store)).collect::<Result<Vec<_>, _>>()?;
     let mut edges = Vec::new();
     for w in wires {
         let (Some(&from), Some(&to)) = (index.get(w.source.as_str()), index.get(w.target.as_str())) else { continue };
@@ -504,6 +512,9 @@ pub struct SecretLine {
     pub node: String,
     /// What it does there with the secret, as [`crate::describe`] says it.
     pub line: String,
+    /// Whether the secret only steers it there (S2 2i): a write, a send, a start or an answer
+    /// made as it decides, which the deploy states beside what it may do.
+    pub steered: bool,
 }
 
 /// Each thing the flow does with a secret, handler by handler in the order they derive, and
@@ -549,9 +560,9 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
         }
     }
     let mut lines: Vec<SecretLine> = Vec::new();
-    let mut mark = |label: &str, nodes: &[String], child: u32, line: String| {
+    let mut mark = |label: &str, nodes: &[String], child: u32, line: String, steered: bool| {
         if let Some(id) = nodes.get(child as usize).filter(|id| !id.is_empty()) {
-            let said = SecretLine { handler: label.to_string(), node: id.clone(), line };
+            let said = SecretLine { handler: label.to_string(), node: id.clone(), line, steered };
             if !lines.contains(&said) {
                 lines.push(said);
             }
@@ -569,40 +580,88 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
             for (path, sink) in fed.sinks() {
                 if let Some(&child) = path.first() {
                     let reach = fed.reach(path).unwrap_or(holon_core::taint::Reach::Given);
-                    mark(label, trace, child, crate::describe::describe_secret_sink(&name, sink, reach));
+                    // Below a step the secret can make fail (S2: a line past it runs only where
+                    // it didn't), the step is named: the write isn't kept because of it.
+                    let past = match (reach, path.len()) {
+                        (holon_core::taint::Reach::Decided, 1) => failable_above(handler, &*store, child),
+                        _ => None,
+                    };
+                    let line = match past {
+                        Some(step) => crate::describe::describe_secret_sink_past(&name, sink, &step),
+                        _ => crate::describe::describe_secret_sink(&name, sink, reach),
+                    };
+                    mark(label, trace, child, line, reach == holon_core::taint::Reach::Decided);
                 }
             }
             // What is answered to it: the token a token exchange answers, an API's echo.
             for (path, sink) in holon_core::taint::SecretFed::answers_of_within(handler, &*store, &name, &visits).sinks() {
                 if let Some(&child) = path.first() {
-                    mark(label, trace, child, crate::describe::describe_answer_sink(&name, sink));
+                    mark(label, trace, child, crate::describe::describe_answer_sink(&name, sink), false);
                 }
             }
             // What is made with it: a hash, a signature.
             let made = holon_core::taint::SecretFed::made_of_within(handler, &*store, &name, &visits);
             for (path, sink) in made.sinks() {
                 if let Some(&child) = path.first() {
-                    mark(label, trace, child, crate::describe::describe_made_sink(&name, sink));
+                    mark(label, trace, child, crate::describe::describe_made_sink(&name, sink), false);
                 }
             }
             if let (true, UnitBody::Composite { edges, .. }) = (*answers, &handler.body) {
                 let answered = holon_core::taint::SecretFed::answers_of_within(handler, &*store, &name, &visits);
                 for e in edges.iter().filter(|e| e.to_child == holon_core::BOUNDARY && e.to_port == response && e.from_child != holon_core::BOUNDARY) {
-                    let reaches = |fed: &holon_core::taint::SecretFed| fed.output(&[e.from_child], e.from_port as usize) > holon_core::taint::Taint::Clean;
-                    if reaches(&fed) {
-                        mark(label, trace, e.from_child, crate::describe::describe_secret_answer(&name));
+                    let given = |fed: &holon_core::taint::SecretFed| fed.output(&[e.from_child], e.from_port as usize);
+                    let reaches = |fed: &holon_core::taint::SecretFed| given(fed) > holon_core::taint::Taint::Clean;
+                    // An answer the secret only steers is stated so (S2 2i); asked of all the same.
+                    match given(&fed) {
+                        holon_core::taint::Taint::Steered => mark(label, trace, e.from_child, crate::describe::describe_steered_answer(&name), true),
+                        t if t.carries() => mark(label, trace, e.from_child, crate::describe::describe_secret_answer(&name), false),
+                        _ => {}
                     }
                     if reaches(&answered) {
-                        mark(label, trace, e.from_child, crate::describe::describe_answer_answered(&name));
+                        mark(label, trace, e.from_child, crate::describe::describe_answer_answered(&name), false);
                     }
                     if reaches(&made) {
-                        mark(label, trace, e.from_child, crate::describe::describe_made_answered(&name));
+                        mark(label, trace, e.from_child, crate::describe::describe_made_answered(&name), false);
                     }
                 }
             }
         }
     }
     lines
+}
+
+/// The step that can fail whose not failing reaches child `child` of `handler` (S2, lower.rs
+/// `chain_past`): its trigger fed, through the guards of `if`s, by a link
+/// `guard(!has_value(step.failed), reach)`. Named as the text writes it, by its failure's message
+/// (core's `CAN_FAIL`: "JSON.parse", "base64").
+fn failable_above(handler: &Unit, store: &MapResolver, child: u32) -> Option<String> {
+    use holon_core::Resolver as _;
+    let UnitBody::Composite { children, edges } = &handler.body else { return None };
+    let unit = |i: u32| children.get(i as usize).and_then(|h| store.resolve(h));
+    let leaf = |i: u32| unit(i).and_then(|u| match &u.body {
+        UnitBody::Primitive { name } => Some(name.clone()),
+        _ => None,
+    });
+    let into = |to: u32, port: u32| edges.iter().find(|e| e.to_child == to && e.to_port == port && e.from_child != holon_core::BOUNDARY);
+    let trigger = unit(child)?.inputs.iter().rposition(|p| p.name == holon_core::TRIGGER)? as u32;
+    let mut at = into(child, trigger)?.from_child;
+    for _ in 0..64 {
+        if leaf(at).as_deref() != Some("guard") {
+            return None;
+        }
+        if let Some(not) = into(at, 0).filter(|e| leaf(e.from_child).as_deref() == Some("not"))
+            && let Some(has) = into(not.from_child, 0).filter(|e| leaf(e.from_child).as_deref() == Some("has_value"))
+            && let Some(step) = into(has.from_child, 0)
+            && let Some(name) = leaf(step.from_child)
+            && holon_core::reach_tied(&name)
+            && unit(step.from_child).and_then(holon_core::failed_output) == Some(step.from_port as usize)
+        {
+            let (_, message) = holon_core::can_fail(&name)?;
+            return Some(message.split(':').next().unwrap_or(&name).to_string());
+        }
+        at = into(at, 1)?.from_child;
+    }
+    None
 }
 
 /// Which canvas node each child of `unit` is, as it is held here: `trace` names them in core's

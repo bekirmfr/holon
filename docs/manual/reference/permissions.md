@@ -150,12 +150,13 @@ instructions and bytes, so it finishes every run that finished (for that, a poli
 ceilings of `max_steps`, `max_fuel` and `max_memory` but not raise them); a run stopped short of
 the ceilings it reports as not run again to its end, as it can't know the host's defaults. The
 bytes a run holds aren't the same on every build (a 32-bit build's values are smaller), so a run
-stopped for its memory it reports so too. An outbound call past a limit doesn't
-fail the run: it answers `{status: 0, error, message}`, with `error` one of `timeout`, `connect`,
+stopped for its memory it reports so too. An outbound call past a limit, or one that gets no
+answer, fails as JavaScript's `fetch` rejects: `fetch failed (kind)`, which a `try` catches and
+which ends its handler outside one, with the kind one of `timeout`, `connect`,
 `dns`, `too_large`, `too_many_redirects`, `blocked_host`, `blocked_secret` (it holds a secret's value bound for a
 host the flow's approval doesn't show it going to), `blocked_redirect` (a redirect to
 another host that would resend the body), `blocked_address`, `blocked_scheme`,
-`revoked`, and a few more. A `js()` function's budget is part of its manifest:
+`revoked`, and a few more. The run's record of the call keeps what the network said. A `js()` function's budget is part of its manifest:
 
 ```
 run code it carries (a js node): up to 200000000 instructions and 16 MiB per call, reaching nothing outside

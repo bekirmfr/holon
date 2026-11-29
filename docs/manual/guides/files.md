@@ -75,8 +75,13 @@ route.delete("/reports/:name", (req) => {
 | `reports.list({ prefix: p, after: a, limit: n })` | a page of files: name to `{size, hash, modified}`, in name order | read files |
 
 - A name is a path inside the folder (`2026/10/a.csv`), and never leaves it.
-- A file read whole is text (UTF-8), up to 1 MiB; a run reads 64 MiB in all at most. Reading
-  something that isn't text fails the run, and it writes nothing.
+- A file read whole is text (UTF-8), up to 1 MiB; a run reads 64 MiB in all at most. A read that
+  can't be done fails at its line, as a `fetch` with no answer does: something that isn't text, a
+  file too big, a name that leaves the folder, a folder that isn't bound or can't be read. Inside
+  a `try`, `catch (e)` gets `e.message`, `"the file read failed (not_text)"` (or `too_large`,
+  `bad_name`, `not_bound`, `io`, …); outside one, the handler stops there, what it did above that
+  line stays done, and a route answers 500. The run log says why. A missing file is not a
+  failure: it has no value.
 - Writes land together when the run finishes, with the run's state and collection writes, or not
   at all. A write that would take a capped folder past its cap doesn't land, and the run answers
   500.
@@ -272,7 +277,7 @@ await files.put(`/upload/${log.name}`, { file: log })
 
 The server streams the bytes from the folder; they never pass through the flow, so a file of any
 size can be sent. Before and as it sends, it checks they still have the handle's hash; if the file
-changed, the call answers `{status: 0, error: "changed"}`. The run log keeps the request with the
+changed, the call fails with `fetch failed (changed)`, which a `try` catches. The run log keeps the request with the
 handle, never the bytes. The file must be in a folder the flow reads, or be the new file that
 started the run. Any method works: `await files.post(path, { file: h })` too.
 
