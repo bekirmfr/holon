@@ -29,6 +29,9 @@ describe("runs", () => {
     expect(runOutcome(run({ status: 503 }))).toBe("failed");
     expect(runOutcome(run({ status: null, error: "boom" }))).toBe("failed");
     expect(runOutcome(run({ parked: ["approval"] }))).toBe("waiting");
+    // A 5xx of a run that waits isn't a failure (the server's `ran_failed`); an error still is.
+    expect(runOutcome(run({ status: 500, parked: ["approval"] }))).toBe("waiting");
+    expect(runOutcome(run({ status: 500, parked: ["approval"], error: "boom" }))).toBe("failed");
   });
 
   it("heads a run's answer by its status, by none where it has none (an action's run)", () => {

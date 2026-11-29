@@ -143,7 +143,7 @@ fn changes(store: &SharedStore, target: &Target, entries: &[LogEntry], events: &
                 "method": e.method,
                 "url": e.url,
                 "status": e.status,
-                "failed": e.error.is_some() || e.says_uncaught(),
+                "failed": crate::recorder::ran_failed(e),
                 "unit": e.unit,
                 "by": e.by,
             });

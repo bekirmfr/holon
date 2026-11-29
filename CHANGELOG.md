@@ -21,6 +21,15 @@
   `{ ;(out[id] = out[id] || []).push(line) }`. A `;` that is a statement's whole body, as in
   `if (x);`, still counts. Who notices: whoever writes such a line in a `js()` body.
 
+- **A run that answered 500 is listed as failed.** A route that ended with a line nothing caught
+  answered 500 with the failure's message, and its run was listed `failed: false` in `holon runs`,
+  the deployment's list of runs and a value's history of changes, though the editor's run views
+  and the counts of runs called it failed. A route that answers a 5xx on purpose
+  (`return status(503, …)`) was listed the same way. Now each list calls a run failed by one rule:
+  an error, a 5xx it answered, or a line that failed outside a `try`. A run waiting for an approval
+  or an event isn't failed. Who notices: anyone who reads the list of runs, and a flow whose
+  routes answer 5xx on purpose, whose runs are now listed failed.
+
 - **A file sent where the connection fails says the connection failed, not that the file
   changed.** In `await api.put("/up", { file: files.file("a.txt") })`, a host that refused the
   connection made the call fail with `fetch failed (changed)` and the record said "the file
