@@ -77,10 +77,14 @@ jobs:
       - if: steps.changed.outputs.grids == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2, 2026-11-15
         with:
+          # Its own key: the cache holds the `grids` profile's build, not the debug one.
+          key: grids-profile
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # In the `grids` profile (Cargo.toml: optimised, debug assertions and overflow checks kept),
+      # each grid with a worker per core of the runner.
       - name: The grids
         if: steps.changed.outputs.grids == 'true'
-        run: cargo test -p holon --bin holon -- --ignored --exact $GRIDS
+        run: HOLON_GRID_WORKERS=$(nproc) cargo test -p holon --bin holon --profile grids -- --ignored --exact $GRIDS
         env:
           HOLON_GRIDS: ${{ steps.changed.outputs.size }}
 

@@ -378,6 +378,10 @@ The full grids gain less than the small ones because the nine run at once, each 
 workers, on the same cores: the route grid takes 117 s alone and 1,930 s beside the others. `HOLON_GRID_WORKERS=N`
 sets a grid's workers (default: the cores, at most 8).
 
+The online `grids` job (`.github/workflows/heavy.yml`) runs them the same way: in the `grids`
+profile, with `HOLON_GRID_WORKERS` set to the runner's cores, and its build cache under a key of
+its own, since that job now builds nothing in debug. The `records` job still runs in debug.
+
 ### The machine's ports
 
 A connection a grid's run opens takes one of the machine's outgoing ports (16,384 here, from
