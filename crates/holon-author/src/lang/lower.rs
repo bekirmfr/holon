@@ -134,7 +134,12 @@ pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
 /// body verbatim, so the body's line 1 is the statement's header line in the file.
 pub fn js_source(def: &JsDef) -> String {
     let params: Vec<&str> = def.inputs.iter().map(|p| p.name.text.as_str()).collect();
-    format!("({}) => {{{}}}", params.join(", "), def.body)
+    js_source_of(&params, &def.body)
+}
+
+/// [`js_source`] of its parameters' names and its body.
+pub fn js_source_of(params: &[&str], body: &str) -> String {
+    format!("({}) => {{{}}}", params.join(", "), body)
 }
 
 /// Lower a parsed text.

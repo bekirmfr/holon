@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A js() body JavaScript refuses before it runs is refused by the flow.** A body that declares
+  `const a` twice, as in `const a = n` then `const a = n + 1`, passed `holon check` and deploy and
+  answered, where JavaScript refuses the whole function. Now the flow is refused at that line, with
+  what JavaScript says: ``JavaScript refuses this function before it runs: Identifier `a` has
+  already been declared``. The same goes for every mistake JavaScript finds before running a
+  function: a `let`, `const` or `class` declared twice, a parameter named twice in an arrow
+  function, a label used again inside itself, `import.meta` outside a module. The body is read as
+  the engine reads it, as a script that isn't strict unless it says `"use strict"`. `holon check`
+  says each such mistake once. Who notices: a flow whose js() body has one of these mistakes; none
+  of the samples does.
+
 - **fmt lays out a js() body whose block begins with `(`, `[` or a backtick.** In
   `const add = (id, line) => { (out[id] = out[id] || []).push(line) }` inside a `js()` body,
   `holon fmt`, `holon check` and deploy refused the flow as "a mistake in fmt". fmt writes a `;`

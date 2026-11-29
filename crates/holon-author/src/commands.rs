@@ -289,8 +289,12 @@ fn js_mistakes(file: &str, source: &str) -> Vec<String> {
     let mut err = Vec::new();
     for item in &parsed.items {
         let lang::ast::Item::Js(def) = item else { continue };
+        // What JavaScript refuses before it runs, the compile says (ts.rs `js_early_error`), once.
+        if lang::ts::js_early_error(&lang::lower::js_source(def)).is_some() {
+            continue;
+        }
         let Err(message) = holon_module::compile_js(&lang::lower::js_source(def)) else { continue };
-        let prefix = lang::lower::js_source(def).find(") => {").map_or(0, |i| i as u32 + ") => {".len() as u32);
+        let prefix = lang::ts::js_body_offset(&lang::lower::js_source(def));
         let (line, col) = match js_position(&message) {
             Some((l, c)) if l <= 1 => (def.body_span.start.line, def.body_span.start.col + c.saturating_sub(prefix)),
             Some((l, c)) => (def.body_span.start.line + l - 1, c),
@@ -393,25 +397,29 @@ mod tests {
 
     const HELLO: &str = "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { port: 8101 })\n\nroute.get(\"/hello/:name\", (req) => {\n  const name = req.params.name\n  const hi = \"Hello, \"\n  const greet = `${hi}${name}`\n  return greet\n})\n";
 
-    /// Each js body is compiled once by the engine: a mistake TypeScript's syntax lets through
-    /// (`import.meta` outside a module) is a mistake at its line in the file, with the line and a caret like
-    /// any other; a body that compiles passes, whatever it would do at run time (that is the
-    /// run's to say, and explain's).
+    /// Each js body is compiled once by the engine: a mistake TypeScript's syntax lets through and
+    /// the compile doesn't read (a regular expression that isn't one, `/(/`) is a mistake at its
+    /// line in the file, with the line and a caret like any other; a body that compiles passes,
+    /// whatever it would do at run time (that is the run's to say, and explain's). What JavaScript
+    /// refuses before it runs (`import.meta` outside a module) the compile says, once, at the same
+    /// place (lang/ts.rs `js_early_error`).
     #[test]
     fn check_compiles_each_js_body_and_says_a_mistake_at_its_line() {
-        let src = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8202 })\n\nconst bad = js(function out(a) {\n  const x = a\n  return import.meta.url\n})\n\nroute.get(\"/x\", () => bad(1))\n";
+        let src = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8202 })\n\nconst bad = js(function out(a) {\n  const x = a\n  return /(/.test(x)\n})\n\nroute.get(\"/x\", () => bad(1))\n";
         let r = check("f.holon.ts", src);
         assert_eq!(r.code, 1);
         assert!(r.err[0].starts_with("f.holon.ts:7:"), "{:?}", r.err);
         assert!(r.err[0].contains(": js \"bad\": SyntaxError: "), "{:?}", r.err);
-        assert_eq!(r.err[1], "    return import.meta.url");
-        assert_eq!(r.err[2], format!("  {}^", " ".repeat(9)));
+        assert_eq!(r.err[1], "    return /(/.test(x)");
         assert!(r.out.iter().any(|l| l.starts_with("unit ")), "it still compiles and derives: {:?}", r.out);
-        let fine = check("f.holon.ts", &src.replace("import.meta.url", "x"));
+        let fine = check("f.holon.ts", &src.replace("/(/.test(x)", "x"));
         assert_eq!((fine.code, fine.err), (0, vec![]));
         // On the function's own line, the column is the file's.
-        let one_line = check("f.holon.ts", "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8202 })\n\nconst bad = js(function out(a) { return import.meta })\n\nroute.get(\"/x\", () => bad(1))\n");
+        let one_line = check("f.holon.ts", "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8202 })\n\nconst bad = js(function out(a) { return /(/ })\n\nroute.get(\"/x\", () => bad(1))\n");
         assert!(one_line.err[0].starts_with("f.holon.ts:5:"), "{:?}", one_line.err);
+        // What JavaScript refuses before it runs, the compile says, once, with its line and caret.
+        let early = check("f.holon.ts", &src.replace("/(/.test(x)", "import.meta.url"));
+        assert_eq!(early.err, ["f.holon.ts:7:10: JavaScript refuses this function before it runs: Unexpected import.meta expression", "    return import.meta.url", &format!("  {}^", " ".repeat(9))], "{:?}", early.err);
         assert_eq!(js_position("SyntaxError: x at line 2, col 13 (native)"), Some((2, 13)));
         assert_eq!(js_position("TypeError: y (unknown at :3:9)\n    at <main> (unknown at :3:9)"), Some((3, 9)));
         assert_eq!(js_position("the source isn't a function"), None);

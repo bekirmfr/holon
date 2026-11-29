@@ -4380,6 +4380,13 @@ impl<'s, 't> Reader<'s, 't> {
         let outputs = outputs.unwrap_or_else(|| vec![PortDecl { name: self.name(id.name.as_str(), id.span), ty: returns, unit: None }]);
         let inner = oxc_span::Span::new(body.span.start + 1, body.span.end - 1);
         let text = blank_types(self.src, f, inner).map_err(|(s, why)| LowerError { span: self.span(s), message: why })?;
+        let params: Vec<&str> = inputs.iter().map(|p| p.name.text.as_str()).collect();
+        let source = super::lower::js_source_of(&params, &text);
+        if let Some((at, why)) = js_early_error(&source) {
+            // The engine's source is the body after `(params) => {`, which starts at `inner`.
+            let at = inner.start + at.saturating_sub(js_body_offset(&source));
+            return fail(self.span(oxc_span::Span::new(at, at)), format!("JavaScript refuses this function before it runs: {why}"));
+        }
         Ok(JsDef { name: self.name(name, name_span), inputs, outputs, fuel, memory, body: text, body_span: self.span(body.span), span: at })
     }
 
@@ -7439,6 +7446,31 @@ fn rename_one(e: &mut Expr, from: &str, to: &str) -> bool {
     }
 }
 
+/// The first mistake JavaScript finds in `source`, a js() function as its engine is given it
+/// ([`super::lower::js_source`]), before it runs any of it: an early error (ECMAScript §16), a
+/// `let`, `const` or `class` declared twice, a parameter named twice in an arrow, a label inside
+/// one of the same name. The function is read as the engine reads it, a classic script that is
+/// strict only where it says `"use strict"` (fixtures/modules/js-engine: `context.eval` of
+/// `(source)`), so `with` and `010` pass, as they do there. The place is a byte of `source`.
+/// **Why:** the engine (Boa 0.22) compiles a `const` declared twice and runs it, where JavaScript
+/// refuses the whole function; a js() body is held to JavaScript, so the flow refuses it here.
+pub fn js_early_error(source: &str) -> Option<(u32, String)> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::script()).parse();
+    // The redeclaration where a mistake is said at both names, else its one place.
+    let at = |labels: &[oxc_span::LabeledSpan]| labels.iter().find(|l| l.primary()).or(labels.last()).map_or(0, |l| l.offset());
+    if let Some(e) = parsed.diagnostics.errors().next() {
+        return Some((at(&e.labels), e.message.to_string()));
+    }
+    let checked = oxc_semantic::SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program);
+    checked.diagnostics.errors().next().map(|e| (at(&e.labels), e.message.to_string()))
+}
+
+/// Where a js() function's body starts in the engine's source: after its `(params) => {`.
+pub fn js_body_offset(source: &str) -> u32 {
+    source.find(") => {").map_or(0, |i| (i + ") => {".len()) as u32)
+}
+
 /// The text of a js() function's body (`inner`, between its braces) with every type written in
 /// it replaced by spaces, so Boa, which runs JavaScript, reads the rest exactly where it was
 /// (§7). What TypeScript would compile into code (an enum, a namespace, a parameter property)
@@ -8473,5 +8505,52 @@ route.post("/n", (req) => order(req.json))
         let syntax = parse("import { flow } from \"holon\"\nflow(\"f\", {\n").unwrap_err();
         assert_eq!(syntax.span.start.line, 3, "{syntax}");
         assert!(parse("import { route } from \"holon\"\nroute.get(\"/\", () => 1)\n").unwrap_err().message.starts_with("a flow says what it is first"));
+    }
+
+    /// **Guards:** a js() body JavaScript refuses before it runs is refused by the flow, at its
+    /// line in the text, one row for each kind of early error; what a classic script that isn't
+    /// strict takes (`with`, `010`) passes, as the engine reads it, and a `"use strict"` body is
+    /// held to strict mode; a valid body passes. Each row says what the engine (Boa 0.22) does on
+    /// its own, and `holon check` says each refusal once.
+    /// **Why:** a js() body declaring `const a` twice passed `holon check` and deploy and answered,
+    /// where JavaScript refuses the whole function: Boa 0.22 lets it through.
+    /// **If it fails:** the row named is refused where JavaScript runs it, passes where JavaScript
+    /// refuses it, is said at another line, or is said twice by `holon check`.
+    #[test]
+    fn a_js_body_javascript_refuses_before_it_runs_is_refused() {
+        // (the body, the line of the body it is refused at or None, whether the engine refuses it)
+        let rows: [(&str, Option<u32>, bool); 10] = [
+            ("const a = n\n  const a = n + 1\n  return a", Some(2), false),
+            ("let a = n\n  let a = 2\n  return a", Some(2), false),
+            ("let a = n\n  var a = 1\n  return a", Some(2), false),
+            ("class A {}\n  class A {}\n  return n", Some(2), false),
+            ("const f = (x, x) => x\n  return f(n, n)", Some(1), true),
+            ("a: {\n    a: {\n      break a\n    }\n  }\n  return n", Some(2), true),
+            ("\"use strict\"\n  return 010", Some(2), true),
+            ("with ({ n }) {\n    return n\n  }", None, false),
+            ("return 010", None, false),
+            ("const a = n\n  return a + 1", None, false),
+        ];
+        // The body's first line is line 6 of the text.
+        let text = |body: &str| format!("import {{ flow, js, route }} from \"holon\"\n\nflow(\"j\", {{ port: 8000 }})\n\nconst f = js(function body(n) {{\n  {body}\n}})\n\nroute.get(\"/j\", () => f(1))\n");
+        let mut engine = Vec::new();
+        for (body, line, _) in rows {
+            let src = text(body);
+            match (compile(&src), line) {
+                (Ok(_), None) => {}
+                (Err(e), Some(l)) => {
+                    assert!(e.message.starts_with("JavaScript refuses this function before it runs: "), "{body:?}: refused otherwise: {e}");
+                    assert_eq!(e.span.start.line, 5 + l, "{body:?}: said at another line: {e}");
+                    let report = crate::commands::check("j.holon.ts", &src);
+                    assert_eq!(report.err.iter().filter(|m| m.contains("JavaScript") || m.contains("js \"body\"")).count(), 1, "{body:?}: said other than once: {:#?}", report.err);
+                }
+                (Ok(_), Some(_)) => panic!("{body:?}: JavaScript refuses it, the flow takes it"),
+                (Err(e), None) => panic!("{body:?}: JavaScript runs it, the flow refuses it: {e}"),
+            }
+            let source = format!("(n) => {{\n  {body}\n}}");
+            engine.push((body, holon_module::compile_js(&source).is_err()));
+        }
+        let expected: Vec<(&str, bool)> = rows.iter().map(|(b, _, boa)| (*b, *boa)).collect();
+        assert_eq!(engine, expected, "what the engine refuses on its own");
     }
 }
