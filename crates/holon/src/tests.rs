@@ -19497,7 +19497,7 @@ fn an_unrecorded_failure_is_kept_redacted_and_cut_short() {
     // A file named from the request, say, or a key a run lock held: what it failed on can hold
     // what it was sent.
     let long = format!("the key sk_live_42 was refused for docs/4111111111111111.txt by rt-5e9c1a7b3d: {}", "x".repeat(1000));
-    let counted = crate::firing::Counted { route: Some("GET /health"), at_ms: 7, duration_ms: 1.0, status: 200, error: Some(&long) };
+    let counted = crate::firing::Counted { route: Some("GET /health"), at_ms: 7, duration_ms: 1.0, status: 200, error: Some(&long), waits: false };
     let run = secrets::Redactor::tainted(&[("number".to_string(), "4111111111111111".to_string())])
         .and(secrets::Redactor::tokens(&BTreeMap::from([("paid".to_string(), "rt-5e9c1a7b3d".to_string())])));
     let kept = {

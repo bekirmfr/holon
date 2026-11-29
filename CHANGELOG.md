@@ -40,7 +40,8 @@
   and the counts of runs called it failed. A route that answers a 5xx on purpose
   (`return status(503, …)`) was listed the same way. Now each list calls a run failed by one rule:
   an error, a 5xx it answered, or a line that failed outside a `try`. A run waiting for an approval
-  or an event isn't failed. Who notices: anyone who reads the list of runs, and a flow whose
+  or an event isn't failed. The counts of a deployment's runs, and of an unrecorded handler's,
+  keep the same rule. Who notices: anyone who reads the list of runs, and a flow whose
   routes answer 5xx on purpose, whose runs are now listed failed.
 
 - **A file sent where the connection fails says the connection failed, not that the file
