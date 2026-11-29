@@ -2,7 +2,10 @@
 name = "holon-wasm"
 version = "0.1.0"
 edition = "2024"
-license-file = "../../LICENSE"
+# No license-file here, though the crate is under the repository's LICENSE as the others are:
+# wasm-pack copies that file into its out dir by the same relative path, which from
+# ../../editor/wasm is the LICENSE itself, and on Linux and macOS the copy emptied it before the
+# release was packed (0.1.0-rc.36's Linux archive carried an empty LICENSE).
 publish = false
 
 [lib]
