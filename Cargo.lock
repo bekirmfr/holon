@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "holon"
-version = "0.1.0-rc.37"
+version = "0.1.0-rc.38"
 dependencies = [
  "argon2",
  "axoupdater",

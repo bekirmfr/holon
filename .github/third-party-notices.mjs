@@ -79,7 +79,9 @@ function crates(dir, roots, from, stale = false) {
     const p = byId.get(id)
     const dir = dirname(p.manifest_path)
     // Holon's own crates (in this repository, but for vendor/) are under LICENSE.
-    if (dir.startsWith(ROOT + "/") && !dir.startsWith(join(ROOT, "vendor") + "/")) continue
+    // Compared with "/" on every system: cargo and Node write "\" on Windows.
+    const [at, root] = [dir, ROOT].map((d) => d.replaceAll("\\", "/"))
+    if (at.startsWith(root + "/") && !at.startsWith(root + "/vendor/")) continue
     add(`${p.name}@${p.version}`, {
       name: p.name,
       version: p.version,

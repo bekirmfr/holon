@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.38
+
 - **A js() body JavaScript refuses before it runs is refused by the flow.** A body that declares
   `const a` twice, as in `const a = n` then `const a = n + 1`, passed `holon check` and deploy and
   answered, where JavaScript refuses the whole function. Now the flow is refused at that line, with
