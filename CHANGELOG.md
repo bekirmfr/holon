@@ -21,6 +21,19 @@
   `{ ;(out[id] = out[id] || []).push(line) }`. A `;` that is a statement's whole body, as in
   `if (x);`, still counts. Who notices: whoever writes such a line in a `js()` body.
 
+- **A js() call that can't give its value fails on its line, as a throw does.** In
+  `route.post("/score", (req) => ({ v: score(req.body) }))`, a `score` body that threw, returned a
+  `Map` or ran past its fuel gave no value, and the route answered 404 `{"error":"not found"}`
+  (or 400 `{"error":"no value to answer with"}`) with nothing saying why; a `try` around the call
+  never reached its `catch`. Now the call fails where it is: outside a
+  `try` the handler ends there and a route answers 500 with the failure's message, inside one
+  `catch (e)` reads it. The message says the call, the kind and what the engine said: `the js
+  call failed (threw): TypeError: …`, `the js call failed (fuel): out of fuel (200000000
+  instructions)`; the kinds are threw, fuel, memory, trap, answer, effect and refused. A call not
+  reached, or handed a value that never arrived, still isn't made and gives no failure. Who
+  notices: every flow whose js() body throws or runs out, whose routes now answer 500 where they
+  answered 404, and whose runs are listed failed.
+
 - **A run that answered 500 is listed as failed.** A route that ended with a line nothing caught
   answered 500 with the failure's message, and its run was listed `failed: false` in `holon runs`,
   the deployment's list of runs and a value's history of changes, though the editor's run views
