@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **A js() call fed a read, inside a branch, is taken.** In
+  `return req.json.go ? tree(areas.list({ limit: 10 })) : "no"`, where `tree` is a `js()`
+  function, `holon check` and deploy refused the flow: "written back from its steps, this text
+  reads as another flow", or "runs whether or not … before it fails". The same happened in what
+  `??` falls back to, in the lines after an early `if (…) return`, in an `if`/`else`, and where two
+  steps that can fail feed one call in a branch, as in `c ? both(tree(x), rules.list()) : 0`. The
+  flow itself was right; Holon's check, which writes the flow's steps back as text and reads them
+  again, wrote the read above the branch, so the copy read it whether or not the branch was taken.
+  Now the check writes each step in its branch, or in an `if` of its own when it can't, and these
+  texts are taken. They run as JavaScript does: the branch taken makes its read and its call, a
+  call that throws fails that line, and the branch not taken makes neither. Who notices: whoever
+  writes such a line; it was refused before, so no deployed flow changes.
+
 ## 0.1.0-rc.38
 
 - **A js() body JavaScript refuses before it runs is refused by the flow.** A body that declares
