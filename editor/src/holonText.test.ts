@@ -116,7 +116,8 @@ route.post("/notes", (req) => {
     const back = compileHolon(text, fresh);
     expect(unitOf(back.doc, fresh), text).toBe(unitOf(original, ev));
     expect(printHolon(sampleName, back.doc, fresh)).toBe(text);
-  });
+    // The largest (chess) builds, prints and compiles past 5 s on a busy machine.
+  }, 30_000);
 
   it("variadic nodes keep their inputs, and functions their boundary as written", () => {
     const ev = new Evaluator();

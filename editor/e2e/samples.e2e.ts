@@ -1274,9 +1274,12 @@ test("inbox-report reads a file from a bound folder and writes its report to ano
   expect(written).toContain("| amount | 42 |");
   expect(await (await request.get(`http://127.0.0.1:${port}/reports/${name}.md`)).text()).toBe(written);
   expect(Object.keys(await (await request.get(`http://127.0.0.1:${port}/reports`)).json())).toContain(`${name}.md`);
-  // No such file: no value. A name that leaves its folder: the run fails, writing nothing.
+  // No such file: no value, 404. A name that leaves its folder: its read fails, and the route's
+  // catch answers 422 with its fixed words, writing nothing.
   expect((await request.post(`http://127.0.0.1:${port}/report`, { data: { name: "none.csv" } })).status()).toBe(404);
-  expect((await request.post(`http://127.0.0.1:${port}/report`, { data: { name: "../reports/x.csv" } })).status()).toBe(500);
+  const outside = await request.post(`http://127.0.0.1:${port}/report`, { data: { name: "../reports/x.csv" } });
+  expect(outside.status()).toBe(422);
+  expect((await outside.json()).error).toBe("the file read failed (bad_name)");
 
   // Its runs check offline: the file it read is in the log, what it wrote by its hash.
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");

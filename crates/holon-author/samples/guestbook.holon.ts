@@ -7,7 +7,9 @@
 //
 // Try it: deploy it, then open http://127.0.0.1:8122/ in a browser and sign it. Or with curl:
 //   curl -s -d 'name=Ada&note=Hello' -o /dev/null -w '%{http_code}' http://127.0.0.1:8122/sign
-// answers 303, and curl http://127.0.0.1:8122/ shows the page with Ada's entry.
+// answers 303, and curl http://127.0.0.1:8122/ shows the page with Ada's entry. A form with no
+// note, -d 'name=Ada', answers 400 {"error":"the js call failed (threw): Error: a signature
+// needs a name and a note"}, and stores nothing.
 import { as_text, flow, js, respond, route, sha256, slice, status } from "holon"
 import entries from "collection:entries"
 import { now } from "holon:clock"
@@ -66,17 +68,20 @@ route.get("/", () =>
   respond(page(entries.list(), now), { headers: { "content-type": "text/html; charset=utf-8" } }),
 )
 
-// Stores a signature and redirects back to the page; a form without a name or a note gets a 400.
+// Stores a signature and redirects back to the page. A form without a name or a note fails in
+// form(), as a throw does: the catch answers 400 with why, and nothing is stored, since the
+// signature below is made of the fields form() never gave.
 route.post("/sign", (req) => {
-  const signed = form(req.body)
-  // The key is the time plus a random suffix, so two signatures in the same second both stay.
-  entries[`${now}-${slice(sha256(as_text(random)), 0, 6)}`] = {
-    name: signed.name,
-    note: signed.note,
-    at: now,
+  try {
+    const signed = form(req.body)
+    // The key is the time plus a random suffix, so two signatures in the same second both stay.
+    entries[`${now}-${slice(sha256(as_text(random)), 0, 6)}`] = {
+      name: signed.name,
+      note: signed.note,
+      at: now,
+    }
+    return respond("", { headers: { location: "/" }, status: 303 })
+  } catch (e) {
+    return status(400, { error: e ? e.message : "a signature needs a name and a note" })
   }
-  return (
-    respond(signed.name !== "" ? "" : undefined, { headers: { location: "/" }, status: 303 }) ??
-    status(400)
-  )
 })

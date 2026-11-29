@@ -330,15 +330,18 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // step moved beside a js call's failure, is a piece no line of text says.
     "nearest, closest-23 (onto request-8)",
     "guestbook, page-12 (onto request-0)",
-    "inbox-report, summarize-14 (onto request-0)",
-    "inbox-report, summarize-14 (onto request-0) and file_write-24 (onto request-0)",
+    // (inbox-report's summarize-14, alone and with file_write-24, struck when its route read the
+    // call in a try: its catch answers, so no move by that name is refused as another flow.)
     "live-board, page-12 (onto request-0)",
     "chat-proxy, page-12 (onto request-0)",
     "gemini-chat, page-12 (onto request-0)",
     "chess, page-44 (onto request-0)",
-    "chess, rules-343 (onto request-338)",
     "chess, collection_get-42 (onto request-0) and page-44 (onto request-0)",
-    "chess, rules-343 (onto request-338) and collection_put-351 (onto request-338)",
-    "chess, rules-343 (onto request-338) and collection_put-358 (onto request-338)",
+    // (chess's rules-343, alone and with collection_put-351 or -358, struck when /new read the
+    // call in a try, as inbox-report's was.)
     "price-feed, page-30 (onto request-18)",
+    // chess's /move, its move checked in a try whose catch answers 400: the Sphinx's call (and the
+    // prompt it sends) moved onto a constant past it is beside the check's failure.
+    "chess, move_prompt-157 (onto const-159)",
+    "chess, http_request-158 (onto const-159)",
 ];
