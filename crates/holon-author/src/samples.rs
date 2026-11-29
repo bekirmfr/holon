@@ -1144,6 +1144,18 @@ static SAMPLES: &[Sample] = &[
         text: include_str!("../samples/error-reasons.holon.ts"),
     },
     Sample {
+        name: "js-refusals",
+        title: "JS refusals (a js() body that throws fails on its line)",
+        description: "Grades a score with a js() body that throws a RangeError for one out of range. Called in a try, its catch (e) answers 422 with what the body said; called with none, the failure ends the route, which answers 500. A body that runs past its fuel fails the same way, in the js call's own words.",
+        shows: &["js()", "catch (e) around a js call", "a js call's failure answers 500"],
+        port: Some("8206"),
+        secrets: &[],
+        optional: &[],
+        browsers: None,
+        try_it: r#"curl -X POST -d 87 http://127.0.0.1:8206/grade answers {"grade":"B"}; -d 140 answers 422 with the body's RangeError; the same to /strict answers 500; curl http://127.0.0.1:8206/spin answers 500, "the js call failed (fuel)""#,
+        text: include_str!("../samples/js-refusals.holon.ts"),
+    },
+    Sample {
         name: "price-rules",
         title: "Price rules (a new version replayed on recent runs)",
         description: "Prices an order, a member's 10% less, one without a total refused 422. A new version of it is replayed on the orders it answered before it goes live: the deploy and the version's review say how many runs it answers the same and how the others differ, offline, with nothing sent or written.",

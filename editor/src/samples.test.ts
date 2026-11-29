@@ -90,7 +90,8 @@ describe("sample flows", () => {
       const nodes = buildSample(s, new Evaluator()).nodes as PrimitiveNodeType[];
       if (nodes.length > 1) expect(compilerLaid(nodes), s.name).toBe(true);
     }
-  });
+    // Every sample is built here too, as above.
+  }, 30_000);
 
   for (const s of samples()) {
     it(`${s.name} builds, derives, and asks for exactly what it uses`, () => {

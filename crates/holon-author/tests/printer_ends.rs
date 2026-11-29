@@ -307,7 +307,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // link onto the route's start is read where the first failed, which JavaScript, reading the
     // line left to right, never does; no order of lines says it (both reads independent of each
     // other's failure is the piece rule's, S2 step 7), as tidewheel's two reads below.
-    "chess, collection_get-22 (onto request-0)",
+    // (Renumbered by S2 5's js steps: was "chess, collection_get-22 (onto request-0)".)
+    "chess, collection_get-42 (onto request-0)",
     "payout-totals, csv_parse-4 (onto on_file-0)",
     "trading-bot, collection_list-269 (onto request-265)",
     "tidewheel, collection_get-113 (onto request-71)",
@@ -324,4 +325,20 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "price-rollback, collection_get-20 (onto request-10)",
     "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-23) and rec-15 (onto const-23)",
     "read-after-return.holon.ts, collection_get-5 (onto const-8)",
+    // S2 5, a js() call is a step that can fail (its body threw, or ran out of fuel or memory),
+    // tied where its line is reached: a js call moved off its chain onto the route's start, or a
+    // step moved beside a js call's failure, is a piece no line of text says.
+    "nearest, closest-23 (onto request-8)",
+    "guestbook, page-12 (onto request-0)",
+    "inbox-report, summarize-14 (onto request-0)",
+    "inbox-report, summarize-14 (onto request-0) and file_write-24 (onto request-0)",
+    "live-board, page-12 (onto request-0)",
+    "chat-proxy, page-12 (onto request-0)",
+    "gemini-chat, page-12 (onto request-0)",
+    "chess, page-44 (onto request-0)",
+    "chess, rules-343 (onto request-338)",
+    "chess, collection_get-42 (onto request-0) and page-44 (onto request-0)",
+    "chess, rules-343 (onto request-338) and collection_put-351 (onto request-338)",
+    "chess, rules-343 (onto request-338) and collection_put-358 (onto request-338)",
+    "price-feed, page-30 (onto request-18)",
 ];
