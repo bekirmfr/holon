@@ -50,9 +50,15 @@ touches it. It lowers to:
 ```
 const{value: "(a, b) => { body }"}       the source, js_source: the declared names and the body
 list(a, b)                               the arguments, in declared order
-engine<fuel, memory>(source, args)       the engine module under its budget, js_engine_unit
+engine<fuel, memory, call: js>(source, args, trigger)   the engine module, js_engine_unit
 field{total}(result.value), field{weight}(result.value)    one per output (none for one output)
+fail(words + result.error), reached on {error}             the body's own failure
+coalesce(engine.failed, fail.failed)                       the call's `failed`, its last output
 ```
+
+The composite takes its reach last (`trigger`, tied where the call is placed, handed to the
+engine) and gives `failed` last: a call that runs and can't give its value fails on its line, as
+a throw does (S2 step 5).
 
 A budget is a frozen param of the engine unit, so a node's budget is part of its identity; the
 source is too, verbatim. Two js nodes with the same ports, source and budget are one unit in any
@@ -63,7 +69,8 @@ build carries and checks the hash (`restore_modules`).
 
 ### The engine
 
-The module's interface is `engine(source: Text, args: List<Any>) -> (result: Record)`. Per call it
+The module's interface is `engine(source: Text, args: List<Any>, trigger) -> (result: Record,
+failed)`. Per call it
 makes a fresh realm, installs the prelude (no `Date`, no `Math.random`, no timers, `fetch`,
 `WebAssembly` or `Intl`; `toLocaleString` is `toString`; strict mode), compiles the source as a
 function expression, applies it to the arguments and answers `{value}` or `{error: "<name>:
@@ -86,8 +93,11 @@ in a fresh `wasmi` `Store` with fuel metering and a memory limiter (`Budget`). R
 either, a trap or an answer that doesn't decode is a `RunError`; `WithEngine` keeps it
 (`take_failure`), core tells the observer at the module's path, and the server's timer keeps it as
 `NodeTiming::reason`, so `explain` says "closest gave nothing: out of fuel (200000000
-instructions)" or the body's `TypeError`. From the flow's side the node is absent, and a route
-answers it with the status it gives an absent body (`return found ?? status(502)`; 404 unsaid).
+instructions)" or the body's `TypeError`. From the flow's side the call fails on its line: core
+gives the module's failure at its `failed` (`module_failure`, the kinds in `MODULE_KINDS`, the
+words by its `call` param: "the js call failed (fuel): …"), the composite the body's own from
+`{error}` ("the js call failed (threw): …"); a `catch (e)` reads it, and outside a `try` a route
+answers 500 with the message.
 
 ### Budgets and the manifest
 
