@@ -20,9 +20,17 @@ const REPO: &str = "holon";
 
 
 /// The exit code, when `args` (after the program name) is one of these commands.
-const VERSION_USAGE: &str = "usage: holon version
+const VERSION_USAGE: &str = "usage: holon version [--steps]
 
-  Prints this build's version (holon --version and holon -V too).";
+  Prints this build's version (holon --version and holon -V too).
+
+  --steps                  print instead the shape of each kind of step this build runs: one
+                           line a kind, its name, a fingerprint and its shape (its inputs and
+                           outputs, and the rest the check of a deployed flow's steps holds a step
+                           of it to), made from the build's own catalog. Two builds that print a
+                           kind alike run its steps alike; one whose line differs may not run a
+                           flow's steps of that kind built before it, and pauses that flow. Not
+                           every reason a flow pauses is a kind's shape: the list shows some, not all.";
 
 const UPDATE_USAGE: &str = "usage: holon update [--check] [--pre] [--to VERSION]
 
@@ -70,10 +78,17 @@ pub(crate) fn dispatch(args: &[String]) -> Option<i32> {
         }
     }
     let result = match args.first().map(String::as_str) {
-        Some("version" | "--version" | "-V") => {
-            println!("holon {VERSION}");
-            Ok(())
-        }
+        Some("version" | "--version" | "-V") => match args.get(1..).unwrap_or_default() {
+            [] => {
+                println!("holon {VERSION}");
+                Ok(())
+            }
+            [steps] if steps == "--steps" => {
+                print!("{}", holon_core::step_shapes());
+                Ok(())
+            }
+            [other, ..] => Err(format!("version takes --steps or nothing, not {other:?}\n\n{VERSION_USAGE}")),
+        },
         Some("update") => update(&args[1..]),
         Some("uninstall") => uninstall(&args[1..]),
         _ => return None,

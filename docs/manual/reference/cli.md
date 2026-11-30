@@ -1272,7 +1272,7 @@ Code extension starts it.
 
 | Command | |
 |---|---|
-| `holon version` | this build's version (also `--version`, `-V`) |
+| `holon version [--steps]` | this build's version (also `--version`, `-V`); `--steps` prints instead the shape of each kind of step it runs, one line a kind: its name, a fingerprint, and its inputs and outputs with the rest a deployed flow's steps of that kind are checked against. Made from the build's own catalog: two builds that print a kind alike run its steps alike, and a kind whose line differs may pause a flow holding it. Some reasons a flow pauses aren't a kind's shape |
 | `holon update [--check] [--to VERSION] [--pre]` | install the newest release over this one; `--check` only says whether there is one. A pre-release build follows pre-releases; `--pre` makes a full release follow them too |
 | `holon uninstall [--purge] [--yes]` | remove the program, its PATH entry and install receipt. The data stays; `--purge` removes all of `~/.holon` too, with the root key the server kept in the OS key store (and the secrets key 0.1.0-rc.35 or earlier kept there), after asking you to type `purge` (`--yes` skips asking) |
 | `holon migrate [--yes] [--check] [--from DIR]` | move old key files from `~/.config/holon/keys` into `~/.holon/keys`; name a server's `.holon-*` files (written in clear by a release this one doesn't read) and refuse them |

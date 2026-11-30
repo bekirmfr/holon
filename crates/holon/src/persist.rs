@@ -295,8 +295,19 @@ pub(crate) fn load_deployments(
             Some(grant) => grant,
             None => Grant::for_manifest(&Manifest::new(caps.iter(), Requirements::default()), epoch_now(), "migrated"),
         };
+        // A file from before rc.30 keeps earlier versions only: number them, and add the current
+        // version.
+        let kept = if record.versions_kept.is_empty() { record.versions } else { record.versions_kept };
         let mut attention = match &unrunnable {
-            Some(why) => Some(format!("this server doesn't run its unit ({why}): deploy it again from its text, and it runs on with its runs and state")),
+            Some(why) => {
+                // The release that took the current version in, where its record says.
+                let built = kept.last().filter(|v| v.unit == record.unit).and_then(|v| v.holon.as_deref());
+                Some(format!(
+                    "this server (Holon {}) doesn't run its unit, built by {} ({why}): deploy it again from its text, and it runs on with its runs and state",
+                    crate::selfmanage::VERSION,
+                    crate::wire::built_by(built)
+                ))
+            }
             None => grant.attention(&grant.manifest_of(caps.iter()), policy),
         };
         if let Some(why) = &attention {
@@ -327,9 +338,6 @@ pub(crate) fn load_deployments(
             .deployed_at_epoch_seconds
             .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
             .unwrap_or_else(SystemTime::now);
-        // A file from before rc.30 keeps earlier versions only: number them, and add the current
-        // version.
-        let kept = if record.versions_kept.is_empty() { record.versions } else { record.versions_kept };
         let current = crate::wire::Version {
             number: 0,
             unit: record.unit.clone(),
@@ -341,6 +349,8 @@ pub(crate) fn load_deployments(
             layout_ref: None,
             state_at_deploy: None,
             first_seq: None,
+            // Its release unknown: a version the file holds already says it (complete_versions).
+            holon: None,
         };
         let versions = crate::deploy::complete_versions(kept, current);
 
@@ -422,6 +432,7 @@ pub(crate) fn load_deployments(
                 error_count: record.error_count,
                 tallies: record.tallies,
                 tallies_changed: false,
+                kinds_of_steps: crate::units::kinds_of_steps(store, unit_hash),
                 deployed_at,
                 agents_propose_off: record.agents_propose_off,
                 agents_deploy_at_once: record.agents_deploy_at_once,

@@ -218,6 +218,7 @@ pub(crate) fn detail_lines(d: &Value, waiting: &[Value]) -> Vec<String> {
         format!("  runs       {} ({} failed)", d["trigger_count"], d["error_count"]),
         format!("  session    {} of {}", d["session"], d["sessions"]),
         format!("  deployed   {}{}", when(d["deployed_at_epoch_seconds"].as_u64()), d["deployed_by"].as_str().map(|b| format!(" by {b}")).unwrap_or_default()),
+        format!("  built by   {}", crate::wire::built_by(d["holon"].as_str())),
     ];
     if d["has_state"] == true {
         lines.push(format!("  state      holon state {}", s("slug")));

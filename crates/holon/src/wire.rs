@@ -500,6 +500,11 @@ pub(crate) struct DeploymentEntry {
     /// The number of the version deployed now (`v3`), as `/versions` counts them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) version: Option<u32>,
+    /// The Holon release that took the version deployed now in (`Version::holon`): `null` for one
+    /// deployed before Holon noted it, which is unknown.
+    pub(crate) holon: Option<String>,
+    /// The kinds of step its unit holds, each leaf by its name (`units::kinds_of_steps`).
+    pub(crate) steps: Vec<String>,
     /// The tags it is deployed with: a binding on one covers it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tags: Vec<String>,
@@ -585,6 +590,20 @@ pub(crate) struct Version {
     /// The seq its deploy's next run took in the log: where the runs since it start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) first_seq: Option<u64>,
+    /// The Holon release that took its code in (`0.1.0-rc.38`): the server that checked its units
+    /// at its deploy, and compiled them from its text when it was sent one. What an update is
+    /// measured against: the steps it holds ran on that release. Absent for a version deployed
+    /// before Holon noted it, which is unknown and said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) holon: Option<String>,
+}
+
+/// How a version's Holon release is said: its own, or unknown.
+pub(crate) fn built_by(holon: Option<&str>) -> String {
+    match holon {
+        Some(v) => format!("Holon {v}"),
+        None => "a Holon from before deployments noted their release (unknown)".into(),
+    }
 }
 
 /// What a deploy asked beside its unit and text: what deploying it again asks.

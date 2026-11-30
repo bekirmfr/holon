@@ -19213,6 +19213,113 @@ fn a_leaf_with_ports_of_its_own_is_refused_wherever_a_unit_is_taken() {
     let _ = std::fs::remove_file(&policy);
 }
 
+/// **Guards:** each deployed version keeps the Holon release that took it in, across a restart:
+/// the listing says it of the version deployed now, as `holon deployments <slug>` does ("built
+/// by"); a version from before Holon noted it is unknown, said so, never guessed; and a
+/// deployment paused at start because this server doesn't run its unit says which release built
+/// it and which runs now. And each deployment's listing names the kinds of step its unit holds,
+/// read from the stored units, a paused one's too: every leaf its units hold, nothing else.
+///
+/// **Why:** an update that pauses a flow is a measure of safety (its steps may not run alike);
+/// saying which release built it, and which kinds of step it holds, is what lets an update say
+/// beforehand which flows it would pause.
+///
+/// **If it fails:** what a deploy, a restart or the listing said otherwise.
+#[test]
+fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
+    let mut state = test_state();
+    let path = unique_temp_path("built-by");
+    state.deployments_path = path.clone().into();
+    let policy = unique_temp_path("built-by-policy");
+    std::fs::write(&policy, "").unwrap();
+    state.policy_path = policy.clone().into();
+    let ours = crate::selfmanage::VERSION;
+    let leaves_of = |text: &str| -> Vec<String> {
+        let plan = holon_author::agent::plan(text).unwrap();
+        let mut names: Vec<String> = plan
+            .units
+            .iter()
+            .filter_map(|b| match holon_core::decode_preimage(b).unwrap().body {
+                UnitBody::Primitive { name } => Some(name),
+                UnitBody::Module { .. } => Some("module".into()),
+                UnitBody::Composite { .. } => None,
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let acknowledge = serde_json::json!(["Action(\"bump\")", "StateRead(\"count\")", "StateWrite(\"count\")"]);
+    assert_eq!(deploy_json(&state, "c", stage_text(&state, COUNTER), serde_json::json!({ "acknowledge": acknowledge })).status_code, 200);
+    let tick_ack = serde_json::json!(["Clock", "StateWrite(\"last_tick\")"]);
+    assert_eq!(deploy_json(&state, "t", stage_text(&state, TICKER), serde_json::json!({ "acknowledge": tick_ack })).status_code, 200);
+    let listed = |state: &AppState| -> BTreeMap<String, serde_json::Value> {
+        let all = body_json(route(state, &req("GET", "/deployments", vec![])));
+        all["deployments"].as_array().unwrap().iter().map(|d| (d["slug"].as_str().unwrap().to_string(), d.clone())).collect()
+    };
+    let now = listed(&state);
+    for (slug, text) in [("c", COUNTER), ("t", TICKER)] {
+        assert_eq!(now[slug]["holon"], ours, "{slug}, deployed: {}", now[slug]);
+        assert_eq!(now[slug]["steps"], serde_json::json!(leaves_of(text)), "{slug}'s kinds of step");
+        assert!(crate::opscmd::detail_lines(&now[slug], &[]).contains(&format!("  built by   Holon {ours}")), "{slug}");
+        assert_eq!(state.deployments.lock().unwrap()[slug].versions.last().unwrap().holon.as_deref(), Some(ours), "{slug}'s version");
+    }
+
+    // Started again: kept.
+    let loaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    for slug in ["c", "t"] {
+        let entry = crate::deploy::deployment_entry(slug, &loaded[slug]);
+        assert_eq!((entry.holon.as_deref(), &entry.steps), (Some(ours), &leaves_of(if slug == "c" { COUNTER } else { TICKER })), "{slug}, started again");
+    }
+
+    // A file from before the release was noted: unknown, and said so.
+    let file: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(&path, crate::at_rest::role::DEPLOYMENTS)).unwrap();
+    let write = |file: &serde_json::Value, name: &str| -> String {
+        let held = format!("{path}-{name}");
+        crate::at_rest::write_table(Path::new(&held), crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(file).unwrap()).unwrap();
+        held
+    };
+    let mut before = file.clone();
+    for d in before.as_array_mut().unwrap() {
+        for v in d["versions_kept"].as_array_mut().unwrap() {
+            v.as_object_mut().unwrap().remove("holon");
+        }
+    }
+    let held = write(&before, "before");
+    let loaded = load_deployments(&Place::parse(&held), &state.store, &state.policy()).unwrap();
+    let _ = std::fs::remove_file(&held);
+    let entry = serde_json::to_value(crate::deploy::deployment_entry("c", &loaded["c"])).unwrap();
+    assert_eq!(entry["holon"], serde_json::Value::Null, "{entry}");
+    assert!(crate::opscmd::detail_lines(&entry, &[]).contains(&"  built by   a Holon from before deployments noted their release (unknown)".to_string()));
+
+    // One this server doesn't run, built by another release: paused, saying both, its kinds of
+    // step read all the same.
+    let plan = holon_author::agent::plan(COUNTER).unwrap();
+    let (units, moved) = with_leaf_changed(&plan, "add", &|u| u.inputs[1].name = "k".into());
+    for unit in &units {
+        assert_eq!(route(&state, &req("POST", "/unit", unit.clone())).status_code, 200);
+    }
+    let root = moved[&plan.unit].clone();
+    let mut other = file.clone();
+    let c = other.as_array_mut().unwrap().iter_mut().find(|d| d["slug"] == "c").unwrap();
+    c["unit"] = root.clone().into();
+    let last = c["versions_kept"].as_array_mut().unwrap().last_mut().unwrap();
+    last["unit"] = root.clone().into();
+    last["holon"] = "0.1.0-rc.1".into();
+    let held = write(&other, "paused");
+    let loaded = load_deployments(&Place::parse(&held), &state.store, &state.policy()).unwrap();
+    let _ = std::fs::remove_file(&held);
+    let paused = &loaded["c"];
+    assert_eq!(paused.life.status, Status::Paused);
+    let why = paused.attention.as_deref().unwrap_or_default();
+    assert!(why.starts_with(&format!("this server (Holon {ours}) doesn't run its unit, built by Holon 0.1.0-rc.1 (")) && why.contains("deploy it again"), "{why}");
+    let entry = crate::deploy::deployment_entry("c", paused);
+    assert_eq!((entry.holon.as_deref(), &entry.steps), (Some("0.1.0-rc.1"), &leaves_of(COUNTER)), "paused");
+    assert_eq!(listed(&state)["t"]["holon"], ours, "the other is as it was");
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&policy);
+}
+
 /// An action's answer names its own run's entry, however many runs of its deployment log at once
 /// (the seq comes from the log as the entry is written, not from a read before it).
 #[test]

@@ -29,6 +29,21 @@
   text at action pick (line 11), so …"; with several, "… in 3 places, …: at …: …; at …: …"), and
   is said at the first; a function's mistake is said at the function, once. Who notices: whoever meets this refusal; what is taken and
   refused is unchanged, so no deployed flow changes.
+- **A deployed version says which Holon built it, and a build lists its kinds of step.** Each
+  version a server deploys now keeps the Holon release that took it in (the server that checked
+  its code, and compiled it from its text when sent one), across restarts.
+  `holon deployments <slug>` says it ("built by Holon 0.1.0-rc.38"), and so does the listing
+  (`holon` in `GET /deployments`). A version deployed before this is "unknown", and said so. When
+  a server starts and pauses a flow because it doesn't run that flow's code, the reason now names
+  both releases: "this server (Holon …) doesn't run its unit, built by Holon … (…)". The listing
+  also names the kinds of step each flow's code holds (`steps`), read from its stored code, a
+  paused flow's too. `holon version --steps` prints the shape of each kind of step this build
+  runs, one line a kind: its name, a fingerprint, and what a step of that kind is checked
+  against. It is made from the build's own catalog, so two builds print a kind alike when they
+  run its steps alike. A kind whose line differs between two releases may pause a flow that holds
+  it; not every reason a flow pauses is a kind's shape, so the list shows some pauses, not all.
+  Who notices: whoever reads a deployment's details, or meets a flow paused after an update.
+  Nothing runs differently.
 
 - **A js() call on a path the text skips is not made.** In
   `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
