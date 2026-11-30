@@ -3,7 +3,7 @@
 # installs holon (and its holon-server alias) in its place, reading that install's settings
 # under their old names (legacy-installers.sh). Then it rewrites the notes' Windows install
 # command (release-notes-windows.py). Beside it, a second job uploads the release's list of step
-# shapes and the titles of its changes (holon-step-shapes.txt, below); it lives here rather than in a workflow of its own because
+# shapes and the titles of its changes (holon-update-check.txt, below); it lives here rather than in a workflow of its own because
 # a new publish job means regenerating release.yml (`dist generate`). Run by release.yml
 # (cargo-dist's publish-jobs, dist-workspace.toml) once the release is up.
 name: legacy installers
@@ -49,7 +49,7 @@ jobs:
   # (.github/release-changes.py). The archive's, not the release's notes: the notes add dist's
   # install text, and the job above rewrites them while this one runs. No titles (no section, or
   # none in it) is a warning, not a failure: the list of shapes is what the file is for.
-  step-shapes:
+  update-check:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -60,21 +60,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Upload holon-step-shapes.txt
+      - name: Upload holon-update-check.txt
         run: |
           mkdir linux
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir linux -p holon-x86_64-unknown-linux-gnu.tar.xz
           tar -xJf linux/holon-x86_64-unknown-linux-gnu.tar.xz -C linux
           holon=$(find linux -type f -name holon | head -n 1)
           test -n "$holon"
-          "$holon" version --steps > holon-step-shapes.txt
-          head -n 1 holon-step-shapes.txt | grep -qx 'holon-step-shapes [0-9]*'
+          "$holon" version --steps > holon-update-check.txt
+          head -n 1 holon-update-check.txt | grep -qx 'holon-step-shapes [0-9]*'
           changelog=$(find linux -type f -name CHANGELOG.md | head -n 1)
           if [ -n "$changelog" ] && python3 -I .github/release-changes.py "$changelog" "$TAG" > changes.txt 2> changes.err; then
-            cat changes.txt >> holon-step-shapes.txt
+            cat changes.txt >> holon-update-check.txt
           else
             echo "the archive has no CHANGELOG.md it could read" > changes.err
-            echo "holon-changes 1" >> holon-step-shapes.txt
+            echo "holon-changes 1" >> holon-update-check.txt
           fi
           if [ -s changes.err ]; then echo "::warning::$(cat changes.err)"; fi
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" holon-step-shapes.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" holon-update-check.txt

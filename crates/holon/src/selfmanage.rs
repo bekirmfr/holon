@@ -200,7 +200,7 @@ fn update(args: &[String]) -> Result<(), String> {
 /// The release asset holding a release's `holon version --steps` and the titles of its changes
 /// ([`section`]), uploaded beside it by the release workflow
 /// (.github/workflows/legacy-installers.yml). 0.1.0-rc.38 and the releases before it have none.
-const SHAPES_ASSET: &str = "holon-step-shapes.txt";
+const SHAPES_ASSET: &str = "holon-update-check.txt";
 
 /// The most of a release's file `update --check` reads (today's is about 20 KB of shapes, and
 /// at most about 10 KB of titles).

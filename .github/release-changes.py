@@ -1,12 +1,12 @@
 """Print the titles of a release's CHANGELOG entries, for the file published beside it.
 
-A release's file (holon-step-shapes.txt, legacy-installers.yml) is sections, each opened by a
+A release's file (holon-update-check.txt, legacy-installers.yml) is sections, each opened by a
 line `holon-<name> <format>`: first `holon-step-shapes 1`, its holon's `holon version --steps`
 as it is; then `holon-changes 1`, written by this script: one line `- <title>` for each entry
 of that release's section of CHANGELOG.md (the bold words an entry opens with, its lines joined),
 in order. `holon update --check` prints them.
 
-usage: python3 release-changes.py CHANGELOG.md VERSION >> holon-step-shapes.txt
+usage: python3 release-changes.py CHANGELOG.md VERSION >> holon-update-check.txt
 
 The section is the one headed `## VERSION`, up to the next `## `. With no such section, or no
 entry in it, it prints the header alone and says so on stderr: the release goes on, and the
