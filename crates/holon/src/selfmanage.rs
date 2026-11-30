@@ -39,11 +39,12 @@ const UPDATE_USAGE: &str = "usage: holon update [--check] [--pre] [--to VERSION]
   serve goes on running this one until it is started again.
 
   --check                  only say whether there is a newer release, installing nothing; when
-                           there is, where to read what it changes, and which flows on the
-                           server your commands talk to it would pause, at which kinds of step,
-                           from the list of step shapes published with it (holon version
-                           --steps). That list shows some pauses, not all: the new release's own
-                           check, when the server starts on it, is the whole answer
+                           there is, what it changes (its notes' titles, and its page), and
+                           which flows on the server your commands talk to it would pause, at
+                           which kinds of step, from the list of step shapes published with it
+                           (holon version --steps). That list shows some pauses, not all: the
+                           new release's own check, when the server starts on it, is the whole
+                           answer
   --pre                    follow pre-releases too
   --to VERSION             install that release instead (0.1.0-rc.32)
 
@@ -196,12 +197,13 @@ fn update(args: &[String]) -> Result<(), String> {
 
 // ---- what an update would pause ----
 
-/// The release asset holding a release's `holon version --steps`, uploaded beside it by the
-/// release workflow (.github/workflows/legacy-installers.yml). 0.1.0-rc.38 and the releases
-/// before it have none.
+/// The release asset holding a release's `holon version --steps` and the titles of its changes
+/// ([`section`]), uploaded beside it by the release workflow
+/// (.github/workflows/legacy-installers.yml). 0.1.0-rc.38 and the releases before it have none.
 const SHAPES_ASSET: &str = "holon-step-shapes.txt";
 
-/// The most of a list of step shapes `update --check` reads (today's is about 20 KB).
+/// The most of a release's file `update --check` reads (today's is about 20 KB of shapes, and
+/// at most about 10 KB of titles).
 const MAX_SHAPES: u64 = 1 << 20;
 
 /// Where releases are downloaded from: github.com, or the mirror the installers and axoupdater
@@ -232,18 +234,58 @@ fn fetch_shapes(version: &str) -> Result<String, String> {
     }
 }
 
-/// A list of step shapes (`holon version --steps`), read: each kind's fingerprint.
-fn read_shapes(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
-    let mut lines = text.lines();
-    let format = format!("holon-step-shapes {}", holon_core::SHAPES_FORMAT);
-    match lines.next() {
-        Some(first) if first.trim_end() == format => {}
-        Some(first) if first.starts_with("holon-step-shapes ") => {
-            return Err(format!("its list of step shapes is written as {first:?}, which this holon doesn't read (it reads {format:?})"));
+/// The section of a release's file named `name`: its header line (`holon-<name> <format>`) and
+/// the lines under it. The file is sections, each opened by a line beginning `holon-`, which no
+/// other line of any section does (a kind's name has no `-`; a title's line begins `- `): the
+/// first is `holon version --steps` as it prints it, `holon-changes` the release's titles
+/// (.github/release-changes.py). A section this holon doesn't know is passed over.
+fn section<'a>(text: &'a str, name: &str) -> Option<(&'a str, Vec<&'a str>)> {
+    let mut lines = text.lines().skip_while(|l| !(l.starts_with("holon-") && l.split(' ').next() == Some(name)));
+    let header = lines.next()?.trim_end();
+    Some((header, lines.take_while(|l| !l.starts_with("holon-")).collect()))
+}
+
+/// The most of a release's titles `update --check` prints: a release can have a hundred (105 is
+/// the most one has had); the rest are on its page.
+const MAX_TITLES: usize = 15;
+
+/// The titles of a release's changes, from its file's `holon-changes` section: `None` without
+/// one this holon reads.
+fn read_changes(text: &str) -> Option<Vec<String>> {
+    let (header, lines) = section(text, "holon-changes")?;
+    (header == "holon-changes 1").then(|| lines.iter().filter_map(|l| l.strip_prefix("- ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+}
+
+/// What `update --check` says first: what `newest` changes, by its titles when its file names
+/// them (at most [`MAX_TITLES`]), and where its notes are, whole.
+fn change_lines(newest: &str, page: &str, changes: Option<&[String]>) -> Vec<String> {
+    match changes {
+        None => vec![format!("what it changes, and what to know before updating: {page}")],
+        Some([]) => vec![format!("what it changes: its file names no changes; its notes: {page}")],
+        Some(titles) => {
+            let mut out = vec![format!("what {newest} changes, by the titles in its notes (the whole text, and what to know before updating: {page}):")];
+            out.extend(titles.iter().take(MAX_TITLES).map(|t| format!("  - {t}")));
+            if titles.len() > MAX_TITLES {
+                out.push(format!("  and {} more, on its page", titles.len() - MAX_TITLES));
+            }
+            out
         }
-        _ => return Err("what it has as its list of step shapes isn't one".into()),
     }
+}
+
+/// A list of step shapes (`holon version --steps`, or a release's file's first section), read:
+/// each kind's fingerprint.
+fn read_shapes(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let format = format!("holon-step-shapes {}", holon_core::SHAPES_FORMAT);
+    let lines = match section(text, "holon-step-shapes") {
+        Some((header, lines)) if header == format => lines,
+        Some((header, _)) => {
+            return Err(format!("its list of step shapes is written as {header:?}, which this holon doesn't read (it reads {format:?})"));
+        }
+        None => return Err("what it has as its list of step shapes isn't one".into()),
+    };
     lines
+        .into_iter()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let mut words = l.split(' ');
@@ -333,7 +375,7 @@ fn outlook(ours: &std::collections::BTreeMap<String, String>, theirs: &std::coll
 /// changes, then which flows it would pause, by their kinds of step, as far as its list shows;
 /// or why that can't be told.
 fn check_lines(newest: &str, page: &str, theirs: &Result<String, String>, flows: &Result<Flows, String>) -> Vec<String> {
-    let mut out = vec![format!("what it changes, and what to know before updating: {page}")];
+    let mut out = change_lines(newest, page, theirs.as_ref().ok().and_then(|t| read_changes(t)).as_deref());
     let ours = holon_core::step_shapes();
     let ours = read_shapes(&ours).expect("this build reads its own list");
     let theirs = theirs.as_ref().map_err(String::clone).and_then(|t| read_shapes(t).map_err(|why| format!("{newest}: {why}")));
@@ -715,9 +757,15 @@ mod tests {
         let ours = holon_core::step_shapes();
         let kinds: Vec<String> = read_shapes(&ours).unwrap().into_keys().collect();
         assert!(kinds.len() > 100, "{} kinds", kinds.len());
+        // A section opens on a line beginning `holon-`: no kind's line does.
+        assert!(kinds.iter().all(|k| !k.contains('-')), "{kinds:?}");
         let all: Vec<&str> = kinds.iter().map(String::as_str).collect();
         let mut checked = 0;
-        for kind in &kinds {
+        for (i, kind) in kinds.iter().enumerate() {
+            // Its file names a number of changes that grows with the kind, from none to past what
+            // is printed, or has no section of them (every 41st).
+            let titles: Option<Vec<String>> = (i % 41 != 40).then(|| (0..i % 41).map(|n| format!("Change {n}: `holon-step-shapes 2` in a title is a title")).collect());
+            let changes: String = titles.iter().map(|t| format!("holon-changes 1\n{}", t.iter().map(|t| format!("- {t}\n")).collect::<String>())).collect();
             let mut flows: Vec<Listed> = kinds.iter().map(|k| listed(&format!("only-{k}"), &[k])).collect();
             flows.push(listed("all", &all));
             flows.push(listed("module", &["module"]));
@@ -731,9 +779,22 @@ mod tests {
                         (true, "changed") => Some(format!("{kind} 0000000000000000 in(x:Any) out(out:Any)\n")),
                         (true, _) => None,
                     })
+                    .chain(std::iter::once(changes.clone()))
                     .collect();
                 let said = check_lines("9.9.9", "page", &Ok(theirs), &on_server(flows.clone()));
-                let mut pausing: Vec<&str> = said.iter().filter(|l| l.starts_with("  ")).map(String::as_str).collect();
+                let printed = titles.as_ref().map_or(0, |t| t.len().min(MAX_TITLES));
+                match &titles {
+                    None => assert_eq!(said[0], "what it changes, and what to know before updating: page"),
+                    Some(t) if t.is_empty() => assert_eq!(said[0], "what it changes: its file names no changes; its notes: page"),
+                    Some(t) => {
+                        assert_eq!(said[0], "what 9.9.9 changes, by the titles in its notes (the whole text, and what to know before updating: page):");
+                        let shown: Vec<String> = t.iter().take(MAX_TITLES).map(|t| format!("  - {t}")).collect();
+                        assert_eq!(said[1..=printed], shown, "{kind} {how}");
+                        let more = (t.len() > MAX_TITLES).then(|| format!("  and {} more, on its page", t.len() - MAX_TITLES));
+                        assert_eq!(said.get(printed + 1).filter(|l| l.starts_with("  and ")), more.as_ref(), "{kind} {how}");
+                    }
+                }
+                let mut pausing: Vec<&str> = said.iter().filter(|l| l.starts_with("  ") && !l.starts_with("  - ") && !l.starts_with("  and ")).map(String::as_str).collect();
                 pausing.sort();
                 let at = |slug: &str| format!("  {slug}: at {kind}");
                 assert_eq!(pausing, [at("all"), at(&format!("only-{kind}"))], "{kind} {how}");
@@ -747,6 +808,7 @@ mod tests {
             }
         }
         assert_eq!(checked, 2 * kinds.len());
+        assert!(kinds.len() > 41 && 39 > MAX_TITLES, "every count of changes, past what is printed, and none");
 
         // A release whose list is this one's: no running flow holds a kind it changes; the paused
         // one and the untold one are said as they are, not among them.
