@@ -229,8 +229,8 @@ mod tests {
         (
             "an action awaiting its own flow's action",
             "import { action, flow } from \"holon\"\nimport { go } from \"flow:me\"\n\nflow(\"me\")\n\nexport const go = action(async (input) => {\n  const r = await go(input)\n  return r\n})\n",
-            4,
-            "this flow's steps can't be written back as text, so the canvas couldn't show it: await go(…) would wait for this flow's own action, which a flow can't yet: start it, go(x)",
+            6,
+            "this flow's steps can't be written back as text at action go (line 6), so the canvas couldn't show it: await go(…) would wait for this flow's own action, which a flow can't yet: start it, go(x)",
         ),
     ];
 

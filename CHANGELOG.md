@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+- **A replay of a big flow is waited for.** `holon replay` and an agent's `replay` gave up after
+  60 seconds, saying they couldn't reach the server, while the server was still running the flow's
+  kept runs through the new code. They now wait up to ten minutes, as a deploy already did, and so
+  does a restore, which deploys an earlier version again; every other request still waits one
+  minute. Who notices: someone replaying or restoring a flow of many thousand steps.
+
+- **The Ed25519 library is updated.** `ed25519-dalek` goes from 2.2.0 to 3.0.0 and
+  `curve25519-dalek` from 4.1.3 to 5.1.0, the release that fixes an arithmetic fault in its
+  AVX-512 code (RUSTSEC-2026-0620). Holon's builds never held that code: it is compiled only with
+  a nightly Rust compiler, and Holon is built with a stable one. Who notices: no one; EdDSA tokens
+  and OpenPGP signatures and messages for Curve25519 keys are checked and made as before.
+- **A text that reads as another flow is refused naming each place.** When Holon writes a flow's
+  steps back as text and that text reads as other steps, `holon check`, deploy and the editor
+  refused it with "written back from its steps, this text reads as another flow", at the
+  `flow(…)` line, whatever part of it differed: a text with six such parts took some 220 checks
+  to find them. Now the refusal names every route, action, clock, queue, file, mail, feed or
+  websocket handler and every function whose steps differ, as the text calls it and with its
+  line ("… reads as another flow at GET /a (line 15), action reset (line 21) and on.queue(jobs)
+  (line 30), so …"), and is said at the first of them. A function written otherwise is named
+  once, not at each handler that calls it. It names the handler or function, not the line inside
+  it. When the text written back doesn't read at all, the refusal names the handler or function
+  it stops in, where that can be told. And when Holon can't write a flow's steps back as text at
+  all ("this flow's steps can't be written back as text, …"), the refusal now names every
+  handler it can't write, each with its line and its own reason ("… can't be written back as
+  text at action pick (line 11), so …"; with several, "… in 3 places, …: at …: …; at …: …"), and
+  is said at the first; a function's mistake is said at the function, once. Who notices: whoever meets this refusal; what is taken and
+  refused is unchanged, so no deployed flow changes.
+- **A deployed version says which Holon built it, and a build lists its kinds of step.** Each
+  version a server deploys now keeps the Holon release that took it in (the server that checked
+  its code, and compiled it from its text when sent one), across restarts.
+  `holon deployments <slug>` says it ("built by Holon 0.1.0-rc.38"), and so does the listing
+  (`holon` in `GET /deployments`). A version deployed before this is "unknown", and said so. When
+  a server starts and pauses a flow because it doesn't run that flow's code, the reason now names
+  both releases: "this server (Holon …) doesn't run its unit, built by Holon … (…)". The listing
+  also names the kinds of step each flow's code holds (`steps`), read from its stored code, a
+  paused flow's too. `holon version --steps` prints the shape of each kind of step this build
+  runs, one line a kind: its name, a fingerprint, and what a step of that kind is checked
+  against. It is made from the build's own catalog, so two builds print a kind alike when they
+  run its steps alike. A kind whose line differs between two releases may pause a flow that holds
+  it; not every reason a flow pauses is a kind's shape, so the list shows some pauses, not all.
+  Who notices: whoever reads a deployment's details, or meets a flow paused after an update.
+  Nothing runs differently.
+
+- **`holon update --check` says which flows an update would pause, before anything is
+  installed.** When a newer release exists, it now also says what that release changes: the
+  title of each entry of its notes, the first 15 of them, with the link to its page for the
+  whole text and anything to know before updating. Then it looks at the flows on the server your
+  commands talk to: each flow holding a kind of
+  step whose shape the new release changes is named, with those kinds ("shout: at uppercase"). The
+  new release's list of step shapes and the titles of its changes are published beside it from
+  this release on; for a release without them, it gives the link and says it can't tell which
+  flows would pause, not that none would. A flow already paused on that
+  server until it is deployed again is said as already paused. The list shows some pauses, not all:
+  the new release's own check, when the server starts on it, is the whole answer, and the command
+  says so. It names only the flows you may see; with no server to ask, it still says whether
+  there is a newer release, and that it couldn't look at the flows. Who notices: whoever checks
+  for an update. Installing an update works as before, and what pauses is unchanged.
+
 - **A js() call on a path the text skips is not made.** In
   `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
   `grade` is a `js()` function, the call was made even when the route had already answered "no";

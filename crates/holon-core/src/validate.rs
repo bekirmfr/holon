@@ -193,9 +193,9 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
         return vec![ValidationError::UnknownLeaf { leaf: name.to_string() }];
     };
     let mistake = |why: String| ValidationError::LeafPorts { leaf: name.to_string(), why };
-    let literal = match name {
-        "const" | "default" => unit.params.iter().find(|p| p.name() == "type").and_then(|p| p.value()).and_then(literal_type),
-        _ => None,
+    let literal = match crate::shapes::LITERAL_TYPED.contains(&name) {
+        true => unit.params.iter().find(|p| p.name() == "type").and_then(|p| p.value()).and_then(literal_type),
+        false => None,
     };
     let fits = |ty: &Type, catalog: &Type| ty == catalog || literal.as_ref() == Some(ty);
     let mut errors = Vec::new();

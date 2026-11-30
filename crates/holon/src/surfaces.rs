@@ -263,7 +263,13 @@ pub(crate) const COMMANDS: &[Surface] = &[
     local("mcp hosts", "the agent hosts' settings files it lists, and the hosts the user added", OWN),
     local("lsp", "the flows' text its editor sends it", OWN),
     text("version"),
-    local("update", "downloads the release and replaces this installation", "the OS's permissions on the installation"),
+    both(
+        "update",
+        &["GET /version", "GET /deployments"],
+        "those two with --check only, when the releases' list names a newer one: then its list of step shapes, and the flows its caller may see. Without --check, downloads the release and replaces this installation",
+        "the OS's permissions on the installation",
+        &[],
+    ),
     local("migrate", "what an older release left elsewhere (a data folder, key files), moved into ~/.holon", SEALED),
     local("uninstall", "removes this installation (with --purge, all of ~/.holon)", "the OS's permissions: they are the user's own files"),
 ];

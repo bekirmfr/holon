@@ -138,6 +138,34 @@ pub(crate) fn closure(store: &SharedStore, root: Hash) -> Result<Loaded, Closure
     Ok(loaded)
 }
 
+/// The kinds of step `root`'s units hold, as the store keeps them, whether or not this server runs
+/// them (a deployment paused because `validate` refuses one of its units is walked too): each leaf
+/// by its catalog name, and `module` for a module, sorted, once each. A unit the store doesn't
+/// have, or past [`MAX_CLOSURE_UNITS`], adds nothing. What a later check compares with another
+/// build's step shapes (`holon_core::step_shapes`), flow by flow.
+pub(crate) fn kinds_of_steps(store: &SharedStore, root: Hash) -> Vec<String> {
+    let mut kinds = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut queue = vec![root];
+    while let Some(h) = queue.pop() {
+        if seen.len() >= MAX_CLOSURE_UNITS || !seen.insert(h) {
+            continue;
+        }
+        let Ok(Some(unit)) = store.get(&h) else { continue };
+        match &unit.body {
+            UnitBody::Primitive { name } => {
+                kinds.insert(name.clone());
+            }
+            UnitBody::Module { .. } => {
+                kinds.insert("module".to_string());
+            }
+            UnitBody::Composite { .. } => {}
+        }
+        queue.extend(holon_core::child_refs(&unit));
+    }
+    kinds.into_iter().collect()
+}
+
 /// Walk and fetch `root`'s closure, taking each unit the cache already holds from memory and the
 /// rest from the store (which checks each against its hash). Says whether every reference
 /// resolved. No cache lock is held while the store is read.

@@ -348,3 +348,19 @@ fn no_text_is_cut_by_bytes_where_a_character_may_be() {
         assert_eq!(cuts_by_bytes(line), cuts, "{line}");
     }
 }
+
+/// A command waits long for every route where the server is handed a flow's code or runs it again
+/// before it answers, with or without a query, and a minute for the rest: a replay of a big
+/// deployment ended as "can't reach" (os error 10060) at 60 s while the server was at work.
+#[test]
+fn a_command_waits_long_where_the_server_compiles_or_reruns_a_flow() {
+    use std::time::Duration;
+    let long = ["/deploy", "/deploy/preview", "/flows", "/unit", "/deployments/big/replay", "/deployments/big/replay?unit=ab&runs=200", "/deployments/big/restore"];
+    for path in long {
+        assert_eq!(crate::deploycmd::wait_for(path), Duration::from_secs(600), "{path}");
+    }
+    let short = ["/health", "/deployments", "/deployments/big/text", "/deployments/replay", "/unit/abcd", "/proposals", "/runs?path=/replay"];
+    for path in short {
+        assert_eq!(crate::deploycmd::wait_for(path), Duration::from_secs(60), "{path}");
+    }
+}

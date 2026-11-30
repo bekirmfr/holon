@@ -95,6 +95,8 @@ mod compress;
 mod jwt;
 pub mod mail;
 mod pgp;
+/// Each kind of step's shape, as `validate` holds a step to it, and the list of them.
+mod shapes;
 
 pub mod primitives;
 /// An approval's steps: who decides it, and in what order (docs/L4s/approval-steps-plan.md).
@@ -137,6 +139,7 @@ pub use simulate::{design_eval, mock_of, Simulated};
 pub use taint::{answered_secrets, deployed_capabilities, destination_of, is_own_destination, sent_itself, sent_secrets, ANSWER, CALLERS, MADE};
 pub use triggers::{file_triggers, glob_matches, is_glob, FileTrigger};
 pub use validate::{compatible, literal_type, next_port_name, validate, ValidationError};
+pub use shapes::{shape_fingerprint, step_shape, step_shapes, LITERAL_TYPED, SHAPES_FORMAT, SINKS};
 pub use value::Value;
 pub use json::{parse as parse_json, stringify as stringify_json};
 pub use crypto::{bytes_text, text_bytes};

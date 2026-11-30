@@ -430,6 +430,9 @@ struct Deployment {
     /// such a deployment is answered on its own port by the data plane (`data.rs`), not by
     /// `/trigger` or the clock. Derived from the unit at deploy and load time, never persisted.
     server: Option<Server>,
+    /// The kinds of step its unit holds (`units::kinds_of_steps`), from the store at deploy and
+    /// load, a paused one's too. Never persisted.
+    kinds_of_steps: Vec<String>,
     /// When this deployment was first created. Persisted, so a restart doesn't reset it to
     /// "now" and quietly lie about how long it's actually been running.
     deployed_at: SystemTime,

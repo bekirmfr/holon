@@ -502,6 +502,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         return err(404, "no unit stored at that hash — stage or publish it first");
     };
+    let kinds_of_steps = crate::units::kinds_of_steps(store, unit_hash);
 
     // A flow is a server declaration: its routes answered on its own port (the data plane), its
     // clocks, file handlers and actions run by the host. A unit that isn't one, or a server with
@@ -802,6 +803,8 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             layout_ref,
             state_at_deploy,
             first_seq: Some(log.next_seq()),
+            // This server checked its units just now (`closure`), and compiled them if sent a text.
+            holon: Some(crate::selfmanage::VERSION.to_string()),
         });
         let what = match restored_from {
             Some(n) => format!("restored version {n}'s code, as version {version}"),
@@ -845,6 +848,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 error_count: 0,
                 tallies: BTreeMap::new(),
                 tallies_changed: false,
+                kinds_of_steps,
                 deployed_at: SystemTime::now(),
                 deployed_by: by.map(String::from),
                 uses: body.uses.clone(),
@@ -1004,6 +1008,8 @@ pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry 
         agents_propose: !dep.agents_propose_off,
         agents_deploy_at_once: dep.agents_deploy_at_once,
         version: dep.versions.last().map(|v| v.number),
+        holon: dep.versions.last().filter(|v| v.unit == to_hex(&dep.unit)).and_then(|v| v.holon.clone()),
+        steps: dep.kinds_of_steps.clone(),
         tags: dep.server.as_ref().map(|s| s.tags.clone()).unwrap_or_default(),
     }
 }
