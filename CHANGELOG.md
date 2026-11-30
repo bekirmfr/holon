@@ -8,6 +8,12 @@
   does a restore, which deploys an earlier version again; every other request still waits one
   minute. Who notices: someone replaying or restoring a flow of many thousand steps.
 
+- **The Ed25519 library is updated.** `ed25519-dalek` goes from 2.2.0 to 3.0.0 and
+  `curve25519-dalek` from 4.1.3 to 5.1.0, the release that fixes an arithmetic fault in its
+  AVX-512 code (RUSTSEC-2026-0620). Holon's builds never held that code: it is compiled only with
+  a nightly Rust compiler, and Holon is built with a stable one. Who notices: no one; EdDSA tokens
+  and OpenPGP signatures and messages for Curve25519 keys are checked and made as before.
+
 - **A js() call on a path the text skips is not made.** In
   `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
   `grade` is a `js()` function, the call was made even when the route had already answered "no";
