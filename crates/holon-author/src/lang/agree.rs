@@ -44,7 +44,7 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
         // A flow wrong as a whole (two routes on one path, a flow that doesn't build) is refused
         // where it is checked whole, in its own words, which the printer's would only hide.
         Err(_) if !whole(&lowered.doc) => return Ok(()),
-        Err(e) => return Err(refusal(src, lowered, &e)),
+        Err(e) => return Err(refused(src, lowered, &e)),
     };
     let back = back.map_err(|e| match too_deep(&e.message) {
         true => deep(src),
@@ -128,16 +128,71 @@ fn units_by_label(server: &crate::flow::DerivedServer) -> BTreeMap<String, Strin
 fn handlers(src: &str, lowered: &Lowered, store: &mut MapResolver) -> Handlers {
     let port = lowered.doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
     let server = crate::flow::derive_server(&lowered.doc.nodes, &lowered.doc.edges, store, port, lowered.doc.unit_settings());
-    let written: Vec<Place> = ts::parse(src).map(|f| f.items.iter().flat_map(handler_places).collect()).unwrap_or_default();
-    let mut places = BTreeMap::new();
-    for (label, ids) in &server.trace {
-        let mut at: Vec<Span> = ids.iter().filter_map(|id| lowered.spans.get(id).copied()).collect();
-        at.sort_by_key(|s| (s.start.line, s.start.col));
-        if let Some(place) = at.iter().find_map(|s| written.iter().find(|p| within(s.start, &p.span))) {
-            places.insert(label.clone(), place.clone());
+    let written = written_handlers(src);
+    let places = server.trace.iter().filter_map(|(label, ids)| Some((label.clone(), holding(&written, lowered, ids)?))).collect();
+    Handlers { places, units: units_by_label(&server), trace: server.trace }
+}
+
+/// Every handler `src` writes, as its writer calls it and where.
+fn written_handlers(src: &str) -> Vec<Place> {
+    ts::parse(src).map(|f| f.items.iter().flat_map(handler_places).collect()).unwrap_or_default()
+}
+
+/// The handler of `written` that holds the first of the steps `ids` with a place in the text.
+fn holding(written: &[Place], lowered: &Lowered, ids: &[String]) -> Option<Place> {
+    let mut at: Vec<Span> = ids.iter().filter_map(|id| lowered.spans.get(id).copied()).collect();
+    at.sort_by_key(|s| (s.start.line, s.start.col));
+    at.iter().find_map(|s| written.iter().find(|p| within(s.start, &p.span))).cloned()
+}
+
+/// The printer's own words before what it couldn't write, in [`refusal`]'s fallback.
+const CANT_WRITE: &str = "this flow's steps can't be written back as text, so the canvas couldn't show it: ";
+
+/// Why the steps of `src` can't be written back (`said`, the printer's first mistake), at every
+/// handler or function the printer can't write, each by what its writer calls it and its line,
+/// and said at the first ([`print::refused_handlers`] asks the printer handler by handler). A
+/// mistake in a function is said at the function, else at the handler; one of the flow as a whole
+/// ([`refusal`]'s own) where it is said.
+fn refused(src: &str, lowered: &Lowered, said: &str) -> LowerError {
+    let written = written_handlers(src);
+    let flow = flow_span(src);
+    let mut each: Vec<(Place, String, LowerError)> = Vec::new();
+    for (ids, why) in print::refused_handlers(lowered.name.as_deref(), &lowered.doc, &Names::new(), &lowered.names) {
+        let e = refusal(src, lowered, &why);
+        let place = match e.span != flow {
+            // A function's mistake, at the function its words name.
+            true => Place { called: function_called(lowered, &why), span: e.span },
+            false => match holding(&written, lowered, &ids) {
+                Some(p) => p,
+                None => continue,
+            },
+        };
+        let detail = e.message.strip_prefix(CANT_WRITE).unwrap_or(&e.message).to_string();
+        if !each.iter().any(|(p, d, _)| *p == place && *d == detail) {
+            each.push((place, detail, e));
         }
     }
-    Handlers { places, units: units_by_label(&server), trace: server.trace }
+    each.sort_by_key(|(p, ..)| (p.span.start.line, p.span.start.col));
+    match each.as_slice() {
+        [] => refusal(src, lowered, said),
+        // A function's, already said at it in its own words.
+        [(_, _, e)] if e.span != flow => e.clone(),
+        [(place, detail, _)] => LowerError { span: place.span, message: format!("this flow's steps can't be written back as text at {}, so the canvas couldn't show it: {detail}", place.said()) },
+        [(first, ..), ..] => {
+            let all: Vec<String> = each.iter().map(|(p, d, _)| format!("at {}: {d}", p.said())).collect();
+            LowerError { span: first.span, message: format!("this flow's steps can't be written back as text in {} places, so the canvas couldn't show it: {}", each.len(), all.join("; ")) }
+        }
+    }
+}
+
+/// How the function a printer's mistake names (`the function "total" …`) is called: by its name,
+/// or, written in place, by the leaf it is given to.
+fn function_called(lowered: &Lowered, why: &str) -> String {
+    let name = why.strip_prefix("the function \"").and_then(|r| r.split_once('"')).map_or("", |(n, _)| n);
+    match placed_in(lowered, name) {
+        Some((leaf, _)) => format!("the function given to {leaf}"),
+        None => format!("function {name}"),
+    }
 }
 
 /// The handlers `item` writes, as its writer calls each (a websocket's each block).
@@ -302,7 +357,7 @@ fn refusal(src: &str, lowered: &Lowered, said: &str) -> LowerError {
     }
     let named = said.strip_prefix("the function \"").and_then(|rest| rest.split_once('"'));
     let Some((name, rest)) = named else {
-        return LowerError { span: flow_span(src), message: format!("this flow's steps can't be written back as text, so the canvas couldn't show it: {said}") };
+        return LowerError { span: flow_span(src), message: format!("{CANT_WRITE}{said}") };
     };
     let (what, span, caller) = match placed_in(lowered, name) {
         Some((leaf, span)) => (format!("the function given to {leaf}"), span, "move it out of the function, into the route or action itself".to_string()),
@@ -553,6 +608,82 @@ route.websocket("/room/:name", {
             }
         }
         assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), sets.len() + WRITTEN.len(), wrong.join("\n"));
+    }
+
+    /// [`PLACES`] compiled with the printer refusing to write each handler `refuse` gives a reason
+    /// for, by its label (`print::MISPRINT`), on this thread.
+    fn printed_with(refuse: impl Fn(&str) -> Option<String> + 'static) -> Result<(), crate::lang::lower::LowerError> {
+        super::print::MISPRINT.with(|m| *m.borrow_mut() = Some(Box::new(refuse)));
+        let got = crate::lang::ts::compile(PLACES).and_then(|lowered| super::written_back(PLACES, &lowered));
+        super::print::MISPRINT.with(|m| *m.borrow_mut() = None);
+        got
+    }
+
+    /// **Guards:** a text whose steps the printer can't write is refused naming every handler it
+    /// can't write, each as its writer calls it and at its line, and at the first of them; a
+    /// mistake of a function at the function, once, however many handlers call it (R197). Over
+    /// each kind of handler and a function, alone, two at a time and all at once, by the printer
+    /// refusing them on purpose (`print::MISPRINT`).
+    ///
+    /// **Why:** such a refusal was said at the `flow(…)` line, naming no place: the Workroom's text
+    /// refused this way took some 220 checks to find its six places.
+    ///
+    /// **If it fails:** the places refused, and the refusal given for them.
+    #[test]
+    fn a_text_the_printer_cant_write_is_refused_naming_each_place() {
+        let lowered = crate::lang::ts::compile(PLACES).expect("PLACES reads");
+        let mut store = holon_core::MapResolver::new();
+        crate::text::restore(&lowered.doc, &mut store, &crate::composites::Names::new());
+        let labels: std::collections::BTreeMap<String, String> = super::handlers(PLACES, &lowered, &mut store).places.into_iter().map(|(label, p)| (p.called, label)).collect();
+        // The function's mistake, as the printer says it while writing the route that calls it.
+        let tag = "the function \"tag\" computes: a test's mistake";
+        let tag_said = "the function \"tag\" doesn't only compute (a test's mistake): a function only computes, so move it into the route or action that calls \"tag\"";
+        let called: Vec<&'static str> = WRITTEN.iter().map(|(_, c, _)| *c).collect();
+        let mut sets: Vec<Vec<&'static str>> = called.iter().map(|c| vec![*c]).collect();
+        for (i, a) in called.iter().enumerate() {
+            sets.extend(called[i + 1..].iter().map(|b| vec![*a, *b]));
+        }
+        sets.push(called.clone());
+        let mut wrong = Vec::new();
+        for set in &sets {
+            // Each handler refused by its label; the function by the route calling it.
+            let mut refuse: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+            for c in set {
+                let (label, why) = match *c {
+                    "function tag" => (&labels["POST /b"], tag.to_string()),
+                    c => (labels.get(c).unwrap_or_else(|| panic!("{c} has a label: {labels:?}")), format!("{c} is written wrong on purpose")),
+                };
+                refuse.entry(label.clone()).or_insert(why);
+            }
+            // POST /b stops at the function it calls first (the set names the function first):
+            // only the function's mistake is said.
+            let both = set.contains(&"function tag") && set.contains(&"POST /b");
+            let mut want: Vec<(&str, u32, String)> = set
+                .iter()
+                .filter(|c| !(both && **c == "POST /b"))
+                .map(|c| {
+                    let text = WRITTEN.iter().find(|(_, called, _)| called == c).map(|(t, ..)| *t).unwrap();
+                    let (_, line) = place(text);
+                    let detail = if *c == "function tag" { tag_said.to_string() } else { format!("{c} is written wrong on purpose") };
+                    (*c, line, detail)
+                })
+                .collect();
+            want.sort_by_key(|(_, line, _)| *line);
+            let message = match want.as_slice() {
+                [("function tag", _, d)] => d.clone(),
+                [(c, line, d)] => format!("this flow's steps can't be written back as text at {c} (line {line}), so the canvas couldn't show it: {d}"),
+                _ => {
+                    let all: Vec<String> = want.iter().map(|(c, line, d)| format!("at {c} (line {line}): {d}")).collect();
+                    format!("this flow's steps can't be written back as text in {} places, so the canvas couldn't show it: {}", want.len(), all.join("; "))
+                }
+            };
+            let refuse = refuse.clone();
+            match printed_with(move |label| refuse.get(label).cloned()) {
+                Err(e) if e.message == message && e.span.start.line == want[0].1 => {}
+                got => wrong.push(format!("{set:?} refused: {got:?}\n  wanted at line {}: {message}", want[0].1)),
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), sets.len(), wrong.join("\n"));
     }
 
     /// **Guards:** a text's line endings say nothing (R198): each sample with its lines ended by

@@ -23,7 +23,11 @@
   (line 30), so …"), and is said at the first of them. A function written otherwise is named
   once, not at each handler that calls it. It names the handler or function, not the line inside
   it. When the text written back doesn't read at all, the refusal names the handler or function
-  it stops in, where that can be told. Who notices: whoever meets this refusal; what is taken and
+  it stops in, where that can be told. And when Holon can't write a flow's steps back as text at
+  all ("this flow's steps can't be written back as text, …"), the refusal now names every
+  handler it can't write, each with its line and its own reason ("… can't be written back as
+  text at action pick (line 11), so …"; with several, "… in 3 places, …: at …: …; at …: …"), and
+  is said at the first; a function's mistake is said at the function, once. Who notices: whoever meets this refusal; what is taken and
   refused is unchanged, so no deployed flow changes.
 
 - **A js() call on a path the text skips is not made.** In

@@ -1865,7 +1865,13 @@ pub struct Printer<'s> {
     early: Vec<(String, String)>,
     /// The writes written by method in the action being written ([`EarlyAnswers::methods`]).
     methods: HashSet<String>,
+    /// When asked for ([`refused_handlers`]): each handler (or websocket block) whose steps can't
+    /// be written, its nodes and why, the rest written on; else the first ends the writing.
+    refused: Option<Vec<Refused>>,
 }
+
+/// A handler the printer can't write: its nodes, and why.
+pub(crate) type Refused = (Vec<String>, String);
 
 /// A flow document as canonical TypeScript. `known` names composites the document doesn't;
 /// `bindings` names top-level nodes (a lowering's binding names, so a text keeps its names
@@ -1898,8 +1904,15 @@ pub(crate) type Miswrite = Box<dyn Fn(&str) -> String>;
 thread_local! {
     /// A test's printer mistake, on purpose: what [`read_back`] writes, changed by it before it is
     /// read again (agree.rs's tests, which hold that a refusal names each place written wrong).
-    pub(crate) static MISWRITE: std::cell::RefCell<Option<Miswrite>> =const { std::cell::RefCell::new(None) };
+    pub(crate) static MISWRITE: std::cell::RefCell<Option<Miswrite>> = const { std::cell::RefCell::new(None) };
+    /// A test's printer mistake, on purpose: the handler (by its label: `GET /a`, `action reset`)
+    /// it gives a reason for isn't written, for that reason.
+    pub(crate) static MISPRINT: std::cell::RefCell<Option<Misprint>> = const { std::cell::RefCell::new(None) };
 }
+
+/// A handler's label, and the printer's made-up reason for not writing it, if it has one.
+#[cfg(test)]
+pub(crate) type Misprint = Box<dyn Fn(&str) -> Option<String>>;
 
 /// What [`read_back`] gives: the text, each step's line, and the text read again (or the reader's
 /// mistake).
@@ -2010,6 +2023,19 @@ pub type Written = (String, BTreeMap<String, u32>, Vec<(String, String)>);
 /// What [`print_lines`] writes, before the actions with a row of returns above their first wait
 /// (the third part) are read back ([`same_actions`]).
 fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<Written, String> {
+    writing(name, doc, store, known, bindings, false).0
+}
+
+/// Every handler (each websocket block on its own) of `doc` whose steps the printer can't write
+/// as text, by its nodes, with why: each handler written whatever those before it gave. None when
+/// the flow is refused as a whole (no handler starts it, a consent with no form) or is written.
+/// A text's round trip (agree.rs) names each in its writer's words.
+pub(crate) fn refused_handlers(name: Option<&str>, doc: &FlowDocument, known: &Names, bindings: &BTreeMap<String, String>) -> Vec<Refused> {
+    writing(name, doc, &mut MapResolver::new(), known, bindings, true).1
+}
+
+/// [`written`], and, when `each` asks for them, the handlers it can't write ([`refused_handlers`]).
+fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>, each: bool) -> (Result<Written, String>, Vec<Refused>) {
     let names = restore(doc, store, known);
     let mut p = Printer {
         store,
@@ -2047,7 +2073,15 @@ fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, know
         vocab_used: None,
         early: Vec::new(),
         methods: HashSet::new(),
+        refused: each.then(Vec::new),
     };
+    let written = write_all(&mut p, doc);
+    let refused = p.refused.take().unwrap_or_default();
+    (written, refused)
+}
+
+/// The flow `doc` written by `p`, from its imports to its last handler.
+fn write_all(p: &mut Printer, doc: &FlowDocument) -> Result<Written, String> {
     p.collect_collections(&doc.nodes)?;
     // A mail a handler reads is imported as one it sends through is.
     p.mails.extend(doc.nodes.iter().filter(|n| n.is_template("on_mail")).map(|n| n.param("mail").to_string()));
@@ -2719,58 +2753,82 @@ impl<'s> Printer<'s> {
         }
         let mut items = Vec::new();
         for (_, handler) in handlers {
-            let item = match handler {
+            let (ids, item) = match handler {
                 Handler::Route(r) => {
                     let request = by_id[r.request_id.as_str()];
-                    if !holon_core::METHODS.contains(&r.method.as_str()) {
-                        return Err(format!("{} {}: TypeScript has no route.{}(…)", r.method, r.path, r.method.to_ascii_lowercase()));
-                    }
-                    let opts = [("resumes", r.resume.as_str()), ("log", log_option(&r.log))];
-                    let head = format!("route.{}({}, ", r.method.to_ascii_lowercase(), quote(&r.path));
-                    self.vocab.insert("route".into());
-                    self.handler(doc, &r.node_ids, request, Kind::Route, head, options(&opts), &format!("{} {}", r.method, r.path))?
+                    let item = if !holon_core::METHODS.contains(&r.method.as_str()) {
+                        Err(format!("{} {}: TypeScript has no route.{}(…)", r.method, r.path, r.method.to_ascii_lowercase()))
+                    } else {
+                        let opts = [("resumes", r.resume.as_str()), ("log", log_option(&r.log))];
+                        let head = format!("route.{}({}, ", r.method.to_ascii_lowercase(), quote(&r.path));
+                        self.vocab.insert("route".into());
+                        self.handler(doc, &r.node_ids, request, Kind::Route, head, options(&opts), &format!("{} {}", r.method, r.path))
+                    };
+                    (&r.node_ids, item)
                 }
                 Handler::Clock(c) => {
                     let tick = by_id[c.every_id.as_str()];
                     self.vocab.insert("every".into());
                     let head = format!("every({}, ", quote(&holon_core::period_text(c.seconds)));
-                    self.handler(doc, &c.node_ids, tick, Kind::Every, head, options(&[("log", log_option(&c.log))]), &c.label)?
+                    (&c.node_ids, self.handler(doc, &c.node_ids, tick, Kind::Every, head, options(&[("log", log_option(&c.log))]), &c.label))
                 }
                 Handler::File(f) => {
                     let on = by_id[f.on_file_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.file.{}({}, ", if f.deleted { "deleted" } else { "created" }, f.folder);
-                    self.handler(doc, &f.node_ids, on, Kind::File, head, options(&[("matching", f.matching.as_str()), ("log", log_option(&f.log))]), &f.label)?
+                    (&f.node_ids, self.handler(doc, &f.node_ids, on, Kind::File, head, options(&[("matching", f.matching.as_str()), ("log", log_option(&f.log))]), &f.label))
                 }
                 Handler::Mail(m) => {
                     let on = by_id[m.on_mail_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.mail({}, ", m.mail);
-                    self.handler(doc, &m.node_ids, on, Kind::Mail, head, options(&[("log", log_option(&m.log))]), &m.label)?
+                    (&m.node_ids, self.handler(doc, &m.node_ids, on, Kind::Mail, head, options(&[("log", log_option(&m.log))]), &m.label))
                 }
                 Handler::Feed(f) => {
                     let on = by_id[f.on_feed_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.feed({}, ", f.feed);
-                    self.handler(doc, &f.node_ids, on, Kind::Feed, head, options(&[("log", log_option(&f.log))]), &f.label)?
+                    (&f.node_ids, self.handler(doc, &f.node_ids, on, Kind::Feed, head, options(&[("log", log_option(&f.log))]), &f.label))
                 }
                 Handler::Queue(q) => {
                     let on = by_id[q.on_queue_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.queue({}, ", q.queue);
-                    self.handler(doc, &q.node_ids, on, Kind::Queue, head, options(&[("log", log_option(&q.log))]), &q.label)?
+                    (&q.node_ids, self.handler(doc, &q.node_ids, on, Kind::Queue, head, options(&[("log", log_option(&q.log))]), &q.label))
                 }
                 Handler::Action(a) => {
                     let input = by_id[a.action_id.as_str()];
                     self.vocab.insert("action".into());
                     let head = format!("export const {} = action(", a.name);
-                    self.handler(doc, &a.node_ids, input, Kind::Action, head, options(&[("log", log_option(&a.log))]), &a.label)?
+                    (&a.node_ids, self.handler(doc, &a.node_ids, input, Kind::Action, head, options(&[("log", log_option(&a.log))]), &a.label))
                 }
-                Handler::Socket(path, blocks) => self.websocket(doc, path, &blocks)?,
+                // Each block's mistake is kept by the block (`websocket`).
+                Handler::Socket(path, blocks) => (&blocks[0].node_ids, self.websocket(doc, path, &blocks)),
             };
-            items.push(item);
+            match item {
+                Ok(item) => items.push(item),
+                Err(why) => self.refuse(ids, why)?,
+            }
         }
         Ok(items)
+    }
+
+    /// A handler's (or a websocket block's) mistake, `why`: kept with its nodes when the printer is
+    /// asked for every handler it can't write ([`refused_handlers`]), else the writing's end.
+    fn refuse(&mut self, ids: &[String], why: String) -> Result<(), String> {
+        match &mut self.refused {
+            Some(all) => {
+                all.push((ids.to_vec(), why));
+                Ok(())
+            }
+            None => Err(why),
+        }
+    }
+
+    /// A test's printer mistake, on purpose, for the handler `label` ([`MISPRINT`]).
+    #[cfg(test)]
+    fn misprint(label: &str) -> Result<(), String> {
+        MISPRINT.with(|m| m.borrow().as_ref().and_then(|f| f(label))).map_or(Ok(()), Err)
     }
 
     /// A handler: `head`, its function, `options`, `)`; its trigger is `trigger`.
@@ -2803,15 +2861,22 @@ impl<'s> Printer<'s> {
                 "message" => (Kind::Action, "m"),
                 _ => (Kind::Action, "c"),
             };
-            if g.on == "close"
+            let made = if g.on == "close"
                 && let Some(r) = g.node_ids.iter().map(|id| by_id[id.as_str()]).find(|n| n.is_template("respond"))
                 && (r.param("status") != "204" || doc.edges.iter().any(|w| w.target == r.id && w.input() != "request"))
             {
-                return Err(format!("{}: a close block answers nobody", g.label));
+                Err(format!("{}: a close block answers nobody", g.label))
+            } else {
+                self.handler_function(doc, &g.node_ids, trigger, kind, fallback, &g.label)
+            };
+            match made {
+                Ok((function, body)) => {
+                    fields.push(format!("{}: {function}", g.on));
+                    written.push((trigger.id.clone(), body));
+                }
+                // Kept by its block, the others written on, when every handler's is asked for.
+                Err(why) => self.refuse(&g.node_ids, why)?,
             }
-            let (function, body) = self.handler_function(doc, &g.node_ids, trigger, kind, fallback, &g.label)?;
-            fields.push(format!("{}: {function}", g.on));
-            written.push((trigger.id.clone(), body));
         }
         let levels: Vec<(&str, &str)> = blocks.iter().map(|g| (g.on.as_str(), log_option(&g.log))).collect();
         let options = match levels.first() {
@@ -2828,6 +2893,8 @@ impl<'s> Printer<'s> {
     /// A handler's function, `(req) => …`, and its statements; `fallback` names its parameter
     /// when the text gave it none it can keep.
     fn handler_function(&mut self, doc: &FlowDocument, node_ids: &[String], trigger: &Node, kind: Kind, fallback: &str, label: &str) -> Result<(String, Vec<Stmt>), String> {
+        #[cfg(test)]
+        Self::misprint(label)?;
         let by_id: HashMap<&str, &Node> = doc.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
         let nodes: Vec<&Node> = node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let ws: Vec<BlockWire> = doc.edges.iter().map(|w| (Src::Node { id: w.source.clone(), output: w.output().to_string() }, w.target.clone(), w.input().to_string())).collect();
