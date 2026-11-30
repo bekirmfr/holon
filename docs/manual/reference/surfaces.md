@@ -147,7 +147,7 @@ only those who hold `run.steps` on its flow can read it.
 | `holon mcp hosts` | the agent hosts' settings files it lists, and the hosts the user added | nothing: it is the user's own file | - |
 | `holon lsp` | the flows' text its editor sends it | nothing: it is the user's own file | - |
 | `holon version` | nothing: text of its own | - | - |
-| `holon update` | downloads the release and replaces this installation | the OS's permissions on the installation | - |
+| `holon update` | `GET /version`, `GET /deployments`, those two with --check only, when the releases' list names a newer one: then its list of step shapes, and the flows its caller may see. Without --check, downloads the release and replaces this installation | the grants of whoever signs in; besides, the OS's permissions on the installation | - |
 | `holon migrate` | what an older release left elsewhere (a data folder, key files), moved into ~/.holon | the OS's permissions on the data folder, and the root key it is sealed under | - |
 | `holon uninstall` | removes this installation (with --purge, all of ~/.holon) | the OS's permissions: they are the user's own files | - |
 

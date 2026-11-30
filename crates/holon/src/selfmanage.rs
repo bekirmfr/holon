@@ -38,7 +38,12 @@ const UPDATE_USAGE: &str = "usage: holon update [--check] [--pre] [--to VERSION]
   pre-release build follows pre-releases; a full release, only full releases. A running holon
   serve goes on running this one until it is started again.
 
-  --check                  only say whether there is a newer release, installing nothing
+  --check                  only say whether there is a newer release, installing nothing; when
+                           there is, where to read what it changes, and which flows on the
+                           server your commands talk to it would pause, at which kinds of step,
+                           from the list of step shapes published with it (holon version
+                           --steps). That list shows some pauses, not all: the new release's own
+                           check, when the server starts on it, is the whole answer
   --pre                    follow pre-releases too
   --to VERSION             install that release instead (0.1.0-rc.32)
 
@@ -143,10 +148,16 @@ fn update(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("could not look up the releases: {e}"))?
             .cloned()
             .ok_or("no release found")?;
-        if newest > current {
-            println!("holon {VERSION}: {newest} is available (holon update installs it)");
-        } else {
+        if newest <= current {
             println!("holon {VERSION} is up to date");
+            return Ok(());
+        }
+        println!("holon {VERSION}: {newest} is available (holon update installs it)");
+        // What it would pause, before it is installed: its list of step shapes, published beside
+        // it, against the flows on the server this user's commands talk to.
+        let newest = newest.to_string();
+        for line in check_lines(&newest, &release_page(&newest), &fetch_shapes(&newest), &server_flows()) {
+            println!("{line}");
         }
         return Ok(());
     }
@@ -181,6 +192,199 @@ fn update(args: &[String]) -> Result<(), String> {
         None => println!("holon {VERSION} is up to date"),
     }
     Ok(())
+}
+
+// ---- what an update would pause ----
+
+/// The release asset holding a release's `holon version --steps`, uploaded beside it by the
+/// release workflow (.github/workflows/legacy-installers.yml). 0.1.0-rc.38 and the releases
+/// before it have none.
+const SHAPES_ASSET: &str = "holon-step-shapes.txt";
+
+/// The most of a list of step shapes `update --check` reads (today's is about 20 KB).
+const MAX_SHAPES: u64 = 1 << 20;
+
+/// Where releases are downloaded from: github.com, or the mirror the installers and axoupdater
+/// are pointed at by the same settings (`HOLON_INSTALLER_GITHUB_BASE_URL`, or a GitHub
+/// Enterprise's `HOLON_INSTALLER_GHE_BASE_URL`), so the version looked up and the list fetched
+/// come from one place.
+fn release_site() -> String {
+    ["HOLON_INSTALLER_GITHUB_BASE_URL", "HOLON_INSTALLER_GHE_BASE_URL"]
+        .iter()
+        .find_map(|var| std::env::var(var).ok().map(|v| v.trim().trim_end_matches('/').to_string()).filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| "https://github.com".into())
+}
+
+/// A release's page: what it changes, and its notes.
+fn release_page(version: &str) -> String {
+    format!("{}/{OWNER}/{REPO}/releases/tag/v{version}", release_site())
+}
+
+/// `version`'s list of step shapes, as published beside it; or why there is none to read.
+fn fetch_shapes(version: &str) -> Result<String, String> {
+    let url = format!("{}/{OWNER}/{REPO}/releases/download/v{version}/{SHAPES_ASSET}", release_site());
+    match ureq::get(&url).timeout(std::time::Duration::from_secs(30)).call() {
+        Ok(r) => crate::local::read_answer(r.into_reader(), MAX_SHAPES).map_err(|why| format!("{version}'s list of step shapes couldn't be read: {why}")),
+        Err(ureq::Error::Status(404, _)) => Err(format!(
+            "{version} has no list of step shapes beside it (a release from before they were published with each release, or one still being published)"
+        )),
+        Err(e) => Err(format!("{version}'s list of step shapes couldn't be fetched: {}", crate::outbound::said(&e))),
+    }
+}
+
+/// A list of step shapes (`holon version --steps`), read: each kind's fingerprint.
+fn read_shapes(text: &str) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut lines = text.lines();
+    let format = format!("holon-step-shapes {}", holon_core::SHAPES_FORMAT);
+    match lines.next() {
+        Some(first) if first.trim_end() == format => {}
+        Some(first) if first.starts_with("holon-step-shapes ") => {
+            return Err(format!("its list of step shapes is written as {first:?}, which this holon doesn't read (it reads {format:?})"));
+        }
+        _ => return Err("what it has as its list of step shapes isn't one".into()),
+    }
+    lines
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let mut words = l.split(' ');
+            match (words.next(), words.next()) {
+                (Some(kind), Some(print)) if !kind.is_empty() && !print.is_empty() => Ok((kind.to_string(), print.to_string())),
+                _ => Err(format!("its list of step shapes has a line that isn't a kind's: {l:?}")),
+            }
+        })
+        .collect()
+}
+
+/// A deployed flow, as the server lists it: which Holon built its version, its kinds of step.
+#[derive(Debug, Clone, PartialEq)]
+struct Listed {
+    slug: String,
+    holon: Option<String>,
+    /// `None` when the server didn't say.
+    steps: Option<Vec<String>>,
+}
+
+/// The server's flows, for `update --check`: its address, the Holon it runs, its flows this user
+/// may see.
+#[derive(Debug, Clone, PartialEq)]
+struct Flows {
+    server: String,
+    runs: String,
+    flows: Vec<Listed>,
+}
+
+/// The flows on the server this user's commands talk to (`HOLON_SERVER`, the one they run here,
+/// the one they signed in to), or why they couldn't be looked at.
+fn server_flows() -> Result<Flows, String> {
+    let target = crate::local::target(None)?;
+    let get = |path: &str| -> Result<String, String> {
+        let (status, r) = crate::local::request(&target, "GET", path, None, std::time::Duration::from_secs(15))?;
+        let body = crate::local::read_answer(r.into_reader(), crate::local::MAX_ANSWER).map_err(|why| format!("{} answered {path}, and it couldn't be read: {why}", target.server))?;
+        if !(200..300).contains(&status) {
+            let answer = crate::local::Answer { server: target.server.clone(), status, body, from: target.from };
+            return Err(answer.said());
+        }
+        Ok(body)
+    };
+    let runs = get("/version")?.trim().to_string();
+    let listed: serde_json::Value = serde_json::from_str(&get("/deployments")?).map_err(|e| format!("{}'s list of deployments couldn't be read: {e}", target.server))?;
+    let flows = listed["deployments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| Listed {
+            slug: d["slug"].as_str().unwrap_or_default().to_string(),
+            holon: d["holon"].as_str().map(str::to_string),
+            steps: d["steps"].as_array().map(|s| s.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()),
+        })
+        .collect();
+    Ok(Flows { server: target.server, runs, flows })
+}
+
+/// What a release's list says of one flow.
+#[derive(Debug, PartialEq)]
+enum Outlook {
+    /// Its kinds of step whose shape differs, or the new release doesn't have.
+    Pauses(Vec<String>),
+    /// None of its kinds differs.
+    Shown,
+    /// None differs, but which Holon built it isn't known; or the server didn't say its kinds.
+    Unknown,
+}
+
+/// The kinds of step of `flow` whose line differs between `ours` and `theirs`: a module's isn't
+/// on either list (its own check is the new release's).
+fn outlook(ours: &std::collections::BTreeMap<String, String>, theirs: &std::collections::BTreeMap<String, String>, flow: &Listed) -> Outlook {
+    let Some(steps) = &flow.steps else { return Outlook::Unknown };
+    let differ: Vec<String> = steps.iter().filter(|k| k.as_str() != "module" && ours.get(*k) != theirs.get(*k)).cloned().collect();
+    match (differ.is_empty(), &flow.holon) {
+        (false, _) => Outlook::Pauses(differ),
+        (true, Some(_)) => Outlook::Shown,
+        (true, None) => Outlook::Unknown,
+    }
+}
+
+/// What `update --check` says, once a newer release `newest` is found: where to read what it
+/// changes, then which flows it would pause, by their kinds of step, as far as its list shows;
+/// or why that can't be told.
+fn check_lines(newest: &str, page: &str, theirs: &Result<String, String>, flows: &Result<Flows, String>) -> Vec<String> {
+    let mut out = vec![format!("what it changes, and what to know before updating: {page}")];
+    let ours = holon_core::step_shapes();
+    let ours = read_shapes(&ours).expect("this build reads its own list");
+    let theirs = theirs.as_ref().map_err(String::clone).and_then(|t| read_shapes(t).map_err(|why| format!("{newest}: {why}")));
+    let flows = match (flows, theirs) {
+        (Err(why), theirs) => {
+            out.push(format!("which flows it would pause: couldn't look at the flows on a server: {why}"));
+            if let Err(why) = theirs {
+                out.push(format!("and {why}"));
+            }
+            return out;
+        }
+        (Ok(_), Err(why)) => {
+            out.push(format!("which flows it would pause can't be told before installing it: {why}"));
+            return out;
+        }
+        (Ok(f), Ok(theirs)) if f.runs == VERSION => (f, theirs),
+        (Ok(f), Ok(_)) => {
+            out.push(format!(
+                "which flows it would pause can't be told here: {} runs Holon {}, and this holon is {VERSION}, whose list it would compare against: run holon update --check with the holon that server runs",
+                f.server, f.runs
+            ));
+            return out;
+        }
+    };
+    let (f, theirs) = flows;
+    if f.flows.is_empty() {
+        out.push(format!("no flow you may see is deployed on {}", f.server));
+        return out;
+    }
+    let (mut pauses, mut shown, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    for flow in &f.flows {
+        match outlook(&ours, &theirs, flow) {
+            Outlook::Pauses(kinds) => pauses.push(format!("  {}: at {}", flow.slug, kinds.join(", "))),
+            Outlook::Shown => shown.push(flow.slug.as_str()),
+            Outlook::Unknown => unknown.push(flow.slug.as_str()),
+        }
+    }
+    if pauses.is_empty() {
+        out.push(format!("of the flows you may see on {}, none holds a kind of step {newest} changes", f.server));
+    } else {
+        out.push(format!("on {}, {newest} would pause these flows, at the kinds of step it changes:", f.server));
+        out.extend(pauses);
+        if !shown.is_empty() {
+            out.push(format!("no kind of step it changes is in: {}", shown.join(", ")));
+        }
+    }
+    if !unknown.is_empty() {
+        out.push(format!(
+            "unknown, not safe: {} (which Holon built them isn't known, as they were deployed before deployments noted it, or the server didn't list their kinds of step)",
+            unknown.join(", ")
+        ));
+    }
+    out.push(format!(
+        "this list shows some pauses, not all: a flow can pause for a reason no kind of step's shape shows. {newest}'s own check, when the server starts on it, is the whole answer, and says why"
+    ));
+    out
 }
 
 // ---- uninstall ----
@@ -484,6 +688,95 @@ fn strip_rc(text: &str, exprs: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SOME_NOT_ALL: &str = "this list shows some pauses, not all";
+
+    fn listed(slug: &str, steps: &[&str], holon: Option<&str>) -> Listed {
+        Listed { slug: slug.into(), holon: holon.map(str::to_string), steps: Some(steps.iter().map(|s| s.to_string()).collect()) }
+    }
+
+    fn on_server(flows: Vec<Listed>) -> Result<Flows, String> {
+        Ok(Flows { server: "http://localhost:7420".into(), runs: VERSION.into(), flows })
+    }
+
+    /// For every kind of step this build runs, a newer release whose list changes that kind's line,
+    /// or drops it: `update --check` names each flow holding it, at it, and no other flow; a flow
+    /// built before deployments noted their release, holding none of it, is said as unknown, not
+    /// as safe; and it says the list shows some pauses, not all.
+    #[test]
+    fn a_release_that_changes_a_kinds_shape_names_every_flow_holding_it_and_no_other() {
+        let ours = holon_core::step_shapes();
+        let kinds: Vec<String> = read_shapes(&ours).unwrap().into_keys().collect();
+        assert!(kinds.len() > 100, "{} kinds", kinds.len());
+        let here = Some(VERSION);
+        let all: Vec<&str> = kinds.iter().map(String::as_str).collect();
+        let mut checked = 0;
+        for (i, kind) in kinds.iter().enumerate() {
+            let other = &kinds[(i + 1) % kinds.len()];
+            let mut flows: Vec<Listed> = kinds.iter().map(|k| listed(&format!("only-{k}"), &[k], here)).collect();
+            flows.push(listed("all", &all, here));
+            flows.push(listed("module", &["module"], here));
+            flows.push(listed("old-other", &[other], None));
+            flows.push(listed("old-all", &all, None));
+            for how in ["changed", "dropped"] {
+                let theirs: String = ours
+                    .lines()
+                    .filter_map(|l| match (l.split(' ').next() == Some(kind.as_str()), how) {
+                        (false, _) => Some(format!("{l}\n")),
+                        (true, "changed") => Some(format!("{kind} 0000000000000000 in(x:Any) out(out:Any)\n")),
+                        (true, _) => None,
+                    })
+                    .collect();
+                let said = check_lines("9.9.9", "page", &Ok(theirs), &on_server(flows.clone()));
+                let mut pausing: Vec<&str> = said.iter().filter(|l| l.starts_with("  ")).map(String::as_str).collect();
+                pausing.sort();
+                let at = |slug: &str| format!("  {slug}: at {kind}");
+                assert_eq!(pausing, [at("all"), at("old-all"), at(&format!("only-{kind}"))], "{kind} {how}");
+                let shown = said.iter().find_map(|l| l.strip_prefix("no kind of step it changes is in: ")).unwrap_or_else(|| panic!("{kind} {how}: {said:#?}"));
+                assert!(!shown.split(", ").any(|s| s == "all" || s == "old-all" || s == format!("only-{kind}") || s.starts_with("old-")), "{kind} {how}: {shown}");
+                assert_eq!(shown.split(", ").count(), kinds.len(), "{kind} {how}: every other flow built here, and the module's");
+                assert!(said.iter().any(|l| l.starts_with("unknown, not safe: old-other (")), "{kind} {how}: {said:#?}");
+                assert!(said.last().unwrap().starts_with(SOME_NOT_ALL), "{kind} {how}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 2 * kinds.len());
+
+        // A release whose list is this one's: nothing held changes, which isn't said as safe for
+        // a flow whose builder isn't known.
+        let said = check_lines("9.9.9", "page", &Ok(ours.clone()), &on_server(vec![listed("a", &["add"], here), listed("b", &["add"], None)]));
+        assert_eq!(said[1..], [
+            "of the flows you may see on http://localhost:7420, none holds a kind of step 9.9.9 changes".to_string(),
+            "unknown, not safe: b (which Holon built them isn't known, as they were deployed before deployments noted it, or the server didn't list their kinds of step)".into(),
+            format!("{SOME_NOT_ALL}: a flow can pause for a reason no kind of step's shape shows. 9.9.9's own check, when the server starts on it, is the whole answer, and says why"),
+        ]);
+    }
+
+    /// Wherever the list or the flows can't be had, it says so and why, and never that nothing
+    /// would pause.
+    #[test]
+    fn what_cant_be_told_is_said_as_such() {
+        let ours = holon_core::step_shapes();
+        let flows = on_server(vec![listed("a", &["add"], Some(VERSION))]);
+        let other_server = Ok(Flows { runs: "0.0.1".into(), ..flows.clone().unwrap() });
+        let none = "9.9.9 has no list of step shapes beside it (…)".to_string();
+        type Case<'a> = (&'a str, Result<String, String>, Result<Flows, String>, &'a str);
+        let cases: [Case; 6] = [
+            ("no list", Err(none.clone()), flows.clone(), "which flows it would pause can't be told before installing it: 9.9.9 has no list"),
+            ("another format", Ok(ours.replacen("holon-step-shapes 1", "holon-step-shapes 2", 1)), flows.clone(), "which flows it would pause can't be told before installing it: 9.9.9: its list of step shapes is written as \"holon-step-shapes 2\""),
+            ("not a list", Ok("<html>".into()), flows.clone(), "which flows it would pause can't be told before installing it: 9.9.9: what it has as its list of step shapes isn't one"),
+            ("no server", Ok(ours.clone()), Err("can't reach http://localhost:7420: refused".into()), "which flows it would pause: couldn't look at the flows on a server: can't reach"),
+            ("no server, no list", Err(none), Err("no server".into()), "which flows it would pause: couldn't look at the flows on a server: no server"),
+            ("another release's server", Ok(ours.clone()), other_server, "which flows it would pause can't be told here: http://localhost:7420 runs Holon 0.0.1"),
+        ];
+        for (what, list, flows, says) in cases {
+            let said = check_lines("9.9.9", "https://example/releases/tag/v9.9.9", &list, &flows);
+            assert_eq!(said[0], "what it changes, and what to know before updating: https://example/releases/tag/v9.9.9", "{what}");
+            assert!(said[1].starts_with(says), "{what}: {said:#?}");
+            assert!(!said.iter().any(|l| l.contains("none holds") || l.contains("would pause these")), "{what}: {said:#?}");
+        }
+        assert_eq!(check_lines("9.9.9", "p", &Ok(ours), &on_server(vec![]))[1], "no flow you may see is deployed on http://localhost:7420");
+    }
 
     #[test]
     fn the_installers_path_lines_come_out_and_nothing_else() {
