@@ -255,13 +255,15 @@ fn read_shapes(text: &str) -> Result<std::collections::BTreeMap<String, String>,
         .collect()
 }
 
-/// A deployed flow, as the server lists it: which Holon built its version, its kinds of step.
+/// A deployed flow, as the server lists it: its kinds of step, and whether it waits to be
+/// deployed again (its `attention`: this server doesn't run its unit, or its grant no longer
+/// covers what it does).
 #[derive(Debug, Clone, PartialEq)]
 struct Listed {
     slug: String,
-    holon: Option<String>,
     /// `None` when the server didn't say.
     steps: Option<Vec<String>>,
+    held: bool,
 }
 
 /// The server's flows, for `update --check`: its address, the Holon it runs, its flows this user
@@ -294,8 +296,8 @@ fn server_flows() -> Result<Flows, String> {
         .flatten()
         .map(|d| Listed {
             slug: d["slug"].as_str().unwrap_or_default().to_string(),
-            holon: d["holon"].as_str().map(str::to_string),
             steps: d["steps"].as_array().map(|s| s.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()),
+            held: d["attention"].is_string(),
         })
         .collect();
     Ok(Flows { server: target.server, runs, flows })
@@ -308,20 +310,23 @@ enum Outlook {
     Pauses(Vec<String>),
     /// None of its kinds differs.
     Shown,
-    /// None differs, but which Holon built it isn't known; or the server didn't say its kinds.
-    Unknown,
+    /// It waits to be deployed again on this server already: its steps passed no check here to
+    /// compare from.
+    Held,
+    /// The server didn't say its kinds.
+    Untold,
 }
 
 /// The kinds of step of `flow` whose line differs between `ours` and `theirs`: a module's isn't
-/// on either list (its own check is the new release's).
+/// on either list (its own check is the new release's). Whoever built a running flow, it passed
+/// this server's check, so this server's list is the one to compare from.
 fn outlook(ours: &std::collections::BTreeMap<String, String>, theirs: &std::collections::BTreeMap<String, String>, flow: &Listed) -> Outlook {
-    let Some(steps) = &flow.steps else { return Outlook::Unknown };
-    let differ: Vec<String> = steps.iter().filter(|k| k.as_str() != "module" && ours.get(*k) != theirs.get(*k)).cloned().collect();
-    match (differ.is_empty(), &flow.holon) {
-        (false, _) => Outlook::Pauses(differ),
-        (true, Some(_)) => Outlook::Shown,
-        (true, None) => Outlook::Unknown,
+    if flow.held {
+        return Outlook::Held;
     }
+    let Some(steps) = &flow.steps else { return Outlook::Untold };
+    let differ: Vec<String> = steps.iter().filter(|k| k.as_str() != "module" && ours.get(*k) != theirs.get(*k)).cloned().collect();
+    if differ.is_empty() { Outlook::Shown } else { Outlook::Pauses(differ) }
 }
 
 /// What `update --check` says, once a newer release `newest` is found: where to read what it
@@ -358,28 +363,29 @@ fn check_lines(newest: &str, page: &str, theirs: &Result<String, String>, flows:
         out.push(format!("no flow you may see is deployed on {}", f.server));
         return out;
     }
-    let (mut pauses, mut shown, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut pauses, mut shown, mut held, mut untold) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for flow in &f.flows {
         match outlook(&ours, &theirs, flow) {
             Outlook::Pauses(kinds) => pauses.push(format!("  {}: at {}", flow.slug, kinds.join(", "))),
             Outlook::Shown => shown.push(flow.slug.as_str()),
-            Outlook::Unknown => unknown.push(flow.slug.as_str()),
+            Outlook::Held => held.push(flow.slug.as_str()),
+            Outlook::Untold => untold.push(flow.slug.as_str()),
         }
     }
-    if pauses.is_empty() {
-        out.push(format!("of the flows you may see on {}, none holds a kind of step {newest} changes", f.server));
-    } else {
+    if !pauses.is_empty() {
         out.push(format!("on {}, {newest} would pause these flows, at the kinds of step it changes:", f.server));
         out.extend(pauses);
         if !shown.is_empty() {
             out.push(format!("no kind of step it changes is in: {}", shown.join(", ")));
         }
+    } else if !shown.is_empty() {
+        out.push(format!("of the flows that run on {} and you may see, none holds a kind of step {newest} changes", f.server));
     }
-    if !unknown.is_empty() {
-        out.push(format!(
-            "unknown, not safe: {} (which Holon built them isn't known, as they were deployed before deployments noted it, or the server didn't list their kinds of step)",
-            unknown.join(", ")
-        ));
+    if !held.is_empty() {
+        out.push(format!("already paused there, until deployed again (holon deployments SLUG says why): {}", held.join(", ")));
+    }
+    if !untold.is_empty() {
+        out.push(format!("can't tell for: {} (the server didn't list their kinds of step)", untold.join(", ")));
     }
     out.push(format!(
         "this list shows some pauses, not all: a flow can pause for a reason no kind of step's shape shows. {newest}'s own check, when the server starts on it, is the whole answer, and says why"
@@ -691,8 +697,8 @@ mod tests {
 
     const SOME_NOT_ALL: &str = "this list shows some pauses, not all";
 
-    fn listed(slug: &str, steps: &[&str], holon: Option<&str>) -> Listed {
-        Listed { slug: slug.into(), holon: holon.map(str::to_string), steps: Some(steps.iter().map(|s| s.to_string()).collect()) }
+    fn listed(slug: &str, steps: &[&str]) -> Listed {
+        Listed { slug: slug.into(), steps: Some(steps.iter().map(|s| s.to_string()).collect()), held: false }
     }
 
     fn on_server(flows: Vec<Listed>) -> Result<Flows, String> {
@@ -700,24 +706,23 @@ mod tests {
     }
 
     /// For every kind of step this build runs, a newer release whose list changes that kind's line,
-    /// or drops it: `update --check` names each flow holding it, at it, and no other flow; a flow
-    /// built before deployments noted their release, holding none of it, is said as unknown, not
-    /// as safe; and it says the list shows some pauses, not all.
+    /// or drops it: `update --check` names each running flow holding it, at it, and no other flow;
+    /// one already paused until deployed again is said so, whatever it holds, and one whose kinds
+    /// the server didn't list is said as can't tell; and it says the list shows some pauses, not
+    /// all.
     #[test]
     fn a_release_that_changes_a_kinds_shape_names_every_flow_holding_it_and_no_other() {
         let ours = holon_core::step_shapes();
         let kinds: Vec<String> = read_shapes(&ours).unwrap().into_keys().collect();
         assert!(kinds.len() > 100, "{} kinds", kinds.len());
-        let here = Some(VERSION);
         let all: Vec<&str> = kinds.iter().map(String::as_str).collect();
         let mut checked = 0;
-        for (i, kind) in kinds.iter().enumerate() {
-            let other = &kinds[(i + 1) % kinds.len()];
-            let mut flows: Vec<Listed> = kinds.iter().map(|k| listed(&format!("only-{k}"), &[k], here)).collect();
-            flows.push(listed("all", &all, here));
-            flows.push(listed("module", &["module"], here));
-            flows.push(listed("old-other", &[other], None));
-            flows.push(listed("old-all", &all, None));
+        for kind in &kinds {
+            let mut flows: Vec<Listed> = kinds.iter().map(|k| listed(&format!("only-{k}"), &[k])).collect();
+            flows.push(listed("all", &all));
+            flows.push(listed("module", &["module"]));
+            flows.push(Listed { held: true, ..listed("held-all", &all) });
+            flows.push(Listed { steps: None, ..listed("untold", &[]) });
             for how in ["changed", "dropped"] {
                 let theirs: String = ours
                     .lines()
@@ -731,33 +736,39 @@ mod tests {
                 let mut pausing: Vec<&str> = said.iter().filter(|l| l.starts_with("  ")).map(String::as_str).collect();
                 pausing.sort();
                 let at = |slug: &str| format!("  {slug}: at {kind}");
-                assert_eq!(pausing, [at("all"), at("old-all"), at(&format!("only-{kind}"))], "{kind} {how}");
+                assert_eq!(pausing, [at("all"), at(&format!("only-{kind}"))], "{kind} {how}");
                 let shown = said.iter().find_map(|l| l.strip_prefix("no kind of step it changes is in: ")).unwrap_or_else(|| panic!("{kind} {how}: {said:#?}"));
-                assert!(!shown.split(", ").any(|s| s == "all" || s == "old-all" || s == format!("only-{kind}") || s.starts_with("old-")), "{kind} {how}: {shown}");
-                assert_eq!(shown.split(", ").count(), kinds.len(), "{kind} {how}: every other flow built here, and the module's");
-                assert!(said.iter().any(|l| l.starts_with("unknown, not safe: old-other (")), "{kind} {how}: {said:#?}");
+                assert!(!shown.split(", ").any(|s| ["all", "held-all", "untold"].contains(&s) || s == format!("only-{kind}")), "{kind} {how}: {shown}");
+                assert_eq!(shown.split(", ").count(), kinds.len(), "{kind} {how}: every other running flow, and the module's");
+                assert!(said.contains(&HELD.to_string()), "{kind} {how}: {said:#?}");
+                assert!(said.contains(&UNTOLD.to_string()), "{kind} {how}: {said:#?}");
                 assert!(said.last().unwrap().starts_with(SOME_NOT_ALL), "{kind} {how}");
                 checked += 1;
             }
         }
         assert_eq!(checked, 2 * kinds.len());
 
-        // A release whose list is this one's: nothing held changes, which isn't said as safe for
-        // a flow whose builder isn't known.
-        let said = check_lines("9.9.9", "page", &Ok(ours.clone()), &on_server(vec![listed("a", &["add"], here), listed("b", &["add"], None)]));
+        // A release whose list is this one's: no running flow holds a kind it changes; the paused
+        // one and the untold one are said as they are, not among them.
+        let flows = vec![listed("a", &["add"]), Listed { held: true, ..listed("held-all", &["add"]) }, Listed { steps: None, ..listed("untold", &[]) }];
+        let said = check_lines("9.9.9", "page", &Ok(ours.clone()), &on_server(flows));
         assert_eq!(said[1..], [
-            "of the flows you may see on http://localhost:7420, none holds a kind of step 9.9.9 changes".to_string(),
-            "unknown, not safe: b (which Holon built them isn't known, as they were deployed before deployments noted it, or the server didn't list their kinds of step)".into(),
+            "of the flows that run on http://localhost:7420 and you may see, none holds a kind of step 9.9.9 changes".to_string(),
+            HELD.into(),
+            UNTOLD.into(),
             format!("{SOME_NOT_ALL}: a flow can pause for a reason no kind of step's shape shows. 9.9.9's own check, when the server starts on it, is the whole answer, and says why"),
         ]);
     }
+
+    const HELD: &str = "already paused there, until deployed again (holon deployments SLUG says why): held-all";
+    const UNTOLD: &str = "can't tell for: untold (the server didn't list their kinds of step)";
 
     /// Wherever the list or the flows can't be had, it says so and why, and never that nothing
     /// would pause.
     #[test]
     fn what_cant_be_told_is_said_as_such() {
         let ours = holon_core::step_shapes();
-        let flows = on_server(vec![listed("a", &["add"], Some(VERSION))]);
+        let flows = on_server(vec![listed("a", &["add"])]);
         let other_server = Ok(Flows { runs: "0.0.1".into(), ..flows.clone().unwrap() });
         let none = "9.9.9 has no list of step shapes beside it (…)".to_string();
         type Case<'a> = (&'a str, Result<String, String>, Result<Flows, String>, &'a str);

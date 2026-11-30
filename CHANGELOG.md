@@ -50,8 +50,8 @@
   changes, and looks at the flows on the server your commands talk to: each flow holding a kind of
   step whose shape the new release changes is named, with those kinds ("shout: at uppercase"). The
   new release's list of step shapes is published beside it from this release on; for a release
-  without one, it says it can't tell, not that nothing pauses. A flow deployed before versions
-  noted which Holon built them is said as unknown, not safe. The list shows some pauses, not all:
+  without one, it says it can't tell, not that nothing pauses. A flow already paused on that
+  server until it is deployed again is said as already paused. The list shows some pauses, not all:
   the new release's own check, when the server starts on it, is the whole answer, and the command
   says so. It names only the flows you may see; with no server to ask, it still says whether
   there is a newer release, and that it couldn't look at the flows. Who notices: whoever checks
