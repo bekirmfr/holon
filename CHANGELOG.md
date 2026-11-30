@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **A js() call on a path the text skips is not made.** In
+  `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
+  `grade` is a `js()` function, the call was made even when the route had already answered "no";
+  where its body threw, the route answered 500 instead of "no". The same held for such a call
+  bound inside an `if` or `else` branch not taken, in a route, an action or a clock: the call ran,
+  and its throw failed the run. Now a `js()` call bound under a condition is made only where the
+  text reaches it, as JavaScript calls it, as a call of a function written in the flow already
+  was. Who notices: a flow with such a line, once it is deployed again: it now answers what its
+  text says where the call would have thrown, and makes the call only on the path that reaches it.
+
+- **A text saved with Windows line endings is the same flow.** A flow with a `js()` function
+  whose body runs over several lines, saved with `\r\n` line endings (as a Windows editor or git's
+  autocrlf saves it), was refused by `holon check` and deploy: "written back from its steps, this
+  text reads as another flow". The body kept its `\r`s, and Holon's check writes lines back with
+  `\n`. Now a text is read with every line ending as `\n`, as JavaScript reads `\r\n` and a lone
+  `\r`, so such a copy is taken and is the same flow as its `\n` copy. Who notices: whoever saves
+  flows with Windows line endings; such a text was refused before, so no deployed flow changes.
+
+- **A js() call fed a read, inside a branch, is taken.** In
+  `return req.json.go ? tree(areas.list({ limit: 10 })) : "no"`, where `tree` is a `js()`
+  function, `holon check` and deploy refused the flow: "written back from its steps, this text
+  reads as another flow", or "runs whether or not … before it fails". The same happened in what
+  `??` falls back to, in the lines after an early `if (…) return`, in an `if`/`else`, and where two
+  steps that can fail feed one call in a branch, as in `c ? both(tree(x), rules.list()) : 0`. The
+  flow itself was right; Holon's check, which writes the flow's steps back as text and reads them
+  again, wrote the read above the branch, so the copy read it whether or not the branch was taken.
+  Now the check writes each step in its branch, or in an `if` of its own when it can't, and these
+  texts are taken. They run as JavaScript does: the branch taken makes its read and its call, a
+  call that throws fails that line, and the branch not taken makes neither. Who notices: whoever
+  writes such a line; it was refused before, so no deployed flow changes.
+
 ## 0.1.0-rc.38
 
 - **A js() body JavaScript refuses before it runs is refused by the flow.** A body that declares

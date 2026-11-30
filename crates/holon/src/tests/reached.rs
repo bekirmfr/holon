@@ -1021,6 +1021,184 @@ fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
     assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{}"}"#, true), "answers \"end\"; sends audit");
 }
 
+/// The ways a text places a value in a branch, the step there written `@A@` and what the other
+/// side gives `@B@`, the branch taken where the request's `go` is true: `?:`, what `??` falls back
+/// to (taken where `have` is missing; its other side is `have`, so only for a `@B@` of "no"), the
+/// lines after an early return, and an `if`/`else`. Each returning the value at once, or bound
+/// first, `const r = …` and `return r`.
+const BRANCH_FORMS: &[(&str, &str, &str)] = &[
+    ("?:", "return req.json.go ? @A@ : @B@", "const r = req.json.go ? @A@ : @B@\n  return r"),
+    ("??", "return req.json.have ?? @A@", "const r = req.json.have ?? @A@\n  return r"),
+    ("after an early return", "if (!req.json.go) return @B@\n  return @A@", "if (!req.json.go) return @B@\n  const r = @A@\n  return r"),
+    ("if/else", "if (req.json.go) {\n    return @A@\n  } else {\n    return @B@\n  }", "if (req.json.go) {\n    const r = @A@\n    return r\n  } else {\n    return @B@\n  }"),
+];
+
+/// What sits in the branch taken (`@A@`) and on the other side (`@B@`): a `js()` call fed a
+/// collection's read, a read in one branch beside a `js()` call in the other (either way round),
+/// a `js()` call fed the input alone, one `js()` call fed another fed a read, and two steps that
+/// can fail fed one call (`h`): a `js()` call and a read, two reads, two `js()` calls, which
+/// JavaScript makes left to right. Each `f` call throws where the request's `boom` is true.
+const IN_THE_BRANCH: &[(&str, &str, &str)] = &[
+    ("js() of a read", "f(areas.list({ limit: 10 }), req.json.boom)", "\"no\""),
+    ("a read, js() in the other branch", "areas.list({ limit: 10 })", "f(req.json.x, req.json.boom)"),
+    ("js(), a read in the other branch", "f(req.json.x, req.json.boom)", "areas.list({ limit: 10 })"),
+    ("js() of the input", "f(req.json.x, req.json.boom)", "\"no\""),
+    ("js() of js() of a read", "f(f(areas.list({ limit: 10 }), false), req.json.boom)", "\"no\""),
+    ("js() and a read fed one call", "h(f(req.json.x, req.json.boom), areas.list({ limit: 10 }))", "\"no\""),
+    ("two reads fed one call", "h(areas.list({ limit: 10 }), areas.list({ limit: 5 }))", "\"no\""),
+    ("two js() fed one call", "h(f(req.json.x, false), f(req.json.x, req.json.boom))", "\"no\""),
+];
+
+/// The sweep's requests: the branch taken, its `js()` call giving its value; taken, the call
+/// throwing; and not taken, where a call there would throw.
+const BRANCH_REQUESTS: &[&str] = &[r#"{"go":true,"boom":false,"x":"x"}"#, r#"{"go":true,"boom":true,"x":"x"}"#, r#"{"go":false,"have":"no","boom":true,"x":"x"}"#];
+
+/// The `js()` functions the sweep's handlers call.
+const BRANCH_JS: &str = "const f = js(function g(all, boom) {\n  if (boom) throw new Error(\"boom\")\n  return { got: Array.isArray(all) ? \"list\" : typeof all }\n})\n\nconst h = js(function both(a, b) {\n  return { a: typeof a, b: typeof b }\n})\n";
+
+/// The sweep's handler bodies: each form × what sits in the branch × at once or bound, but `??`
+/// with a step on its other side, which is `have`.
+fn branch_handlers() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (form, at_once, bound) in BRANCH_FORMS {
+        for (what, a, b) in IN_THE_BRANCH {
+            if *form == "??" && *b != "\"no\"" {
+                continue;
+            }
+            for (how, body) in [("at once", at_once), ("bound", bound)] {
+                out.push((format!("{form}, {what}, returned {how}"), body.replace("@A@", a).replace("@B@", b)));
+            }
+        }
+    }
+    out
+}
+
+/// What JavaScript does with each handler on each request: its answer as JSON (500 where it
+/// throws), and the collections it read.
+fn branches_in_javascript(handlers: &[(String, String)]) -> Vec<Vec<String>> {
+    let made: Vec<String> = handlers.iter().map(|(_, body)| format!("({{ areas, f, h }}) => (req) => {{\n{body}\n}}")).collect();
+    let source = format!(
+        r#"(requests) => {{
+  const handlers = [
+{}
+  ];
+  const run = (make, req) => {{
+    const read = [];
+    const areas = {{ list: () => {{ read.push("areas"); return {{}} }} }};
+    const f = (all, boom) => {{ if (boom) throw new Error("boom"); return {{ got: Array.isArray(all) ? "list" : typeof all }} }};
+    const h = (a, b) => ({{ a: typeof a, b: typeof b }});
+    let answer;
+    try {{ answer = "answers " + JSON.stringify(make({{ areas, f, h }})(req)) }} catch (e) {{ answer = "answers 500" }}
+    return [answer, ...read.map((c) => "reads " + c)].join("; ");
+  }};
+  return handlers.map((make) => requests.map((req) => run(make, req)));
+}}"#,
+        made.join(",\n")
+    );
+    let requests: Vec<Value> = BRANCH_REQUESTS
+        .iter()
+        .map(|body| Value::Record(BTreeMap::from([("body".to_string(), Value::Text(body.to_string())), ("json".to_string(), holon_core::parse_json(body).unwrap())])))
+        .collect();
+    let limits = holon_core::ModuleLimits { fuel: 1_000_000_000, memory: 64 << 20 };
+    let outs = holon_module::shared().run(holon_module::JS_ENGINE, &limits, &[Some(Value::Text(source)), Some(Value::List(vec![Value::List(requests)]))]).unwrap();
+    let Some(Value::Record(answer)) = outs.into_iter().next().flatten() else { panic!("the engine answers a record") };
+    let Some(Value::List(per_handler)) = answer.get("value") else { panic!("JavaScript failed: {answer:?}") };
+    let list = |v: &Value| match v {
+        Value::List(items) => items.clone(),
+        other => panic!("{other:?}"),
+    };
+    per_handler.iter().map(|per| list(per).iter().map(|v| if let Value::Text(t) = v { t.clone() } else { panic!("{v:?}") }).collect()).collect()
+}
+
+/// **Guards:** a step placed in a branch (R194): a `js()` call fed a collection's read, a read
+/// beside a `js()` call in the other branch, a `js()` call fed the input, one fed another, two
+/// steps that can fail fed one call, in each way a text places a value in a branch (`?:`, `??`, after an early return, `if`/`else`),
+/// returned at once or bound first, is taken by every reading of a text (`lang::compile`, which
+/// writes its steps back as text and reads them as the same flow), in a route and in an action;
+/// and runs as JavaScript does, as a route and as an action: the branch taken makes its read and
+/// its call, a call that throws fails the line (the route answers 500, the action's run fails),
+/// and the branch not taken makes neither.
+///
+/// **Why:** rc.38 refused texts of this shape ("reads as another flow", or "collection_get runs
+/// whether or not collection_list before it fails"): the printer wrote a `js()` call in a branch
+/// in an `if` of its own and the read it was fed on a line above it, so the read back made the
+/// read whether the branch was taken or not (print.rs `without_block_ties`, R194). A text's own
+/// graph always writes back; the piece rule's refusal is a canvas's alone
+/// ([`a_canvas_piece_beside_a_failure_waits_for_the_piece_rule`]). And a `js()` call fed nothing
+/// that can fail, bound in an `if` branch or below an early return, was tied to the handler alone,
+/// so it threw where the branch wasn't taken (R199, ts.rs `calls_function`).
+///
+/// **If it fails:** a refused row names the shape whose steps the printer writes elsewhere than
+/// their branch; a run row names the handler, the request, and what JavaScript and the flow did.
+#[test]
+fn a_step_placed_in_a_branch_is_taken_and_runs_as_javascript() {
+    let handlers = branch_handlers();
+    let javascript = branches_in_javascript(&handlers);
+    let head = |leaf: &str| format!("import {{ {leaf}, flow, js }} from \"holon\"\nimport areas from \"collection:areas\"\n\n");
+    let mut refused = Vec::new();
+    for (name, body) in &handlers {
+        for (kind, leaf, handler) in [("a route", "route", format!("route.post(\"/go\", (req) => {{\n  {body}\n}})\n")), ("an action", "action", format!("export const go = action((req) => {{\n  {body}\n}})\n"))] {
+            let one = format!("{}flow(\"branch-one\", {{ port: 19670 }})\n\n{BRANCH_JS}\n{handler}", head(leaf));
+            if let Err(e) = holon_author::lang::compile(&one) {
+                refused.push(format!("{name}, in {kind}: {e}\n{one}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{} of {} refused:\n{}", refused.len(), handlers.len() * 2, refused.join("\n"));
+    // Run, as a route and as an action: the action is sent the request's JSON as its input.
+    let mut routes = format!("{}flow(\"branches\", {{ port: 19671 }})\n\n{BRANCH_JS}", head("route"));
+    let mut actions = format!("{}flow(\"branch-actions\")\n\n{BRANCH_JS}", head("action"));
+    for (i, (_, body)) in handlers.iter().enumerate() {
+        routes.push_str(&format!("\nroute.post(\"/b{i}\", (req) => {{\n  {body}\n}})\n"));
+        actions.push_str(&format!("\nexport const b{i} = action((req) => {{\n  {}\n}})\n", body.replace("req.json.", "req.")));
+    }
+    let state = claims_state("");
+    let (route_slug, action_slug) = (deploy_plain_text(&state, &routes), deploy_plain_text(&state, &actions));
+    let (mut same, mut wrong) = (0, Vec::new());
+    for (i, ((name, _), said)) in handlers.iter().zip(&javascript).enumerate() {
+        for (request, js) in BRANCH_REQUESTS.iter().zip(said) {
+            for kind in ["route", "action"] {
+                let slug = if kind == "route" { &route_slug } else { &action_slug };
+                let before = log_entries(&state, slug).iter().filter_map(|e| e["seq"].as_u64()).max();
+                let (status, answer) = match kind {
+                    "route" => {
+                        let (status, answer, _) = data_call(&state, slug, "POST", &format!("/b{i}"), request);
+                        (status, answer)
+                    }
+                    _ => {
+                        let r = run_action_named(&state, slug, &format!("b{i}"), serde_json::from_str(request).unwrap());
+                        // Its caller gets `{ answer, seq }`.
+                        let status = r.status_code;
+                        let body: serde_json::Value = serde_json::from_slice(&body_bytes(r)).unwrap_or_default();
+                        (status, body["answer"].to_string())
+                    }
+                };
+                let entries: Vec<serde_json::Value> = log_entries(&state, slug).into_iter().filter(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).collect();
+                // A route answers a text as itself, anything else as JSON; a throw nothing catches
+                // fails the run, which a route answers 500 and an action's caller gets as a failure.
+                let mut did = vec![match status {
+                    200 => format!("answers {}", serde_json::from_str::<serde_json::Value>(&answer).unwrap_or(serde_json::Value::String(answer))),
+                    _ => "fails".to_string(),
+                }];
+                for e in &entries {
+                    for r in e["reads"].as_array().into_iter().flatten() {
+                        did.push(format!("reads {}", r["request"]["value"].as_array().and_then(|f| f.iter().find(|p| p[0] == "collection")).map(|p| p[1]["value"].as_str().unwrap_or("").to_string()).unwrap_or_else(|| r["request"].to_string())));
+                    }
+                }
+                let did = did.join("; ");
+                let js = js.replace("answers 500", "fails");
+                if did == js {
+                    same += 1;
+                } else {
+                    wrong.push(format!("{name}, as {kind} | {request} | JavaScript {js:?}, the flow {did:?}"));
+                }
+            }
+        }
+    }
+    println!("branches: {} handlers taken in a route and an action, {same} runs as JavaScript, {} not", handlers.len(), wrong.len());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// **Guards:** a loop is refused, in plain words, as the language says (docs/LANGUAGE.md: until
 /// the L4's slice 6 a loop is refused): the reached rule has no loop to reach into.
 #[test]

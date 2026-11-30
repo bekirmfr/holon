@@ -102,6 +102,12 @@ fn read(src: &str) -> R<File> {
 
 /// [`read`], with each doing site of the text and what reaches it ([`super::reached`]).
 fn read_sites(src: &str) -> R<(File, Vec<Site>)> {
+    // R198: every line ends at `\n` once read, as the printer writes it. JavaScript reads `\r\n`
+    // and a lone `\r` as one line's end, as `\n` is (ECMAScript's LineTerminatorSequence), and a
+    // template's text turns both into `\n`; kept, a js() body held them, so a CRLF copy of a text was
+    // another flow than its LF copy, and its steps written back (as `\n`) another again.
+    let src: std::borrow::Cow<str> = if src.contains('\r') { std::borrow::Cow::Owned(src.replace("\r\n", "\n").replace('\r', "\n")) } else { std::borrow::Cow::Borrowed(src) };
+    let src = &*src;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
     let lines = Lines::new(src);
@@ -2104,12 +2110,16 @@ impl<'s, 't> Reader<'s, 't> {
     /// A list method's function is one too (`xs.map((x) => keep(x))`, `xs.map(keep)`): the list
     /// method's call takes its trigger and passes it to each item's application (lower.rs
     /// `hands_out`), so it is tied as a call of the function is.
+    ///
+    /// A `js()` function's call is one too (R199): it takes a trigger and fails where its body
+    /// throws, so bound under an `if` or below a `return` that answered it is made only there, as
+    /// JavaScript calls it; tied to the handler alone, it threw on the path the text skips.
     fn calls_function(&self, e: &Expr) -> bool {
         let mut found = false;
         walk(&mut e.clone(), &mut |x| {
             found |= match &x.kind {
-                ExprKind::Call { callee, .. } => matches!(self.defs.get(&callee.text), Some(Def::Holon { .. })),
-                ExprKind::Name(n) => matches!(self.defs.get(n), Some(Def::Holon { .. })),
+                ExprKind::Call { callee, .. } => self.defs.contains_key(&callee.text),
+                ExprKind::Name(n) => self.defs.contains_key(n),
                 _ => false,
             };
             true

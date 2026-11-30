@@ -208,6 +208,32 @@ mod tests {
         println!("{} ({} bytes): read alone {read:.1?} ms, written back too {both:.1?} ms", largest.name, largest.text.len());
     }
 
+    /// **Guards:** a text's line endings say nothing (R198): each sample with its lines ended by
+    /// `\r\n`, and by a lone `\r`, is taken and is the same steps as its text ended by `\n`, as
+    /// JavaScript reads the three alike (a template's text too).
+    ///
+    /// **Why:** a js() body kept its `\r`s, so a CRLF copy (a Windows editor's, git's autocrlf)
+    /// was another flow than its LF text, and refused: written back, its body had `\n`s.
+    ///
+    /// **If it fails:** the sample and the ending name the copy that reads as other steps.
+    #[test]
+    fn a_texts_line_endings_say_nothing() {
+        let mut wrong = Vec::new();
+        for s in samples::samples() {
+            let lf = s.text.replace("\r\n", "\n");
+            let unit = |text: &str| compile(text).map_err(|e| e.message).and_then(|l| super::unit_of(&l.doc));
+            let want = unit(&lf);
+            assert!(want.is_ok(), "{} is taken: {want:?}", s.name);
+            for (ending, copy) in [("\\r\\n", lf.replace('\n', "\r\n")), ("\\r", lf.replace('\n', "\r"))] {
+                let got = unit(&copy);
+                if got != want {
+                    wrong.push(format!("{} with its lines ended by {ending}: {got:?}", s.name));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// Small flows at the edges of what a function, a list's function, a branch and a return can
     /// hold: taken when the way back writes them as the same steps, refused (with the mistake, at
     /// its line) when it can't.
