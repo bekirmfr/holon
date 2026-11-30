@@ -1890,6 +1890,17 @@ pub fn print_lines(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolv
     Ok((text, lines))
 }
 
+/// A change to a written text, the printer's mistake made on purpose.
+#[cfg(test)]
+pub(crate) type Miswrite = Box<dyn Fn(&str) -> String>;
+
+#[cfg(test)]
+thread_local! {
+    /// A test's printer mistake, on purpose: what [`read_back`] writes, changed by it before it is
+    /// read again (agree.rs's tests, which hold that a refusal names each place written wrong).
+    pub(crate) static MISWRITE: std::cell::RefCell<Option<Miswrite>> =const { std::cell::RefCell::new(None) };
+}
+
 /// What [`read_back`] gives: the text, each step's line, and the text read again (or the reader's
 /// mistake).
 pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::lower::Lowered, crate::lang::lower::LowerError>);
@@ -1900,6 +1911,8 @@ pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::l
 /// [`print_lines`] with [`same_flow`], a text's round trip (agree.rs) in its author's words.
 pub(crate) fn read_back(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<ReadBack, String> {
     let (text, lines, early) = written(name, doc, store, known, bindings)?;
+    #[cfg(test)]
+    let text = MISWRITE.with(|m| m.borrow().as_ref().map(|f| f(&text))).unwrap_or(text);
     let back = crate::lang::ts::compile(&text);
     if let Ok(b) = &back {
         same_actions(doc, known, &b.doc, &early)?;

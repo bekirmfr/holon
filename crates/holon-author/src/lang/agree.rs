@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use holon_core::MapResolver;
+use holon_core::{hash_unit, MapResolver, Param, Resolver, UnitBody};
 
 use crate::composites::Names;
 use crate::lang::ast::{HeaderKind, Item, Pos, Span};
@@ -39,8 +39,8 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
     let mut store = MapResolver::new();
     // Written and read back once: the printer's own check of a canvas's text (print_lines'
     // same_flow) is this comparison, said here in the words of the one who wrote the text.
-    let back = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
-        Ok((_, _, back)) => back,
+    let (text, lines, back) = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
+        Ok(read) => read,
         // A flow wrong as a whole (two routes on one path, a flow that doesn't build) is refused
         // where it is checked whole, in its own words, which the printer's would only hide.
         Err(_) if !whole(&lowered.doc) => return Ok(()),
@@ -48,9 +48,17 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
     };
     let back = back.map_err(|e| match too_deep(&e.message) {
         true => deep(src),
-        false => LowerError {
-            span: flow_span(src),
-            message: format!("written back from its steps, this text doesn't read again ({e}), so the canvas couldn't show it: write it another way (and please report it: Holon's two readings of a text should agree)"),
+        // Said at the handler or function of the text the written one stopped in, when that can
+        // be told: its line there is in a text its writer never saw.
+        false => match stopped_in(src, lowered, &text, &lines, e.span.start.line) {
+            Some(at) => LowerError {
+                span: at.span,
+                message: format!("written back from its steps, this text doesn't read again at {} ({}), so the canvas couldn't show it: write it another way (and please report it: Holon's two readings of a text should agree)", at.said(), e.message),
+            },
+            None => LowerError {
+                span: flow_span(src),
+                message: format!("written back from its steps, this text doesn't read again ({e}), so the canvas couldn't show it: write it another way (and please report it: Holon's two readings of a text should agree)"),
+            },
         },
     })?;
     // A document whose flow doesn't build is refused where it is checked whole, with its own
@@ -58,12 +66,210 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
     if let Ok(was) = unit_of(&lowered.doc)
         && unit_of(&back.doc).ok().as_ref() != Some(&was)
     {
+        // Every handler and function whose steps the written text reads otherwise, at the first;
+        // the flow line when none is (what differs is then the flow's own, not a handler's).
+        let places = differing(src, lowered, &back);
+        let (span, at, them) = match places.as_slice() {
+            [] => (flow_span(src), String::new(), "it"),
+            [one] => (one.span, format!(" at {}", one.said()), "it"),
+            [first, ..] => (first.span, format!(" at {}", said_all(&places)), "each"),
+        };
         return Err(LowerError {
-            span: flow_span(src),
-            message: "written back from its steps, this text reads as another flow, so the canvas would show something other than what runs: write it another way (and please report it: Holon's two readings of a text should agree)".into(),
+            span,
+            message: format!("written back from its steps, this text reads as another flow{at}, so the canvas would show something other than what runs: write {them} another way (and please report it: Holon's two readings of a text should agree)"),
         });
     }
     Ok(())
+}
+
+/// A handler or a function of a text, as its writer calls it (`GET /a`, `action reset`,
+/// `every("5s")`, `on.queue(jobs)`, `function total`), and where it is written: its first line.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    called: String,
+    span: Span,
+}
+
+impl Place {
+    fn said(&self) -> String {
+        format!("{} (line {})", self.called, self.span.start.line)
+    }
+}
+
+/// `places` said in a row: `a, b and c`.
+fn said_all(places: &[Place]) -> String {
+    let said: Vec<String> = places.iter().map(Place::said).collect();
+    match said.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => said.concat(),
+    }
+}
+
+/// Each handler of the text `src` by its label in the derived server (`GET /a`, `action reset`),
+/// as its writer calls it and where; and that server's handlers' units, by label.
+struct Handlers {
+    places: BTreeMap<String, Place>,
+    units: BTreeMap<String, String>,
+    trace: BTreeMap<String, Vec<String>>,
+}
+
+/// The handlers' units of `server`, each by its label.
+fn units_by_label(server: &crate::flow::DerivedServer) -> BTreeMap<String, String> {
+    let mut units: BTreeMap<String, String> = server.endpoints.iter().map(|e| (format!("{} {}", e.method, e.path), e.hash.clone())).collect();
+    let labelled = server.clocks.iter().map(|c| (&c.label, &c.hash)).chain(server.files.iter().map(|f| (&f.label, &f.hash))).chain(server.mails.iter().map(|m| (&m.label, &m.hash)));
+    let labelled = labelled.chain(server.feeds.iter().map(|f| (&f.label, &f.hash))).chain(server.queues.iter().map(|q| (&q.label, &q.hash)));
+    let labelled = labelled.chain(server.websockets.iter().map(|w| (&w.label, &w.hash))).chain(server.actions.iter().map(|a| (&a.label, &a.hash)));
+    units.extend(labelled.map(|(l, h)| (l.clone(), h.clone())));
+    units
+}
+
+/// The handlers `lowered`, the text `src` read, derives, each placed at the handler of the text
+/// its steps are written in: the one holding the first of them.
+fn handlers(src: &str, lowered: &Lowered, store: &mut MapResolver) -> Handlers {
+    let port = lowered.doc.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
+    let server = crate::flow::derive_server(&lowered.doc.nodes, &lowered.doc.edges, store, port, lowered.doc.unit_settings());
+    let written: Vec<Place> = ts::parse(src).map(|f| f.items.iter().flat_map(handler_places).collect()).unwrap_or_default();
+    let mut places = BTreeMap::new();
+    for (label, ids) in &server.trace {
+        let mut at: Vec<Span> = ids.iter().filter_map(|id| lowered.spans.get(id).copied()).collect();
+        at.sort_by_key(|s| (s.start.line, s.start.col));
+        if let Some(place) = at.iter().find_map(|s| written.iter().find(|p| within(s.start, &p.span))) {
+            places.insert(label.clone(), place.clone());
+        }
+    }
+    Handlers { places, units: units_by_label(&server), trace: server.trace }
+}
+
+/// The handlers `item` writes, as its writer calls each (a websocket's each block).
+fn handler_places(item: &Item) -> Vec<Place> {
+    let one = |called: String, span: Span| vec![Place { called, span }];
+    match item {
+        Item::Route(r) => one(format!("{} {}", r.method.text.to_uppercase(), r.path.text), r.span),
+        Item::Action(a) => one(format!("action {}", a.name.text), a.span),
+        Item::Every(e) => one(format!("every({:?})", e.text), e.span),
+        Item::OnFile(f) => one(format!("on.file.{}({})", if f.on.deleted { "deleted" } else { "created" }, f.on.folder), f.span),
+        Item::OnMail(m) => one(format!("on.mail({})", m.mail), m.span),
+        Item::OnFeed(f) => one(format!("on.feed({})", f.feed), f.span),
+        Item::OnQueue(q) => one(format!("on.queue({})", q.queue), q.span),
+        Item::WebSocket(w) => w.blocks.iter().map(|b| Place { called: format!("route.websocket({:?}) {}", w.path.text, b.on.text), span: b.span }).collect(),
+        Item::Holon(_) | Item::Js(_) | Item::Stmt(_) => vec![],
+    }
+}
+
+/// Whether `at` is within `span`.
+fn within(at: Pos, span: &Span) -> bool {
+    let at = (at.line, at.col);
+    (span.start.line, span.start.col) <= at && at < (span.end.line, span.end.col)
+}
+
+/// Every handler and function of `src` whose steps `back`, its steps written as text and read
+/// again, has otherwise, in the order they are written. A handler that differs only by a function
+/// it calls isn't one: each function the two have by one name is taken as the same when their
+/// units are compared, so a function written wrong is named once, not at each of its callers.
+/// Named by the handler or function, not the line in it: steps aren't kept by their place through
+/// a reading, only units are.
+fn differing(src: &str, lowered: &Lowered, back: &Lowered) -> Vec<Place> {
+    let (mut was_store, mut is_store) = (MapResolver::new(), MapResolver::new());
+    let was_names = restore(&lowered.doc, &mut was_store, &Names::new());
+    let is_names = restore(&back.doc, &mut is_store, &Names::new());
+    let was = handlers(src, lowered, &mut was_store);
+    let is = handlers("", back, &mut is_store);
+    // Each function by its name, written by its writer (one made up for a function written in
+    // place has no name to match by), in each.
+    let by_name = |names: &Names| -> BTreeMap<String, String> { names.iter().filter(|(_, n)| !anonymous(n)).map(|(h, n)| (n.clone(), h.clone())).collect() };
+    let (was_fns, is_fns) = (by_name(&was_names), by_name(&is_names));
+    let same: BTreeMap<String, String> = is_fns.iter().filter_map(|(n, h)| was_fns.get(n).map(|w| (h.clone(), w.clone()))).collect();
+    let mut memo = BTreeMap::new();
+    let mut places = Vec::new();
+    for (name, w) in &was_fns {
+        let differs = match is_fns.get(name) {
+            Some(i) => &own(i, &is_store, &same, &mut memo) != w,
+            None => true,
+        };
+        if differs && let Some(span) = function_span(src, name) {
+            places.push(Place { called: format!("function {name}"), span });
+        }
+    }
+    let flow = Place { called: String::new(), span: flow_span(src) };
+    for label in was.units.keys().chain(is.units.keys().filter(|l| !was.units.contains_key(*l))) {
+        let differs = match (was.units.get(label), is.units.get(label)) {
+            (Some(w), Some(i)) => &own(i, &is_store, &same, &mut memo) != w,
+            _ => true,
+        };
+        if differs {
+            // One the text doesn't write (the written text's own) is said by its label, on the flow line.
+            let place = was.places.get(label).cloned().unwrap_or_else(|| Place { called: label.clone(), ..flow.clone() });
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+    places.sort_by_key(|p| (p.span.start.line, p.span.start.col));
+    places
+}
+
+/// The unit `hex` of `store` hashed again with each unit under it that `same` maps (a function of
+/// the written text) taken for the one it maps to (the same function of the text): what it would
+/// be were its functions the text's, to compare with the text's own.
+fn own(hex: &str, store: &MapResolver, same: &BTreeMap<String, String>, memo: &mut BTreeMap<String, String>) -> String {
+    fn under(hex: &str, store: &MapResolver, same: &BTreeMap<String, String>, memo: &mut BTreeMap<String, String>) -> String {
+        match same.get(hex) {
+            Some(to) => to.clone(),
+            None => own(hex, store, same, memo),
+        }
+    }
+    if let Some(done) = memo.get(hex) {
+        return done.clone();
+    }
+    let Some(mut unit) = holon_core::parse_hash(hex).and_then(|h| store.resolve(&h)).cloned() else { return hex.to_string() };
+    if let UnitBody::Composite { children, .. } = &mut unit.body {
+        for child in children.iter_mut() {
+            if let Some(h) = holon_core::parse_hash(&under(&crate::to_hex(child), store, same, memo)) {
+                *child = h;
+            }
+        }
+    }
+    for p in &mut unit.params {
+        if let Param::Frozen { value, .. } = p
+            && let Some(h) = holon_core::parse_hash(value)
+            && (same.contains_key(value.as_str()) || store.resolve(&h).is_some())
+        {
+            *value = under(value, store, same, memo);
+        }
+    }
+    let out = hash_unit(&unit).map(|h| crate::to_hex(&h)).unwrap_or_else(|_| hex.to_string());
+    memo.insert(hex.to_string(), out.clone());
+    out
+}
+
+/// The handler or function of `src` that the line `line` of `text`, its steps written as text,
+/// is in: a function by its name; a handler by the steps on its lines (`lines`, each step's line
+/// in `text`). `None` when it can't be told (a line before every handler and function).
+fn stopped_in(src: &str, lowered: &Lowered, text: &str, lines: &BTreeMap<String, u32>, line: u32) -> Option<Place> {
+    let starts: Vec<(u32, &str)> = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| (i as u32 + 1, l))
+        .filter(|(_, l)| l.starts_with(|c: char| c.is_ascii_alphabetic()) && !l.starts_with("import ") && !l.starts_with("flow("))
+        .collect();
+    let at = starts.iter().rposition(|(n, _)| *n <= line)?;
+    let (from, head) = starts[at];
+    let to = starts.get(at + 1).map_or(u32::MAX, |(n, _)| *n);
+    let function = head.strip_prefix("async ").unwrap_or(head).strip_prefix("function ").and_then(|r| r.split_once('(')).map(|(n, _)| n);
+    let js = head.strip_prefix("const ").and_then(|r| r.split_once(" = js(")).map(|(n, _)| n);
+    if let Some(name) = function.or(js) {
+        return function_span(src, name.trim()).map(|span| Place { called: format!("function {}", name.trim()), span });
+    }
+    let was = handlers(src, lowered, &mut {
+        let mut store = MapResolver::new();
+        restore(&lowered.doc, &mut store, &Names::new());
+        store
+    });
+    // The handler written last before the line, of those written there (a websocket's blocks are
+    // written under one call).
+    let firsts = was.trace.iter().filter_map(|(label, ids)| Some((*ids.iter().filter_map(|id| lines.get(id)).min()?, label)));
+    let (_, label) = firsts.filter(|(first, _)| (from..to).contains(first) && *first <= line).max()?;
+    was.places.get(label).cloned()
 }
 
 /// Whether `doc` is a flow with no mistake of its own as a whole: its handlers derive with no
@@ -166,10 +372,11 @@ fn placed_in(lowered: &Lowered, name: &str) -> Option<(String, Span)> {
     given.iter().find_map(|(id, leaf)| lowered.spans.get(*id).map(|s| (leaf.to_string(), *s)))
 }
 
-/// The span of `function name(…)`'s name in `src`.
+/// The span of `function name(…)`'s name in `src` (or of `const name = js(…)`'s).
 fn function_span(src: &str, name: &str) -> Option<Span> {
     ts::parse(src).ok()?.items.iter().find_map(|i| match i {
         Item::Holon(h) if h.name.text == name => Some(h.name.span),
+        Item::Js(j) if j.name.text == name => Some(j.name.span),
         _ => None,
     })
 }
@@ -206,6 +413,146 @@ mod tests {
         let read = time(&|| drop(crate::lang::ts::compile(largest.text).unwrap()));
         let both = time(&|| drop(compile(largest.text).unwrap()));
         println!("{} ({} bytes): read alone {read:.1?} ms, written back too {both:.1?} ms", largest.name, largest.text.len());
+    }
+
+    /// A flow with a handler of each kind and a function, each holding a text of its own the
+    /// tests below write wrong on purpose (`"a1"` is `GET /a`'s), to see the refusal name it.
+    const PLACES: &str = r#"import { action, every, flow, on, route } from "holon"
+import state from "state"
+import notes from "collection:notes"
+import jobs from "queue:jobs"
+import drop from "folder:drop"
+import remit from "mail:remit"
+import prices from "feed:prices"
+
+flow("places", { port: 8301 })
+
+function tag(x) {
+  return x + "-t1"
+}
+
+route.get("/a", () => "a1")
+
+route.post("/b", (req) => tag(req.json.v) + "b1")
+
+route.get("/c/:id", (req) => notes[req.params.id] ?? "c1")
+
+export const reset = action((input) => {
+  state.n = input.to ?? "r1"
+  return "r2"
+})
+
+every("5s", () => {
+  state.k = "k1"
+})
+
+on.queue(jobs, (m) => {
+  notes[m.id] = "q1"
+})
+
+on.file.created(drop, (f) => {
+  notes[f.name] = "f1"
+})
+
+on.mail(remit, (m) => {
+  notes[m.id] = "m1"
+})
+
+on.feed(prices, (e) => {
+  notes["p"] = "p1"
+})
+
+route.websocket("/room/:name", {
+  message: (m) => {
+    notes[m.conn] = "w1"
+  },
+  close: (c) => {
+    notes[c.conn] = "w2"
+  },
+})
+"#;
+
+    /// Each place of [`PLACES`] by the text only it holds: how the refusal calls it, and the start
+    /// of its first line in the text.
+    const WRITTEN: &[(&str, &str, &str)] = &[
+        ("\"-t1\"", "function tag", "function tag"),
+        ("\"a1\"", "GET /a", "route.get(\"/a\""),
+        ("\"b1\"", "POST /b", "route.post(\"/b\""),
+        ("\"c1\"", "GET /c/:id", "route.get(\"/c/"),
+        ("\"r2\"", "action reset", "export const reset"),
+        ("\"k1\"", "every(\"5s\")", "every("),
+        ("\"q1\"", "on.queue(jobs)", "on.queue("),
+        ("\"f1\"", "on.file.created(drop)", "on.file.created("),
+        ("\"m1\"", "on.mail(remit)", "on.mail("),
+        ("\"p1\"", "on.feed(prices)", "on.feed("),
+        ("\"w1\"", "route.websocket(\"/room/:name\") message", "  message:"),
+        ("\"w2\"", "route.websocket(\"/room/:name\") close", "  close:"),
+    ];
+
+    /// [`PLACES`] compiled with the printer writing back each of `wrong` (a text of [`WRITTEN`])
+    /// as `change` makes it. On this thread, as the seam is this thread's (`compile` writes back on
+    /// a deeper stack's).
+    fn compiled_with(wrong: &[&'static str], change: fn(&str) -> String) -> Result<(), crate::lang::lower::LowerError> {
+        let wrong: Vec<&'static str> = wrong.to_vec();
+        super::print::MISWRITE.with(|m| *m.borrow_mut() = Some(Box::new(move |text: &str| wrong.iter().fold(text.to_string(), |t, w| t.replace(w, &change(w))))));
+        let got = crate::lang::ts::compile(PLACES).and_then(|lowered| super::written_back(PLACES, &lowered));
+        super::print::MISWRITE.with(|m| *m.borrow_mut() = None);
+        got
+    }
+
+    /// The place in [`WRITTEN`] with `text`: how it is called, and its line in [`PLACES`].
+    fn place(text: &str) -> (&'static str, u32) {
+        let (_, called, head) = WRITTEN.iter().find(|(t, ..)| *t == text).expect("a place");
+        let line = PLACES.lines().position(|l| l.starts_with(head)).expect("its line") as u32 + 1;
+        (called, line)
+    }
+
+    /// **Guards:** a text whose steps are written back as another flow is refused naming every
+    /// handler and function written otherwise, each as its writer calls it and at its line, and
+    /// at the first of them (R197); a function written otherwise is named once, not at each
+    /// handler calling it; and a written text that doesn't read again is refused at the handler
+    /// it stops in. Over each kind of handler and a function, alone, two at a time and all at once,
+    /// by the printer writing them wrong on purpose (`print::MISWRITE`).
+    ///
+    /// **Why:** the refusal said only "reads as another flow", at the `flow(…)` line: a text
+    /// written wrong in six places took some 220 checks to find them.
+    ///
+    /// **If it fails:** the places written wrong, and the refusal given for them.
+    #[test]
+    fn a_text_read_as_another_flow_is_refused_naming_each_place() {
+        assert_eq!(compiled_with(&[], |w| w.into()), Ok(()), "the flow is taken as written");
+        let texts: Vec<&'static str> = WRITTEN.iter().map(|(t, ..)| *t).collect();
+        let mut sets: Vec<Vec<&'static str>> = texts.iter().map(|t| vec![*t]).collect();
+        for (i, a) in texts.iter().enumerate() {
+            sets.extend(texts[i + 1..].iter().map(|b| vec![*a, *b]));
+        }
+        sets.push(vec!["\"r2\"", "\"a1\"", "\"q1\""]);
+        sets.push(texts.clone());
+        let mut wrong = Vec::new();
+        for set in &sets {
+            let mut want: Vec<(&str, u32)> = set.iter().map(|t| place(t)).collect();
+            want.sort_by_key(|(_, line)| *line);
+            let said: Vec<String> = want.iter().map(|(called, line)| format!("{called} (line {line})")).collect();
+            let at = match said.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+                _ => said.concat(),
+            };
+            let them = if want.len() == 1 { "it" } else { "each" };
+            let message = format!("written back from its steps, this text reads as another flow at {at}, so the canvas would show something other than what runs: write {them} another way (and please report it: Holon's two readings of a text should agree)");
+            match compiled_with(set, |w| format!("{}x\"", &w[..w.len() - 1])) {
+                Err(e) if e.message == message && e.span.start.line == want[0].1 => {}
+                got => wrong.push(format!("{set:?} written otherwise: {got:?}\n  wanted at line {}: {message}", want[0].1)),
+            }
+        }
+        // Written so it doesn't read again: refused at the handler (or function) it stops in.
+        for (text, ..) in WRITTEN {
+            let (called, line) = place(text);
+            match compiled_with(&[text], |w| format!("{w} + ")) {
+                Err(e) if e.span.start.line == line && e.message.starts_with(&format!("written back from its steps, this text doesn't read again at {called} (line {line}) (")) => {}
+                got => wrong.push(format!("{text} written so it doesn't read again: {got:?}\n  wanted at {called} (line {line})")),
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), sets.len() + WRITTEN.len(), wrong.join("\n"));
     }
 
     /// **Guards:** a text's line endings say nothing (R198): each sample with its lines ended by

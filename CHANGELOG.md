@@ -13,6 +13,18 @@
   AVX-512 code (RUSTSEC-2026-0620). Holon's builds never held that code: it is compiled only with
   a nightly Rust compiler, and Holon is built with a stable one. Who notices: no one; EdDSA tokens
   and OpenPGP signatures and messages for Curve25519 keys are checked and made as before.
+- **A text that reads as another flow is refused naming each place.** When Holon writes a flow's
+  steps back as text and that text reads as other steps, `holon check`, deploy and the editor
+  refused it with "written back from its steps, this text reads as another flow", at the
+  `flow(…)` line, whatever part of it differed: a text with six such parts took some 220 checks
+  to find them. Now the refusal names every route, action, clock, queue, file, mail, feed or
+  websocket handler and every function whose steps differ, as the text calls it and with its
+  line ("… reads as another flow at GET /a (line 15), action reset (line 21) and on.queue(jobs)
+  (line 30), so …"), and is said at the first of them. A function written otherwise is named
+  once, not at each handler that calls it. It names the handler or function, not the line inside
+  it. When the text written back doesn't read at all, the refusal names the handler or function
+  it stops in, where that can be told. Who notices: whoever meets this refusal; what is taken and
+  refused is unchanged, so no deployed flow changes.
 
 - **A js() call on a path the text skips is not made.** In
   `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
