@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A replay of a big flow is waited for.** `holon replay` and an agent's `replay` gave up after
+  60 seconds, saying they couldn't reach the server, while the server was still running the flow's
+  kept runs through the new code. They now wait up to ten minutes, as a deploy already did, and so
+  does a restore, which deploys an earlier version again; every other request still waits one
+  minute. Who notices: someone replaying or restoring a flow of many thousand steps.
+
 - **A js() call on a path the text skips is not made.** In
   `if (!req.json.go) return "no"` followed by `const r = grade(req.json.x)` and `return r`, where
   `grade` is a `js()` function, the call was made even when the route had already answered "no";

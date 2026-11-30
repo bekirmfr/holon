@@ -407,8 +407,14 @@ pub(crate) fn packed(path: &str, body: &[u8]) -> Option<Vec<u8>> {
 /// it answers (deploy.rs `compiled`), which for a flow of a few hundred thousand nodes takes minutes
 /// (the workroom branch of 12 MB as a document took 67 s in a release build): the 60 s every other
 /// route gets ended such a deploy as "can't reach" while the server was still compiling it.
+/// The same holds wherever the server is handed a flow's code or runs it again before it answers:
+/// a unit staged (`/unit`, checked whole), a deployment's replay, which runs its kept runs through
+/// the code (it ended the same way for such a flow, as os error 10060), and its restore, which is a
+/// deploy of an earlier version or that deploy's preview (deploy.rs `handle_post_restore`).
 pub(crate) fn wait_for(path: &str) -> Duration {
-    if matches!(path, "/deploy" | "/deploy/preview" | "/flows") {
+    let route = path.split('?').next().unwrap_or(path);
+    let reruns = route.strip_prefix("/deployments/").and_then(|rest| rest.rsplit_once('/')).is_some_and(|(_, what)| matches!(what, "replay" | "restore"));
+    if matches!(route, "/deploy" | "/deploy/preview" | "/flows" | "/unit") || reruns {
         Duration::from_secs(600)
     } else {
         Duration::from_secs(60)
