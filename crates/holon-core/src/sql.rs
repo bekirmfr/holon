@@ -518,22 +518,25 @@ const DATE_WORDS: &[&str] = &[
 pub const TIME_TYPES: &[&str] = &["date", "time", "timetz", "timestamp", "timestamptz", "daterange", "tsrange", "tstzrange", "datemultirange", "tsmultirange", "tstzmultirange"];
 
 /// The clock word a text holds where Postgres could read it as a date or a time that gives the
-/// time it runs or the machine's zone: `'now'`, `'today 10:00'`, `'{today,tomorrow}'`, but not
-/// `'Call me now'` or `'now showing'`. A text only it reads; SQLite reads `'now'` only in its date
-/// functions (all refused) and MySQL not at all, so one rule serves the three.
+/// time it runs or the machine's zone: `'now'`, `'today 10:00'`, `'EST now'`, `'{today,tomorrow}'`,
+/// but not `'Call me now'`. A text only it reads; SQLite reads `'now'` only in its date functions
+/// (all refused) and MySQL not at all, so one rule serves the three.
 ///
 /// Postgres reads a text as a date or a time only if every field of it is one (datetime.c's
-/// ParseDateTime and DecodeDateTime): a number, a word it knows ([`DATE_WORDS`], the clock words),
-/// or a time zone (an abbreviation, which a setting may define as any word, or a zone's name), and
-/// each field takes its part once, so a text holds at most one zone, and none beside `now`, which
-/// takes the zone itself. A field never crosses a space or punctuation other than `- / . _ : +`;
-/// a list, a range or a row (`'{…}'`, `'[…)'`, `'(…)'`) is read item by item between other
-/// punctuation. So, item by item (`piece`), the words other than known ones lie in at most one
-/// zone's stretch between spaces (`chunk`), and in none beside `now`: a piece that holds a clock
-/// word and at most one such stretch, counting `now` and `localtime` (a zone itself) as one, is
+/// ParseDateTime, DecodeDateTime and, for a `time`, DecodeTimeOnly): a number, a word it knows
+/// ([`DATE_WORDS`], the clock words), or a time zone (an abbreviation, which a setting may define
+/// as any word, or a zone's name), and each field takes its part once, so a text holds at most one
+/// zone. (`now` takes the zone too in a date, but not in a `time`: `'now UTC'::time` is taken, so
+/// a zone beside `now` counts as beside any clock word.) A field never crosses a space or
+/// punctuation other than `- / . _ : +`; a list, a range or a row (`'{…}'`, `'[…)'`, `'(…)'`) is
+/// read item by item between other punctuation. So, item by item (`piece`), the words other than
+/// known ones lie in at most one zone's stretch between spaces (`chunk`): a piece that holds a
+/// clock word and at most one such stretch, counting `localtime` (a zone itself) as one, is
 /// refused; one with more can't be a date. Every rounding here (a character Holon doesn't know
 /// joins a stretch rather than splits it; a piece can be smaller than Postgres's item) refuses
-/// more, never less.
+/// more, never less. Held against Postgres 17 itself over some 37,000 texts (the oracle's and a
+/// fuzz of clock words beside known words, zones and plain words), as a cast to each time type,
+/// in a list, in a range and beside a column with no cast.
 pub fn clock_word(text: &str) -> Option<&'static str> {
     let in_field = |c: char| c.is_ascii_alphanumeric() || "-/._:+".contains(c) || !c.is_ascii();
     text.split(|c: char| !(in_field(c) || c.is_ascii_whitespace())).find_map(|piece| {
@@ -546,7 +549,6 @@ pub fn clock_word(text: &str) -> Option<&'static str> {
                 if let Some(&w) = CLOCK_WORDS.iter().find(|w| **w == word) {
                     clock = clock.or(Some(w));
                     a_zone |= w == "localtime";
-                    zones += usize::from(w == "now");
                 } else if word.len() > 1 && !DATE_WORDS.contains(&word.as_str()) {
                     a_zone = true;
                 }

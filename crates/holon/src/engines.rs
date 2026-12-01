@@ -1195,12 +1195,13 @@ mod tests {
             (text("{now}"), Type::TIMESTAMPTZ_ARRAY),
             (text("[today,infinity)"), Type::DATE_RANGE),
             (text("today 10:00 Europe/Paris"), Type::TIMESTAMPTZ),
+            (text("EST now"), Type::TIME),
             (Value::List(vec![text("now")]), Type::TIMESTAMP_ARRAY),
         ] {
             let said = pg_param(&v, &ty).err().unwrap_or_default();
             assert!(said.contains("as the time it runs") && said.contains("(now)"), "{v:?} as {ty}: {said:?}");
         }
-        for (v, ty) in [(text("now"), Type::TEXT), (text("today"), Type::VARCHAR), (text("2026-01-01 10:00:00+00"), Type::TIMESTAMPTZ), (text("infinity"), Type::DATE), (Value::Number(1.0), Type::INT4), (text("now showing"), Type::TIMESTAMP)] {
+        for (v, ty) in [(text("now"), Type::TEXT), (text("today"), Type::VARCHAR), (text("2026-01-01 10:00:00+00"), Type::TIMESTAMPTZ), (text("infinity"), Type::DATE), (Value::Number(1.0), Type::INT4), (text("Call me now"), Type::TIMESTAMP)] {
             assert!(pg_param(&v, &ty).is_ok(), "{v:?} as {ty}");
         }
     }

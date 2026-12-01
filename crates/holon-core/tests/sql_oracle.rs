@@ -470,9 +470,9 @@ const NOT_CLOCKS: &[&str] = &[
     "select placed at time zone 'UTC' from orders",
     "select cast(total as decimal(10, 2)), $1::timestamp with time zone from orders",
     "select * from orders where note = $1",
-    "select * from orders where note = 'Call me now' or status = 'now showing'",
-    "select * from orders where note in ('open today only', 'right now')",
-    "select * from orders where placed > $1 and note <> 'not now, please'",
+    "select * from orders where note = 'Call me now' or status = 'not shown now'",
+    "select * from orders where note in ('open today only', 'right here and now')",
+    "select * from orders where placed > $1 and note <> 'not now or later'",
     "select * from orders where placed at time zone 'utc' > $1",
 ];
 
@@ -565,19 +565,21 @@ fn no_statement_the_scan_takes_asks_the_engine_the_time() {
 /// a date or a time that gives the time it runs, in any place a statement holds it: every text its
 /// date input takes with `now`, `today`, `tomorrow` or `yesterday` (beside numbers, the words it
 /// knows, one time zone, in a list or a range, in any case) is refused; a text it can't take as a
-/// date (two words it doesn't know, a zone beside `now`) is taken, whatever clock word it holds.
+/// date (two stretches of words it doesn't know, each of which could only be a zone) is taken,
+/// whatever clock word it holds.
 ///
 /// **Why:** Postgres turns a string into a time wherever the column or the function beside it
 /// takes one (`placed > 'today'`, with no cast written), and the scan can't see column types: so
 /// whether a string is refused rests on its text alone. What Postgres's date input takes is
 /// written down from its source (datetime.c: ParseDateTime splits fields at spaces and
 /// punctuation other than `- / . _ : +`; DecodeDateTime takes a word it knows, else a zone
-/// abbreviation or name, else fails, and refuses a second field of a kind it has, so one zone, and
-/// none beside `now`, which sets the zone).
+/// abbreviation or name, else fails, and refuses a second field of a kind it has, so one zone).
+/// Asked of Postgres 17 itself: `now` beside a zone is no date, but is a `time` (`'EST now'`,
+/// `'now_CET'`), so it is on the refused side here.
 ///
 /// **If it fails:** on the refused side, a statement that reads the clock is granted, and its runs
-/// loop at their commit; on the taken side, `'Call me now'` or `'now showing'` is refused though no
-/// database reads it as a time.
+/// loop at their commit; on the taken side, `'Call me now'` is refused though no database reads it
+/// as a time.
 #[test]
 fn a_written_string_is_refused_where_postgres_could_read_it_as_the_time() {
     let places = ["select * from orders where placed > '{}'", "select * from orders where note = '{}'", "select cast('{}' as date) from orders", "update orders set placed = '{}' where id = $1"];
@@ -606,6 +608,10 @@ fn a_written_string_is_refused_where_postgres_could_read_it_as_the_time() {
             dates.push(format!("{extra}{now} "));
         }
     }
+    // A time: `now` beside a zone, as Postgres 17 takes it.
+    for text in ["now UTC", "EST now", "now_CET", "GMT:now", "2026-01-01 now America/New_York", "at localtime now", "Europe/Paris now", "now anyword"] {
+        dates.push(text.into());
+    }
     let taken: Vec<String> = dates.iter().flat_map(|d| held(d)).filter(|sql| tables(sql, sql.starts_with("update")).is_ok()).collect();
     assert!(taken.is_empty(), "{} statements holding a time Postgres reads as the clock are taken:\n{}", taken.len(), taken[..taken.len().min(20)].join("\n"));
     // Texts Postgres can't take as a date, each holding a clock word.
@@ -615,7 +621,7 @@ fn a_written_string_is_refused_where_postgres_could_read_it_as_the_time() {
         words.push(format!("{word} is the time"));
         words.push(format!("open {word} only"));
     }
-    for text in ["now showing", "not now", "right now", "now UTC", "Europe/Paris now", "order now!"] {
+    for text in ["not shown now", "right here and now", "order it now!", "call now or later"] {
         words.push(text.to_string());
     }
     let refused: Vec<String> = words.iter().flat_map(|w| held(w)).filter_map(|sql| tables(&sql, sql.starts_with("update")).err().map(|why| format!("{sql}: {why}"))).collect();

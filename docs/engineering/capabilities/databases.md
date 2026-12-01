@@ -144,13 +144,17 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   datetime.c: ParseDateTime splits fields at spaces and at punctuation other than `- / . _ : +`;
   DecodeDateTime takes a word from its table (`datetktbl`), else a zone abbreviation (any word a
   setting defines) or name, else fails; and refuses a second field of a kind it has, so a text
-  holds one zone at most, and none beside `now`, whose mask includes the zone. So item by item (a
-  list's or a range's, split at other punctuation), a string is refused when it holds a clock word
-  and at most one stretch between spaces with a word not in `DATE_WORDS`, `now` and `localtime`
-  each counting as one. `'Call me now'`, `'now showing'` are taken; `'now'` alone is refused
-  wherever it stands, since `status = 'now'` and `placed > 'now'` differ only in a column type the
-  scan can't see. Every rounding (a character Holon doesn't know joins a stretch; an item split
-  finer than Postgres's) refuses more, never less. Not run against a Postgres.
+  holds one zone at most. So item by item (a list's or a range's, split at other punctuation), a
+  string is refused when it holds a clock word and at most one stretch between spaces with a word
+  not in `DATE_WORDS`, `localtime` counting as one. `'Call me now'` is taken; `'now'` alone is
+  refused wherever it stands, since `status = 'now'` and `placed > 'now'` differ only in a column
+  type the scan can't see. Every rounding (a character Holon doesn't know joins a stretch; an item
+  split finer than Postgres's) refuses more, never less. Held against Postgres 17 itself (a
+  throwaway run, 2026-12-01: some 37,000 texts, the oracle's and a fuzz, each as a cast to every
+  time type, in a list, a range and beside a column): it found that `now` beside a zone, no date
+  since `now` sets the zone in DecodeDateTime, is a `time` (DecodeTimeOnly: `'EST now'::time`), so
+  `now` no longer counts as the zone; and that Postgres 17 resolves `'localtime'` as a zone name,
+  the server's own (`pg_timezone_names` lists it; `at time zone 'localtime'` is taken).
 - **Holon's own tables** are any whose name starts with `holon_` (`sql::holons_own`): refused in
   a statement, left out of `holon database tables`, refused as a collection.
 - **A step whose permission can't be told** (core's `why_unclassified`) is a mistake at check
@@ -200,7 +204,8 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   `approved_payout_keeps_the_deposits_made_while_it_waited`; with `HOLON_TEST_POSTGRES` and
   `HOLON_TEST_MYSQL` (CI's services): `orders_api_runs_on_postgres_and_mysql_as_on_sqlite`,
   `two_servers_refunding_one_order_call_the_payment_api_once`,
-  `a_database_held_for_whole_runs_holds_across_servers`; with `HOLON_TEST_MONGODB`:
+  `a_database_held_for_whole_runs_holds_across_servers`,
+  `each_engines_session_is_set_one_way_and_a_parameter_it_reads_as_the_clock_is_refused`; with `HOLON_TEST_MONGODB`:
   `atlas_notes_keeps_notes_as_documents_on_mongodb`, `a_document_that_changed_before_its_commit_runs_again`,
   `mongodb_holds_run_locks_shared_and_exclusive_across_servers`.
 - **Samples**: `orders-api` (SQL, `expect`), `refund-once` (claims), `ticket-numbers` (run locks),

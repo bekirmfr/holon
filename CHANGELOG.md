@@ -22,7 +22,9 @@
   (`'localtime'`), wherever it stands, since Holon can't see the column beside it: `status =
   'now'` is refused too, and the word is passed as a value instead; on Postgres, a column turned
   into a date or a time (`note::date`), and a time zone not written in the statement. A string
-  that can't be a date, such as `'Call me now'` or `'now showing'`, is fine. The refusal says to
+  that can't be a date, such as `'Call me now'` or `'open today only'`, is fine;
+  one other word beside the clock word could be a time zone (`'EST now'` is a time), so `'not now'`
+  is refused too. The refusal says to
   pass the time in as a value (`now`, from `holon:clock`). `$1::timestamptz`, `date_trunc('day',
   placed)` and `to_char(placed, …)` are fine. On Postgres, a value `"now"` sent where the
   statement takes a time fails that read or write. And every Postgres and MySQL connection is now set up the same

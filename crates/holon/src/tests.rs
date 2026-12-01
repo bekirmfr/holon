@@ -14740,6 +14740,65 @@ fn each_engine_lists_its_tables_without_holons_own() {
     assert_eq!(tables(), serde_json::json!(["notes"]));
 }
 
+/// **Guards:** every connection the host opens to Postgres or MySQL is set up one way, whatever
+/// the database's own settings: times in UTC, dates written as text the ISO way, the names of days
+/// and months in English (as `to_char`'s `TM` and MySQL's `date_format` give them), MySQL's
+/// division scale and `group_concat` length; and a parameter Postgres would read as the time it
+/// runs is refused where the statement takes a time, and sent as text where it takes text.
+///
+/// **Why:** a statement answers from its rows and its values only (core's sql.rs, the clock and
+/// the session), so its reads asked again at the commit, or on another server, answer the same.
+/// The settings are only what the host sends on connecting; only the engine can say they took.
+///
+/// **If it fails:** a statement's answer depends on the server it ran on, or a value `"now"`
+/// asks Postgres the time. Skipped (saying so) without `HOLON_TEST_POSTGRES`/`HOLON_TEST_MYSQL`.
+#[test]
+fn each_engines_session_is_set_one_way_and_a_parameter_it_reads_as_the_clock_is_refused() {
+    use crate::databases::Gather;
+    use crate::engines::Remote;
+    for db in fresh_databases("session") {
+        let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap_or_else(|e| panic!("{}: {e}", db.engine));
+        let read = |sql: &str, params: &[holon_core::Value]| -> Result<BTreeMap<String, holon_core::Value>, String> {
+            let mut g = Gather::new(sql, true, 10, 1 << 20);
+            remote.read(sql, params, &mut g, std::time::Duration::from_secs(10))?;
+            match g.out.pop() {
+                Some(holon_core::Value::Record(r)) => Ok(r),
+                other => Err(format!("no row: {other:?}")),
+            }
+        };
+        let (row, want): (BTreeMap<String, holon_core::Value>, &[(&str, &str)]) = if db.engine == "postgres" {
+            let sql = "select current_setting('timezone') as tz, current_setting('datestyle') as ds, current_setting('intervalstyle') as iv, \
+                       current_setting('lc_time') as lt, to_char(date '2026-03-01', 'TMDay TMMonth') as names, (date '2026-03-01')::text as d";
+            let want: &[(&str, &str)] = &[("tz", "UTC"), ("ds", "ISO, MDY"), ("iv", "postgres"), ("lt", "C"), ("names", "Sunday March"), ("d", "2026-03-01")];
+            (read(sql, &[]).unwrap_or_else(|e| panic!("postgres: {e}")), want)
+        } else {
+            // MySQL's session variables, one row each (a statement here takes no `@@`), and the names
+            // of a day and a month as `date_format` gives them.
+            let mut row = read("select date_format('2026-03-01', '%W %M') as names", &[]).unwrap_or_else(|e| panic!("mysql: {e}"));
+            for name in ["time_zone", "lc_time_names", "div_precision_increment", "group_concat_max_len"] {
+                let sql = format!("select variable_value as v from performance_schema.session_variables where variable_name = '{name}'");
+                let v = read(&sql, &[]).unwrap_or_else(|e| panic!("mysql: {e}")).remove("v").unwrap_or(holon_core::Value::Text(String::new()));
+                row.insert(name.to_string(), v);
+            }
+            let want: &[(&str, &str)] = &[("time_zone", "+00:00"), ("lc_time_names", "en_US"), ("names", "Sunday March"), ("div_precision_increment", "4"), ("group_concat_max_len", "16777216")];
+            (row, want)
+        };
+        eprintln!("{} session, as the engine says it: {row:?}", db.engine);
+        for (column, value) in want {
+            assert_eq!(row.get(*column), Some(&holon_core::Value::Text(value.to_string())), "{}: {column} in {row:?}", db.engine);
+        }
+        if db.engine == "postgres" {
+            let now = [holon_core::Value::Text("now".into())];
+            let said = read("select $1::timestamptz as at", &now).err().unwrap_or_default();
+            assert!(said.contains("as the time it runs") && said.contains("(now)"), "postgres: {said:?}");
+            let said = read("select $1::time as at", &[holon_core::Value::Text("EST now".into())]).err().unwrap_or_default();
+            assert!(said.contains("as the time it runs"), "postgres, a time with a zone: {said:?}");
+            let row = read("select $1::text as t", &now).unwrap();
+            assert_eq!(row.get("t"), Some(&holon_core::Value::Text("now".into())), "postgres: {row:?}");
+        }
+    }
+}
+
 /// The orders-api sample runs on Postgres and MySQL with its text unchanged, the binding a
 /// connection instead of a file: its totals are exact (text), its refund's `expect` holds, every
 /// run is marked done in the database once, and every run checks offline.
