@@ -15,8 +15,9 @@
   same one the flow's runs list uses. Before, a clock's tick never counted as failed, and a run
   started by a file, a queue's message, a mail or a feed's event counted as failed only when a
   line failed outside a `try`: one whose writes didn't land (its state couldn't be kept, say)
-  was listed as "failed" but counted among the runs that went well. A handler that catches its
-  failure still isn't one, as in JavaScript. A run that waits and later goes on is counted once,
+  was listed as "failed" but counted among the runs that went well. And a route whose handler
+  failed outside a `try` yet answered below 500 wasn't counted; it is now. A handler that catches
+  its failure still isn't one, as in JavaScript. A run that waits and later goes on is counted once,
   as it started, as before. Who notices: whoever reads a flow's failure count.
 
 - **A replay of a big flow is waited for.** `holon replay` and an agent's `replay` gave up after
