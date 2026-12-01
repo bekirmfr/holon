@@ -411,6 +411,146 @@ fn fill(template: &str, hole: &str, with: &str) -> String {
     template.replace(hole, with)
 }
 
+/// What a parameter or a row can hold, given to a function SQLite has: `'now'` (the time it runs),
+/// a modifier that reads the machine's time zone, and ordinary values.
+const ARGUMENTS: &[&str] = &["'now'", "'localtime'", "'utc'", "'2026-01-01 10:00'", "'%Y'", "1", "'a'", "null"];
+
+/// Statements that read the clock or the machine on an engine, each refused: the engine, the
+/// statement, whether it is sent as a write.
+const CLOCKS: &[(&str, &str, bool)] = &[
+    ("SQLite: a date function reads 'now' from a literal", "select date('now') from orders", false),
+    ("SQLite: from a parameter", "select * from orders where placed > datetime($1)", false),
+    ("SQLite: from a row", "select julianday(placed) from orders", false),
+    ("SQLite", "select strftime('%Y', placed, 'localtime') from orders", false),
+    ("SQLite: with no argument", "select time() from orders", false),
+    ("SQLite", "select unixepoch() from orders", false),
+    ("SQLite", "select timediff($1, placed) from orders", false),
+    ("SQLite", "update orders set note = datetime('now') where id = $1", true),
+    ("all three", "select * from orders where placed > current_timestamp", false),
+    ("Postgres, MySQL", "select * from orders where placed > now()", false),
+    ("Postgres", "select statement_timestamp(), clock_timestamp(), transaction_timestamp(), timeofday() from orders", false),
+    ("Postgres: a time written as text", "select * from orders where placed > 'now'::timestamptz", false),
+    ("Postgres", "select * from orders where placed > timestamp 'today'", false),
+    ("Postgres", "select * from orders where placed::date = date 'yesterday'", false),
+    ("Postgres: an untyped string compared to a time", "select * from orders where placed > 'now'", false),
+    ("Postgres", "select * from orders where placed < 'tomorrow 10:00'", false),
+    ("Postgres: a row holding 'today' cast to a date", "select note::date from orders", false),
+    ("Postgres", "select cast(note as timestamptz) from orders", false),
+    ("Postgres", "select $1::text::date from orders", false),
+    ("Postgres", "select * from orders where placed > cast(note || '' as date)", false),
+    ("Postgres: date(x) is a cast", "select date(note) from orders", false),
+    ("Postgres: a zone a value names, the machine's among them", "select placed at time zone $1 from orders", false),
+    ("Postgres", "select placed at time zone note from orders", false),
+    ("Postgres", "select placed at time zone 'localtime' from orders", false),
+    ("Postgres", "select date_trunc('day', placed, $1) from orders", false),
+    ("Postgres", "select current_date, localtimestamp from orders", false),
+    ("Postgres", "update orders set placed = 'now' where id = $1", true),
+    ("Postgres", "insert into audit (what) values (now())", true),
+    ("MySQL", "select curdate(), curtime() from orders", false),
+    ("MySQL", "select utc_timestamp(), utc_date(), utc_time() from orders", false),
+    ("MySQL", "select sysdate(), unix_timestamp() from orders", false),
+];
+
+/// Statements about time that read no clock: a time passed in, a part of a time column, a time
+/// written out. Each is taken.
+const NOT_CLOCKS: &[&str] = &[
+    "select * from orders where placed > $1",
+    "select * from orders where placed > $1::timestamptz",
+    "select * from orders where placed between cast($1 as timestamp) and cast($2 as timestamp)",
+    "select date_trunc('day', placed) as day, count(*) from orders group by date_trunc('day', placed)",
+    "select date_part('hour', placed), extract(year from placed) from orders",
+    "select to_char(placed, 'YYYY-MM-DD') from orders",
+    "select * from orders where placed > '2026-01-01'::date and placed < timestamp '2026-02-01 00:00'",
+    "select placed at time zone 'UTC' from orders",
+    "select cast(total as decimal(10, 2)), $1::timestamp with time zone from orders",
+    "select * from orders where note = $1",
+];
+
+/// **Guards:** no statement the scan takes asks the engine the time, or the machine's time zone:
+/// no function on the list of those that only compute ([`FUNCTIONS`]) reads the clock for any
+/// argument, as SQLite itself tells, and every way each engine has of reading it, written down
+/// for Postgres and MySQL, is refused; a time passed in, or read from a column, is taken.
+///
+/// **Why:** a run's reads are asked again as it commits, and a changed answer sends it round
+/// again for a row that didn't change: a statement reading `strftime('%f', 'now')` did so for a
+/// quarter of its runs on a scratch server. And the run's record shows an answer no row gave, so
+/// what a run did is no longer what the database held. SQLite's date functions read `'now'` from
+/// an argument, which a parameter or a row can hold, so a name alone can't be vetted: SQLite is
+/// asked, by calling each listed function in a generated column, which it refuses to fill from
+/// the clock.
+///
+/// **If it fails:** a statement that reads the clock is granted; its run, checked again, answers
+/// otherwise, or loops at its commit. If it fails on `NOT_CLOCKS`, an ordinary statement about
+/// time is refused.
+#[test]
+fn no_statement_the_scan_takes_asks_the_engine_the_time() {
+    // SQLite asked: each function of the list it has, with every argument, in a generated column.
+    let db = Connection::open_in_memory().unwrap();
+    let listed: Vec<(String, i64, i64)> = db
+        .prepare("select name, narg, flags from pragma_function_list where type = 's'")
+        .unwrap()
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|(name, _, _)| FUNCTIONS.contains(&name.as_str()))
+        .collect();
+    let mut clocks = BTreeSet::new();
+    let mut tried = 0usize;
+    for (name, narg, flags) in &listed {
+        // SQLITE_DETERMINISTIC: what SQLite doesn't count as answering the same each time.
+        if flags & 0x800 == 0 {
+            clocks.insert(format!("{name}: SQLite doesn't count it as answering the same each time"));
+        }
+        let arities: Vec<usize> = if *narg >= 0 { vec![*narg as usize] } else { (0..=3).collect() };
+        for n in arities {
+            let columns: Vec<String> = (0..n).map(|i| format!("x{i}")).collect();
+            let table = format!("create table g ({}{}y as ({name}({})))", columns.join(", "), if n > 0 { ", " } else { "" }, columns.join(", "));
+            let _ = db.execute_batch("drop table if exists g");
+            if let Err(e) = db.execute_batch(&table) {
+                if e.to_string().contains("non-deterministic") {
+                    clocks.insert(format!("{name}(): {e}"));
+                }
+                continue;
+            }
+            let mut picks = vec![0usize; n];
+            loop {
+                tried += 1;
+                let values: Vec<&str> = picks.iter().map(|&p| ARGUMENTS[p]).collect();
+                let insert = if n == 0 { "insert into g default values".to_string() } else { format!("insert into g ({}) values ({})", columns.join(", "), values.join(", ")) };
+                if let Err(e) = db.execute_batch(&insert)
+                    && e.to_string().contains("non-deterministic")
+                {
+                    clocks.insert(format!("{name}({}): {e}", values.join(", ")));
+                }
+                // The next tuple of arguments.
+                let Some(at) = picks.iter().rposition(|&p| p + 1 < ARGUMENTS.len()) else { break };
+                picks[at] += 1;
+                picks[at + 1..].iter_mut().for_each(|p| *p = 0);
+            }
+        }
+    }
+    assert!(clocks.is_empty(), "functions the scan takes read the clock or the machine, as SQLite tells:\n{}", clocks.into_iter().collect::<Vec<_>>().join("\n"));
+    assert!(listed.len() > 30 && tried > 1_000, "SQLite has {} of the listed functions; {tried} calls", listed.len());
+
+    // Every way an engine has of reading the clock, refused; the time passed in, taken.
+    let mut taken = Vec::new();
+    for (engine, sql, write) in CLOCKS {
+        for sql in dressed(sql) {
+            if let Ok(found) = tables(&sql, *write) {
+                taken.push(format!("{engine}\n    {sql:?}: taken, reading {:?}", found.reads));
+            }
+        }
+    }
+    assert!(taken.is_empty(), "{} statements that read the clock are taken:\n{}", taken.len(), taken.join("\n"));
+    let refused: Vec<String> = NOT_CLOCKS.iter().filter_map(|sql| tables(sql, false).err().map(|why| format!("{sql:?}: {why}"))).collect();
+    assert!(refused.is_empty(), "statements that read no clock are refused:\n{}", refused.join("\n"));
+    // A refusal of the clock says what to do instead.
+    for (_, sql, write) in CLOCKS {
+        let why = tables(sql, *write).unwrap_err();
+        assert!(why.contains("(now)") || why.contains("UTC"), "{sql:?}: {why}");
+    }
+}
+
 /// Ways of naming a table Holon keeps for itself in a database it writes, where a statement names
 /// a table: its two, in each case and quoting, in a schema, and one Holon may keep later; each
 /// beside the same spelling of a flow's table.

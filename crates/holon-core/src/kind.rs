@@ -974,6 +974,7 @@ mod tests {
             ("db_exec", sql("delete from holon_claims where k = $1", ""), "a table Holon keeps for itself"),
             ("db_query", sql("select 1", ""), "reads no table"),
             ("db_query", sql("delete from stock", ""), "a read is a select"),
+            ("db_query", sql("select datetime('now') from stock", ""), "pass the time in as a parameter (now)"),
             ("db_exec", sql("update stock set n = 0", "1e3"), "expect: is how many rows"),
             ("db_query", vec![Param::frozen("database", "a/b"), Param::frozen("sql", "select * from t")], "isn't a name"),
             ("db_query", vec![Param::frozen("database", "shop")], "no SQL"),

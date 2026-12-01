@@ -127,8 +127,16 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   reads, and nobody wrote down, is not covered. The host checks a statement against its grant with
   the same scan, so the scan is the one line: a database's own account (a role that may read only
   the granted tables) is the second, and the admin's to set.
-- **A function that reads the clock isn't refused by its name**: SQLite's `datetime('now')` is on
-  the list of functions that only compute.
+- **The clock and the session** (sql.rs's module doc): a statement answers from its rows and its
+  values only, so its reads asked again at the commit answer the same unless a row changed. The
+  scan refuses what reads the clock (the words, `CLOCK_CALLS`, SQLite's date functions whatever
+  their argument, a string holding a `CLOCK_WORDS` word, a cast to a `TIME_TYPES` type of what it
+  can't see, a zone not written as a string); engines.rs refuses a Postgres parameter holding a
+  clock word where the statement takes a time, and sets every session alike (`PG_SESSION`,
+  `MYSQL_SESSION`). Before, SQLite's `datetime('now')` was on the list of functions that only
+  compute: on a scratch server a read of `strftime('%f', 'now')` sent 7 of 31 writing runs round
+  again with no row changed. Left open: a column's default (`default current_timestamp`) is the
+  admin's schema, written by the engine at the commit, not read by the run.
 - **Holon's own tables** are any whose name starts with `holon_` (`sql::holons_own`): refused in
   a statement, left out of `holon database tables`, refused as a collection.
 - **A step whose permission can't be told** (core's `why_unclassified`) is a mistake at check
@@ -149,7 +157,10 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   statements are rows of them now, and found what those hadn't: a name in SQLite's brackets with a
   quote in it hiding the rest of a statement, a quoted name called as a function, and, read from
   the grammars, `table x`, MySQL's updates of several tables and its `straight_join`, a number run
-  into a word, and Postgres's `U&"…"`. `no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself`
+  into a word, and Postgres's `U&"…"`. `no_statement_the_scan_takes_asks_the_engine_the_time`
+  asks SQLite, by calling each listed function with every argument in a generated column, which
+  of them read the clock, and holds a table of each engine's ways of reading it (refused) and of
+  statements about time that read none (taken); `no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself`
   names Holon's tables in every place and spelling.
 - Core `sql.rs`: `what_isnt_a_read_or_a_write_of_rows_is_refused_saying_why`,
   `a_where_pins_the_columns_it_sets_equal_to_parameters`, `parameters_are_counted_by_the_highest`,
@@ -157,7 +168,8 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   `kind.rs`: `database_leaves_name_the_tables_their_statement_touches`,
   `a_database_step_that_cant_be_granted_says_why`; holon-author `commands.rs`:
   `check_says_why_a_database_step_cant_be_granted`; tests.rs:
-  `a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason`.
+  `a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason`; engines.rs:
+  `a_parameter_postgres_reads_as_the_clock_is_refused`.
 - databases.rs: `values_cross_as_their_columns_say`,
   `a_database_is_bound_by_an_admin_with_its_schema_and_never_inside_the_server`,
   `a_primary_key_read_claims_its_row_and_any_other_the_table`; engines.rs:

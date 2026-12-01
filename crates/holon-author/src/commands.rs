@@ -439,7 +439,7 @@ mod tests {
         let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"f\", { port: 8203 })\n\nroute.get(\"/x/:id\", (req) => shop.one(\"select n from stock where id = $1\", req.params.id))\n";
         assert_eq!(check("f.holon.ts", text).code, 0);
         // Written in the text: the language refuses it at the statement, for the reason core gives.
-        for (sql, says) in [("select * from holon_commits where run = $1", "a table Holon keeps for itself")] {
+        for (sql, says) in [("select * from holon_commits where run = $1", "a table Holon keeps for itself"), ("select datetime($1) from stock", "pass the time in as a parameter (now)")] {
             let r = check("f.holon.ts", &text.replace("select n from stock where id = $1", sql));
             assert!(r.code == 1 && r.err[0].starts_with("f.holon.ts:6:") && r.err[0].contains(says), "{sql}: {:?}", r.err);
         }

@@ -73,6 +73,9 @@ holon database add ledger vault:secret/payments/ledger#url --read-only
   `update`, `delete` on what they write), so the database refuses the rest too.
 - A writable MySQL database also gets a table `holon_claims` (see
   [Calling out](#calling-out-between-a-read-and-a-write)), which flows can't read or write either.
+- Each connection is set up the same way, whatever the database's own settings: times in UTC,
+  dates written as text the ISO way, the names of months and days in English, so a statement
+  answers the same on every server.
 
 ### MongoDB
 
@@ -142,6 +145,27 @@ route.get("/orders/:customer", (req) =>
   secret.
 - A name that needs quoting is quoted `"…"`, not `[…]`: brackets are code, as Postgres reads them
   (`array[…]`, `tags[1]`), so what is inside them counts toward the tables too.
+- A statement never asks the database what time it is: pass the time in as a value. `now`, from
+  `import { now } from "holon:clock"`, is the run's time in seconds; `new Date(now * 1000).toISOString()`
+  is the same as text (`shop.query("select id from orders where placed > $1", since)`). When a run
+  that wrote finishes, the server asks its reads again to see that nothing changed; a read of the
+  clock answers otherwise each time, and the run would go round again for a row that didn't
+  change. So `holon check` and the editor refuse, saying so:
+  - `current_timestamp`, `current_date`, `localtime` and the like, and `now()`, `curdate()`,
+    `sysdate()` and every other function that gives the time;
+  - SQLite's `date`, `time`, `datetime`, `julianday`, `strftime` and `unixepoch`, whatever they
+    are given: they give the time now for `'now'`, which a value or a row can hold as well as the
+    statement;
+  - a string Postgres reads as the time (`'now'`, `'today'`, `'tomorrow'`, `'yesterday'`), and
+    `'localtime'`, the machine's time zone;
+  - on Postgres, turning a column into a date or a time (`note::date`, `cast(note as timestamp)`,
+    `date(note)`), since a row holding `'today'` would give the date it runs; and a time zone
+    that isn't written in the statement (`at time zone $1`).
+
+  `$1::timestamptz`, `cast($1 as date)`, `'2026-01-01'::date`, `date_trunc('day', placed)`,
+  `date_part('hour', placed)`, `to_char(placed, 'YYYY-MM-DD')` and `at time zone 'UTC'` are fine.
+  A value `"now"` (or `"today"`, …) sent where Postgres reads a time fails that read or write,
+  saying so.
 - A number crosses as a number, `true`/`false` as 1/0 (as `true`/`false` to a Postgres boolean),
   no value as `null`, a record or list as its JSON text. A column that is `null` is a missing
   field; an integer past 2^53 comes back as text, a blob as hex.

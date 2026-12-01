@@ -14401,6 +14401,7 @@ fn a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason() {
         ("db_one", "sql", "select * from holon_commits", "a table Holon keeps for itself"),
         ("db_exec", "sql", "delete from holon_claims", "a table Holon keeps for itself"),
         ("db_one", "sql", "select 1", "reads no table"),
+        ("db_one", "sql", "select datetime('now') from stock", "pass the time in as a parameter (now)"),
         ("db_exec", "expect", "1e3", "expect: is how many rows"),
     ] {
         // The step's param as a canvas sets it.
