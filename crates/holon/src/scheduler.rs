@@ -192,6 +192,10 @@ pub(crate) fn fire_one_clock_tick(
         Err(e) => entry.error = Some(e),
     }
     let parked_any = !entry.parked.is_empty();
+    // Counted failed as its record is read (`recorder::ran_failed`: an error, or a line that failed
+    // outside a `try`), and as an action's run is counted, where whether it failed is withheld too
+    // (`FiredRun::failed_uncaught`). A failure its handler catches is none, as in JavaScript.
+    let failed = crate::recorder::ran_failed(&entry) || run.failed_uncaught();
     // As its handler's options say.
     if let Some(l) = log_run(deployments, &slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
         l.said(&slug);
@@ -228,7 +232,7 @@ pub(crate) fn fire_one_clock_tick(
             {
                 dep.clock_due[i] = next;
             }
-            dep.count_run(false);
+            dep.count_run(failed);
             dep.history.push(tick);
             if dep.history.len() > 20 {
                 dep.history.remove(0);

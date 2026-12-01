@@ -20217,6 +20217,52 @@ fn a_flows_counts_read_the_same_after_a_restart_whatever_kind_of_run_counted_the
     }
 }
 
+/// A run whose handler fails outside a `try` raises its flow's failure count and its session's
+/// errors, as the listing shows them, and one whose handler catches the failure doesn't, as in
+/// JavaScript, whatever kind of run it is: a recorded route, an unrecorded one, an action, a
+/// clock's tick. Either way it is counted as a run.
+/// Why: a clock's tick was counted never failed, its record saying "failed" beside a listing
+/// saying "0 failed".
+/// If it fails: the kind named counts its failure by a rule of its own; count it through
+/// `Deployment::count_run` with whether its record says it failed (`recorder::ran_failed`) or a
+/// line failed outside a `try` (`FiredRun::failed_uncaught`).
+#[test]
+fn a_run_that_fails_outside_a_try_is_counted_failed_whatever_kind_of_run_it_is() {
+    let state = test_state();
+    let slug = deploy_plain_text(
+        &state,
+        "import { action, every, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"failures\", { port: 18394 })\n\nroute.get(\"/caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nroute.get(\"/thrown\", () => {\n  state.n = 1\n  throw new Error(\"no\")\n})\n\nroute.get(\"/quiet-caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n}, { log: \"unrecorded\" })\n\nroute.get(\"/quiet-thrown\", () => {\n  state.n = 2\n  throw new Error(\"no\")\n}, { log: \"unrecorded\" })\n\nexport const caught = action(() => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nexport const thrown = action(() => {\n  state.n = 3\n  throw new Error(\"no\")\n})\n\nevery(\"1h\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    state.caught = e.message\n  }\n})\n\nevery(\"2h\", () => {\n  state.n = 4\n  throw new Error(\"no\")\n})\n",
+    );
+    // Its runs, its failures, and its session's requests and errors, as the listing and the
+    // sessions show them.
+    let counts = || -> [u64; 4] {
+        let listed = body_json(route(&state, &req("GET", "/deployments", vec![])));
+        let row = listed["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == slug.as_str()).unwrap().clone();
+        let sessions = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/sessions"), vec![])));
+        let session = sessions["sessions"].as_array().unwrap().last().unwrap().clone();
+        [&row["trigger_count"], &row["error_count"], &session["requests"], &session["errors"]].map(|n| n.as_u64().unwrap())
+    };
+    let data = |path: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data("GET", path, vec![])).status;
+    let action = |name: &str| run_action_named(&state, &slug, name, serde_json::json!(null)).status_code;
+    let tick = |clock: &str| route(&state, &req("POST", &format!("/deployments/{slug}/tick"), serde_json::to_vec(&serde_json::json!({ "clock": clock })).unwrap())).status_code;
+    let kinds: [(&str, &dyn Fn() -> u16, bool); 8] = [
+        ("a recorded route that catches", &|| data("/caught"), false),
+        ("a recorded route that throws", &|| data("/thrown"), true),
+        ("an unrecorded route that catches", &|| data("/quiet-caught"), false),
+        ("an unrecorded route that throws", &|| data("/quiet-thrown"), true),
+        ("an action that catches", &|| action("caught"), false),
+        ("an action that throws", &|| action("thrown"), true),
+        ("a clock's tick that catches", &|| tick("every 1h"), false),
+        ("a clock's tick that throws", &|| tick("every 2h"), true),
+    ];
+    for (kind, run, fails) in kinds {
+        let [runs, failed, requests, errors] = counts();
+        run();
+        let f = u64::from(fails);
+        assert_eq!(counts(), [runs + 1, failed + f, requests + 1, errors + f], "{kind}: [runs, failed, session requests, session errors]");
+    }
+}
+
 /// Units for the flow cache's tests: a leaf, and composites placing children.
 fn cache_leaf(name: &str) -> Unit {
     Unit { params: vec![], ..holon_core::interface_of(name).unwrap() }
