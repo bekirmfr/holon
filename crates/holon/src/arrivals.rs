@@ -403,7 +403,7 @@ fn fire_one_arrival(
         Ok(r) => r,
         Err(e) => {
             eprintln!("new file [{slug}]: store error while materializing closure: {e:?}");
-            record_trigger(deployments, slug, true);
+            record_trigger(deployments, slug, recorder::Ending::not_started());
             return;
         }
     };
@@ -412,7 +412,7 @@ fn fire_one_arrival(
     let label = handler.map(|h| h.label.clone());
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         eprintln!("new file [{slug}]: deployed unit no longer resolves in the store");
-        record_trigger(deployments, slug, true);
+        record_trigger(deployments, slug, recorder::Ending::not_started());
         return;
     };
     let epoch_seconds = crate::firing::clock_seconds();
@@ -436,12 +436,14 @@ fn fire_one_arrival(
         Err(e) => entry.error = Some(e),
     }
     let parked_any = !entry.parked.is_empty();
+    // How it ended, for its count: the one rule every kind of run is counted by.
+    let ended = run.counted(recorder::Ending::of(&entry));
     if let Some(l) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
         l.said(slug);
     }
     let which = label.as_ref().map(|l| format!(" {l}")).unwrap_or_default();
     println!("{} file [{slug}]{which} {folder}/{name}: {} effect(s) performed", event.name(), run.performed.len());
-    record_trigger(deployments, slug, run.failed_uncaught());
+    record_trigger(deployments, slug, ended);
     // The state is kept by its head, written as the change landed (claims.rs); the deployments
     // file changes only with the deployment's definition, here its waiting runs.
     if parked_any {

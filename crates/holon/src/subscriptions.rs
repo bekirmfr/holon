@@ -661,7 +661,7 @@ fn fire_one_feed(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
         Ok(r) => r,
         Err(e) => {
             eprintln!("feed event [{slug}]: store error while materializing closure: {e:?}");
-            record_trigger(deployments, slug, true);
+            record_trigger(deployments, slug, recorder::Ending::not_started());
             return None;
         }
     };
@@ -670,7 +670,7 @@ fn fire_one_feed(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
     let label = handler.label.clone();
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         eprintln!("feed event [{slug}]: deployed unit no longer resolves in the store");
-        record_trigger(deployments, slug, true);
+        record_trigger(deployments, slug, recorder::Ending::not_started());
         return None;
     };
     let epoch_seconds = crate::firing::clock_seconds();
@@ -694,13 +694,15 @@ fn fire_one_feed(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
         Err(e) => entry.error = Some(e),
     }
     let parked_any = !entry.parked.is_empty();
+    // How it ended, for its count: the one rule every kind of run is counted by.
+    let ended = run.counted(recorder::Ending::of(&entry));
     let logged = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared);
     let held_for = logged.as_ref().and_then(|l| l.seq).filter(|_| level == holon_core::LogLevel::Lazy);
     if let Some(l) = logged {
         l.said(slug);
     }
     println!("feed event [{slug}] {label}: {} effect(s) performed", run.performed.len());
-    record_trigger(deployments, slug, run.failed_uncaught());
+    record_trigger(deployments, slug, ended);
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
         let _ = persist_deployments(deployments_path, deployments);

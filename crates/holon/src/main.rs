@@ -414,10 +414,10 @@ struct Deployment {
     /// Every trigger attempt for this deployment, success or failure — ingress calls and
     /// clock ticks alike.
     trigger_count: u64,
-    /// Trigger attempts that failed at the infrastructure level (the unit's closure didn't
-    /// resolve). A settle that legitimately evaluates to nothing (an unmet guard, an
-    /// unsupplied capability) is *not* an error — it's the same honest, expected outcome
-    /// this whole project treats as normal everywhere else, not a fault to count.
+    /// Those of them that failed, by the one rule every kind of run is counted by
+    /// (`recorder::Ending::failed`, which its runs list reads too): one that never started, one
+    /// that ended with an error, a 5xx answered unless it waits, a line failed outside a `try`. A
+    /// settle that evaluates to nothing (an unmet guard, an unsupplied capability) is not one.
     error_count: u64,
     /// The runs of its unrecorded handlers, counted, by label: what the log doesn't hold of them.
     /// Persisted with the deployments file, as the counts above are.

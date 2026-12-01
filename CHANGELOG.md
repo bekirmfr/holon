@@ -10,11 +10,14 @@
   within a second, and when the server stops. A server that is killed may lose the last second's
   counts, as it may lose the last second of a lazily recorded run. Who notices: whoever reads a
   flow's run count after a restart.
-- **A clock's tick that fails counts as failed.** A tick whose handler failed outside a `try`
-  was listed as "failed" in the flow's runs, yet `holon deployments` counted it among the runs
-  that went well, and its session's errors left it out too. It now counts as a failure, as a
-  route's, an action's or a file's run does; a tick whose handler catches the failure still
-  isn't one, as in JavaScript. Who notices: whoever reads a clocked flow's failure count.
+- **A run listed as failed counts as failed, whatever started it.** The failure count in
+  `holon deployments`, and each session's errors, now follow one rule for every kind of run, the
+  same one the flow's runs list uses. Before, a clock's tick never counted as failed, and a run
+  started by a file, a queue's message, a mail or a feed's event counted as failed only when a
+  line failed outside a `try`: one whose writes didn't land (its state couldn't be kept, say)
+  was listed as "failed" but counted among the runs that went well. A handler that catches its
+  failure still isn't one, as in JavaScript. A run that waits and later goes on is counted once,
+  as it started, as before. Who notices: whoever reads a flow's failure count.
 
 - **A replay of a big flow is waited for.** `holon replay` and an agent's `replay` gave up after
   60 seconds, saying they couldn't reach the server, while the server was still running the flow's

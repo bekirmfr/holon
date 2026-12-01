@@ -1268,10 +1268,10 @@ pub(crate) struct Counted<'a> {
 }
 
 impl Counted<'_> {
-    /// The one rule a logged run's is ([`crate::recorder::ran_failed`]): an error (a line that
-    /// failed outside a `try` is given as one), or a 5xx it answered unless it waits.
+    /// The one rule ([`recorder::Ending::failed`]): an error (a line that failed outside a `try`
+    /// is given as one), or a 5xx it answered unless it waits.
     fn failed(&self) -> bool {
-        self.error.is_some() || (self.status >= 500 && !self.waits)
+        recorder::Ending { error: self.error.is_some(), status: Some(self.status), waits: self.waits, ..recorder::Ending::default() }.failed()
     }
 }
 
@@ -1955,6 +1955,12 @@ impl FiredRun {
     /// Whether a line of its handler failed outside a `try`, whatever its record says of it.
     pub(crate) fn failed_uncaught(&self) -> bool {
         self.uncaught().is_some()
+    }
+
+    /// How it ended, as its counts take it (`Deployment::count_run`): `ended` as its record says,
+    /// and a failure outside a `try` its record withholds counted too.
+    pub(crate) fn counted(&self, ended: recorder::Ending) -> recorder::Ending {
+        recorder::Ending { uncaught: ended.uncaught || self.failed_uncaught(), ..ended }
     }
 }
 
