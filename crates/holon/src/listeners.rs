@@ -290,9 +290,11 @@ fn serve_flow(
         Ok(_) => file_error.clone().or_else(|| ran.as_ref().and_then(|r| r.error.clone())),
     };
     let parked_any = matches!(&parked, Ok(names) if !names.is_empty());
-    // Counted failed by the one rule its record is read by (`recorder::ran_failed`): an error, or
-    // a 5xx it answered unless it waits. One that ran nothing isn't (its "error" below is its path).
-    record_trigger(deployments, slug, error.is_some() || (answer.status >= 500 && !parked_any));
+    // Counted by the one rule every kind of run is (`recorder::Ending`): an error, a 5xx it answered
+    // unless it waits, or a line failed outside a `try`. One that ran nothing isn't (its "error"
+    // below is its path).
+    let ended = recorder::Ending { error: error.is_some(), status: Some(answer.status), waits: parked_any, ..recorder::Ending::default() };
+    record_trigger(deployments, slug, ran.as_ref().map_or(ended, |r| r.run.counted(ended)));
     let (route, error, level) = match &ran {
         Some(_) => (route, error, level),
         None => (Some(crate::firing::RAN_NOTHING.to_string()), Some(format!("{method} {path}")), holon_core::LogLevel::Unrecorded),

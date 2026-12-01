@@ -80,9 +80,10 @@ from the leaves, never from the imports.
   (`changed_from`: same keys, same hashes) writes no head. Load reads the head
   (`load_deployments`); no head is an empty state. (`heads.rs` is another thing: the run logs'
   heads sent to a witness.)
-- **The deployments file** (`persist_deployments`) holds definitions only: a run rewrites it
-  only when it parked (`listeners.rs`); an unrecorded run's counts (its handler's tally) are
-  written within a second of changing, by the syncer (`tallies_changed`).
+- **The deployments file** (`persist_deployments`) holds definitions, and the counts the listing
+  shows: a run rewrites it only when it parked (`listeners.rs`); every run's counts (its runs and
+  failures, its session's, an unrecorded handler's tally) are written within a second of
+  changing, by the syncer (`counts_changed`), and by the stop's last sync.
 - **Seen.** `GET /deployments/<slug>/state` (`handle_get_state`), `…/collections/<name>`
   (`handle_get_collection`: by key, or a page of up to 1,000; `?root=` only for a root the log
   shows, `LogCell::shows`), `…/changes` (`handle_get_changes`: the runs that changed a cell, a

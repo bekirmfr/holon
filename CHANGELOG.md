@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **A flow's run count survives a restart.** After the server restarted, `holon deployments`
+  could say "runs 0" for a flow that had run many times, though its runs and its state were
+  kept: the counts of runs and failures (and of each session's requests and errors) were written
+  to disk only when something else happened to save the list of deployments, such as a deploy.
+  Now every counted run, recorded or not, a clock's tick and a failed run alike, is written
+  within a second, and when the server stops. A server that is killed may lose the last second's
+  counts, as it may lose the last second of a lazily recorded run. Who notices: whoever reads a
+  flow's run count after a restart.
+- **A run listed as failed counts as failed, whatever started it.** The failure count in
+  `holon deployments`, and each session's errors, now follow one rule for every kind of run, the
+  same one the flow's runs list uses. Before, a clock's tick never counted as failed, and a run
+  started by a file, a queue's message, a mail or a feed's event counted as failed only when a
+  line failed outside a `try`: one whose writes didn't land (its state couldn't be kept, say)
+  was listed as "failed" but counted among the runs that went well. And a route whose handler
+  failed outside a `try` yet answered below 500 wasn't counted; it is now. A handler that catches
+  its failure still isn't one, as in JavaScript. A run that waits and later goes on is counted once,
+  as it started, as before. Who notices: whoever reads a flow's failure count.
+
 - **A replay of a big flow is waited for.** `holon replay` and an agent's `replay` gave up after
   60 seconds, saying they couldn't reach the server, while the server was still running the flow's
   kept runs through the new code. They now wait up to ten minutes, as a deploy already did, and so

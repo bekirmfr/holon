@@ -19539,7 +19539,7 @@ fn an_unrecorded_run_leaves_no_entry_failed_or_not_and_is_counted() {
     }
     assert_eq!(log.next_seq(), 0, "no entry for an unrecorded run");
     assert_eq!((tally("GET /health").runs, tally("GET /health").failed), (3, 0));
-    assert!(state.deployments.lock().unwrap()[&slug].tallies_changed, "for the periodic sync to write");
+    assert!(state.deployments.lock().unwrap()[&slug].counts_changed, "for the periodic sync to write");
     assert!(tally("GET /health").last_at_ms > 0);
     let ran = run_action(&state.store, &state.deployments, &state.deployments_path, &slug, "report", Ok(Value::Record(BTreeMap::new())), None, None, None, &[]);
     assert_eq!((ran.status, ran.seq), (200, None), "an unrecorded action answers, with no entry");
@@ -20077,7 +20077,7 @@ fn a_policy_without_allow_unrecorded_refuses_the_deploy() {
 /// A stateful run writes its deployment's state head only when it changed the state, and never
 /// the deployments file (docs/L4s/request-path-L4.md, C3 a and b): one that only read, or wrote
 /// back the value that was there, writes nothing at all. Its counts go on in memory, and reach the
-/// deployments file with the next change to the deployment's definition.
+/// deployments file with the next write of it: the periodic sync's, or a change to the definition.
 #[test]
 fn a_run_writes_only_its_state_head_and_only_when_it_changed_the_state() {
     let mut state = test_state();
@@ -20108,7 +20108,7 @@ fn a_run_writes_only_its_state_head_and_only_when_it_changed_the_state() {
     assert_eq!(file(), deployed, "and no run rewrote the deployments file");
     assert_eq!(counted(&counter), (5, 0), "the runs are counted in memory");
     persist_deployments(&state.deployments_path, &state.deployments).unwrap();
-    assert_eq!(counted(&counter), (5, 5), "and kept with the next change to the definition");
+    assert_eq!(counted(&counter), (5, 5), "and kept with the next write of the file");
 
     call(&same, "POST", "/k");
     let kept = head(&same);
@@ -20163,6 +20163,103 @@ fn a_state_is_kept_by_its_head_across_restarts_concurrent_writes_and_a_delete() 
     let _ = std::fs::remove_file(state.deployments_path.at().unwrap());
     for folder in ["logs", "state"] {
         let _ = std::fs::remove_dir_all(state.deployments_path.at().unwrap().with_extension(folder));
+    }
+}
+
+/// What the deployments listing says of a flow's counts (its runs, its failures, its sessions'
+/// requests and errors, its unrecorded handlers' tallies) reads the same after a restart, whatever
+/// kind of run counted them: a recorded run, an unrecorded one, a clock's tick, a failed run. A
+/// run doesn't write the deployments file (request-path-L4.md, C3); the logs' periodic sync does,
+/// for every deployment a count marked, and so does the stop's last sync.
+/// Why: a flow that had run many times read "runs 0" in `holon deployments` after a restart, its
+/// counts written only when something else (a deploy, a grant) happened to write the file.
+/// If it fails: a count the deployments file keeps changed without marking its deployment
+/// (`counts_changed`): change it through `Deployment::count_run`, or mark it where it changes.
+#[test]
+fn a_flows_counts_read_the_same_after_a_restart_whatever_kind_of_run_counted_them() {
+    let mut state = test_state();
+    state.deployments_path = unique_temp_path("counts-kept").into();
+    let slug = deploy_plain_text(
+        &state,
+        "import { every, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"counted\", { port: 18393 })\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.get(\"/quiet\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/down\", () => status(503, \"down\"))\n\nevery(\"1h\", () => {\n  state.ticks = (state.ticks ?? 0) + 1\n})\n",
+    );
+    // What the listing and the sessions say of its counts.
+    let counts = |state: &AppState| -> serde_json::Value {
+        let listed = body_json(route(state, &req("GET", "/deployments", vec![])));
+        let row = listed["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == slug.as_str()).unwrap().clone();
+        let sessions = body_json(route(state, &req("GET", &format!("/deployments/{slug}/sessions"), vec![])));
+        let sessions: Vec<_> = sessions["sessions"].as_array().unwrap().iter().map(|s| serde_json::json!([s["requests"], s["errors"]])).collect();
+        serde_json::json!({ "runs": row["trigger_count"], "failed": row["error_count"], "tallies": row["tallies"], "sessions": sessions })
+    };
+    let data = |path: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data("GET", path, vec![])).status;
+    let tick = || route(&state, &req("POST", &format!("/deployments/{slug}/tick"), serde_json::to_vec(&serde_json::json!({ "clock": "every 1h" })).unwrap())).status_code;
+    let kinds: [(&str, &dyn Fn() -> u16, u16); 4] = [
+        ("a recorded run", &|| data("/hi"), 200),
+        ("a clock's tick", &tick, 200),
+        ("a failed run", &|| data("/down"), 503),
+        ("an unrecorded run", &|| data("/quiet"), 200),
+    ];
+    for (kind, run, answered) in kinds {
+        let was = counts(&state);
+        for _ in 0..3 {
+            assert_eq!(run(), answered, "{kind}");
+        }
+        let now = counts(&state);
+        assert_ne!(now, was, "{kind} is counted");
+        // The periodic sync, then a restart: the table read back from what is on disk.
+        crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
+        *state.deployments.lock().unwrap() = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        assert_eq!(counts(&state), now, "after {kind}, a restart reads the same counts");
+    }
+    let _ = std::fs::remove_file(state.deployments_path.at().unwrap());
+    for folder in ["logs", "state"] {
+        let _ = std::fs::remove_dir_all(state.deployments_path.at().unwrap().with_extension(folder));
+    }
+}
+
+/// A run whose handler fails outside a `try` raises its flow's failure count and its session's
+/// errors, as the listing shows them, and one whose handler catches the failure doesn't, as in
+/// JavaScript, whatever kind of run it is: a recorded route, an unrecorded one, an action, a
+/// clock's tick. Either way it is counted as a run.
+/// Why: a clock's tick was counted never failed, its record saying "failed" beside a listing
+/// saying "0 failed".
+/// If it fails: the kind named counts its failure by a rule of its own; count it through
+/// `Deployment::count_run` with whether its record says it failed (`recorder::ran_failed`) or a
+/// line failed outside a `try` (`FiredRun::failed_uncaught`).
+#[test]
+fn a_run_that_fails_outside_a_try_is_counted_failed_whatever_kind_of_run_it_is() {
+    let state = test_state();
+    let slug = deploy_plain_text(
+        &state,
+        "import { action, every, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"failures\", { port: 18394 })\n\nroute.get(\"/caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nroute.get(\"/thrown\", () => {\n  state.n = 1\n  throw new Error(\"no\")\n})\n\nroute.get(\"/quiet-caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n}, { log: \"unrecorded\" })\n\nroute.get(\"/quiet-thrown\", () => {\n  state.n = 2\n  throw new Error(\"no\")\n}, { log: \"unrecorded\" })\n\nexport const caught = action(() => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nexport const thrown = action(() => {\n  state.n = 3\n  throw new Error(\"no\")\n})\n\nevery(\"1h\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    state.caught = e.message\n  }\n})\n\nevery(\"2h\", () => {\n  state.n = 4\n  throw new Error(\"no\")\n})\n",
+    );
+    // Its runs, its failures, and its session's requests and errors, as the listing and the
+    // sessions show them.
+    let counts = || -> [u64; 4] {
+        let listed = body_json(route(&state, &req("GET", "/deployments", vec![])));
+        let row = listed["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == slug.as_str()).unwrap().clone();
+        let sessions = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/sessions"), vec![])));
+        let session = sessions["sessions"].as_array().unwrap().last().unwrap().clone();
+        [&row["trigger_count"], &row["error_count"], &session["requests"], &session["errors"]].map(|n| n.as_u64().unwrap())
+    };
+    let data = |path: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data("GET", path, vec![])).status;
+    let action = |name: &str| run_action_named(&state, &slug, name, serde_json::json!(null)).status_code;
+    let tick = |clock: &str| route(&state, &req("POST", &format!("/deployments/{slug}/tick"), serde_json::to_vec(&serde_json::json!({ "clock": clock })).unwrap())).status_code;
+    let kinds: [(&str, &dyn Fn() -> u16, bool); 8] = [
+        ("a recorded route that catches", &|| data("/caught"), false),
+        ("a recorded route that throws", &|| data("/thrown"), true),
+        ("an unrecorded route that catches", &|| data("/quiet-caught"), false),
+        ("an unrecorded route that throws", &|| data("/quiet-thrown"), true),
+        ("an action that catches", &|| action("caught"), false),
+        ("an action that throws", &|| action("thrown"), true),
+        ("a clock's tick that catches", &|| tick("every 1h"), false),
+        ("a clock's tick that throws", &|| tick("every 2h"), true),
+    ];
+    for (kind, run, fails) in kinds {
+        let [runs, failed, requests, errors] = counts();
+        run();
+        let f = u64::from(fails);
+        assert_eq!(counts(), [runs + 1, failed + f, requests + 1, errors + f], "{kind}: [runs, failed, session requests, session errors]");
     }
 }
 

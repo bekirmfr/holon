@@ -431,7 +431,7 @@ pub(crate) fn load_deployments(
                 trigger_count: record.trigger_count,
                 error_count: record.error_count,
                 tallies: record.tallies,
-                tallies_changed: false,
+                counts_changed: false,
                 kinds_of_steps: crate::units::kinds_of_steps(store, unit_hash),
                 deployed_at,
                 agents_propose_off: record.agents_propose_off,

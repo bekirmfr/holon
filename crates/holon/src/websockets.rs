@@ -205,7 +205,7 @@ impl Conn {
         };
         let failed_to_start = |why: String| {
             eprintln!("holon: {slug:?} {}: {why}", block.label);
-            record_trigger(deployments, slug, true);
+            record_trigger(deployments, slug, recorder::Ending::not_started());
             Some(DataResponse::json_error(500, &why))
         };
         let resolver = match closure(&self.store, block.handler) {
@@ -261,7 +261,9 @@ impl Conn {
             answer = DataResponse::json_error(500, &why);
             error = Some(why);
         }
-        let failed = error.is_some() || answer.status >= 500;
+        // How it ended (a block doesn't wait), by the one rule every kind of run is counted by.
+        let ended = recorder::Ending { error: error.is_some(), status: Some(answer.status), ..recorder::Ending::default() };
+        let failed = ended.failed();
         let status = match on {
             "open" if answer.status < 300 => Some(101),
             "open" => Some(answer.status),
@@ -274,7 +276,7 @@ impl Conn {
         };
         // A line of the block that failed outside a `try` (2f): counted, and said in its record
         // (`uncaught`); its answer is as it was.
-        record_trigger(deployments, slug, failed || run.failed_uncaught());
+        record_trigger(deployments, slug, run.counted(ended));
         let uncaught = run.uncaught_said().filter(|u| u != crate::taint::WITHHELD);
         // Whether an unrecorded run sent packs or mail, which go out even though it isn't logged.
         let sends = unrecorded && run.performed.iter().chain(&run.progress).any(|(c, _)| matches!(c, Capability::ChannelSend(_) | Capability::MailSend(_)));

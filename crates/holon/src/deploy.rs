@@ -847,7 +847,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 trigger_count: 0,
                 error_count: 0,
                 tallies: BTreeMap::new(),
-                tallies_changed: false,
+                counts_changed: false,
                 kinds_of_steps,
                 deployed_at: SystemTime::now(),
                 deployed_by: by.map(String::from),
@@ -1966,13 +1966,26 @@ pub(crate) fn parse_give_up(text: &str) -> Result<Vec<(u64, u64)>, String> {
 /// briefly; if the deployment was deleted concurrently between the earlier lookup and this
 /// call, this quietly no-ops rather than panicking, the same defensive shape
 /// `fire_one_clock_tick`'s own history write-back already uses.
-pub(crate) fn record_trigger(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, is_error: bool) {
+pub(crate) fn record_trigger(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, ended: recorder::Ending) {
     if let Some(dep) = deployments.lock().unwrap().get_mut(slug) {
-        dep.trigger_count += 1;
+        dep.count_run(ended);
+    }
+}
+
+impl Deployment {
+    /// One run counted, failed or not: its run and failure counts and its session's, all kept by
+    /// the deployments file, so marked for the periodic sync to write (`counts_changed`), as an
+    /// unrecorded run's tally is. A run doesn't write the file itself (request-path-L4.md, C3).
+    /// Whether it failed is the one rule's, for every kind of run ([`recorder::Ending::failed`]):
+    /// a kind hands it how its run ended, never its own verdict.
+    pub(crate) fn count_run(&mut self, ended: recorder::Ending) {
+        let is_error = ended.failed();
+        self.trigger_count += 1;
         if is_error {
-            dep.error_count += 1;
+            self.error_count += 1;
         }
-        dep.life.record(is_error);
+        self.life.record(is_error);
+        self.counts_changed = true;
     }
 }
 
@@ -2111,7 +2124,7 @@ pub(crate) fn run_action(
         Err(why) => return ActionRan::refused(400, "bad_input", why),
     };
     let failed_to_start = |message: String| {
-        record_trigger(deployments, slug, true);
+        record_trigger(deployments, slug, recorder::Ending::not_started());
         ActionRan::refused(500, "failed", message)
     };
     let resolver = match closure(store, action.handler) {
@@ -2154,8 +2167,10 @@ pub(crate) fn run_action(
         Err(e) => entry.error = Some(e),
     }
     // A run that waits has no answer yet, which isn't a failure (its log entry says it waits).
-    let failed = run.error.is_some() || entry.error.is_some() || (status >= 500 && entry.parked.is_empty()) || entry.says_uncaught();
-    record_trigger(deployments, slug, failed || run.failed_uncaught());
+    // How it ended: what it answered, with its record; counted by the one rule.
+    let ended = recorder::Ending { error: run.error.is_some() || entry.error.is_some(), status: Some(status), ..recorder::Ending::of(&entry) };
+    let failed = ended.failed();
+    record_trigger(deployments, slug, run.counted(ended));
     // A failed one says so in its entry (an unrecorded action's tally takes it from there).
     if failed {
         entry.status = Some(status.max(500));

@@ -1477,13 +1477,53 @@ struct LineAt {
     prev: String,
 }
 
-/// Whether a run failed: an error, a 5xx it answered (one its handler answers on purpose too)
-/// unless it waits at a waiting point, which is no failure (as an action's run is counted,
-/// deploy.rs), or a line of its handler that failed outside a `try`, where its record says so
-/// (2f). The one rule for the runs list, the changes list, the tallies and the editor's
-/// `runOutcome` (runs.ts).
+/// How a run ended, as far as whether it failed. [`Ending::failed`] is the one rule, for every kind
+/// of run (a route's, an action's, a websocket message's, a clock's tick, a file's, a queue's
+/// message, a mail, a feed's event): its record is read by it ([`ran_failed`]: the runs list, the
+/// changes list, the summary, the tallies, the editor's `runOutcome` in runs.ts) and its counts
+/// are kept by it (`Deployment::count_run`). What differs between kinds is what they hand it: a
+/// status only for a kind that answers, a wait only for one that can park.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ending {
+    /// It never started: its code couldn't be loaded from the store. Counted failed, and never
+    /// logged, as there is no run to record.
+    pub not_started: bool,
+    /// It ended with an error: the run's own (a write that didn't land, a run turned away, a
+    /// panic), its parking's, or its answer's file's.
+    pub error: bool,
+    /// What it answered, for a kind that answers (a route, an action, a websocket's block).
+    pub status: Option<u16>,
+    /// It waits at a waiting point: a 5xx it answers meanwhile is no failure.
+    pub waits: bool,
+    /// A line of its handler failed outside a `try` (2f). A failure the handler catches is none,
+    /// as in JavaScript.
+    pub uncaught: bool,
+}
+
+impl Ending {
+    /// Whether it failed: it never started, it ended with an error, it answered 5xx unless it
+    /// waits, or a line failed outside a `try`.
+    pub fn failed(&self) -> bool {
+        self.not_started || self.error || (self.status.is_some_and(|s| s >= 500) && !self.waits) || self.uncaught
+    }
+
+    /// A run that never started.
+    pub fn not_started() -> Ending {
+        Ending { not_started: true, ..Ending::default() }
+    }
+
+    /// As its record says it ended. A failure outside a `try` whose record withholds it (whether
+    /// it failed was a secret's to say, `FiredRun::uncaught_tied`) isn't said here, so the runs
+    /// list doesn't show it; its count does (`FiredRun::counted`): the one difference, the
+    /// secrets design's.
+    pub fn of(entry: &LogEntry) -> Ending {
+        Ending { not_started: false, error: entry.error.is_some(), status: entry.status, waits: !entry.parked.is_empty(), uncaught: entry.says_uncaught() }
+    }
+}
+
+/// Whether a run failed, as its record says ([`Ending::failed`] of [`Ending::of`]).
 pub fn ran_failed(entry: &LogEntry) -> bool {
-    entry.error.is_some() || (entry.status.is_some_and(|s| s >= 500) && entry.parked.is_empty()) || entry.says_uncaught()
+    Ending::of(entry).failed()
 }
 
 /// A line of a log file as [`lines_of`] reads it: its length, it opened with its entry, where it

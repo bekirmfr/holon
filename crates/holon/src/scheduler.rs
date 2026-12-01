@@ -159,7 +159,7 @@ pub(crate) fn fire_one_clock_tick(
         Ok(r) => r,
         Err(e) => {
             eprintln!("clock tick [{slug}]: store error while materializing closure: {e:?}");
-            record_trigger(deployments, &slug, true);
+            record_trigger(deployments, &slug, recorder::Ending::not_started());
             return;
         }
     };
@@ -167,7 +167,7 @@ pub(crate) fn fire_one_clock_tick(
     let unit_hash = clock.handler;
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         eprintln!("clock tick [{slug}]: deployed unit no longer resolves in the store");
-        record_trigger(deployments, &slug, true);
+        record_trigger(deployments, &slug, recorder::Ending::not_started());
         return;
     };
     let label = Some(clock.label.clone());
@@ -192,6 +192,8 @@ pub(crate) fn fire_one_clock_tick(
         Err(e) => entry.error = Some(e),
     }
     let parked_any = !entry.parked.is_empty();
+    // How it ended, for its count: the one rule every kind of run is counted by.
+    let ended = run.counted(recorder::Ending::of(&entry));
     // As its handler's options say.
     if let Some(l) = log_run(deployments, &slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
         l.said(&slug);
@@ -228,8 +230,7 @@ pub(crate) fn fire_one_clock_tick(
             {
                 dep.clock_due[i] = next;
             }
-            dep.trigger_count += 1;
-            dep.life.record(false);
+            dep.count_run(ended);
             dep.history.push(tick);
             if dep.history.len() > 20 {
                 dep.history.remove(0);
@@ -237,7 +238,7 @@ pub(crate) fn fire_one_clock_tick(
         }
     }
     // The state is kept by its head, written as the change landed (claims.rs); the deployments
-    // file changes only with the deployment's definition, here its waiting runs.
+    // file is written here only for its waiting runs, the tick's count by the periodic sync.
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
         let _ = persist_deployments(deployments_path, deployments);

@@ -414,18 +414,20 @@ struct Deployment {
     /// Every trigger attempt for this deployment, success or failure — ingress calls and
     /// clock ticks alike.
     trigger_count: u64,
-    /// Trigger attempts that failed at the infrastructure level (the unit's closure didn't
-    /// resolve). A settle that legitimately evaluates to nothing (an unmet guard, an
-    /// unsupplied capability) is *not* an error — it's the same honest, expected outcome
-    /// this whole project treats as normal everywhere else, not a fault to count.
+    /// Those of them that failed, by the one rule every kind of run is counted by
+    /// (`recorder::Ending::failed`, which its runs list reads too): one that never started, one
+    /// that ended with an error, a 5xx answered unless it waits, a line failed outside a `try`. A
+    /// settle that evaluates to nothing (an unmet guard, an unsupplied capability) is not one.
     error_count: u64,
     /// The runs of its unrecorded handlers, counted, by label: what the log doesn't hold of them.
     /// Persisted with the deployments file, as the counts above are.
     tallies: BTreeMap<String, wire::Tally>,
-    /// Its tallies changed since the deployments file was last written: the logs' periodic sync
-    /// writes it, so a restart keeps them, the last second's at most lost (an unrecorded handler's
+    /// A count the deployments file keeps changed since the file was last written: its runs and
+    /// failures above, its session's, or a tally (`Deployment::count_run`, `count_if_unrecorded`).
+    /// A run doesn't write the file; the logs' periodic sync does, and the stop's last sync, so a
+    /// restart keeps them, the last second's at most lost to a crash (an unrecorded handler's
     /// failures are in its tally alone, resilience-audit-L4.md §2.8). Never persisted.
-    tallies_changed: bool,
+    counts_changed: bool,
     /// The routes and port, when the unit is a server declaration (`holon_core::read_server`):
     /// such a deployment is answered on its own port by the data plane (`data.rs`), not by
     /// `/trigger` or the clock. Derived from the unit at deploy and load time, never persisted.
@@ -1407,13 +1409,13 @@ fn serve(args: Vec<String>) {
     }
 }
 
-/// The tallies counted since the deployments file was last written, written (every flag cleared,
-/// not only up to the first one set), then the run logs and event logs synced to disk, and the
-/// witness's queue: every second, and as the server stops.
+/// The counts changed since the deployments file was last written (runs, failures, sessions',
+/// tallies), written (every flag cleared, not only up to the first one set), then the run logs and
+/// event logs synced to disk, and the witness's queue: every second, and as the server stops.
 fn sync_to_disk(deployments: &Mutex<BTreeMap<String, Deployment>>, kept_at: &Place) -> Result<(), String> {
     let mut counted = false;
     for d in deployments.lock().unwrap().values_mut() {
-        counted |= std::mem::take(&mut d.tallies_changed);
+        counted |= std::mem::take(&mut d.counts_changed);
     }
     let saved = if counted { persist_deployments(kept_at, deployments) } else { Ok(()) };
     let synced = recorder::sync_logs(deployments).and_then(|()| heads::sync());
