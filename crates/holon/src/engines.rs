@@ -760,9 +760,9 @@ fn quoted(table: &str) -> String {
 /// A Holon value as text for a parameter the server typed `ty`: true and false as 1 and 0 for a
 /// number, a number as `true`/`false` for a boolean, a record or list as JSON, bytes as a bytea's
 /// hex (`\x…`) where the statement takes one.
-/// Where the server reads `ty` it reads `'now'` and `'today'` as the clock (core's
-/// `sql::CLOCK_WORDS`), so a parameter that says one is refused there: the time is passed in, never
-/// asked of the database (sql.rs, the clock and the session).
+/// Where the server reads `ty` it reads `'now'` and `'today'` as the clock, so a parameter it could
+/// read as one (core's `sql::clock_word`, the rule a string in the statement is held to) is refused
+/// there: the time is passed in, never asked of the database (sql.rs, the clock and the session).
 fn pg_param(v: &Value, ty: &Type) -> Result<Text, String> {
     let text = pg_param_text(v, ty)?;
     if reads_a_time(ty)
@@ -1194,12 +1194,13 @@ mod tests {
             (text("now"), Type::TIME),
             (text("{now}"), Type::TIMESTAMPTZ_ARRAY),
             (text("[today,infinity)"), Type::DATE_RANGE),
+            (text("today 10:00 Europe/Paris"), Type::TIMESTAMPTZ),
             (Value::List(vec![text("now")]), Type::TIMESTAMP_ARRAY),
         ] {
             let said = pg_param(&v, &ty).err().unwrap_or_default();
             assert!(said.contains("as the time it runs") && said.contains("(now)"), "{v:?} as {ty}: {said:?}");
         }
-        for (v, ty) in [(text("now"), Type::TEXT), (text("today"), Type::VARCHAR), (text("2026-01-01 10:00:00+00"), Type::TIMESTAMPTZ), (text("infinity"), Type::DATE), (Value::Number(1.0), Type::INT4)] {
+        for (v, ty) in [(text("now"), Type::TEXT), (text("today"), Type::VARCHAR), (text("2026-01-01 10:00:00+00"), Type::TIMESTAMPTZ), (text("infinity"), Type::DATE), (Value::Number(1.0), Type::INT4), (text("now showing"), Type::TIMESTAMP)] {
             assert!(pg_param(&v, &ty).is_ok(), "{v:?} as {ty}");
         }
     }

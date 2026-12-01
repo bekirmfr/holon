@@ -413,7 +413,7 @@ fn fill(template: &str, hole: &str, with: &str) -> String {
 
 /// What a parameter or a row can hold, given to a function SQLite has: `'now'` (the time it runs),
 /// a modifier that reads the machine's time zone, and ordinary values.
-const ARGUMENTS: &[&str] = &["'now'", "'localtime'", "'utc'", "'2026-01-01 10:00'", "'%Y'", "1", "'a'", "null"];
+const ARGUMENTS: &[&str] = &["'now'", "'localtime'", "'utc'", "'2026-01-01 10:00'", "'%Y'", "1", "'a'", "null", "'today 10:00'", "'Call me now'"];
 
 /// Statements that read the clock or the machine on an engine, each refused: the engine, the
 /// statement, whether it is sent as a write.
@@ -445,6 +445,12 @@ const CLOCKS: &[(&str, &str, bool)] = &[
     ("Postgres", "select date_trunc('day', placed, $1) from orders", false),
     ("Postgres", "select current_date, localtimestamp from orders", false),
     ("Postgres", "update orders set placed = 'now' where id = $1", true),
+    ("Postgres: a column whose type the scan can't see", "select * from orders where status = 'now'", false),
+    ("Postgres: a date with a zone", "select * from orders where placed > 'Today 10:00 pm Europe/Paris'", false),
+    ("Postgres: a list of times", "select * from orders where placed = any('{2026-01-01, now}'::timestamptz[])", false),
+    ("Postgres: a range", "select '[yesterday,tomorrow)'::tsrange, id from orders", false),
+    ("Postgres: the machine's zone", "select * from orders where placed > '2026-01-01 10:00 localtime'", false),
+    ("Postgres", "insert into audit (what, at) values ($1, 'monday at now')", true),
     ("Postgres", "insert into audit (what) values (now())", true),
     ("MySQL", "select curdate(), curtime() from orders", false),
     ("MySQL", "select utc_timestamp(), utc_date(), utc_time() from orders", false),
@@ -464,6 +470,10 @@ const NOT_CLOCKS: &[&str] = &[
     "select placed at time zone 'UTC' from orders",
     "select cast(total as decimal(10, 2)), $1::timestamp with time zone from orders",
     "select * from orders where note = $1",
+    "select * from orders where note = 'Call me now' or status = 'now showing'",
+    "select * from orders where note in ('open today only', 'right now')",
+    "select * from orders where placed > $1 and note <> 'not now, please'",
+    "select * from orders where placed at time zone 'utc' > $1",
 ];
 
 /// **Guards:** no statement the scan takes asks the engine the time, or the machine's time zone:
@@ -549,6 +559,68 @@ fn no_statement_the_scan_takes_asks_the_engine_the_time() {
         let why = tables(sql, *write).unwrap_err();
         assert!(why.contains("(now)") || why.contains("UTC"), "{sql:?}: {why}");
     }
+}
+
+/// **Guards:** a string written in a statement is refused exactly where Postgres could read it as
+/// a date or a time that gives the time it runs, in any place a statement holds it: every text its
+/// date input takes with `now`, `today`, `tomorrow` or `yesterday` (beside numbers, the words it
+/// knows, one time zone, in a list or a range, in any case) is refused; a text it can't take as a
+/// date (two words it doesn't know, a zone beside `now`) is taken, whatever clock word it holds.
+///
+/// **Why:** Postgres turns a string into a time wherever the column or the function beside it
+/// takes one (`placed > 'today'`, with no cast written), and the scan can't see column types: so
+/// whether a string is refused rests on its text alone. What Postgres's date input takes is
+/// written down from its source (datetime.c: ParseDateTime splits fields at spaces and
+/// punctuation other than `- / . _ : +`; DecodeDateTime takes a word it knows, else a zone
+/// abbreviation or name, else fails, and refuses a second field of a kind it has, so one zone, and
+/// none beside `now`, which sets the zone).
+///
+/// **If it fails:** on the refused side, a statement that reads the clock is granted, and its runs
+/// loop at their commit; on the taken side, `'Call me now'` or `'now showing'` is refused though no
+/// database reads it as a time.
+#[test]
+fn a_written_string_is_refused_where_postgres_could_read_it_as_the_time() {
+    let places = ["select * from orders where placed > '{}'", "select * from orders where note = '{}'", "select cast('{}' as date) from orders", "update orders set placed = '{}' where id = $1"];
+    let held = |text: &str| -> Vec<String> {
+        // Each place, as an item of a list and of a range too.
+        let wrapped = [text.to_string(), format!("{{{text}}}"), format!("[{text},infinity)"), format!("{{\"{text}\", 2026-01-01}}")];
+        wrapped.iter().flat_map(|t| places.iter().map(move |p| p.replace("{}", &t.replace('\'', "''")))).collect()
+    };
+    // What Postgres's date input takes with a clock word: built from its grammar.
+    let mut dates = Vec::new();
+    for word in ["today", "tomorrow", "yesterday", "Today", "TOMORROW"] {
+        for time in ["", " 10:00", " 10:00:00.5 pm", " allballs"] {
+            for zone in ["", " UTC", " Europe/Paris", " EST5EDT", " +02", " America/Argentina/Buenos_Aires", " anyword"] {
+                for extra in ["", "monday ", "on ", "at "] {
+                    dates.push(format!("{extra}{word}{time}{zone}"));
+                }
+            }
+        }
+    }
+    // A list or a range reads each item as a date of its own, each with a zone.
+    dates.push("today Europe/Paris,tomorrow Asia/Tokyo".into());
+    dates.push("yesterday Europe/Paris\", \"today America/New_York".into());
+    for extra in ["", "friday ", "at ", " ", "thurs at "] {
+        for now in ["now", "NOW", "Now"] {
+            dates.push(format!("{extra}{now}"));
+            dates.push(format!("{extra}{now} "));
+        }
+    }
+    let taken: Vec<String> = dates.iter().flat_map(|d| held(d)).filter(|sql| tables(sql, sql.starts_with("update")).is_ok()).collect();
+    assert!(taken.is_empty(), "{} statements holding a time Postgres reads as the clock are taken:\n{}", taken.len(), taken[..taken.len().min(20)].join("\n"));
+    // Texts Postgres can't take as a date, each holding a clock word.
+    let mut words = Vec::new();
+    for word in ["now", "today", "tomorrow", "yesterday", "localtime"] {
+        words.push(format!("Call me {word}"));
+        words.push(format!("{word} is the time"));
+        words.push(format!("open {word} only"));
+    }
+    for text in ["now showing", "not now", "right now", "now UTC", "Europe/Paris now", "order now!"] {
+        words.push(text.to_string());
+    }
+    let refused: Vec<String> = words.iter().flat_map(|w| held(w)).filter_map(|sql| tables(&sql, sql.starts_with("update")).err().map(|why| format!("{sql}: {why}"))).collect();
+    assert!(refused.is_empty(), "{} statements holding text that is no date are refused:\n{}", refused.len(), refused[..refused.len().min(20)].join("\n"));
+    assert!(dates.len() > 500 && words.len() > 15, "{} dates, {} texts", dates.len(), words.len());
 }
 
 /// Ways of naming a table Holon keeps for itself in a database it writes, where a statement names

@@ -28,8 +28,9 @@
 //!   that give the time (`current_timestamp`, `localtime`, …), every function that gives it for
 //!   some argument or for none ([`CLOCK_CALLS`]: SQLite's `date`, `time`, `datetime`,
 //!   `julianday`, `strftime`, which read `'now'` from an argument a parameter or a row can hold;
-//!   Postgres's and MySQL's `now()`, …), a string holding a word Postgres reads as the clock
-//!   ([`CLOCK_WORDS`]: `'now'::timestamp`, `date 'today'`), a cast to a time of what the scan
+//!   Postgres's and MySQL's `now()`, …), a string Postgres could read as a date or a time that
+//!   gives the time it runs ([`clock_word`]: `'now'`, `'today 10:00'`, wherever it stands, since
+//!   a column's type, which the scan can't see, decides; not `'Call me now'`), a cast to a time of what the scan
 //!   can't see (`note::date`, which a row holding `'today'` makes the date it runs: [`TIME_TYPES`];
 //!   `$1::date` and `'2026-01-01'::date` are taken), and a time zone that isn't a string written
 //!   in it (`at time zone $1`, `date_trunc`'s third). The time is passed in as a parameter
@@ -334,7 +335,11 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             }
             // `'now'::timestamp`, `date 'today'`, `at < 'now'`: the time the statement runs.
             if let Some(w) = clock_word(&sql[start..i - 1]) {
-                return Err(format!("a string says {w:?}, which Postgres reads as the time the statement runs (a time written as text), or the machine's own time zone: {PASS_THE_TIME}"));
+                let reads = if w == "localtime" { "the time zone of the machine it runs on" } else { "the time the statement runs" };
+                return Err(format!(
+                    "the string '{}' can be read as a date or a time, and Postgres reads {w:?} in one as {reads}; Holon can't see where a string becomes a time, so it refuses this on every database: {PASS_THE_TIME}",
+                    &sql[start..i - 1]
+                ));
             }
             out.push(Token { tok: Tok::Str, lower: String::new() });
         } else if c == b'"' || c == b'`' {
@@ -488,10 +493,23 @@ pub const CLOCK_CALLS: &[&str] = &[
 
 /// Words a text turned into a time reads as the clock: Postgres's `'now'`, `'today'`,
 /// `'tomorrow'` and `'yesterday'` (a `timestamp`, a `date`, a `time` written as text), and
-/// `'localtime'`, the machine's own time zone. A string in a statement that holds one is refused;
-/// a parameter that holds one where Postgres reads a time is refused by the host as it sends it
-/// (holon's engines.rs).
+/// `'localtime'`, the machine's own time zone where Postgres's zone files have one. A text that
+/// Postgres could read as a date or a time holding one ([`clock_word`]) is refused in a
+/// statement, and as a parameter where Postgres reads a time by the host as it sends it (holon's
+/// engines.rs).
 pub const CLOCK_WORDS: &[&str] = &["now", "today", "tomorrow", "yesterday", "localtime"];
+
+/// The words Postgres knows in a date or a time written as text (its `datetktbl`, in
+/// src/backend/utils/adt/datetime.c, with those older versions had): months, days, `am`, `ad`,
+/// noise words (`at`, `on`), units (`j`, `t`, …), special values. Any other word there is a time
+/// zone, or the text isn't a date. Every single letter is counted as known: more known words only
+/// refuse more.
+const DATE_WORDS: &[&str] = &[
+    "infinity", "ad", "allballs", "am", "pm", "bc", "at", "on", "dow", "doy", "isodow", "isoyear", "jd", "julian", "dst", "epoch", "mm", "current",
+    "invalid", "undefined", "zulu", "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july",
+    "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december", "sun", "sunday", "mon", "monday",
+    "tue", "tues", "tuesday", "wed", "weds", "wednesday", "thu", "thur", "thurs", "thursday", "fri", "friday", "sat", "saturday",
+];
 
 /// Postgres's types of a time: text cast to one reads [`CLOCK_WORDS`] as the clock, so a cast to
 /// one is taken only of what the scan can see, a parameter (`$1::date`, checked as it is sent) or
@@ -499,9 +517,44 @@ pub const CLOCK_WORDS: &[&str] = &["now", "today", "tomorrow", "yesterday", "loc
 /// statement runs.
 pub const TIME_TYPES: &[&str] = &["date", "time", "timetz", "timestamp", "timestamptz", "daterange", "tsrange", "tstzrange", "datemultirange", "tsmultirange", "tstzmultirange"];
 
-/// The clock word a text holds, if one: each run of letters in it, in lower case.
+/// The clock word a text holds where Postgres could read it as a date or a time that gives the
+/// time it runs or the machine's zone: `'now'`, `'today 10:00'`, `'{today,tomorrow}'`, but not
+/// `'Call me now'` or `'now showing'`. A text only it reads; SQLite reads `'now'` only in its date
+/// functions (all refused) and MySQL not at all, so one rule serves the three.
+///
+/// Postgres reads a text as a date or a time only if every field of it is one (datetime.c's
+/// ParseDateTime and DecodeDateTime): a number, a word it knows ([`DATE_WORDS`], the clock words),
+/// or a time zone (an abbreviation, which a setting may define as any word, or a zone's name), and
+/// each field takes its part once, so a text holds at most one zone, and none beside `now`, which
+/// takes the zone itself. A field never crosses a space or punctuation other than `- / . _ : +`;
+/// a list, a range or a row (`'{…}'`, `'[…)'`, `'(…)'`) is read item by item between other
+/// punctuation. So, item by item (`piece`), the words other than known ones lie in at most one
+/// zone's stretch between spaces (`chunk`), and in none beside `now`: a piece that holds a clock
+/// word and at most one such stretch, counting `now` and `localtime` (a zone itself) as one, is
+/// refused; one with more can't be a date. Every rounding here (a character Holon doesn't know
+/// joins a stretch rather than splits it; a piece can be smaller than Postgres's item) refuses
+/// more, never less.
 pub fn clock_word(text: &str) -> Option<&'static str> {
-    text.split(|c: char| !c.is_ascii_alphabetic()).find_map(|w| CLOCK_WORDS.iter().copied().find(|c| c.eq_ignore_ascii_case(w)))
+    let in_field = |c: char| c.is_ascii_alphanumeric() || "-/._:+".contains(c) || !c.is_ascii();
+    text.split(|c: char| !(in_field(c) || c.is_ascii_whitespace())).find_map(|piece| {
+        let mut clock = None;
+        let mut zones = 0usize;
+        for chunk in piece.split(|c: char| c.is_ascii_whitespace()) {
+            let mut a_zone = false;
+            for word in chunk.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()) {
+                let word = word.to_ascii_lowercase();
+                if let Some(&w) = CLOCK_WORDS.iter().find(|w| **w == word) {
+                    clock = clock.or(Some(w));
+                    a_zone |= w == "localtime";
+                    zones += usize::from(w == "now");
+                } else if word.len() > 1 && !DATE_WORDS.contains(&word.as_str()) {
+                    a_zone = true;
+                }
+            }
+            zones += usize::from(a_zone);
+        }
+        clock.filter(|_| zones <= 1)
+    })
 }
 
 /// Why a statement that reads the clock is refused, and what to do instead.

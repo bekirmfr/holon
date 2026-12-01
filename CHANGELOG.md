@@ -17,12 +17,15 @@
   answer no row held. `holon check` and the editor now refuse a statement that reads the clock:
   `now()` and every other function that gives the time; SQLite's `date`, `time`, `datetime`,
   `julianday`, `strftime` and `unixepoch`, whatever they are given (they read `'now'` from a
-  value or a row as well as from the statement); a string Postgres reads as the time (`'now'`,
-  `'today'`, …) or `'localtime'`; on Postgres, a column turned into a date or a time
-  (`note::date`), and a time zone not written in the statement. The refusal says to pass the time
-  in as a value (`now`, from `holon:clock`). `$1::timestamptz`, `date_trunc('day', placed)` and
-  `to_char(placed, …)` are fine. On Postgres, a value `"now"` sent where the statement takes a
-  time fails that read or write. And every Postgres and MySQL connection is now set up the same
+  value or a row as well as from the statement); a string Postgres could read as the time it runs
+  (`'now'`, `'today 10:00'`, `'tomorrow Europe/Paris'`) or as the machine's time zone
+  (`'localtime'`), wherever it stands, since Holon can't see the column beside it: `status =
+  'now'` is refused too, and the word is passed as a value instead; on Postgres, a column turned
+  into a date or a time (`note::date`), and a time zone not written in the statement. A string
+  that can't be a date, such as `'Call me now'` or `'now showing'`, is fine. The refusal says to
+  pass the time in as a value (`now`, from `holon:clock`). `$1::timestamptz`, `date_trunc('day',
+  placed)` and `to_char(placed, …)` are fine. On Postgres, a value `"now"` sent where the
+  statement takes a time fails that read or write. And every Postgres and MySQL connection is now set up the same
   way, whatever the database's own settings (dates written as text the ISO way, the names of
   months and days in English, MySQL's division and `group_concat` lengths), so a statement
   answers the same on every server. Who notices: a flow whose SQL uses one of these. One already

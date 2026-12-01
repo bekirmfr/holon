@@ -156,16 +156,21 @@ route.get("/orders/:customer", (req) =>
   - SQLite's `date`, `time`, `datetime`, `julianday`, `strftime` and `unixepoch`, whatever they
     are given: they give the time now for `'now'`, which a value or a row can hold as well as the
     statement;
-  - a string Postgres reads as the time (`'now'`, `'today'`, `'tomorrow'`, `'yesterday'`), and
-    `'localtime'`, the machine's time zone;
+  - a string Postgres could read as the time it runs: `'now'`, `'today'`, `'tomorrow'` or
+    `'yesterday'`, alone or in a date Postgres would take (`'today 10:00'`,
+    `'tomorrow Europe/Paris'`, `'{now}'`), and `'localtime'` as a time zone, the machine's.
+    Holon can't see a column's type, and Postgres turns a string into a time wherever the column
+    beside it is one, so this holds wherever the string stands and on every database:
+    `status = 'now'` is refused too. Pass such a word as a value (`status = $1`). A string
+    that can't be a date is fine: `'Call me now'`, `'now showing'`, `'open today only'`;
   - on Postgres, turning a column into a date or a time (`note::date`, `cast(note as timestamp)`,
     `date(note)`), since a row holding `'today'` would give the date it runs; and a time zone
     that isn't written in the statement (`at time zone $1`).
 
   `$1::timestamptz`, `cast($1 as date)`, `'2026-01-01'::date`, `date_trunc('day', placed)`,
   `date_part('hour', placed)`, `to_char(placed, 'YYYY-MM-DD')` and `at time zone 'UTC'` are fine.
-  A value `"now"` (or `"today"`, …) sent where Postgres reads a time fails that read or write,
-  saying so.
+  A value `"now"` (or `"today 10:00"`, …) sent where Postgres reads a time fails that read or
+  write, saying so; sent where it reads text, it is text.
 - A number crosses as a number, `true`/`false` as 1/0 (as `true`/`false` to a Postgres boolean),
   no value as `null`, a record or list as its JSON text. A column that is `null` is a missing
   field; an integer past 2^53 comes back as text, a blob as hex.
