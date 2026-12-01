@@ -34,7 +34,8 @@ holon database remove shop
 - Without a schema, the file must already be a SQLite database.
 - The server's own data folder can't hold one.
 - A writable database gets a table `holon_commits`, where each run that writes marks itself done
-  (see below). Flows can't read or write it.
+  (see below). Flows can't read or write it, nor any table whose name starts with `holon_`:
+  `holon check` and the editor refuse a statement that names one, saying so.
 - Removing a binding leaves the file where it is; deployments that use it stop until it is bound
   again.
 
@@ -71,7 +72,7 @@ holon database add ledger vault:secret/payments/ledger#url --read-only
 - Connect as a role with only what the flows need (`select` on what they read, `insert`,
   `update`, `delete` on what they write), so the database refuses the rest too.
 - A writable MySQL database also gets a table `holon_claims` (see
-  [Calling out](#calling-out-between-a-read-and-a-write)).
+  [Calling out](#calling-out-between-a-read-and-a-write)), which flows can't read or write either.
 
 ### MongoDB
 

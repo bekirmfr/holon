@@ -411,6 +411,63 @@ fn fill(template: &str, hole: &str, with: &str) -> String {
     template.replace(hole, with)
 }
 
+/// Ways of naming a table Holon keeps for itself in a database it writes, where a statement names
+/// a table: its two, in each case and quoting, in a schema, and one Holon may keep later; each
+/// beside the same spelling of a flow's table.
+const HOLONS: &[(&str, &str)] = &[
+    ("holon_commits", "cards"),
+    ("HOLON_COMMITS", "CARDS"),
+    ("Holon_Claims", "Cards"),
+    ("\"holon_commits\"", "\"cards\""),
+    ("`holon_claims`", "`cards`"),
+    ("main.holon_commits", "main.cards"),
+    ("public.\"holon_claims\"", "public.\"cards\""),
+    ("holon_commits h", "cards h"),
+    ("holon_next", "cards"),
+];
+
+/// **Guards:** no statement the scan takes reads or writes a table Holon keeps for itself in a
+/// database (`holon_commits`, `holon_claims`, any whose name starts with `holon_`), wherever and
+/// however it names one, and the refusal says that is why.
+///
+/// **Why:** `holon_commits` is where a commit marks a run done, so that a run resumed after a stop
+/// isn't applied twice; `holon_claims` is where several servers hold their claims on a MySQL. A
+/// flow that read them would learn other runs' ids; one that wrote them would make a run applied
+/// once be skipped, or held forever. Before this, a statement naming one compiled and was refused
+/// at deploy only, as a database named `<unknown>` that "isn't bound".
+///
+/// **If it fails:** a flow is granted, or offered, a table of Holon's own; or the author is told
+/// something other than why (the statement checks, and the deploy refuses it for another reason).
+#[test]
+fn no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself() {
+    let mut taken = Vec::new();
+    let mut said_otherwise = Vec::new();
+    let mut asked = 0usize;
+    let templates = READS.iter().map(|t| (*t, "{T}", false)).chain(WRITES.iter().map(|t| (*t, if t.contains("{W}") { "{W}" } else { "{T}" }, true)));
+    for (template, hole, write) in templates {
+        for (spelling, flows) in HOLONS {
+            let plain = fill(template, hole, spelling);
+            // Where the same statement of a flow's table is taken, this one is refused for this.
+            if tables(&fill(template, hole, flows), write).is_ok() {
+                match tables(&plain, write) {
+                    Err(why) if why.contains("Holon keeps for itself") => {}
+                    Err(why) => said_otherwise.push(format!("{plain:?}: {why}")),
+                    Ok(_) => {}
+                }
+            }
+            for sql in dressed(&plain) {
+                asked += 1;
+                if let Ok(found) = tables(&sql, write) {
+                    taken.push(format!("{sql:?}: reads {:?} writes {:?}", found.reads, found.writes));
+                }
+            }
+        }
+    }
+    assert!(taken.is_empty(), "{} statements reach a table of Holon's:\n{}", taken.len(), taken.join("\n"));
+    assert!(said_otherwise.is_empty(), "{} statements taken with another table are refused for another reason:\n{}", said_otherwise.len(), said_otherwise.join("\n"));
+    assert!(asked > 5_000, "{asked} statements");
+}
+
 /// **Guards:** a statement the scan takes touches no table the scan didn't name and calls no
 /// function the scan didn't vet, and a plain statement is taken and named exactly. What the scan
 /// names is what a flow's manifest shows (`DbRead("shop/orders")`), what a person approves, and

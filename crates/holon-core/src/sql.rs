@@ -19,6 +19,9 @@
 //!   effects and to answer the same each time; the time (`current_timestamp`: pass it in); other
 //!   placeholders (`?`, `:name`); comments some engines read as code (`#`, `--x`, `/*!`); a
 //!   string with a backslash (engines differ on what it escapes).
+//! - **Holon's own tables,** any whose name starts with `holon_` (`holon_commits`, where a commit
+//!   marks a run done; MySQL's `holon_claims`): refused, as a document database's collections of
+//!   that name are ([`holons_own`]).
 //! - **Refused because engines read it differently,** one scan serving three of them: a function
 //!   called by a quoted name or as a schema's (`"f"(…)`, `public.f(…)`: whatever its owner made
 //!   it); `table x` (a whole select in Postgres and MySQL); an update or a delete of several
@@ -68,7 +71,19 @@ pub fn tables(sql: &str, write: bool) -> Result<Tables, String> {
         scan.body(visible.0, tokens.len(), &visible.1)?;
     }
     scan.found.params = tokens.iter().filter_map(|t| if let Tok::Param(n) = t.tok { Some(n) } else { None }).max().unwrap_or(0);
+    if let Some(own) = scan.found.reads.iter().chain(&scan.found.writes).find(|t| holons_own(t)) {
+        return Err(format!("it names {own}, a table Holon keeps for itself in the database (holon_commits, holon_claims): a flow never reads or writes a table whose name starts with holon_"));
+    }
     Ok(scan.found)
+}
+
+/// Whether `name` (a table, `schema.table`, or a document collection) is one Holon keeps for itself
+/// in a database it writes: its name starts with `holon_` (`holon_commits`, where a commit marks a
+/// run done; `holon_claims`, where several servers hold claims). No flow reads or writes one: one
+/// rule for every engine, the host's listing of a database's tables leaves them out by it too.
+pub fn holons_own(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or(name);
+    last.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("holon_"))
 }
 
 /// `sql` with each `$n` written `?`, and the parameter each `?` takes, in order: what an engine

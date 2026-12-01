@@ -376,14 +376,14 @@ pub fn capabilities_of(name: &str, params: &[Param]) -> Option<Capabilities> {
         "queue_message" => vec![QueueMessage(ident(params, "queue")?)],
         // A database's tables, from the statement the leaf sends: its SQL is a frozen param, so
         // what it reads and writes is known before it runs (sql.rs). A statement that can't be
-        // followed classifies as nothing, and fails closed.
-        "db_query" | "db_one" => db_tables(params, false)?,
-        "db_exec" => db_tables(params, true)?,
+        // followed classifies as nothing, and fails closed; [`why_unclassified`] says why.
+        "db_query" | "db_one" => db_tables(params, false).ok()?,
+        "db_exec" => db_tables(params, true).ok()?,
         // A document database's collection, a frozen param as a statement's tables are: a find
         // reads it; an insert writes it; an update and a delete read what their filter selects and
         // write it. Each template is checked for what its part may say (documents.rs), and one that
         // can't be fails closed.
-        "db_find" | "db_find_one" | "db_insert" | "db_update" | "db_delete" => db_collection(name, params)?,
+        "db_find" | "db_find_one" | "db_insert" | "db_update" | "db_delete" => db_collection(name, params).ok()?,
         // A named channel: packs sent when the run is over, and a route's answer that subscribes
         // to them. The channel is a frozen param, so the capability names it exactly.
         "channel_send" => vec![ChannelSend(ident(params, "channel")?)],
@@ -434,56 +434,94 @@ pub fn capabilities_of(name: &str, params: &[Param]) -> Option<Capabilities> {
     Some(Capabilities(caps.into_iter().collect()))
 }
 
-/// The tables a database leaf's statement reads and writes, as capabilities naming the database
-/// (its frozen `database` param) and the table: `DbRead("shop/orders")`.
-fn db_tables(params: &[Param], write: bool) -> Option<Vec<Capability>> {
-    let database = ident(params, "database")?;
-    let sql = params.iter().find(|p| p.name() == "sql")?.value()?;
-    let tables = crate::sql::tables(sql, write).ok()?;
-    // The host's own table, where a commit marks a run done: never a flow's.
-    if tables.reads.iter().chain(&tables.writes).any(|t| t.eq_ignore_ascii_case("holon_commits")) {
+/// Why the primitive leaf `name` with `params` can't say what it touches, when it can't
+/// ([`capabilities_of`] is `None`): for a database leaf, the real reason (the statement Holon can't
+/// follow and why, a table Holon keeps for itself, a statement that touches no table, an `expect`
+/// that isn't a whole number, …), for any other a general one. `None` when it classifies.
+///
+/// One rule for whoever reads a flow's permission (docs/engineering/capabilities/databases.md):
+/// what makes a leaf's permission unknowable is said, with this reason, where the flow is checked
+/// (`holon check`, the editor) and where it is deployed, never shown as a permission on something
+/// unnamed (the `<unknown>` a closure's manifest fails closed to).
+pub fn why_unclassified(name: &str, params: &[Param]) -> Option<String> {
+    if capabilities_of(name, params).is_some() {
         return None;
     }
-    if write {
-        expect_of(params)?;
+    let database = params.iter().find(|p| p.name() == "database").and_then(|p| p.value()).unwrap_or("");
+    let why = match name {
+        "db_query" | "db_one" => db_tables(params, false).err(),
+        "db_exec" => db_tables(params, true).err(),
+        "db_find" | "db_find_one" | "db_insert" | "db_update" | "db_delete" => db_collection(name, params).err(),
+        _ => None,
+    };
+    Some(match why {
+        Some(why) => format!("what the step {name} asks of the database {database:?} can't be granted: {why}"),
+        None => format!("the step {name} doesn't say what it touches (a parameter it names that by is missing, or isn't a name), so it can't be granted"),
+    })
+}
+
+/// The first primitive leaf of `unit`'s closure whose permission can't be told, and why
+/// ([`why_unclassified`]): what `holon check` and a deploy refuse a flow for, saying so.
+pub fn unclassified(unit: &Unit, resolver: &impl Resolver) -> Option<String> {
+    std::iter::once(unit).chain(crate::dependencies(unit, resolver).values().copied()).find_map(|u| match &u.body {
+        UnitBody::Primitive { name } => why_unclassified(name, &u.params),
+        _ => None,
+    })
+}
+
+/// The database a database leaf names (its frozen `database` param), or why it doesn't name one.
+fn database_of(params: &[Param]) -> Result<String, String> {
+    ident(params, "database").ok_or_else(|| "its database isn't a name: letters, digits, - and _, up to 64".to_string())
+}
+
+/// The tables a database leaf's statement reads and writes, as capabilities naming the database
+/// (its frozen `database` param) and the table: `DbRead("shop/orders")`. `Err`: why it can't be
+/// granted, as `holon check` and a deploy say it.
+fn db_tables(params: &[Param], write: bool) -> Result<Vec<Capability>, String> {
+    let database = database_of(params)?;
+    let sql = params.iter().find(|p| p.name() == "sql").and_then(|p| p.value()).ok_or("it sends no SQL")?;
+    // Holon's own tables (`holon_commits`) are refused there too: never a flow's (sql.rs).
+    let tables = crate::sql::tables(sql, write).map_err(|why| format!("this SQL can't be sent: {why}"))?;
+    if write && expect_of(params).is_none() {
+        return Err("expect: is how many rows it must change, a whole number written in digits".into());
     }
     // A statement that touches no table asks the database nothing a flow can't compute itself,
     // and would need no permission: refused.
     if tables.reads.is_empty() && tables.writes.is_empty() {
-        return None;
+        return Err("this SQL reads no table: what it selects, the flow can compute itself".into());
     }
     let reads = tables.reads.iter().map(|t| Capability::DbRead(format!("{database}/{t}")));
     let writes = tables.writes.iter().map(|t| Capability::DbWrite(format!("{database}/{t}")));
-    Some(reads.chain(writes).collect())
+    Ok(reads.chain(writes).collect())
 }
 
 /// The collection a document database leaf reads and writes, as capabilities naming the database
 /// and the collection (`DbRead("notes/notes")`), once each of its templates says only what its
-/// part may (documents.rs).
-fn db_collection(name: &str, params: &[Param]) -> Option<Vec<Capability>> {
+/// part may (documents.rs). `Err`: why it can't be granted.
+fn db_collection(name: &str, params: &[Param]) -> Result<Vec<Capability>, String> {
     use crate::documents::{check, is_collection_name, Part};
-    let database = ident(params, "database")?;
-    let collection = params.iter().find(|p| p.name() == "collection")?.value()?;
+    let database = database_of(params)?;
+    let collection = params.iter().find(|p| p.name() == "collection").and_then(|p| p.value()).ok_or("it names no collection")?;
     if !is_collection_name(collection) {
-        return None;
+        return Err(format!("{collection:?} can't be a collection: a collection is letters, digits, _, - and ., and never system.… (the server's) or holon_… (the host's)"));
     }
     let mut holes = std::collections::BTreeSet::new();
-    let mut template = |param: &str, part: Part| -> Option<()> {
-        let text = params.iter().find(|p| p.name() == param)?.value()?;
-        holes.extend(check(part, text).ok()?.1);
-        Some(())
+    let mut template = |param: &str, part: Part| -> Result<(), String> {
+        let text = params.iter().find(|p| p.name() == param).and_then(|p| p.value()).ok_or_else(|| format!("it has no {param}"))?;
+        holes.extend(check(part, text).map_err(|why| format!("its {param} can't be sent: {why}"))?.1);
+        Ok(())
     };
     let optional = |param: &str| params.iter().find(|p| p.name() == param).map_or(Some(""), |p| p.value());
     let at = format!("{database}/{collection}");
     let caps = match name {
         "db_find" | "db_find_one" => {
             template("filter", Part::Filter)?;
-            match optional("sort")? {
+            match optional("sort").ok_or("its sort isn't written in the flow")? {
                 "" => {}
-                text => check(Part::Sort, text).ok().map(|_| ())?,
+                text => check(Part::Sort, text).map(|_| ()).map_err(|why| format!("its sort can't be sent: {why}"))?,
             }
-            if name == "db_find" {
-                limit_of(params)?;
+            if name == "db_find" && limit_of(params).is_none() {
+                return Err("limit: is how many documents at most, a whole number from 1 to 100000 written in digits".into());
             }
             vec![Capability::DbRead(at)]
         }
@@ -496,12 +534,14 @@ fn db_collection(name: &str, params: &[Param]) -> Option<Vec<Capability>> {
             if name == "db_update" {
                 template("update", Part::Update)?;
             }
-            expect_of(params)?;
+            if expect_of(params).is_none() {
+                return Err("expect: is how many documents it must change, a whole number written in digits".into());
+            }
             vec![Capability::DbRead(at.clone()), Capability::DbWrite(at)]
         }
     };
-    crate::documents::holes_in_order(&holes).ok()?;
-    Some(caps)
+    crate::documents::holes_in_order(&holes)?;
+    Ok(caps)
 }
 
 /// How many documents a `db_find` answers at most: `Some(None)` for all (`limit` absent or ""),
@@ -906,6 +946,51 @@ mod tests {
         assert_eq!(caps("db_update", &[("filter", r#"{"_id":$1}"#), ("update", r#"{"$set":{"text":$3}}"#)]), None, "holes skip none");
         assert_eq!(caps("db_find", &[("collection", "holon_claims"), ("filter", "{}")]), None, "the host's collections");
         assert_eq!(caps("db_find", &[("collection", "system.users"), ("filter", "{}")]), None, "the server's");
+    }
+
+    /// **Guards:** every database step whose permission can't be told says why, in words that
+    /// name the cause, and one that can be told says nothing: what `holon check`, the editor and a
+    /// deploy refuse it with.
+    ///
+    /// **Why:** such a step fails closed, its flow's manifest asking for everything on something
+    /// unnamed; a deploy of it was refused as "the database \"<unknown>\" isn't bound", though it
+    /// was, for a statement that names Holon's own table.
+    ///
+    /// **If it fails:** an author is told the wrong thing (or nothing) about a statement Holon
+    /// won't send, and goes looking for a binding that is there.
+    #[test]
+    fn a_database_step_that_cant_be_granted_says_why() {
+        let sql = |sql: &str, expect: &str| vec![Param::frozen("database", "shop"), Param::frozen("sql", sql), Param::frozen("expect", expect)];
+        let doc = |pairs: &[(&str, &str)]| {
+            let mut all = vec![Param::frozen("database", "notes"), Param::frozen("collection", "notes"), Param::frozen("filter", "{}")];
+            for (k, v) in pairs {
+                all.retain(|p| p.name() != *k);
+                all.push(Param::frozen(*k, *v));
+            }
+            all
+        };
+        let cases: &[(&str, Vec<Param>, &str)] = &[
+            ("db_query", sql("select * from holon_commits", ""), "a table Holon keeps for itself"),
+            ("db_exec", sql("delete from holon_claims where k = $1", ""), "a table Holon keeps for itself"),
+            ("db_query", sql("select 1", ""), "reads no table"),
+            ("db_query", sql("delete from stock", ""), "a read is a select"),
+            ("db_exec", sql("update stock set n = 0", "1e3"), "expect: is how many rows"),
+            ("db_query", vec![Param::frozen("database", "a/b"), Param::frozen("sql", "select * from t")], "isn't a name"),
+            ("db_query", vec![Param::frozen("database", "shop")], "no SQL"),
+            ("db_find", doc(&[("collection", "holon_claims")]), "can't be a collection"),
+            ("db_find", doc(&[("filter", r#"{"$where":"true"}"#)]), "its filter can't be sent"),
+            ("db_find", doc(&[("limit", "1e2")]), "limit: is how many documents"),
+            ("db_delete", doc(&[("expect", "many")]), "expect: is how many documents"),
+            ("db_update", doc(&[("update", r#"{"text":$1}"#)]), "its update can't be sent"),
+        ];
+        for (name, params, says) in cases {
+            assert_eq!(capabilities_of(name, params), None, "{name} {params:?} classifies");
+            let why = why_unclassified(name, params).unwrap_or_default();
+            assert!(why.contains(says) && why.contains("can't be granted"), "{name} {params:?}: {why:?}, not {says:?}");
+        }
+        assert_eq!(why_unclassified("db_query", &sql("select * from stock", "")), None);
+        assert_eq!(why_unclassified("db_find", &doc(&[])), None);
+        assert!(why_unclassified("store_read", &[]).is_some_and(|w| w.contains("doesn't say what it touches")), "any other leaf, said generally");
     }
 
     #[test]

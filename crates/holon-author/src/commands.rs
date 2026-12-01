@@ -109,13 +109,19 @@ pub(crate) fn with_its_secrets(c: &Lowered, store: &mut MapResolver) -> Vec<Stri
 /// What `check` says of a flow nothing would start.
 pub const STARTS_NOTHING: &str = "nothing would start a run: add a route, a websocket, a clock, a file, mail, feed or queue handler or an action (an action runs by hand: `export const run = action((input) => { … })`)";
 
-/// What the flow derives to: its server's routes (or none), its unit, what it may do, sorted.
+/// What the flow derives to: its server's routes (or none), its unit, what it may do, sorted. A
+/// unit with a step whose permission can't be told (core's `unclassified`) is no unit: the reason
+/// is the mistake, as the deploy refuses it, never a permission on something unnamed.
 fn derive(c: &Lowered, store: &mut MapResolver) -> (DerivedServer, Result<(String, Vec<String>), String>) {
     let server = derive_server(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings());
-    let unit = flow_unit(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings()).map(|hash| {
-        let mut caps: Vec<String> = store.resolve(&hash).map(|u| holon_core::deployed_capabilities(u, store).iter().map(|c| consent_name(&c)).collect()).unwrap_or_default();
+    let unit = flow_unit(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings()).and_then(|hash| {
+        let unit = store.resolve(&hash);
+        if let Some(why) = unit.and_then(|u| holon_core::unclassified(u, store)) {
+            return Err(why);
+        }
+        let mut caps: Vec<String> = unit.map(|u| holon_core::deployed_capabilities(u, store).iter().map(|c| consent_name(&c)).collect()).unwrap_or_default();
         caps.sort();
-        (to_hex(&hash), caps)
+        Ok((to_hex(&hash), caps))
     });
     (server, unit)
 }
@@ -418,6 +424,37 @@ mod tests {
         assert_eq!(holon_core::js_said("SyntaxError: x at line 2, col 13 (native)"), ("SyntaxError: x".to_string(), Some((2, 13))));
         assert_eq!(holon_core::js_said("TypeError: y (unknown at :3:9)\n    at <main> (unknown at :3:9)"), ("TypeError: y".to_string(), Some((3, 9))));
         assert_eq!(holon_core::js_said("the source isn't a function"), ("the source isn't a function".to_string(), None));
+    }
+
+    /// **Guards:** a database step whose permission can't be told is a mistake `holon check` and
+    /// the editor say, with its reason, whether the text wrote it or a canvas set its statement;
+    /// never a flow that checks and then asks for a permission on something unnamed.
+    ///
+    /// **Why:** `select … from holon_commits` passed check, and its deploy was refused as "the
+    /// database \"<unknown>\" isn't bound on this server", though the database was bound.
+    ///
+    /// **If it fails:** a flow checks clean that no deploy will take, or check says the wrong thing.
+    #[test]
+    fn check_says_why_a_database_step_cant_be_granted() {
+        let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"f\", { port: 8203 })\n\nroute.get(\"/x/:id\", (req) => shop.one(\"select n from stock where id = $1\", req.params.id))\n";
+        assert_eq!(check("f.holon.ts", text).code, 0);
+        // Written in the text: the language refuses it at the statement, for the reason core gives.
+        for (sql, says) in [("select * from holon_commits where run = $1", "a table Holon keeps for itself")] {
+            let r = check("f.holon.ts", &text.replace("select n from stock where id = $1", sql));
+            assert!(r.code == 1 && r.err[0].starts_with("f.holon.ts:6:") && r.err[0].contains(says), "{sql}: {:?}", r.err);
+        }
+        // Set on a canvas, past the language: the flow's mistake, as the editor shows it.
+        for (param, value, says) in [("sql", "select * from holon_commits", "a table Holon keeps for itself"), ("sql", "select 1", "reads no table")] {
+            let mut store = MapResolver::new();
+            let mut c = compile("f.holon.ts", text, &mut store).unwrap();
+            let node = c.doc.nodes.iter_mut().find(|n| n.data.name == "db_one").unwrap();
+            node.data.params.retain(|p| p.name() != param);
+            node.data.params.push(WParam::frozen(param, value));
+            let mut store = MapResolver::new();
+            text::restore(&c.doc, &mut store, &Names::new());
+            let problems = problems(&c, &mut store);
+            assert!(problems.iter().any(|p| p.contains(says) && p.contains("can't be granted")) && !problems.iter().any(|p| p.contains("<unknown>")), "{value}: {problems:?}");
+        }
     }
 
     /// A flow's clocks (its `every` blocks) are listed after its routes, and a flow of clocks alone

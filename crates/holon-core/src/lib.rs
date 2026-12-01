@@ -127,7 +127,7 @@ pub use hash::{
     Param, Port, Type, Unit, UnitBody, ENCODING_VERSION, MAX_TYPE_DEPTH,
 };
 pub use kind::{
-    capabilities, capabilities_of, effects_of, kind_of, Capabilities, Capability,
+    capabilities, capabilities_of, effects_of, kind_of, unclassified, why_unclassified, Capabilities, Capability,
     Effects, Kind,
 };
 pub use module::{

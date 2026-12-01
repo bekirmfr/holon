@@ -129,6 +129,12 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   the granted tables) is the second, and the admin's to set.
 - **A function that reads the clock isn't refused by its name**: SQLite's `datetime('now')` is on
   the list of functions that only compute.
+- **Holon's own tables** are any whose name starts with `holon_` (`sql::holons_own`): refused in
+  a statement, left out of `holon database tables`, refused as a collection.
+- **A step whose permission can't be told** (core's `why_unclassified`) is a mistake at check
+  (holon-author's `commands::derive`) and refused at deploy and its preview, for its reason; it
+  used to fail closed to a manifest naming `<unknown>`, and the deploy said that database isn't
+  bound.
 - **Table names are compared as the scan writes them**: an unquoted name in lower case. On a
   MySQL that tells `Cards` from `cards`, the manifest names the second for the first.
 
@@ -143,11 +149,15 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   statements are rows of them now, and found what those hadn't: a name in SQLite's brackets with a
   quote in it hiding the rest of a statement, a quoted name called as a function, and, read from
   the grammars, `table x`, MySQL's updates of several tables and its `straight_join`, a number run
-  into a word, and Postgres's `U&"…"`.
+  into a word, and Postgres's `U&"…"`. `no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself`
+  names Holon's tables in every place and spelling.
 - Core `sql.rs`: `what_isnt_a_read_or_a_write_of_rows_is_refused_saying_why`,
   `a_where_pins_the_columns_it_sets_equal_to_parameters`, `parameters_are_counted_by_the_highest`,
   `dollar_parameters_become_question_marks_in_order`;
-  `kind.rs`: `database_leaves_name_the_tables_their_statement_touches`.
+  `kind.rs`: `database_leaves_name_the_tables_their_statement_touches`,
+  `a_database_step_that_cant_be_granted_says_why`; holon-author `commands.rs`:
+  `check_says_why_a_database_step_cant_be_granted`; tests.rs:
+  `a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason`.
 - databases.rs: `values_cross_as_their_columns_say`,
   `a_database_is_bound_by_an_admin_with_its_schema_and_never_inside_the_server`,
   `a_primary_key_read_claims_its_row_and_any_other_the_table`; engines.rs:

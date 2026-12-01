@@ -416,7 +416,7 @@ impl Databases {
             Open::Remote(r) => r.tables()?,
             Open::Mongo(m) => m.collections()?,
         };
-        tables.retain(|t| !t.starts_with("holon_"));
+        tables.retain(|t| !holon_core::sql::holons_own(t));
         Ok(Some(tables))
     }
 

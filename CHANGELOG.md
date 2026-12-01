@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A database statement that can't be granted is refused at check, saying why.** A statement
+  naming one of Holon's own tables (`holon_commits`, MySQL's `holon_claims`, any table whose name
+  starts with `holon_`) passed `holon check`, and its deploy was then refused with
+  `the database "<unknown>" isn't bound on this server`, though the database was bound. Now `holon check` and
+  the editor refuse it at the statement ("it names holon_commits, a table Holon keeps for itself
+  in the database …"), and a deploy of any step whose permission can't be told (a canvas can set
+  one past the check) is refused for that step's reason, never as a database named `<unknown>`.
+  Who notices: someone whose flow names a `holon_` table; flows that deploy today are unchanged.
 - **A flow's run count survives a restart.** After the server restarted, `holon deployments`
   could say "runs 0" for a flow that had run many times, though its runs and its state were
   kept: the counts of runs and failures (and of each session's requests and errors) were written
