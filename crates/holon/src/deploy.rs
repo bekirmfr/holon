@@ -847,7 +847,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 trigger_count: 0,
                 error_count: 0,
                 tallies: BTreeMap::new(),
-                tallies_changed: false,
+                counts_changed: false,
                 kinds_of_steps,
                 deployed_at: SystemTime::now(),
                 deployed_by: by.map(String::from),
@@ -1968,11 +1968,21 @@ pub(crate) fn parse_give_up(text: &str) -> Result<Vec<(u64, u64)>, String> {
 /// `fire_one_clock_tick`'s own history write-back already uses.
 pub(crate) fn record_trigger(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, is_error: bool) {
     if let Some(dep) = deployments.lock().unwrap().get_mut(slug) {
-        dep.trigger_count += 1;
+        dep.count_run(is_error);
+    }
+}
+
+impl Deployment {
+    /// One run counted, failed or not: its run and failure counts and its session's, all kept by
+    /// the deployments file, so marked for the periodic sync to write (`counts_changed`), as an
+    /// unrecorded run's tally is. A run doesn't write the file itself (request-path-L4.md, C3).
+    pub(crate) fn count_run(&mut self, is_error: bool) {
+        self.trigger_count += 1;
         if is_error {
-            dep.error_count += 1;
+            self.error_count += 1;
         }
-        dep.life.record(is_error);
+        self.life.record(is_error);
+        self.counts_changed = true;
     }
 }
 

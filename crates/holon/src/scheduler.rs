@@ -228,8 +228,7 @@ pub(crate) fn fire_one_clock_tick(
             {
                 dep.clock_due[i] = next;
             }
-            dep.trigger_count += 1;
-            dep.life.record(false);
+            dep.count_run(false);
             dep.history.push(tick);
             if dep.history.len() > 20 {
                 dep.history.remove(0);
@@ -237,7 +236,7 @@ pub(crate) fn fire_one_clock_tick(
         }
     }
     // The state is kept by its head, written as the change landed (claims.rs); the deployments
-    // file changes only with the deployment's definition, here its waiting runs.
+    // file is written here only for its waiting runs, the tick's count by the periodic sync.
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
         let _ = persist_deployments(deployments_path, deployments);

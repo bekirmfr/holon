@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A flow's run count survives a restart.** After the server restarted, `holon deployments`
+  could say "runs 0" for a flow that had run many times, though its runs and its state were
+  kept: the counts of runs and failures (and of each session's requests and errors) were written
+  to disk only when something else happened to save the list of deployments, such as a deploy.
+  Now every counted run, recorded or not, a clock's tick and a failed run alike, is written
+  within a second, and when the server stops. A server that is killed may lose the last second's
+  counts, as it may lose the last second of a lazily recorded run. Who notices: whoever reads a
+  flow's run count after a restart.
+
 - **A replay of a big flow is waited for.** `holon replay` and an agent's `replay` gave up after
   60 seconds, saying they couldn't reach the server, while the server was still running the flow's
   kept runs through the new code. They now wait up to ten minutes, as a deploy already did, and so

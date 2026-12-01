@@ -1429,7 +1429,7 @@ fn count_if_unrecorded(dep: &mut Deployment, counted: &Counted, declared: holon_
         }),
     });
     dep.tallies.entry(counted.route.unwrap_or_default().to_string()).or_default().add(counted.at_ms, counted.duration_ms, failure);
-    dep.tallies_changed = true;
+    dep.counts_changed = true;
     (level, true)
 }
 

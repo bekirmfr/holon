@@ -223,7 +223,7 @@ unrecorded action answers that its runs aren't logged.
 
 Found while running it: tallies were written to disk only when the deployments file was written
 for something else (a deploy, a parked run), so a restart lost the counts since. With failures in
-the tally alone, that lost them too: now a count marks the deployment (`tallies_changed`) and the
+the tally alone, that lost them too: now a count marks the deployment (`counts_changed`, which since marks every run counted, recorded or not) and the
 logs' periodic sync writes the deployments file when one is marked, so a restart keeps them, the
 last second's at most lost, as a lazy record's are.
 
