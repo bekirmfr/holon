@@ -127,8 +127,40 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   reads, and nobody wrote down, is not covered. The host checks a statement against its grant with
   the same scan, so the scan is the one line: a database's own account (a role that may read only
   the granted tables) is the second, and the admin's to set.
-- **A function that reads the clock isn't refused by its name**: SQLite's `datetime('now')` is on
-  the list of functions that only compute.
+- **The clock and the session** (sql.rs's module doc): a statement answers from its rows and its
+  values only, so its reads asked again at the commit answer the same unless a row changed. The
+  scan refuses what reads the clock (the words, `CLOCK_CALLS`, SQLite's date functions whatever
+  their argument, a string Postgres could read as a date or a time holding a `CLOCK_WORDS` word,
+  a cast to a `TIME_TYPES` type of what it can't see, a zone not written as a string);
+  engines.rs refuses a Postgres parameter its date input could read so where the statement takes
+  a time, and sets every session alike (`PG_SESSION`, `MYSQL_SESSION`). Before, SQLite's
+  `datetime('now')` was on the list of functions that only compute: on a scratch server a read of
+  `strftime('%f', 'now')` sent 7 of 31 writing runs round again with no row changed. Left open: a
+  column's default (`default current_timestamp`) is the admin's schema, written by the engine at
+  the commit, not read by the run.
+- **Which strings are the clock** (`sql::clock_word`, one rule for a string in a statement and a
+  Postgres parameter): only Postgres reads a string as the time (SQLite only in its date
+  functions, all refused; MySQL never), and only a string its date input takes whole. Read from
+  datetime.c: ParseDateTime splits fields at spaces and at punctuation other than `- / . _ : +`;
+  DecodeDateTime takes a word from its table (`datetktbl`), else a zone abbreviation (any word a
+  setting defines) or name, else fails; and refuses a second field of a kind it has, so a text
+  holds one zone at most. So item by item (a list's or a range's, split at other punctuation), a
+  string is refused when it holds a clock word and at most one stretch between spaces with a word
+  not in `DATE_WORDS`, `localtime` counting as one. `'Call me now'` is taken; `'now'` alone is
+  refused wherever it stands, since `status = 'now'` and `placed > 'now'` differ only in a column
+  type the scan can't see. Every rounding (a character Holon doesn't know joins a stretch; an item
+  split finer than Postgres's) refuses more, never less. Held against Postgres 17 itself (a
+  throwaway run, 2026-12-01: some 37,000 texts, the oracle's and a fuzz, each as a cast to every
+  time type, in a list, a range and beside a column): it found that `now` beside a zone, no date
+  since `now` sets the zone in DecodeDateTime, is a `time` (DecodeTimeOnly: `'EST now'::time`), so
+  `now` no longer counts as the zone; and that Postgres 17 resolves `'localtime'` as a zone name,
+  the server's own (`pg_timezone_names` lists it; `at time zone 'localtime'` is taken).
+- **Holon's own tables** are any whose name starts with `holon_` (`sql::holons_own`): refused in
+  a statement, left out of `holon database tables`, refused as a collection.
+- **A step whose permission can't be told** (core's `why_unclassified`) is a mistake at check
+  (holon-author's `commands::derive`) and refused at deploy and its preview, for its reason; it
+  used to fail closed to a manifest naming `<unknown>`, and the deploy said that database isn't
+  bound.
 - **Table names are compared as the scan writes them**: an unquoted name in lower case. On a
   MySQL that tells `Cards` from `cards`, the manifest names the second for the first.
 
@@ -143,11 +175,21 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   statements are rows of them now, and found what those hadn't: a name in SQLite's brackets with a
   quote in it hiding the rest of a statement, a quoted name called as a function, and, read from
   the grammars, `table x`, MySQL's updates of several tables and its `straight_join`, a number run
-  into a word, and Postgres's `U&"…"`.
+  into a word, and Postgres's `U&"…"`. `no_statement_the_scan_takes_asks_the_engine_the_time`
+  asks SQLite, by calling each listed function with every argument in a generated column, which
+  of them read the clock, and holds a table of each engine's ways of reading it (refused) and of
+  statements about time that read none (taken); `a_written_string_is_refused_where_postgres_could_read_it_as_the_time`
+  builds the dates Postgres's input takes with a clock word, in each place, list and range
+  (refused), and texts it can't take (taken); `no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself`
+  names Holon's tables in every place and spelling.
 - Core `sql.rs`: `what_isnt_a_read_or_a_write_of_rows_is_refused_saying_why`,
   `a_where_pins_the_columns_it_sets_equal_to_parameters`, `parameters_are_counted_by_the_highest`,
   `dollar_parameters_become_question_marks_in_order`;
-  `kind.rs`: `database_leaves_name_the_tables_their_statement_touches`.
+  `kind.rs`: `database_leaves_name_the_tables_their_statement_touches`,
+  `a_database_step_that_cant_be_granted_says_why`; holon-author `commands.rs`:
+  `check_says_why_a_database_step_cant_be_granted`; tests.rs:
+  `a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason`; engines.rs:
+  `a_parameter_postgres_reads_as_the_clock_is_refused`.
 - databases.rs: `values_cross_as_their_columns_say`,
   `a_database_is_bound_by_an_admin_with_its_schema_and_never_inside_the_server`,
   `a_primary_key_read_claims_its_row_and_any_other_the_table`; engines.rs:
@@ -162,7 +204,8 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   `approved_payout_keeps_the_deposits_made_while_it_waited`; with `HOLON_TEST_POSTGRES` and
   `HOLON_TEST_MYSQL` (CI's services): `orders_api_runs_on_postgres_and_mysql_as_on_sqlite`,
   `two_servers_refunding_one_order_call_the_payment_api_once`,
-  `a_database_held_for_whole_runs_holds_across_servers`; with `HOLON_TEST_MONGODB`:
+  `a_database_held_for_whole_runs_holds_across_servers`,
+  `each_engines_session_is_set_one_way_and_a_parameter_it_reads_as_the_clock_is_refused`; with `HOLON_TEST_MONGODB`:
   `atlas_notes_keeps_notes_as_documents_on_mongodb`, `a_document_that_changed_before_its_commit_runs_again`,
   `mongodb_holds_run_locks_shared_and_exclusive_across_servers`.
 - **Samples**: `orders-api` (SQL, `expect`), `refund-once` (claims), `ticket-numbers` (run locks),

@@ -16,9 +16,28 @@
 //! - **Refused,** each saying why: several statements; DDL, transactions and other commands;
 //!   locking clauses (`for update`, `lock`); `select … into`; a write's `returning`; a `with`
 //!   inside a subquery; a table-valued function; a call to a function not known to have no side
-//!   effects and to answer the same each time; the time (`current_timestamp`: pass it in); other
-//!   placeholders (`?`, `:name`); comments some engines read as code (`#`, `--x`, `/*!`); a
-//!   string with a backslash (engines differ on what it escapes).
+//!   effects and to answer the same each time; other placeholders (`?`, `:name`); comments some
+//!   engines read as code (`#`, `--x`, `/*!`); a string with a backslash (engines differ on what
+//!   it escapes).
+//! - **Holon's own tables,** any whose name starts with `holon_` (`holon_commits`, where a commit
+//!   marks a run done; MySQL's `holon_claims`): refused, as a document database's collections of
+//!   that name are ([`holons_own`]).
+//! - **The clock and the session.** A statement answers from the rows it reads and the values it
+//!   is sent, nothing else, so that a run's reads, asked again as it commits, answer the same
+//!   unless a row changed. So it never asks the database what time it is: refused are the words
+//!   that give the time (`current_timestamp`, `localtime`, …), every function that gives it for
+//!   some argument or for none ([`CLOCK_CALLS`]: SQLite's `date`, `time`, `datetime`,
+//!   `julianday`, `strftime`, which read `'now'` from an argument a parameter or a row can hold;
+//!   Postgres's and MySQL's `now()`, …), a string Postgres could read as a date or a time that
+//!   gives the time it runs ([`clock_word`]: `'now'`, `'today 10:00'`, wherever it stands, since
+//!   a column's type, which the scan can't see, decides; not `'Call me now'`), a cast to a time of what the scan
+//!   can't see (`note::date`, which a row holding `'today'` makes the date it runs: [`TIME_TYPES`];
+//!   `$1::date` and `'2026-01-01'::date` are taken), and a time zone that isn't a string written
+//!   in it (`at time zone $1`, `date_trunc`'s third). The time is passed in as a parameter
+//!   (`now`), and the host refuses a parameter holding a clock word where Postgres reads a time
+//!   (holon's engines.rs). What a session decides (its time zone, how a date is written as text,
+//!   the names of months) the host sets alike on every connection (engines.rs), so the functions
+//!   that read it ([`FUNCTIONS`]: `to_char`, `format`) answer the same everywhere.
 //! - **Refused because engines read it differently,** one scan serving three of them: a function
 //!   called by a quoted name or as a schema's (`"f"(…)`, `public.f(…)`: whatever its owner made
 //!   it); `table x` (a whole select in Postgres and MySQL); an update or a delete of several
@@ -68,7 +87,19 @@ pub fn tables(sql: &str, write: bool) -> Result<Tables, String> {
         scan.body(visible.0, tokens.len(), &visible.1)?;
     }
     scan.found.params = tokens.iter().filter_map(|t| if let Tok::Param(n) = t.tok { Some(n) } else { None }).max().unwrap_or(0);
+    if let Some(own) = scan.found.reads.iter().chain(&scan.found.writes).find(|t| holons_own(t)) {
+        return Err(format!("it names {own}, a table Holon keeps for itself in the database (holon_commits, holon_claims): a flow never reads or writes a table whose name starts with holon_"));
+    }
     Ok(scan.found)
+}
+
+/// Whether `name` (a table, `schema.table`, or a document collection) is one Holon keeps for itself
+/// in a database it writes: its name starts with `holon_` (`holon_commits`, where a commit marks a
+/// run done; `holon_claims`, where several servers hold claims). No flow reads or writes one: one
+/// rule for every engine, the host's listing of a database's tables leaves them out by it too.
+pub fn holons_own(name: &str) -> bool {
+    let last = name.rsplit('.').next().unwrap_or(name);
+    last.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("holon_"))
 }
 
 /// `sql` with each `$n` written `?`, and the parameter each `?` takes, in order: what an engine
@@ -289,6 +320,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             return Err("# starts a comment in MySQL and is code elsewhere: write -- instead".into());
         } else if c == b'\'' {
             i += 1;
+            let start = i;
             loop {
                 match s.get(i) {
                     None => return Err("a string isn't closed".into()),
@@ -300,6 +332,14 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
                     }
                     Some(_) => i += 1,
                 }
+            }
+            // `'now'::timestamp`, `date 'today'`, `at < 'now'`: the time the statement runs.
+            if let Some(w) = clock_word(&sql[start..i - 1]) {
+                let reads = if w == "localtime" { "the time zone of the machine it runs on" } else { "the time the statement runs" };
+                return Err(format!(
+                    "the string '{}' can be read as a date or a time, and Postgres reads {w:?} in one as {reads}; Holon can't see where a string becomes a time, so it refuses this on every database: {PASS_THE_TIME}",
+                    &sql[start..i - 1]
+                ));
             }
             out.push(Token { tok: Tok::Str, lower: String::new() });
         } else if c == b'"' || c == b'`' {
@@ -425,16 +465,102 @@ const REFUSED: &[(&str, &str)] = &[
     ("localtimestamp", "it changes every time it is asked, so a run can't be checked: pass the time in as a parameter (now)"),
 ];
 
-/// Functions known to have no side effects and to answer the same for the same arguments.
+/// Functions known to have no side effects and to answer the same for the same arguments,
+/// **whatever the arguments are**, on every engine that has one by the name: none reads the clock
+/// for any argument (SQLite's `date`, `time`, `datetime`, `julianday` and `strftime` give the time
+/// now for `'now'`, which a parameter or a row can hold, so they aren't here), and what one reads
+/// of the session (Postgres's `to_char` its `lc_time`, a date written as text its `DateStyle`)
+/// is set alike on every connection by the host (holon's engines.rs). The rest of the clock rule
+/// is [`CLOCK_CALLS`], [`CLOCK_WORDS`] and the casts to a time ([`TIME_TYPES`]).
 pub const FUNCTIONS: &[&str] = &[
     "abs", "avg", "bool_and", "bool_or", "ceil", "ceiling", "char_length", "character_length", "coalesce", "concat", "concat_ws", "count",
-    "date", "datetime", "every", "floor", "greatest", "group_concat", "ifnull", "iif", "instr", "json", "json_array", "json_array_length",
-    "json_extract", "json_object", "json_type", "julianday", "least", "length", "like", "lower", "ltrim", "max", "min", "mod", "nullif",
-    "octet_length", "position", "power", "printf", "quote", "replace", "reverse", "round", "rtrim", "sign", "sqrt", "strftime", "string_agg",
+    "every", "floor", "greatest", "group_concat", "ifnull", "iif", "instr", "json", "json_array", "json_array_length",
+    "json_extract", "json_object", "json_type", "least", "length", "like", "lower", "ltrim", "max", "min", "mod", "nullif",
+    "octet_length", "position", "power", "printf", "quote", "replace", "reverse", "round", "rtrim", "sign", "sqrt", "string_agg",
     "substr", "substring", "sum", "total", "trim", "trunc", "typeof", "unicode", "upper", "array_agg", "json_agg", "jsonb_agg", "row_number",
     "rank", "dense_rank", "lag", "lead", "first_value", "last_value", "ntile", "percent_rank", "cume_dist", "to_char", "date_trunc",
     "date_part", "split_part", "left", "right", "lpad", "rpad", "repeat", "format", "if", "isnull",
 ];
+
+/// Functions that give the time the statement runs, for some argument or for none: refused saying
+/// to pass the time in (`now`), as `current_timestamp` is. SQLite's date functions read `'now'`
+/// from their time argument, so they are here whatever they are given.
+pub const CLOCK_CALLS: &[&str] = &[
+    "date", "time", "datetime", "julianday", "strftime", "unixepoch", "timediff", "now", "statement_timestamp", "clock_timestamp",
+    "transaction_timestamp", "timeofday", "curdate", "curtime", "sysdate", "utc_date", "utc_time", "utc_timestamp", "unix_timestamp",
+    "getdate",
+];
+
+/// Words a text turned into a time reads as the clock: Postgres's `'now'`, `'today'`,
+/// `'tomorrow'` and `'yesterday'` (a `timestamp`, a `date`, a `time` written as text), and
+/// `'localtime'`, the machine's own time zone where Postgres's zone files have one. A text that
+/// Postgres could read as a date or a time holding one ([`clock_word`]) is refused in a
+/// statement, and as a parameter where Postgres reads a time by the host as it sends it (holon's
+/// engines.rs).
+pub const CLOCK_WORDS: &[&str] = &["now", "today", "tomorrow", "yesterday", "localtime"];
+
+/// The words Postgres knows in a date or a time written as text (its `datetktbl`, in
+/// src/backend/utils/adt/datetime.c, with those older versions had): months, days, `am`, `ad`,
+/// noise words (`at`, `on`), units (`j`, `t`, …), special values. Any other word there is a time
+/// zone, or the text isn't a date. Every single letter is counted as known: more known words only
+/// refuse more.
+const DATE_WORDS: &[&str] = &[
+    "infinity", "ad", "allballs", "am", "pm", "bc", "at", "on", "dow", "doy", "isodow", "isoyear", "jd", "julian", "dst", "epoch", "mm", "current",
+    "invalid", "undefined", "zulu", "jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june", "jul", "july",
+    "aug", "august", "sep", "sept", "september", "oct", "october", "nov", "november", "dec", "december", "sun", "sunday", "mon", "monday",
+    "tue", "tues", "tuesday", "wed", "weds", "wednesday", "thu", "thur", "thurs", "thursday", "fri", "friday", "sat", "saturday",
+];
+
+/// Postgres's types of a time: text cast to one reads [`CLOCK_WORDS`] as the clock, so a cast to
+/// one is taken only of what the scan can see, a parameter (`$1::date`, checked as it is sent) or
+/// a string (`'2026-01-01'::date`, checked here); a column holding `'today'` would be the date the
+/// statement runs.
+pub const TIME_TYPES: &[&str] = &["date", "time", "timetz", "timestamp", "timestamptz", "daterange", "tsrange", "tstzrange", "datemultirange", "tsmultirange", "tstzmultirange"];
+
+/// The clock word a text holds where Postgres could read it as a date or a time that gives the
+/// time it runs or the machine's zone: `'now'`, `'today 10:00'`, `'EST now'`, `'{today,tomorrow}'`,
+/// but not `'Call me now'`. A text only it reads; SQLite reads `'now'` only in its date functions
+/// (all refused) and MySQL not at all, so one rule serves the three.
+///
+/// Postgres reads a text as a date or a time only if every field of it is one (datetime.c's
+/// ParseDateTime, DecodeDateTime and, for a `time`, DecodeTimeOnly): a number, a word it knows
+/// ([`DATE_WORDS`], the clock words), or a time zone (an abbreviation, which a setting may define
+/// as any word, or a zone's name), and each field takes its part once, so a text holds at most one
+/// zone. (`now` takes the zone too in a date, but not in a `time`: `'now UTC'::time` is taken, so
+/// a zone beside `now` counts as beside any clock word.) A field never crosses a space or
+/// punctuation other than `- / . _ : +`; a list, a range or a row (`'{…}'`, `'[…)'`, `'(…)'`) is
+/// read item by item between other punctuation. So, item by item (`piece`), the words other than
+/// known ones lie in at most one zone's stretch between spaces (`chunk`): a piece that holds a
+/// clock word and at most one such stretch, counting `localtime` (a zone itself) as one, is
+/// refused; one with more can't be a date. Every rounding here (a character Holon doesn't know
+/// joins a stretch rather than splits it; a piece can be smaller than Postgres's item) refuses
+/// more, never less. Held against Postgres 17 itself over some 37,000 texts (the oracle's and a
+/// fuzz of clock words beside known words, zones and plain words), as a cast to each time type,
+/// in a list, in a range and beside a column with no cast.
+pub fn clock_word(text: &str) -> Option<&'static str> {
+    let in_field = |c: char| c.is_ascii_alphanumeric() || "-/._:+".contains(c) || !c.is_ascii();
+    text.split(|c: char| !(in_field(c) || c.is_ascii_whitespace())).find_map(|piece| {
+        let mut clock = None;
+        let mut zones = 0usize;
+        for chunk in piece.split(|c: char| c.is_ascii_whitespace()) {
+            let mut a_zone = false;
+            for word in chunk.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| !w.is_empty()) {
+                let word = word.to_ascii_lowercase();
+                if let Some(&w) = CLOCK_WORDS.iter().find(|w| **w == word) {
+                    clock = clock.or(Some(w));
+                    a_zone |= w == "localtime";
+                } else if word.len() > 1 && !DATE_WORDS.contains(&word.as_str()) {
+                    a_zone = true;
+                }
+            }
+            zones += usize::from(a_zone);
+        }
+        clock.filter(|_| zones <= 1)
+    })
+}
+
+/// Why a statement that reads the clock is refused, and what to do instead.
+const PASS_THE_TIME: &str = "a run must answer the same when it is checked again: pass the time in as a parameter (now)";
 
 /// Words that take parentheses without being a function: what follows them is a group, a
 /// subquery or a list.
@@ -534,6 +660,14 @@ impl Scan<'_> {
             return Err("after a with comes the select it is for".into());
         }
         Ok((i, names))
+    }
+
+    /// Why a cast to the time type `ty` of what the scan can't see (a column, an expression) is
+    /// refused.
+    fn to_a_time(ty: &str) -> String {
+        format!(
+            "it turns a value into a {ty} that Holon can't see, and Postgres reads 'now' or 'today' in a text turned into a time as the time it runs: cast a parameter ($1::{ty}) or a string, or take a part of a time column with date_trunc; {PASS_THE_TIME}"
+        )
     }
 
     /// A write's head: the table it writes, then the rest scanned as a body.
@@ -699,7 +833,13 @@ impl Scan<'_> {
                 continue;
             }
             if t.is("::") {
-                // A cast to a type: its name, and a size.
+                // A cast to a type: its name, and a size. To a time, only of what can be seen.
+                if self.word_at(i + 1).is_some_and(|ty| TIME_TYPES.contains(&ty)) {
+                    let of = i.checked_sub(1).map(|p| &self.tokens[p].tok);
+                    if !matches!(of, Some(Tok::Param(_) | Tok::Str)) {
+                        return Err(Self::to_a_time(self.word_at(i + 1).unwrap_or("")));
+                    }
+                }
                 i += 2;
                 if self.at(i).is_some_and(|t| t.is("(")) {
                     i = self.close_of(i)? + 1;
@@ -730,14 +870,64 @@ impl Scan<'_> {
             if w == "returning" {
                 return Err("returning isn't taken: a write answers nothing; read what it wrote in another run".into());
             }
-            if self.at(i + 1).is_some_and(|n| n.is("(")) && !PAREN_WORDS.contains(&w) && !SPECIAL_CALLS.contains(&w) && !SIZED_TYPES.contains(&w) {
+            // `at time zone x`: a zone is a string written here; a value can name the machine's.
+            if w == "zone" && i > 1 && self.tokens[i - 1].is_word("time") && self.tokens[i - 2].is_word("at") && !matches!(self.at(i + 1).map(|n| &n.tok), Some(Tok::Str)) {
+                return Err("at time zone takes a zone written in the statement as a string ('UTC'): a value could name the machine's own (localtime)".into());
+            }
+            let call = self.at(i + 1).is_some_and(|n| n.is("("));
+            // `cast(x as date)`: to a time, only of what can be seen, as `x::date`.
+            if w == "cast" && call {
+                let close = self.close_of(i + 1)?;
+                let mut depth = 0usize;
+                let at = (i + 2..close).find(|&j| {
+                    let t = &self.tokens[j];
+                    if t.is("(") {
+                        depth += 1;
+                    } else if t.is(")") {
+                        depth = depth.saturating_sub(1);
+                    }
+                    depth == 0 && t.is_word("as")
+                });
+                if let Some(a) = at
+                    && let Some(ty) = self.word_at(a + 1).filter(|ty| TIME_TYPES.contains(ty))
+                    && !matches!(&self.tokens[i + 2..a], [Token { tok: Tok::Param(_) | Tok::Str, .. }])
+                {
+                    return Err(Self::to_a_time(ty));
+                }
+            }
+            // `date_trunc(field, t, zone)`: its third is a zone, which a value could name the machine's.
+            if w == "date_trunc" && call {
+                let close = self.close_of(i + 1)?;
+                let mut depth = 0usize;
+                let commas = self.tokens[i + 2..close]
+                    .iter()
+                    .filter(|t| {
+                        if t.is("(") {
+                            depth += 1;
+                        } else if t.is(")") {
+                            depth = depth.saturating_sub(1);
+                        }
+                        depth == 0 && t.is(",")
+                    })
+                    .count();
+                if commas > 1 {
+                    return Err("date_trunc takes a field and a time: its third, a time zone, could name the machine's own (localtime); the session's zone is UTC".into());
+                }
+            }
+            // A type's size (`varchar(20)`) only where a type is named, a cast's `as`: elsewhere
+            // the word is a call (SQLite's `time(…)` among them).
+            let sized = SIZED_TYPES.contains(&w) && i > 0 && self.tokens[i - 1].is_word("as");
+            let before = i.checked_sub(1).and_then(|p| self.word_at(p));
+            if call && !PAREN_WORDS.contains(&w) && !SPECIAL_CALLS.contains(&w) && !sized {
                 // A function of a schema (`public.lower(…)`) is whatever that schema's owner made
                 // it, whatever its name: only a plain name is the engine's own.
                 if i > 0 && self.tokens[i - 1].is(".") {
                     return Err(format!("it calls {w}(…) of a schema: a function is called by its plain name, so that Holon can tell which it is"));
                 }
-                let before = i.checked_sub(1).and_then(|p| self.word_at(p));
                 // A table's column list (`into t (a, b)`) is no call.
+                if CLOCK_CALLS.contains(&w) && before != Some("into") {
+                    return Err(format!("it calls {w}(…), which can give the time it runs, for some argument or for none: {PASS_THE_TIME}"));
+                }
                 if !FUNCTIONS.contains(&w) && before != Some("into") {
                     return Err(format!("it calls {w}(…), which Holon can't tell has no side effects and answers the same each time"));
                 }

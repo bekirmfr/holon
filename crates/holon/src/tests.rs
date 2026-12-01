@@ -14382,6 +14382,49 @@ fn two_deployments_appending_to_one_shared_file_lose_no_line() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a deploy of a flow with a database step whose permission can't be told (built on a
+/// canvas, or sent as units: past the language's check) is refused for that step's reason, in its
+/// preview and in the deploy, never as a database named `<unknown>` that isn't bound.
+///
+/// **Why:** such a step fails closed, and its manifest asks for every capability on something
+/// unnamed: the first refusal it met was "the database \"<unknown>\" isn't bound on this
+/// server", though the database was bound and the fault was the statement (one naming
+/// `holon_commits`, Holon's own table).
+///
+/// **If it fails:** an author is sent to bind a database that is bound, or a step is granted
+/// whatever it asks on whatever it names.
+#[test]
+fn a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason() {
+    let state = claims_state("");
+    let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"canvas-sql\", { port: 8150 })\n\nroute.post(\"/x\", (req) => {\n  const row = shop.one(\"select n from stock where id = $1\", req.json.id)\n  shop.exec(\"update stock set n = 0 where id = $1\", req.json.id, { expect: 1 })\n  return row\n})\n";
+    for (leaf, param, value, says) in [
+        ("db_one", "sql", "select * from holon_commits", "a table Holon keeps for itself"),
+        ("db_exec", "sql", "delete from holon_claims", "a table Holon keeps for itself"),
+        ("db_one", "sql", "select 1", "reads no table"),
+        ("db_one", "sql", "select datetime('now') from stock", "pass the time in as a parameter (now)"),
+        ("db_exec", "expect", "1e3", "expect: is how many rows"),
+    ] {
+        // The step's param as a canvas sets it.
+        let mut l = holon_author::lang::compile(text).unwrap_or_else(|e| panic!("{e}"));
+        let node = l.doc.nodes.iter_mut().find(|n| n.data.name == leaf).unwrap_or_else(|| panic!("{leaf}"));
+        node.data.params.retain(|p| p.name() != param);
+        node.data.params.push(holon_author::wire::WParam::frozen(param, value));
+        let mut store = holon_core::MapResolver::new();
+        holon_author::text::restore(&l.doc, &mut store, &Default::default());
+        let hash = holon_author::flow::flow_unit(&l.doc.nodes, &l.doc.edges, &mut store, "8150", l.doc.unit_settings()).unwrap_or_else(|e| panic!("{e}"));
+        for h in holon_author::builder::closure_of(&[hash], &store) {
+            let unit = holon_core::encode_preimage(holon_core::Resolver::resolve(&store, &h).unwrap()).unwrap();
+            assert_eq!(route(&state, &req("POST", "/unit", unit)).status_code, 200);
+        }
+        let preview = body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": "canvas-sql", "unit": to_hex(&hash) })).unwrap())));
+        let refused = preview["refused"].as_str().unwrap_or_default();
+        assert!(refused.contains(says) && !refused.contains("<unknown>"), "{leaf} {value:?}: the preview says {refused:?}");
+        let r = deploy_json(&state, "canvas-sql", hash, serde_json::json!({ "acknowledge": preview["needs_approval"] }));
+        let (status, said) = (r.status_code, String::from_utf8_lossy(&body_bytes(r)).into_owned());
+        assert!(status == 400 && said.contains(says) && !said.contains("<unknown>"), "{leaf} {value:?}: {status} {said}");
+    }
+}
+
 /// A flow reads and writes a SQLite database an admin bound: deploying waits for the binding (and
 /// for one it can write), its writes land when the run finishes, a statement that doesn't change
 /// the rows it expects lands nothing and answers 409, and its reads are in its log.
@@ -14695,6 +14738,65 @@ fn each_engine_lists_its_tables_without_holons_own() {
     assert_eq!(tables(), serde_json::json!([]), "holon_commits and holon_claims are Holon's");
     db.notes().insert_one(mongodb::bson::doc! { "_id": "n1" }).run().unwrap();
     assert_eq!(tables(), serde_json::json!(["notes"]));
+}
+
+/// **Guards:** every connection the host opens to Postgres or MySQL is set up one way, whatever
+/// the database's own settings: times in UTC, dates written as text the ISO way, the names of days
+/// and months in English (as `to_char`'s `TM` and MySQL's `date_format` give them), MySQL's
+/// division scale and `group_concat` length; and a parameter Postgres would read as the time it
+/// runs is refused where the statement takes a time, and sent as text where it takes text.
+///
+/// **Why:** a statement answers from its rows and its values only (core's sql.rs, the clock and
+/// the session), so its reads asked again at the commit, or on another server, answer the same.
+/// The settings are only what the host sends on connecting; only the engine can say they took.
+///
+/// **If it fails:** a statement's answer depends on the server it ran on, or a value `"now"`
+/// asks Postgres the time. Skipped (saying so) without `HOLON_TEST_POSTGRES`/`HOLON_TEST_MYSQL`.
+#[test]
+fn each_engines_session_is_set_one_way_and_a_parameter_it_reads_as_the_clock_is_refused() {
+    use crate::databases::Gather;
+    use crate::engines::Remote;
+    for db in fresh_databases("session") {
+        let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap_or_else(|e| panic!("{}: {e}", db.engine));
+        let read = |sql: &str, params: &[holon_core::Value]| -> Result<BTreeMap<String, holon_core::Value>, String> {
+            let mut g = Gather::new(sql, true, 10, 1 << 20);
+            remote.read(sql, params, &mut g, std::time::Duration::from_secs(10))?;
+            match g.out.pop() {
+                Some(holon_core::Value::Record(r)) => Ok(r),
+                other => Err(format!("no row: {other:?}")),
+            }
+        };
+        let (row, want): (BTreeMap<String, holon_core::Value>, &[(&str, &str)]) = if db.engine == "postgres" {
+            let sql = "select current_setting('timezone') as tz, current_setting('datestyle') as ds, current_setting('intervalstyle') as iv, \
+                       current_setting('lc_time') as lt, to_char(date '2026-03-01', 'TMDay TMMonth') as names, (date '2026-03-01')::text as d";
+            let want: &[(&str, &str)] = &[("tz", "UTC"), ("ds", "ISO, MDY"), ("iv", "postgres"), ("lt", "C"), ("names", "Sunday March"), ("d", "2026-03-01")];
+            (read(sql, &[]).unwrap_or_else(|e| panic!("postgres: {e}")), want)
+        } else {
+            // MySQL's session variables, one row each (a statement here takes no `@@`), and the names
+            // of a day and a month as `date_format` gives them.
+            let mut row = read("select date_format('2026-03-01', '%W %M') as names", &[]).unwrap_or_else(|e| panic!("mysql: {e}"));
+            for name in ["time_zone", "lc_time_names", "div_precision_increment", "group_concat_max_len"] {
+                let sql = format!("select variable_value as v from performance_schema.session_variables where variable_name = '{name}'");
+                let v = read(&sql, &[]).unwrap_or_else(|e| panic!("mysql: {e}")).remove("v").unwrap_or(holon_core::Value::Text(String::new()));
+                row.insert(name.to_string(), v);
+            }
+            let want: &[(&str, &str)] = &[("time_zone", "+00:00"), ("lc_time_names", "en_US"), ("names", "Sunday March"), ("div_precision_increment", "4"), ("group_concat_max_len", "16777216")];
+            (row, want)
+        };
+        eprintln!("{} session, as the engine says it: {row:?}", db.engine);
+        for (column, value) in want {
+            assert_eq!(row.get(*column), Some(&holon_core::Value::Text(value.to_string())), "{}: {column} in {row:?}", db.engine);
+        }
+        if db.engine == "postgres" {
+            let now = [holon_core::Value::Text("now".into())];
+            let said = read("select $1::timestamptz as at", &now).err().unwrap_or_default();
+            assert!(said.contains("as the time it runs") && said.contains("(now)"), "postgres: {said:?}");
+            let said = read("select $1::time as at", &[holon_core::Value::Text("EST now".into())]).err().unwrap_or_default();
+            assert!(said.contains("as the time it runs"), "postgres, a time with a zone: {said:?}");
+            let row = read("select $1::text as t", &now).unwrap();
+            assert_eq!(row.get("t"), Some(&holon_core::Value::Text("now".into())), "postgres: {row:?}");
+        }
+    }
 }
 
 /// The orders-api sample runs on Postgres and MySQL with its text unchanged, the binding a

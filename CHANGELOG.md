@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **A database statement that can't be granted is refused at check, saying why.** A statement
+  naming one of Holon's own tables (`holon_commits`, MySQL's `holon_claims`, any table whose name
+  starts with `holon_`) passed `holon check`, and its deploy was then refused with
+  `the database "<unknown>" isn't bound on this server`, though the database was bound. Now `holon check` and
+  the editor refuse it at the statement ("it names holon_commits, a table Holon keeps for itself
+  in the database …"), and a deploy of any step whose permission can't be told (a canvas can set
+  one past the check) is refused for that step's reason, never as a database named `<unknown>`.
+  Who notices: someone whose flow names a `holon_` table; flows that deploy today are unchanged.
+- **A database statement can't ask the database what time it is.** When a run that wrote
+  finishes, the server asks its reads again to see that nothing changed. A read of the database's
+  clock answers otherwise each time, so the run went round again for a row that didn't change
+  (on a test server, 7 of 31 runs reading `strftime('%f', 'now')`), and its record showed an
+  answer no row held. `holon check` and the editor now refuse a statement that reads the clock:
+  `now()` and every other function that gives the time; SQLite's `date`, `time`, `datetime`,
+  `julianday`, `strftime` and `unixepoch`, whatever they are given (they read `'now'` from a
+  value or a row as well as from the statement); a string Postgres could read as the time it runs
+  (`'now'`, `'today 10:00'`, `'tomorrow Europe/Paris'`) or as the machine's time zone
+  (`'localtime'`), wherever it stands, since Holon can't see the column beside it: `status =
+  'now'` is refused too, and the word is passed as a value instead; on Postgres, a column turned
+  into a date or a time (`note::date`), and a time zone not written in the statement. A string
+  that can't be a date, such as `'Call me now'` or `'open today only'`, is fine;
+  one other word beside the clock word could be a time zone (`'EST now'` is a time), so `'not now'`
+  is refused too. The refusal says to
+  pass the time in as a value (`now`, from `holon:clock`). `$1::timestamptz`, `date_trunc('day',
+  placed)` and `to_char(placed, …)` are fine. On Postgres, a value `"now"` sent where the
+  statement takes a time fails that read or write. And every Postgres and MySQL connection is now set up the same
+  way, whatever the database's own settings (dates written as text the ISO way, the names of
+  months and days in English, MySQL's division and `group_concat` lengths), so a statement
+  answers the same on every server. Who notices: a flow whose SQL uses one of these. One already
+  deployed can no longer send that statement after the upgrade, since the server checks each
+  statement again as it sends it: pass the time in and deploy it again.
 - **A flow's run count survives a restart.** After the server restarted, `holon deployments`
   could say "runs 0" for a flow that had run many times, though its runs and its state were
   kept: the counts of runs and failures (and of each session's requests and errors) were written

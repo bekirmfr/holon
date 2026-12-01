@@ -24,7 +24,11 @@
 //! - **Each session** reads strings as standard SQL does: Postgres with
 //!   `standard_conforming_strings`, MySQL with `ANSI_QUOTES`, `PIPES_AS_CONCAT` and
 //!   `NO_BACKSLASH_ESCAPES`, so the engine reads a statement as core's parser did when it found its
-//!   tables. Times are UTC.
+//!   tables. Times are UTC, and what else a statement's answer could take from the session is set
+//!   one way on every connection ([`PG_SESSION`], [`MYSQL_SESSION`]); a parameter Postgres would
+//!   read as the clock (`'now'` where it takes a time) is refused as it is sent. A statement's
+//!   answer is the rows it read and the values it was sent, so asked again at the commit it
+//!   answers the same unless a row changed (core's sql.rs, the clock and the session).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -43,6 +47,27 @@ use crate::databases::{COMMITS_TABLE, Gather, UNREACHED};
 /// The table on a MySQL database whose rows' locks are the claims several servers hold (and the
 /// collection on a MongoDB one whose documents are: mongo.rs).
 pub(crate) const CLAIMS_TABLE: &str = "holon_claims";
+
+/// What every Postgres session is set to before a flow's statement reaches it, whatever the
+/// database's, its role's or its server's defaults: strings read as standard SQL does, as core's
+/// parser read them; and all a statement's answer could take from the session (core's sql.rs, the
+/// clock and the session) one way everywhere: times in UTC, a date or an interval written as text
+/// one way (`DateStyle`, `IntervalStyle`), `to_char`'s names of days and months and its numbers'
+/// marks in the C locale, a float as text exactly.
+const PG_SESSION: &str = "set standard_conforming_strings = on; set timezone = 'UTC'; set datestyle = 'ISO, MDY'; set intervalstyle = 'postgres'; \
+     set lc_time = 'C'; set lc_numeric = 'C'; set lc_monetary = 'C'; set extra_float_digits = 1";
+
+/// The same for MySQL: `ANSI_QUOTES`, `PIPES_AS_CONCAT` and `NO_BACKSLASH_ESCAPES` added to the
+/// server's `sql_mode`, so strings, names and `||` read as core's parser read them; times in UTC;
+/// the names of days and months in English; a division's scale, and how long `group_concat`
+/// makes a text (16 MiB, the most a read answers by default), one way everywhere.
+const MYSQL_SESSION: &[&str] = &[
+    "set session sql_mode = concat_ws(',', nullif(@@session.sql_mode, ''), 'ANSI_QUOTES', 'PIPES_AS_CONCAT', 'NO_BACKSLASH_ESCAPES')",
+    "set session time_zone = '+00:00'",
+    "set session lc_time_names = 'en_US'",
+    "set session div_precision_increment = 4",
+    "set session group_concat_max_len = 16777216",
+];
 
 /// How long an idle connection is trusted without being asked whether it is still there.
 const FRESH: Duration = Duration::from_secs(30);
@@ -228,7 +253,7 @@ impl Remote {
                 let mut config = pg_config(&self.url)?;
                 config.connect_timeout(Duration::from_secs(5)).application_name("holon");
                 let mut client = config.connect(pg_tls()).map_err(|e| unreachable(&pg_connect_said(&self.url, &e)))?;
-                client.batch_execute("set standard_conforming_strings = on; set timezone = 'UTC'").map_err(|e| unreachable(&e))?;
+                client.batch_execute(PG_SESSION).map_err(|e| unreachable(&e))?;
                 Ok(Conn::Pg(Box::new(client)))
             }
             Engine::Mysql => {
@@ -238,10 +263,7 @@ impl Remote {
                     .tcp_connect_timeout(Some(Duration::from_secs(5)))
                     // `expect` counts the rows a statement matched, as the other engines do.
                     .additional_capabilities(mysql::consts::CapabilityFlags::CLIENT_FOUND_ROWS)
-                    .init(vec![
-                        "set session sql_mode = concat_ws(',', nullif(@@session.sql_mode, ''), 'ANSI_QUOTES', 'PIPES_AS_CONCAT', 'NO_BACKSLASH_ESCAPES')",
-                        "set session time_zone = '+00:00'",
-                    ]);
+                    .init(MYSQL_SESSION.to_vec());
                 if tls {
                     builder = builder.ssl_opts(mysql::SslOpts::default());
                 }
@@ -738,7 +760,32 @@ fn quoted(table: &str) -> String {
 /// A Holon value as text for a parameter the server typed `ty`: true and false as 1 and 0 for a
 /// number, a number as `true`/`false` for a boolean, a record or list as JSON, bytes as a bytea's
 /// hex (`\x…`) where the statement takes one.
+/// Where the server reads `ty` it reads `'now'` and `'today'` as the clock, so a parameter it could
+/// read as one (core's `sql::clock_word`, the rule a string in the statement is held to) is refused
+/// there: the time is passed in, never asked of the database (sql.rs, the clock and the session).
 fn pg_param(v: &Value, ty: &Type) -> Result<Text, String> {
+    let text = pg_param_text(v, ty)?;
+    if reads_a_time(ty)
+        && let Text(Some(t)) = &text
+        && let Some(w) = holon_core::sql::clock_word(t)
+    {
+        return Err(format!("a parameter says {w:?} where the statement takes a {}, which Postgres reads as the time it runs: pass the time itself (now)", ty.name()));
+    }
+    Ok(text)
+}
+
+/// Whether the server reads a parameter of type `ty` as a time, or as what holds one (an array, a
+/// range, a domain or a row of times).
+fn reads_a_time(ty: &Type) -> bool {
+    matches!(*ty, Type::DATE | Type::TIME | Type::TIMETZ | Type::TIMESTAMP | Type::TIMESTAMPTZ)
+        || match ty.kind() {
+            Kind::Array(t) | Kind::Range(t) | Kind::Multirange(t) | Kind::Domain(t) => reads_a_time(t),
+            Kind::Composite(fields) => fields.iter().any(|f| reads_a_time(f.type_())),
+            _ => false,
+        }
+}
+
+fn pg_param_text(v: &Value, ty: &Type) -> Result<Text, String> {
     let number = matches!(*ty, Type::INT2 | Type::INT4 | Type::INT8 | Type::NUMERIC | Type::FLOAT4 | Type::FLOAT8 | Type::OID);
     Ok(Text(Some(match v {
         Value::Number(n) if !n.is_finite() => return Err("a parameter is a finite number".into()),
@@ -1122,6 +1169,41 @@ mod tests {
         assert!(!address_of("postgres://u:s3cret@h/db").unwrap().1.contains("s3cret"));
         assert_eq!(mysql_tls("mysql://u@db.example.com/shop").unwrap(), ("mysql://u@db.example.com/shop".to_string(), true), "TLS unless it is this machine");
         assert_eq!(mysql_tls("mysql://u@localhost/shop?ssl-mode=required&pool_max=4").unwrap(), ("mysql://u@localhost/shop?pool_max=4".to_string(), true));
+    }
+
+    /// **Guards:** a parameter Postgres would read as the clock (`'now'`, `'today'`, … where the
+    /// statement takes a time, or what holds times) is refused as it is sent, saying to pass the
+    /// time itself; the same words where it takes text, and a time written out, are sent.
+    ///
+    /// **Why:** core's scan can't see a parameter's value, and Postgres parses a parameter as the
+    /// type the statement gives it: `where placed > $1` with `$1` = `"now"` asks the database the
+    /// time, so the read answers otherwise when it is asked again at the commit (core's sql.rs,
+    /// the clock and the session).
+    ///
+    /// **If it fails:** a run's read takes the database's clock through a value the flow sent, and
+    /// its check at the commit sends it round again for a row that didn't change.
+    #[test]
+    fn a_parameter_postgres_reads_as_the_clock_is_refused() {
+        let text = |t: &str| Value::Text(t.into());
+        for (v, ty) in [
+            (text("now"), Type::TIMESTAMPTZ),
+            (text(" NOW "), Type::TIMESTAMP),
+            (text("today"), Type::DATE),
+            (text("tomorrow 10:00"), Type::TIMESTAMP),
+            (text("yesterday"), Type::DATE),
+            (text("now"), Type::TIME),
+            (text("{now}"), Type::TIMESTAMPTZ_ARRAY),
+            (text("[today,infinity)"), Type::DATE_RANGE),
+            (text("today 10:00 Europe/Paris"), Type::TIMESTAMPTZ),
+            (text("EST now"), Type::TIME),
+            (Value::List(vec![text("now")]), Type::TIMESTAMP_ARRAY),
+        ] {
+            let said = pg_param(&v, &ty).err().unwrap_or_default();
+            assert!(said.contains("as the time it runs") && said.contains("(now)"), "{v:?} as {ty}: {said:?}");
+        }
+        for (v, ty) in [(text("now"), Type::TEXT), (text("today"), Type::VARCHAR), (text("2026-01-01 10:00:00+00"), Type::TIMESTAMPTZ), (text("infinity"), Type::DATE), (Value::Number(1.0), Type::INT4), (text("Call me now"), Type::TIMESTAMP)] {
+            assert!(pg_param(&v, &ty).is_ok(), "{v:?} as {ty}");
+        }
     }
 
     #[test]

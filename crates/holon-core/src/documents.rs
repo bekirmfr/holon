@@ -396,7 +396,7 @@ pub fn is_collection_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
         && !name.starts_with('.')
         && !name.starts_with("system.")
-        && !name.to_ascii_lowercase().starts_with("holon_")
+        && !crate::sql::holons_own(name)
 }
 
 #[cfg(test)]

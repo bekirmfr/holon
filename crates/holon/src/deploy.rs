@@ -530,6 +530,12 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         return err(403, format!("a person turned off agents proposing versions of {:?}: they turn it back on in its settings", body.slug));
     }
     let tags = server.tags.clone();
+    // A step whose permission can't be told (a statement Holon can't follow, a table Holon keeps
+    // for itself) is refused for its reason, as `holon check` says it, never asked for as a
+    // permission on something unnamed (the `<unknown>` its manifest fails closed to).
+    if let Some(why) = holon_core::unclassified(root_unit, &resolver) {
+        return err(400, why);
+    }
     let caps = holon_core::deployed_capabilities(root_unit, &resolver);
     let arrivals = Arc::new(arrivals::Watch::open(deployments_path, &body.slug, &caps, holon_core::file_triggers(root_unit, &resolver)));
     // What starts its clocks' runs is never optional, beside routes too (the manifest names one
@@ -1165,7 +1171,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         "granted_now": previous.grant.as_ref().map(|g| &g.items),
         // Secrets it can run without that an agent's deploy leaves out, for a person to grant back.
         "withheld": withheld,
-        "refused": holon_core::approval::named_apart(manifest.items().iter().map(String::as_str)).or_else(|| policy.refuses(&manifest)).or_else(|| {
+        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or_else(|| policy.refuses(&manifest)).or_else(|| {
             let permit = Permit::new(unit_hash, &Grant::for_manifest(&manifest, 0, "preview"), policy);
             durable::refuses_waits(root_unit, &resolver, &permit)
         }).or_else(|| folders::Scoped::new(Arc::clone(folders), &body.slug).refuses(&manifest))
