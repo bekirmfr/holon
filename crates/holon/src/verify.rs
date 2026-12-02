@@ -559,21 +559,30 @@ pub(crate) fn write_export(
 /// An export from its file: as written, or gzipped (a backup's, storage.rs).
 /// The export at `path`: plain as `holon export` writes it, gzipped, or sealed as the server
 /// keeps one on disk (a backup's archive, a removed deployment's records; at_rest.rs §5.5), which
-/// `keys` opens: asked for only then, so a plain export needs none.
+/// `keys` opens: asked for only then, so a plain export needs none. Read as it is opened and
+/// gunzipped (one sealed in pieces a piece at a time, at_rest.rs `open_export_reader`): what is
+/// held whole is its JSON text and the export made of it.
 pub(crate) fn read_export(path: &Path, keys: impl FnOnce() -> Result<std::sync::Arc<crate::at_rest::Keyring>, String>) -> Result<Export, String> {
-    let mut bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let sealed = crate::at_rest::is_sealed(&bytes);
-    if sealed {
+    use std::io::{BufRead, Read};
+    let mut file = std::io::BufReader::with_capacity(64 << 10, std::fs::File::open(path).map_err(|e| e.to_string())?);
+    let sealed = crate::at_rest::is_sealed(file.fill_buf().map_err(|e| e.to_string())?);
+    let opened: Box<dyn Read> = if sealed {
         let keys = keys()?;
-        bytes = crate::at_rest::open_export(&keys, &bytes).map(|mut plain| std::mem::take(&mut *plain)).map_err(|e| format!("it is sealed, and doesn't open: {e}"))?;
-    }
-    let text = if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut text).map_err(|e| format!("it is gzipped, but: {e}"))?;
-        text
+        crate::at_rest::open_export_reader(&keys, file).map_err(|e| format!("it is sealed, and doesn't open: {e}"))?
     } else {
-        String::from_utf8(bytes).map_err(|e| e.to_string())?
+        Box::new(file)
     };
+    // A piece that doesn't open is said as the file not opening, wherever it is met.
+    let said = |e: std::io::Error, otherwise: &dyn Fn(std::io::Error) -> String| {
+        if e.get_ref().is_some_and(|inner| inner.is::<crate::at_rest::Unreadable>()) { format!("it is sealed, and doesn't open: {e}") } else { otherwise(e) }
+    };
+    let mut opened = std::io::BufReader::with_capacity(64 << 10, opened);
+    let mut text = String::new();
+    if opened.fill_buf().map_err(|e| said(e, &|e| e.to_string()))?.starts_with(&[0x1f, 0x8b]) {
+        flate2::bufread::GzDecoder::new(opened).read_to_string(&mut text).map_err(|e| said(e, &|e| format!("it is gzipped, but: {e}")))?;
+    } else {
+        opened.read_to_string(&mut text).map_err(|e| said(e, &|e| e.to_string()))?;
+    }
     let mut export: Export = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     export.sealed = sealed;
     Ok(export)

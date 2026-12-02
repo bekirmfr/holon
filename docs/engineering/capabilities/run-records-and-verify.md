@@ -169,14 +169,21 @@ Removing a deployment writes its runs as an export to `<logs>/removed/<slug>-run
 (storage.rs `archive_one`). Both are written as the log is read: `LogCell::to_remove` plans the
 read (and the runs an admin gives up), `Removal::each_to_head` gives the lines to the head one at
 a time (a sealed segment inflated a line at a time, `segment_lines`), `verify::write_export` writes
-each as JSON as it comes, gzip compresses it, and `at_rest::Sealer` seals it as it is written,
-into a file written aside and renamed in once whole. What is held is about one run's line, the
+each as JSON as it comes, gzip compresses it, and `at_rest::Pieces` seals it in pieces as it is
+written, into a file written aside and renamed in once whole. What is held is about one run's line, the
 gzip's and the files' buffers, the units the runs ran and the names of the texts they read; the
 texts themselves are read one at a time, twice (which to ship, then each as it is written). The
 export inside is what it was before, byte for byte (`write_export` writes serde_json's own output
 of `export_of`; a test holds this); the gzip of it may differ by a few bytes, as gzip's output
-depends on how its input is handed to it; the sealing is RFC 8439's XChaCha20-Poly1305, as
-`chacha20poly1305` makes it whole (a test holds this too). `write_export` buffers what it writes:
+depends on how its input is handed to it. The file is sealed in pieces (at_rest.rs §4's second
+form, `HLA2`): the header names that form, and the gzip is sealed in pieces of 64 KiB under
+STREAM (the `aead` crate's, XChaCha20-Poly1305, a random 19-byte nonce for the file, each piece's
+place and whether it is the last added to it), each with the header and role as associated
+data, so a piece changed, moved, dropped or taken from another file, or the file cut at a piece's
+end, doesn't open (a test changes it each of those ways). Its reader (`open_export_reader`, what
+`holon verify` reads it with) opens it a piece at a time; records sealed whole, as removals and
+backups wrote them before, still open. `holon verify` still holds the export's JSON text and the
+export whole once opened. `write_export` buffers what it writes:
 serde_json hands a line over in pieces between the characters it escapes, and a gzip handed each
 piece alone took about a minute where read whole took ten seconds. A read or a write that fails
 leaves no file and nothing removed, as before. Read whole first, a removal held three to four

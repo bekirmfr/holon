@@ -898,7 +898,9 @@ const THROUGH: &[(&str, &str)] = &[
     ("read_sealed", "read"),
     ("write_table", "write_private"),
     ("write_sealed", "write_private"),
-    ("open_export", "Keyring::open_file"),
+    ("write_sealed_with", "write_private_with"),
+    ("open_export_reader", "Keyring::open_after"),
+    ("Keyring::open_after", "Keyring::version"),
     ("Keyring::make_scope", "Keyring::current"),
     ("Keyring::rotate", "Keyring::add_version"),
     ("Keyring::add_version", "Keyring::persist"),
@@ -944,6 +946,10 @@ const PURE: &[(&[&str], &str)] = &[
     (&["seen_held", "key_missing_in", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt"], "words, or which error one is"),
     (&["StoreKeys::failed"], "a store's error made into what whoever asked may be told (failing::Failed): nothing read or written"),
     (&["note_seen", "seen_forgotten"], "a listener's held record noted in the admin's warnings, or taken back (failing::note_file): nothing read or written"),
+    (
+        &["Pieces::new", "Pieces::finish", "Pieces::write", "Pieces::flush", "OpenPieces::read", "OpenWhole::read"],
+        "seal what they are handed into the writer they are handed, or open what they read from the reader they are handed, under a key fetched before them (write_private_with, Keyring::open_after, which ask): neither the disk nor a key fetched here",
+    ),
     (&["is_sealed", "decimal", "rejoin", "Framed::of", "Framed::line", "Framed::text", "LineSeal::number"], "bytes already in hand, looked at or framed"),
     (&["LineSeal::new", "LineSeal::with", "LineSeal::of", "keys", "store", "Keyring::memory"], "a sealer or a keyring made or handed on, nothing sealed or opened yet (memory: random keys, kept nowhere)"),
     (&["Keyring::key_id", "Keyring::source", "Keyring::made", "Keyring::no_backup", "Keyring::status"], "what the keyring was opened with, held in memory: never a key"),
@@ -979,6 +985,8 @@ fn at_rest_fns(text: &str) -> (Vec<AtRestFn>, std::collections::BTreeSet<String>
         if let Some(head) = line.strip_prefix("impl").filter(|h| h.starts_with(' ') || h.starts_with('<')) {
             trait_impl = head.contains(" for ");
             let head = head.split(" for ").last().unwrap_or(head);
+            // `impl<W: Write> Pieces<W>`: the type past the impl's own generics.
+            let head = if head.starts_with('<') { head.split_once("> ").map_or(head, |(_, h)| h) } else { head };
             of = head.trim().trim_end_matches('{').trim().split('<').next().map(|t| t.trim().to_string());
         } else if let Some(module) = ["pub(crate) mod ", "pub mod ", "mod "].iter().find_map(|p| line.strip_prefix(p)).and_then(|m| m.strip_suffix(" {")) {
             (of, trait_impl) = (Some(module.to_string()), false);
@@ -1032,7 +1040,8 @@ fn calls(body: &str, name: &str, mods: &std::collections::BTreeSet<String>) -> b
     let as_path = |before: &str, path: &str| before.strip_suffix("::").and_then(|b| b.strip_suffix(path)).is_some_and(|b| !b.ends_with(ident));
     body.match_indices(&called).any(|(at, _)| {
         let (before, after) = (&body[..at], &body[at + called.len()..]);
-        if before.ends_with(ident) {
+        // A function's own declaration (a trait's `fn read(`) calls nothing.
+        if before.ends_with(ident) || before.ends_with("fn ") {
             return false;
         }
         match of {
@@ -1284,7 +1293,7 @@ fn gates_of(text: &str, item: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let defines = |line: &str| {
         let t = line.trim_start().trim_start_matches("pub(crate) ").trim_start_matches("pub(super) ");
-        !t.contains("(&self") && ["fn ", "const ", "static ", "struct "].iter().any(|k| t.strip_prefix(k).is_some_and(|r| r.strip_prefix(item).is_some_and(|r| r.starts_with(['(', ':', '<', ' ']))))
+        !t.contains("(&self") && !t.contains("(&mut self") && ["fn ", "const ", "static ", "struct "].iter().any(|k| t.strip_prefix(k).is_some_and(|r| r.strip_prefix(item).is_some_and(|r| r.starts_with(['(', ':', '<', ' ']))))
     };
     (0..lines.len())
         .filter(|&i| defines(lines[i]))

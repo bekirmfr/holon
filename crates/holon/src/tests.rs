@@ -1550,7 +1550,7 @@ fn the_runs_a_log_lets_go_of_are_backed_up_as_exports_verify_checks() {
     let no_keys = unique_temp_path("backup-no-keys");
     for p in &exports {
         let bytes = std::fs::read(p).unwrap();
-        assert!(bytes.starts_with(b"HLA1"), "{}", p.display());
+        assert!(bytes.starts_with(b"HLA2"), "sealed in pieces: {}", p.display());
         let e = verify::read_export(p, || verify::keys_for(Some(&no_keys), None)).err().unwrap();
         assert!(e.contains("keys.json") && e.contains("--data") && e.contains("--root-key"), "{e}");
         let e = verify::read_export(p, || Ok(std::sync::Arc::new(crate::at_rest::Keyring::memory()))).err().unwrap();
@@ -9000,8 +9000,8 @@ fn a_removed_deployment_keeps_its_run_records_and_its_slug_starts_a_new_chain() 
     assert_eq!(kept.parent(), Some(logs.with_file_name("removed").as_path()), "{}", kept.display());
     assert!(!logs.exists(), "its live log goes");
 
-    // Sealed as the deployment's export (at_rest.rs §5.5): it opens under the server's keys only.
-    assert!(std::fs::read(&kept).unwrap().starts_with(b"HLA1"));
+    // Sealed as the deployment's export (at_rest.rs §5.5), in pieces: it opens under the server's keys only.
+    assert!(std::fs::read(&kept).unwrap().starts_with(b"HLA2"));
     assert!(verify::read_export(&kept, || Ok(std::sync::Arc::new(crate::at_rest::Keyring::memory()))).is_err());
     let export = verify::read_export(&kept, || Ok(std::sync::Arc::clone(crate::at_rest::keys()))).unwrap();
     assert_eq!((export.lines.len(), export.head.as_str()), (3, head.as_str()));

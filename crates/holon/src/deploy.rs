@@ -1864,7 +1864,7 @@ pub(crate) fn removed_file(deployments_path: &Place, slug: &str, at_ms: u64, unt
 /// have kept its newest run. Where it went, or None with no data folder or nothing on record.
 ///
 /// Written as its log is read, a line at a time: read, written as JSON, gzipped and sealed as it
-/// goes (verify.rs `write_export`, at_rest.rs `Sealer`), so what it holds is about one run's line
+/// goes (verify.rs `write_export`, at_rest.rs `Pieces`), so what it holds is about one run's line
 /// whatever the log keeps; read whole first, three to four times the log's bytes were held at
 /// once (540 MiB of runs took the server from 256 MiB to 2 GiB for a few seconds, 2026-12-02).
 /// The export in it is what writing it whole made, byte for byte. Written aside and renamed in

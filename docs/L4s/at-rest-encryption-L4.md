@@ -274,6 +274,23 @@ AD = "HLA1" ‖ scope ‖ version ‖ "\0" ‖ role
 deployments`, `table: flows`, `segment: <slug>`, `spool: mail`, `store: value`, `export:
 <slug>`… (a `const` per call site, listed in `at_rest::Role`).
 
+**A whole file sealed in pieces** (exports kept on disk: a removed deployment's records, a
+backup's archives; written as they are made, `write_sealed_with`, so never held whole):
+
+```
+"HLA2" ‖ u8 scope_len ‖ scope ‖ u32 version (LE) ‖ 19-byte nonce ‖ piece₀ ‖ … ‖ pieceₙ
+pieceᵢ = ciphertext+tag of 64 KiB (the last: up to 64 KiB, empty for an empty file)
+nonceᵢ = nonce ‖ u32 i (BE) ‖ u8 last
+AD = header ‖ "\0" ‖ role (the same for every piece)
+```
+
+STREAM (Hoang, Reyhanitabar, Rogaway, Vizár; the `aead` crate's `stream`, `EncryptorBE32`) over
+XChaCha20-Poly1305: each piece is opened alone, so a reader holds one at a time and gives none it
+hasn't checked; the counter and last flag in each piece's nonce catch a piece moved, dropped or
+repeated and the file cut at a piece's end; the file's random nonce catches a piece of another
+file. The magic says which form a file is, and is bound into each piece with the rest of the
+header. Every reader of a whole file opens both forms; only exports are written in pieces.
+
 **A line** (run log, events, console lines, activity, access history, secrets audit):
 
 ```
@@ -398,7 +415,8 @@ opens before the store (§9 step 1). Then:
 - Mail and queue spool files (`mails.rs:615`, read `:678`; `queues.rs:431`, read `:505`): whole files
   under `d:<slug>`, role `spool: mail` / `spool: queue`.
 - A removed deployment's records (`deploy.rs:1009-1030`) are an export kept on disk: a whole file
-  under `d:<slug>`, role `export: <slug>`.
+  under `d:<slug>`, role `export: <slug>`, sealed in pieces (§4) since they are written as the log
+  is read; those sealed whole before still open.
 - **Backups** need more than sealing the file at the end, because the way there copies raw lines:
   - `keep_aside` (`recorder.rs:729-760`) appends the hot file's line bytes to a batch. Those are now
     sealed lines; it **opens** them, and the batch is written as one sealed file (role
@@ -409,7 +427,7 @@ opens before the store (§9 step 1). Then:
     (`:1159`) for the archive's head; it opens the batch first, so the head is over plaintext, then
     writes the gz export sealed (role `export: <slug>`).
 - `holon verify <file>` (`read_export`, `verify.rs:240`) detects
-  `HLA1` and opens it with the root key from `--root-key` or the default source and the `keys.json`
+  `HLA1` or `HLA2` and opens it (one in pieces a piece at a time) with the root key from `--root-key` or the default source and the `keys.json`
   beside the data folder (`--data`), or says which it needs.
 
 ## 6. Exports stay plaintext

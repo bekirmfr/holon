@@ -103,7 +103,7 @@ fn remove(r: &Removing) -> PathBuf {
 /// (2026-12-02).
 /// If it fails: something on the removal's path holds what it read (deploy.rs `keep_records`,
 /// verify.rs `write_export`, recorder.rs `Removal::each_to_head` and `Lines::each`, at_rest.rs
-/// `Sealer`), or reads a segment whole (`segment_lines`).
+/// `Pieces`), or reads a segment whole (`segment_lines`).
 #[test]
 fn removing_a_deployment_reads_its_runs_one_at_a_time() {
     let r = removing();
