@@ -25,10 +25,13 @@
 //!   `standard_conforming_strings`, MySQL with `ANSI_QUOTES`, `PIPES_AS_CONCAT` and
 //!   `NO_BACKSLASH_ESCAPES`, so the engine reads a statement as core's parser did when it found its
 //!   tables. Times are UTC, and what else a statement's answer could take from the session is set
-//!   one way on every connection ([`PG_SESSION`], [`MYSQL_SESSION`]); a parameter Postgres would
-//!   read as the clock (`'now'` where it takes a time) is refused as it is sent. A statement's
-//!   answer is the rows it read and the values it was sent, so asked again at the commit it
-//!   answers the same unless a row changed (core's sql.rs, the clock and the session).
+//!   one way on every connection ([`PG_SESSION`], [`MYSQL_SESSION`]); a MySQL session's time is
+//!   set to the run's before each read and commit ([`my_time`]). A parameter Postgres would read
+//!   as the clock (`'now'` where it takes a time) is refused as it is sent, and so is a string
+//!   written in the statement, sent as a parameter so that Postgres says what it reads it as
+//!   ([`pg_prepare`]). A statement's answer is the rows it read and the values it was sent, so
+//!   asked again at the commit it answers the same unless a row changed (core's sql.rs, the clock
+//!   and the session).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -307,7 +310,8 @@ impl Remote {
                 let _ = p.batch_execute("rollback");
                 pg_said(&e)
             }),
-            Conn::My(m) => mysql::prelude::Queryable::query_drop(m, schema).map_err(|e| my_said(&e)),
+            // The clock as the server has it: a connection a run used is set to that run's time.
+            Conn::My(m) => mysql::prelude::Queryable::query_drop(m, "set timestamp = default").and_then(|_| mysql::prelude::Queryable::query_drop(m, schema)).map_err(|e| my_said(&e)),
         };
         done.map_err(|e| format!("the schema didn't run: {e}"))
     }
@@ -365,8 +369,9 @@ impl Remote {
         (!columns.is_empty()).then_some(columns)
     }
 
-    /// The rows a read selects, gathered into `g`, in a read-only transaction within `statement`.
-    pub(crate) fn read(&self, sql: &str, params: &[Value], g: &mut Gather, statement: Duration) -> Result<(), String> {
+    /// The rows a read selects, gathered into `g`, in a read-only transaction within `statement`,
+    /// for a run whose time is `now` ([`my_time`]).
+    pub(crate) fn read(&self, sql: &str, params: &[Value], g: &mut Gather, statement: Duration, now: f64) -> Result<(), String> {
         let mut c = self.conn()?;
         let ms = statement.as_millis().max(1);
         let read = match c.inner() {
@@ -377,7 +382,7 @@ impl Remote {
                 .and_then(|_| p.batch_execute("commit").map_err(|e| pg_failed(&e, sql))),
             Conn::My(m) => {
                 use mysql::prelude::Queryable;
-                m.query_drop(format!("set session max_execution_time = {ms}"))
+                m.query_drop(format!("set session max_execution_time = {ms}, timestamp = {}", my_time(now)))
                     .and_then(|_| m.query_drop("start transaction read only"))
                     .map_err(|e| my_failed(&e, sql))
                     .and_then(|_| my_query(m, sql, params, g))
@@ -391,8 +396,8 @@ impl Remote {
     }
 
     /// A commit's transaction, its locks waited for `commit_wait` at most and each statement
-    /// `statement` at most.
-    pub(crate) fn begin(&self, commit_wait: Duration, statement: Duration) -> Result<Txn<'_>, Failure> {
+    /// `statement` at most, for a run whose time is `now` ([`my_time`]).
+    pub(crate) fn begin(&self, commit_wait: Duration, statement: Duration, now: f64) -> Result<Txn<'_>, Failure> {
         let mut c = self.conn().map_err(Failure::said)?;
         let ms = statement.as_millis().max(1);
         let begun = match c.inner() {
@@ -407,7 +412,7 @@ impl Remote {
                 let wait = commit_wait.as_secs_f64().ceil().max(1.0) as u64;
                 [
                     format!("set session innodb_lock_wait_timeout = {wait}"),
-                    format!("set session max_execution_time = {ms}"),
+                    format!("set session max_execution_time = {ms}, timestamp = {}", my_time(now)),
                     "set transaction isolation level serializable".to_string(),
                     "start transaction".to_string(),
                 ]
@@ -684,8 +689,7 @@ impl Txn<'_> {
     pub(crate) fn exec(&mut self, sql: &str, params: &[Value]) -> Result<u64, Failure> {
         match self.conn.inner() {
             Conn::Pg(p) => {
-                let stmt = p.prepare(sql).map_err(|e| pg_failed(&e, sql))?;
-                let args = pg_args(&stmt, params, sql)?;
+                let (stmt, args) = pg_prepare(p, sql, params)?;
                 let refs: Vec<&(dyn ToSql + Sync)> = args.iter().map(|a| a as &(dyn ToSql + Sync)).collect();
                 p.execute(&stmt, &refs).map_err(|e| pg_failed(&e, sql))
             }
@@ -808,16 +812,63 @@ fn number_text(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 { (n as i64).to_string() } else { n.to_string() }
 }
 
-fn pg_args(stmt: &postgres::Statement, params: &[Value], sql: &str) -> Result<Vec<Text>, Failure> {
-    if stmt.params().len() != params.len() {
-        return Err(Failure::said(format!("{sql:?} takes {} parameters, not {}", stmt.params().len(), params.len())));
+/// `sql` prepared, and its parameters as Postgres takes them: `params`, then each string written in
+/// it that holds a clock word (core's `sql::clock_strings`, every other string left as written), sent
+/// as a parameter in its place. Postgres types such a parameter as it would the string, by what is
+/// beside it, so it says what it reads the string as: refused where that is a time, or what holds
+/// one, as a parameter the flow sent would be ([`pg_param`]), and sent as the text it is anywhere
+/// else (`status = 'now'` on a text column). One Postgres gives no type, which a string there would
+/// keep untyped and read as text, is sent as text (`$n::text`).
+fn pg_prepare(p: &mut postgres::Client, sql: &str, params: &[Value]) -> Result<(postgres::Statement, Vec<Text>), Failure> {
+    let (own, strings) = holon_core::sql::clock_strings(sql).map_err(|e| Failure::said(format!("{sql:?}: {e}")))?;
+    let mut as_text = vec![false; strings.len()];
+    let stmt = loop {
+        let mut text = String::with_capacity(sql.len());
+        let mut kept = 0;
+        for (n, s) in strings.iter().enumerate() {
+            text.push_str(&sql[kept..s.at.start]);
+            text.push_str(&format!("${}{}", own + n + 1, if as_text[n] { "::text" } else { "" }));
+            kept = s.at.end;
+        }
+        text.push_str(&sql[kept..]);
+        match p.prepare(&text) {
+            Ok(stmt) => break stmt,
+            Err(e) => {
+                // "could not determine data type of parameter $n"
+                let untyped = (e.code() == Some(&postgres::error::SqlState::INDETERMINATE_DATATYPE))
+                    .then(|| pg_said(&e).rsplit('$').next().and_then(|n| n.trim().parse::<usize>().ok()))
+                    .flatten()
+                    .and_then(|n| n.checked_sub(own + 1))
+                    .filter(|&k| k < strings.len() && !as_text[k]);
+                match untyped {
+                    Some(k) => as_text[k] = true,
+                    None => return Err(pg_failed(&e, sql)),
+                }
+            }
+        }
+    };
+    let takes = stmt.params().len().saturating_sub(strings.len());
+    if takes != params.len() {
+        return Err(Failure::said(format!("{sql:?} takes {takes} parameters, not {}", params.len())));
     }
-    stmt.params().iter().zip(params).map(|(ty, v)| pg_param(v, ty)).collect::<Result<_, _>>().map_err(Failure::said)
+    let mut args: Vec<Text> = stmt.params().iter().zip(params).map(|(ty, v)| pg_param(v, ty)).collect::<Result<_, _>>().map_err(Failure::said)?;
+    for (s, ty) in strings.iter().zip(&stmt.params()[takes..]) {
+        if reads_a_time(ty) {
+            let reads = if s.word == "localtime" { "the time zone of the machine it runs on" } else { "the time it runs" };
+            return Err(Failure::said(format!(
+                "{sql:?}: Postgres reads the string '{}' in it as a {}, and {:?} in one as {reads}: a run must answer the same when it is checked again, so pass the time in as a parameter (now)",
+                s.text.replace('\'', "''"),
+                ty.name(),
+                s.word
+            )));
+        }
+        args.push(Text(Some(s.text.clone())));
+    }
+    Ok((stmt, args))
 }
 
 fn pg_query(p: &mut postgres::Client, sql: &str, params: &[Value], g: &mut Gather) -> Result<(), Failure> {
-    let stmt = p.prepare(sql).map_err(|e| pg_failed(&e, sql))?;
-    let args = pg_args(&stmt, params, sql)?;
+    let (stmt, args) = pg_prepare(p, sql, params)?;
     let names: Vec<String> = stmt.columns().iter().map(|c| c.name().to_string()).collect();
     let mut rows = p.query_raw(&stmt, args.iter()).map_err(|e| pg_failed(&e, sql))?;
     while let Some(row) = rows.next().map_err(|e| pg_failed(&e, sql))? {
@@ -996,6 +1047,17 @@ pub(crate) fn time_text(us: i64) -> String {
 }
 
 // ── MySQL ──
+
+/// The time a MySQL session is set to for a run (`set timestamp = …`): the run's own, `now`, the
+/// value its flow reads from `holon:clock`, in seconds since the epoch. MySQL turns a time of day
+/// into a date and a time with the session's date (`dt > time '10:00'`, `cast(tm as datetime)`,
+/// `tm + interval 1 day`), which no scan can see; set before each read and each commit, every
+/// statement a run sends, its commit's check of its reads included, sees the same date, so they
+/// answer the same when asked again. A column's `default current_timestamp` takes it too.
+/// (`sysdate()` doesn't, and is refused as a statement's call: core's sql.rs.)
+fn my_time(now: f64) -> String {
+    if now.is_finite() { now.max(1.0).to_string() } else { "default".to_string() }
+}
 
 fn my_param(v: &Value) -> Result<mysql::Value, String> {
     Ok(match v {

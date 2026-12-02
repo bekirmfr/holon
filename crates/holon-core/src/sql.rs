@@ -28,16 +28,21 @@
 //!   that give the time (`current_timestamp`, `localtime`, …), every function that gives it for
 //!   some argument or for none ([`CLOCK_CALLS`]: SQLite's `date`, `time`, `datetime`,
 //!   `julianday`, `strftime`, which read `'now'` from an argument a parameter or a row can hold;
-//!   Postgres's and MySQL's `now()`, …), a string Postgres could read as a date or a time that
-//!   gives the time it runs ([`clock_word`]: `'now'`, `'today 10:00'`, wherever it stands, since
-//!   a column's type, which the scan can't see, decides; not `'Call me now'`), a cast to a time of what the scan
-//!   can't see (`note::date`, which a row holding `'today'` makes the date it runs: [`TIME_TYPES`];
+//!   Postgres's and MySQL's `now()`, …), a cast to a time of what the scan can't see
+//!   (`note::date`, which a row holding `'today'` makes the date it runs: [`TIME_TYPES`];
 //!   `$1::date` and `'2026-01-01'::date` are taken), and a time zone that isn't a string written
 //!   in it (`at time zone $1`, `date_trunc`'s third). The time is passed in as a parameter
-//!   (`now`), and the host refuses a parameter holding a clock word where Postgres reads a time
-//!   (holon's engines.rs). What a session decides (its time zone, how a date is written as text,
-//!   the names of months) the host sets alike on every connection (engines.rs), so the functions
-//!   that read it ([`FUNCTIONS`]: `to_char`, `format`) answer the same everywhere.
+//!   (`now`). A string that Postgres could read as the time it runs ([`clock_word`]: `'now'`,
+//!   `'today 10:00'`, not `'Call me now'`) is refused here only where the statement says it is a
+//!   time (`'today'::date`, `date 'today'`) or a zone (`at time zone 'localtime'`), or where no
+//!   parameter can stand for it (a typed literal, `jsonb '…'`): [`clock_values`]. Elsewhere the
+//!   type of what is beside it decides, which only the database knows (`status = 'now'` is text,
+//!   `placed > 'now'` the clock): the host sends it to Postgres as a parameter, and refuses it, as
+//!   a parameter the flow sent, where Postgres reads a time ([`clock_strings`], holon's
+//!   engines.rs). MySQL reads no string as the clock, and SQLite only in its date functions. What a
+//!   session decides (its time zone, how a date is written as text, the names of months; on MySQL,
+//!   the time itself, set to the run's) the host sets on every connection (engines.rs), so the
+//!   functions that read it ([`FUNCTIONS`]: `to_char`, `format`) answer the same everywhere.
 //! - **Refused because engines read it differently,** one scan serving three of them: a function
 //!   called by a quoted name or as a schema's (`"f"(…)`, `public.f(…)`: whatever its owner made
 //!   it); `table x` (a whole select in Postgres and MySQL); an update or a delete of several
@@ -65,6 +70,7 @@ pub struct Tables {
 /// `delete`). Refused, with the reason, when it is anything else or uses what this can't follow.
 pub fn tables(sql: &str, write: bool) -> Result<Tables, String> {
     let mut tokens = tokenize(sql)?;
+    clock_values(&tokens)?;
     if tokens.last().is_some_and(|t| t.is(";")) {
         tokens.pop();
     }
@@ -250,7 +256,8 @@ enum Tok {
     Word(String),
     /// A quoted name (`"x"`, `` `x` ``, `[x]`), exactly.
     Quoted(String),
-    Str,
+    /// A string, its text as it reads (`''` a quote).
+    Str(String),
     Num,
     /// `$n`.
     Param(usize),
@@ -262,6 +269,8 @@ struct Token {
     tok: Tok,
     /// The word in lower case, for a word.
     lower: String,
+    /// Where it is in the statement, in bytes.
+    span: (usize, usize),
 }
 
 impl Token {
@@ -281,7 +290,7 @@ fn said(t: &Token) -> String {
     match &t.tok {
         Tok::Word(w) => format!("\"{w}\""),
         Tok::Quoted(q) => format!("\"{q}\""),
-        Tok::Str => "a string".into(),
+        Tok::Str(_) => "a string".into(),
         Tok::Num => "a number".into(),
         Tok::Param(n) => format!("${n}"),
         Tok::Punct(p) => format!("\"{p}\""),
@@ -294,8 +303,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
     let s = sql.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    let word = |w: &str| Token { tok: Tok::Word(w.to_string()), lower: w.to_ascii_lowercase() };
+    let word = |w: &str| Token { tok: Tok::Word(w.to_string()), lower: w.to_ascii_lowercase(), span: (0, 0) };
     while i < s.len() {
+        // A token pushed below is given its place at the end of the loop.
+        let begun = (i, out.len());
         let c = s[i];
         if c.is_ascii_whitespace() {
             i += 1;
@@ -333,15 +344,12 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
                     Some(_) => i += 1,
                 }
             }
-            // `'now'::timestamp`, `date 'today'`, `at < 'now'`: the time the statement runs.
-            if let Some(w) = clock_word(&sql[start..i - 1]) {
-                let reads = if w == "localtime" { "the time zone of the machine it runs on" } else { "the time the statement runs" };
-                return Err(format!(
-                    "the string '{}' can be read as a date or a time, and Postgres reads {w:?} in one as {reads}; Holon can't see where a string becomes a time, so it refuses this on every database: {PASS_THE_TIME}",
-                    &sql[start..i - 1]
-                ));
+            // `'no' 'w'`: Postgres (across a line) and MySQL read one string, `'now'`; SQLite
+            // refuses it.
+            if out.last().is_some_and(|t: &Token| matches!(t.tok, Tok::Str(_))) {
+                return Err("two strings side by side, which Postgres and MySQL read as one and SQLite refuses: write them as one string".into());
             }
-            out.push(Token { tok: Tok::Str, lower: String::new() });
+            out.push(Token { tok: Tok::Str(sql[start..i - 1].replace("''", "'")), lower: String::new(), span: (0, 0) });
         } else if c == b'"' || c == b'`' {
             // A quoted name. Not `[`: Postgres reads brackets as code (an array, a subscript),
             // so what is inside them is scanned as code.
@@ -349,7 +357,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             let start = i + 1;
             let Some(len) = s[start..].iter().position(|&b| b == close) else { return Err("a quoted name isn't closed".into()) };
             let name = &sql[start..start + len];
-            out.push(Token { tok: Tok::Quoted(name.to_string()), lower: name.to_string() });
+            out.push(Token { tok: Tok::Quoted(name.to_string()), lower: name.to_string(), span: (0, 0) });
             i = start + len + 1;
         } else if c == b'$' {
             let start = i + 1;
@@ -361,7 +369,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             if n == 0 || n > 999 {
                 return Err(format!("${n}: parameters count from $1, up to $999"));
             }
-            out.push(Token { tok: Tok::Param(n), lower: String::new() });
+            out.push(Token { tok: Tok::Param(n), lower: String::new(), span: (0, 0) });
             i = start + len;
         } else if c == b'?' {
             return Err("write parameters as $1, $2, …, not ?".into());
@@ -392,7 +400,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             if s.get(i).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
                 return Err("a number runs into the word after it, which engines read differently: put a space between them".into());
             }
-            out.push(Token { tok: Tok::Num, lower: String::new() });
+            out.push(Token { tok: Tok::Num, lower: String::new(), span: (0, 0) });
         } else if c.is_ascii_alphabetic() || c == b'_' {
             let start = i;
             while i < s.len() && (s[i].is_ascii_alphanumeric() || s[i] == b'_' || s[i] == b'$') {
@@ -413,14 +421,19 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             if inside.contains(['\'', '"', '`', '#']) || inside.contains("--") || inside.contains("/*") {
                 return Err("brackets hold a quote or a comment, which SQLite (to which [ … ] is a name) and Postgres (to which it is code) read differently: pass the value as a parameter ($1)".into());
             }
-            out.push(Token { tok: Tok::Punct("["), lower: String::new() });
+            out.push(Token { tok: Tok::Punct("["), lower: String::new(), span: (0, 0) });
             i += 1;
         } else if let Some(p) = PUNCT.iter().find(|p| s[i..].starts_with(p.as_bytes())) {
-            out.push(Token { tok: Tok::Punct(p), lower: String::new() });
+            out.push(Token { tok: Tok::Punct(p), lower: String::new(), span: (0, 0) });
             i += p.len();
         } else {
             let ch = sql[i..].chars().next().unwrap_or('?');
             return Err(format!("it has a {ch:?}, which a statement here doesn't take"));
+        }
+        if out.len() > begun.1
+            && let Some(t) = out.last_mut()
+        {
+            t.span = (begun.0, i);
         }
     }
     Ok(out)
@@ -494,8 +507,9 @@ pub const CLOCK_CALLS: &[&str] = &[
 /// Words a text turned into a time reads as the clock: Postgres's `'now'`, `'today'`,
 /// `'tomorrow'` and `'yesterday'` (a `timestamp`, a `date`, a `time` written as text), and
 /// `'localtime'`, the machine's own time zone where Postgres's zone files have one. A text that
-/// Postgres could read as a date or a time holding one ([`clock_word`]) is refused in a
-/// statement, and as a parameter where Postgres reads a time by the host as it sends it (holon's
+/// Postgres could read as a date or a time holding one ([`clock_word`]) is refused where Postgres
+/// reads it as a time: in a statement where the statement says so ([`clock_values`]), else by the
+/// host as it sends it, a parameter the flow sent or a string written in the statement (holon's
 /// engines.rs).
 pub const CLOCK_WORDS: &[&str] = &["now", "today", "tomorrow", "yesterday", "localtime"];
 
@@ -513,14 +527,16 @@ const DATE_WORDS: &[&str] = &[
 
 /// Postgres's types of a time: text cast to one reads [`CLOCK_WORDS`] as the clock, so a cast to
 /// one is taken only of what the scan can see, a parameter (`$1::date`, checked as it is sent) or
-/// a string (`'2026-01-01'::date`, checked here); a column holding `'today'` would be the date the
-/// statement runs.
+/// a string (`'2026-01-01'::date`, checked here: [`clock_values`]); a column holding `'today'`
+/// would be the date the statement runs.
 pub const TIME_TYPES: &[&str] = &["date", "time", "timetz", "timestamp", "timestamptz", "daterange", "tsrange", "tstzrange", "datemultirange", "tsmultirange", "tstzmultirange"];
 
 /// The clock word a text holds where Postgres could read it as a date or a time that gives the
 /// time it runs or the machine's zone: `'now'`, `'today 10:00'`, `'EST now'`, `'{today,tomorrow}'`,
-/// but not `'Call me now'`. A text only it reads; SQLite reads `'now'` only in its date functions
-/// (all refused) and MySQL not at all, so one rule serves the three.
+/// but not `'Call me now'`. Whether it does depends on the type Postgres reads it as: a text
+/// holding one is refused where that is a time, by the scan where the statement writes the type
+/// ([`clock_values`]), by the host where Postgres decides it (holon's engines.rs). SQLite reads
+/// `'now'` only in its date functions (all refused) and MySQL not at all.
 ///
 /// Postgres reads a text as a date or a time only if every field of it is one (datetime.c's
 /// ParseDateTime, DecodeDateTime and, for a `time`, DecodeTimeOnly): a number, a word it knows
@@ -561,6 +577,110 @@ pub fn clock_word(text: &str) -> Option<&'static str> {
 
 /// Why a statement that reads the clock is refused, and what to do instead.
 const PASS_THE_TIME: &str = "a run must answer the same when it is checked again: pass the time in as a parameter (now)";
+
+/// Words after which a string is a value, on any of the three engines (`where note = 'x'`,
+/// `like 'x'`, `then 'x'`, `separator ', '`, `json_object(key 'k' value 'v')`). After any other
+/// word, a quoted name or a `)`, a string is a typed literal (`date 'today'`, `interval '1 day'`,
+/// `time(3) '10:00'`, `"date" 'x'`), which a statement's grammar takes only as a string: so it can't
+/// be sent as a parameter ([`clock_strings`]). A word missing here only makes a string a typed
+/// literal, refused when it holds a clock word: more refused, never less.
+const VALUE_WORDS: &[&str] = &[
+    "select", "distinct", "all", "where", "and", "or", "not", "then", "else", "when", "case", "like", "ilike", "glob", "regexp", "rlike", "match",
+    "similar", "to", "escape", "between", "symmetric", "asymmetric", "in", "from", "for", "placing", "leading", "trailing", "both", "by",
+    "having", "on", "limit", "offset", "is", "separator", "div", "mod", "xor", "key", "value", "passing", "default",
+];
+
+/// The type a string at `i` is written as, when it is a typed literal (`date 'today'`, `timestamp
+/// with time zone 'now'`, `time(3) 'x'`): what stands before it. None for a value, and for a
+/// string with its prefix (`E'…'`, `N'…'`), which Postgres reads as a string beside what is around
+/// it.
+fn typed_as(tokens: &[Token], i: usize) -> Option<String> {
+    let before = tokens.get(i.checked_sub(1)?)?;
+    match &before.tok {
+        Tok::Word(w) => {
+            let prefix = w.len() == 1 && "eEnNbBxX".contains(w.as_str()) && before.span.1 == tokens[i].span.0;
+            let at_time_zone = before.lower == "zone" && i >= 3 && tokens[i - 2].is_word("time") && tokens[i - 3].is_word("at");
+            let value = prefix || at_time_zone || (before.lower != "zone" && VALUE_WORDS.contains(&before.lower.as_str()));
+            // `timestamp with time zone 'now'`: the type is the word before `with`.
+            let zoned = (before.lower == "zone").then(|| i.checked_sub(4).and_then(|k| tokens[k].word())).flatten();
+            (!value).then(|| zoned.unwrap_or(w.as_str()).to_string())
+        }
+        Tok::Quoted(q) => Some(q.clone()),
+        Tok::Punct(")") => Some("type of the size before it".to_string()),
+        _ => None,
+    }
+}
+
+/// The strings of a statement that hold a clock word, checked where the statement itself says
+/// what a string is: refused where it is written as a time (`'today'::date`, `cast('now' as
+/// timestamp)`), as a time zone (`at time zone 'localtime'`, the machine's own), or as a typed
+/// literal (`date 'today'`, `jsonb '{"at": "now"}'`), which no parameter can stand for. Each
+/// other one, a value, is left to the database: where it is sent to Postgres it goes as a
+/// parameter, and Postgres says what it reads it as (holon's engines.rs), refused there only
+/// where that is a time. The index and the clock word of each such value.
+fn clock_values(tokens: &[Token]) -> Result<Vec<(usize, &'static str)>, String> {
+    let mut values = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        let Tok::Str(text) = &t.tok else { continue };
+        let Some(w) = clock_word(text) else { continue };
+        fn time(ty: Option<&Token>) -> Option<&str> {
+            ty.and_then(Token::word).filter(|ty| TIME_TYPES.contains(ty))
+        }
+        let typed = typed_as(tokens, i);
+        let cast = tokens.get(i + 1).is_some_and(|n| n.is("::")).then(|| time(tokens.get(i + 2))).flatten().or_else(|| {
+            let call = i >= 2 && tokens[i - 2].is_word("cast") && tokens[i - 1].is("(") && tokens.get(i + 1).is_some_and(|n| n.is_word("as"));
+            call.then(|| time(tokens.get(i + 2))).flatten()
+        });
+        // `date 'today'` is `'today'::date`; `timestamp with time zone 'now'` a timestamptz.
+        let cast = cast.or_else(|| typed.as_deref().and_then(|ty| TIME_TYPES.iter().copied().find(|t| t.eq_ignore_ascii_case(ty))));
+        if let Some(ty) = cast {
+            return Err(format!("the string '{text}' is turned into a {ty}, and Postgres reads {w:?} in a {ty} as the time it runs: {PASS_THE_TIME}"));
+        }
+        if i >= 3 && tokens[i - 1].is_word("zone") && tokens[i - 2].is_word("time") && tokens[i - 3].is_word("at") {
+            return Err(format!("the time zone '{text}' holds {w:?}, which Postgres reads as the zone of the machine it runs on, or no zone: write the zone itself ('UTC'); {PASS_THE_TIME}"));
+        }
+        if let Some(ty) = typed {
+            return Err(format!(
+                "the string '{text}' is written after {ty}, as only a string can be, and holds {w:?}, which Postgres reads as the time it runs where it reads a time: Holon sends such a string to Postgres as a parameter, so that Postgres says whether it does, and a parameter can't stand there; write it as a cast ('…'::type) instead, or {PASS_THE_TIME}"
+            ));
+        }
+        values.push((i, w));
+    }
+    Ok(values)
+}
+
+/// A string written in a statement that holds a clock word, and where: what the host sends to
+/// Postgres as a parameter in its place (holon's engines.rs), so that Postgres says whether it
+/// reads it as a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClockString {
+    /// Its place in the statement, in bytes, quotes and any prefix (`E'…'`) included.
+    pub at: std::ops::Range<usize>,
+    /// Its text, as the database reads it (`''` a quote).
+    pub text: String,
+    /// The clock word in it ([`clock_word`]).
+    pub word: &'static str,
+}
+
+/// The strings of `sql` holding a clock word that the database decides ([`clock_values`]), and
+/// the parameters the statement takes (its highest `$n`): the host sends each string as the
+/// parameter after them, refused where Postgres reads it as a time. Refused as [`tables`] refuses
+/// a string a parameter can't stand for. A statement without one is sent as written.
+pub fn clock_strings(sql: &str) -> Result<(usize, Vec<ClockString>), String> {
+    let tokens = tokenize(sql)?;
+    let params = tokens.iter().filter_map(|t| if let Tok::Param(n) = t.tok { Some(n) } else { None }).max().unwrap_or(0);
+    let strings = clock_values(&tokens)?
+        .into_iter()
+        .map(|(i, word)| {
+            let t = &tokens[i];
+            let prefixed = i > 0 && tokens[i - 1].span.1 == t.span.0 && matches!(&tokens[i - 1].tok, Tok::Word(w) if w.len() == 1);
+            let start = if prefixed { tokens[i - 1].span.0 } else { t.span.0 };
+            let Tok::Str(text) = &t.tok else { unreachable!("a string's index") };
+            ClockString { at: start..t.span.1, text: text.clone(), word }
+        })
+        .collect();
+    Ok((params, strings))
+}
 
 /// Words that take parentheses without being a function: what follows them is a group, a
 /// subquery or a list.
@@ -836,7 +956,7 @@ impl Scan<'_> {
                 // A cast to a type: its name, and a size. To a time, only of what can be seen.
                 if self.word_at(i + 1).is_some_and(|ty| TIME_TYPES.contains(&ty)) {
                     let of = i.checked_sub(1).map(|p| &self.tokens[p].tok);
-                    if !matches!(of, Some(Tok::Param(_) | Tok::Str)) {
+                    if !matches!(of, Some(Tok::Param(_) | Tok::Str(_))) {
                         return Err(Self::to_a_time(self.word_at(i + 1).unwrap_or("")));
                     }
                 }
@@ -871,7 +991,7 @@ impl Scan<'_> {
                 return Err("returning isn't taken: a write answers nothing; read what it wrote in another run".into());
             }
             // `at time zone x`: a zone is a string written here; a value can name the machine's.
-            if w == "zone" && i > 1 && self.tokens[i - 1].is_word("time") && self.tokens[i - 2].is_word("at") && !matches!(self.at(i + 1).map(|n| &n.tok), Some(Tok::Str)) {
+            if w == "zone" && i > 1 && self.tokens[i - 1].is_word("time") && self.tokens[i - 2].is_word("at") && !matches!(self.at(i + 1).map(|n| &n.tok), Some(Tok::Str(_))) {
                 return Err("at time zone takes a zone written in the statement as a string ('UTC'): a value could name the machine's own (localtime)".into());
             }
             let call = self.at(i + 1).is_some_and(|n| n.is("("));
@@ -890,7 +1010,7 @@ impl Scan<'_> {
                 });
                 if let Some(a) = at
                     && let Some(ty) = self.word_at(a + 1).filter(|ty| TIME_TYPES.contains(ty))
-                    && !matches!(&self.tokens[i + 2..a], [Token { tok: Tok::Param(_) | Tok::Str, .. }])
+                    && !matches!(&self.tokens[i + 2..a], [Token { tok: Tok::Param(_) | Tok::Str(_), .. }])
                 {
                     return Err(Self::to_a_time(ty));
                 }
@@ -1071,6 +1191,24 @@ mod tests {
         assert!(refused("update orders join payments on true set payments.amount = 0", true).contains("one table"));
         assert!(refused("delete from orders, payments using orders join payments on true", true).contains("one table"));
         assert!(refused("update ignore cards set pan = $1", true).contains("update ignore"));
+        // A string holding a clock word, where the statement says what it is.
+        assert!(refused("select * from t where at > 'today'::date", false).contains("turned into a date"));
+        assert!(refused("select * from t where at > timestamp 'now'", false).contains("turned into a timestamp"));
+        assert!(refused("select jsonb '{\"at\": \"now\"}' from t", false).contains("as a cast"));
+        assert!(refused("select at at time zone 'localtime' from t", false).contains("the zone of the machine"));
+        assert!(refused("select * from t where note = 'no'\n'w'", false).contains("two strings"));
+    }
+
+    /// The host sends each string the database decides as a parameter in its place: its place is
+    /// the whole of it as written, prefix and doubled quotes included, and its text as read.
+    #[test]
+    fn a_string_left_to_the_database_is_found_where_it_is_written() {
+        let sql = "select * from t where a = $2 and b > E'now' and c = 'it''s today' and d = 'x'";
+        let (params, strings) = clock_strings(sql).unwrap();
+        assert_eq!(params, 2);
+        let found: Vec<(&str, &str, &str)> = strings.iter().map(|s| (&sql[s.at.clone()], s.text.as_str(), s.word)).collect();
+        assert_eq!(found, [("E'now'", "now", "now"), ("'it''s today'", "it's today", "today")]);
+        assert_eq!(clock_strings("select * from t where a = 'Call me now'").unwrap(), (0, Vec::new()));
     }
 
     #[test]

@@ -493,8 +493,8 @@ fn a_run_whose_database_fails_names_it_only_as_the_flow_does() {
     let gather = || crate::databases::Gather::new("select 1", false, 10, 1000);
     for (what, url) in [("Postgres", &pg), ("MySQL", &my)] {
         let remote = crate::engines::Remote::open(zeroize::Zeroizing::new(url.clone())).unwrap();
-        let read = remote.read("select 1", &[], &mut gather(), Duration::from_secs(5)).unwrap_err();
-        let begin = remote.begin(Duration::from_secs(1), Duration::from_secs(1)).err().map(|f| f.why).unwrap_or_default();
+        let read = remote.read("select 1", &[], &mut gather(), Duration::from_secs(5), 1_800_000_000.0).unwrap_err();
+        let begin = remote.begin(Duration::from_secs(1), Duration::from_secs(1), 1_800_000_000.0).err().map(|f| f.why).unwrap_or_default();
         for (how, said) in [("read", read), ("begin", begin)] {
             assert_eq!(said, UNREACHED, "{what}, gone since, {how}");
         }

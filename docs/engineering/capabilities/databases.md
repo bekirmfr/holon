@@ -130,14 +130,23 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
 - **The clock and the session** (sql.rs's module doc): a statement answers from its rows and its
   values only, so its reads asked again at the commit answer the same unless a row changed. The
   scan refuses what reads the clock (the words, `CLOCK_CALLS`, SQLite's date functions whatever
-  their argument, a string Postgres could read as a date or a time holding a `CLOCK_WORDS` word,
-  a cast to a `TIME_TYPES` type of what it can't see, a zone not written as a string);
-  engines.rs refuses a Postgres parameter its date input could read so where the statement takes
-  a time, and sets every session alike (`PG_SESSION`, `MYSQL_SESSION`). Before, SQLite's
-  `datetime('now')` was on the list of functions that only compute: on a scratch server a read of
-  `strftime('%f', 'now')` sent 7 of 31 writing runs round again with no row changed. Left open: a
-  column's default (`default current_timestamp`) is the admin's schema, written by the engine at
-  the commit, not read by the run.
+  their argument, a cast to a `TIME_TYPES` type of what it can't see, a zone not written as a
+  string) and, of the strings holding a `CLOCK_WORDS` word, those the statement itself types
+  (`sql::clock_values`: a cast to a time, a typed literal, a zone). Every other such string is the
+  database's to type: engines.rs's `pg_prepare` sends it to Postgres as a parameter in its place
+  (`sql::clock_strings`) and refuses it, as it refuses a parameter the flow sent, where Postgres
+  types it a time (`reads_a_time`); one Postgres can't type, which a literal there leaves untyped
+  and reads as text, goes as `$n::text`. A typed literal (`jsonb '…'`) can't be a parameter, so
+  it is refused at check (`VALUE_WORDS` tells a value's place from a type's name; a word missing
+  there only refuses more). MySQL's sessions are set to the run's time (`set timestamp`,
+  `my_time`: the run's sourced `Clock`, `firing::run_time`) before each read and commit, since
+  MySQL gives a time of day meeting a date the session's date. Sessions are otherwise set alike
+  (`PG_SESSION`, `MYSQL_SESSION`). Before, SQLite's `datetime('now')` was on the list of
+  functions that only compute: on a scratch server a read of `strftime('%f', 'now')` sent 7 of
+  31 writing runs round again with no row changed; and the scan refused every string holding a
+  clock word wherever it stood, `status = 'now'` too. Left open: a Postgres column's default
+  (`default now()`) is the admin's schema, written by the engine at the commit, not read by the
+  run; MySQL's takes the run's time.
 - **Which strings are the clock** (`sql::clock_word`, one rule for a string in a statement and a
   Postgres parameter): only Postgres reads a string as the time (SQLite only in its date
   functions, all refused; MySQL never), and only a string its date input takes whole. Read from
@@ -145,11 +154,14 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   DecodeDateTime takes a word from its table (`datetktbl`), else a zone abbreviation (any word a
   setting defines) or name, else fails; and refuses a second field of a kind it has, so a text
   holds one zone at most. So item by item (a list's or a range's, split at other punctuation), a
-  string is refused when it holds a clock word and at most one stretch between spaces with a word
-  not in `DATE_WORDS`, `localtime` counting as one. `'Call me now'` is taken; `'now'` alone is
-  refused wherever it stands, since `status = 'now'` and `placed > 'now'` differ only in a column
-  type the scan can't see. Every rounding (a character Holon doesn't know joins a stretch; an item
-  split finer than Postgres's) refuses more, never less. Held against Postgres 17 itself (a
+  string counts when it holds a clock word and at most one stretch between spaces with a word
+  not in `DATE_WORDS`, `localtime` counting as one. `'Call me now'` doesn't; `'now'` does, and
+  where it is a time is the type's to say: `status = 'now'` and `placed > 'now'` differ only in a
+  column type the scan can't see, which Postgres types the parameter by (a sample of 30 shapes,
+  2026-12-02, gave a written string and the same as `$n` one type each time; the server test
+  `no_string_a_postgres_statement_runs_with_reads_the_clock` holds the outcome against Postgres's
+  own plan of the statement as written). Every rounding (a character Holon doesn't know joins a
+  stretch; an item split finer than Postgres's) counts more, never less. Held against Postgres 17 itself (a
   throwaway run, 2026-12-01: some 37,000 texts, the oracle's and a fuzz, each as a cast to every
   time type, in a list, a range and beside a column): it found that `now` beside a zone, no date
   since `now` sets the zone in DecodeDateTime, is a `time` (DecodeTimeOnly: `'EST now'::time`), so
@@ -178,9 +190,12 @@ templates at compile (`holon-core/src/documents.rs`) ([LANGUAGE.md](../../LANGUA
   into a word, and Postgres's `U&"…"`. `no_statement_the_scan_takes_asks_the_engine_the_time`
   asks SQLite, by calling each listed function with every argument in a generated column, which
   of them read the clock, and holds a table of each engine's ways of reading it (refused) and of
-  statements about time that read none (taken); `a_written_string_is_refused_where_postgres_could_read_it_as_the_time`
-  builds the dates Postgres's input takes with a clock word, in each place, list and range
-  (refused), and texts it can't take (taken); `no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself`
+  statements about time that read none (taken); `a_written_string_postgres_could_read_as_the_time_is_refused_or_left_to_postgres`
+  builds the dates Postgres's input takes with a clock word, in each place, list and range:
+  turned into a time by a cast or a typed literal (refused), beside anything else (taken, and
+  handed to the server to send as a parameter), and texts it can't take (taken, not handed);
+  on the server, `no_string_a_postgres_statement_runs_with_reads_the_clock` asks Postgres itself
+  of every such statement; `no_statement_the_scan_takes_reaches_a_table_holon_keeps_for_itself`
   names Holon's tables in every place and spelling.
 - Core `sql.rs`: `what_isnt_a_read_or_a_write_of_rows_is_refused_saying_why`,
   `a_where_pins_the_columns_it_sets_equal_to_parameters`, `parameters_are_counted_by_the_highest`,

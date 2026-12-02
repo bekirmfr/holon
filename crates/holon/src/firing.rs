@@ -276,8 +276,10 @@ fn fire_run(
     if let Some(slug) = &waits.slug {
         crate::listeners::panic_for_tests::check(&format!("a run of {slug}"));
     }
+    // Its time, as its flow reads it: what each database it reads or writes is told it is.
+    let now = run_time(extra_sourced);
     let attempt = |start: Option<State>, nonce: &[u8; 16], prior: Vec<Round>, tried: &[Round], waits: &mut RunWaits, claim: Option<(&Arc<claims::StateCell>, Vec<claims::ClaimRecord>, bool)>| {
-        run_attempt(root_unit, inputs, resolver, store, start, extra_sourced, permit, clock, secrets, waits, nonce, prior, tried, claim)
+        run_attempt(root_unit, inputs, resolver, store, start, extra_sourced, permit, clock, secrets, waits, nonce, prior, tried, claim, now)
     };
     let limits = if clock { &permit.clock_limits } else { &permit.request_limits };
     // The resources an admin set to `run` it holds from before it starts until it returns (it
@@ -365,7 +367,7 @@ fn fire_run(
                 Ok(_held) if still_as_read(a.start.as_ref().expect("a stateful run's start"), &live, &a.run.reads, permit, store, waits.folders.as_ref(), pinned.is_some()) => {
                     // Its databases' writes first, each in a transaction that checks what it read
                     // there; the rest lands while those are open.
-                    let landed = databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, true, || {
+                    let landed = databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
                         commit(&mut live, store, staged, &a.run.performed)
                     });
                     let done = match landed {
@@ -451,7 +453,7 @@ fn fire_run(
     };
     match commit_held {
         Ok(_held) if still_as_read(a.start.as_ref().expect("a stateful run's start"), &live, &a.run.reads, permit, store, waits.folders.as_ref(), is_pinned) => {
-            match databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, true, || {
+            match databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
                 commit(&mut live, store, staged, &a.run.performed)
             }) {
                 databases::Commit::Done(mut failed, db) => {
@@ -746,6 +748,7 @@ fn run_attempt(
     prior: Vec<Round>,
     tried: &[Round],
     claim: Option<(&Arc<claims::StateCell>, Vec<claims::ClaimRecord>, bool)>,
+    now: f64,
 ) -> Attempt {
     // What its record is known to mark before it takes a step: what its id hashes each started
     // value as, and what its timer measures a step as (below). Made once.
@@ -764,7 +767,7 @@ fn run_attempt(
     });
     // Its folders, for the reads it was granted: read as it finds them.
     waits.files = waits.folders.as_ref().map(|f| folders::Readable::new(Arc::clone(f), permit));
-    waits.databases = waits.folders.as_ref().map(|f| databases::Readable::new(Arc::clone(f), permit));
+    waits.databases = waits.folders.as_ref().map(|f| databases::Readable::new(Arc::clone(f), permit, now));
 
     // The secrets it was granted. Not part of the run's input record (nor its id): a log never
     // holds them, and a replay stands a placeholder in.
@@ -831,7 +834,7 @@ fn run_attempt(
         tables_written: permit.tables_written(),
         folders_written: permit.folders_written(),
         files: folders::Readable::new(Arc::clone(f), permit),
-        databases: databases::Readable::new(Arc::clone(f), permit),
+        databases: databases::Readable::new(Arc::clone(f), permit, now),
     });
     // A resumed run claims only what it shares (`own` false): its own collections it reads as
     // they were when it started, which no claim on them now can change.
@@ -1102,6 +1105,18 @@ fn new_nonce() -> [u8; 16] {
     }
     getrandom::fill(&mut nonce).expect("the OS has a secure random generator");
     nonce
+}
+
+/// A run's time, in seconds since the epoch: the clock it is sourced with, which its flow reads as
+/// `now` (a resumed run's, the one it started with); the time it starts, if it has none.
+fn run_time(sourced: &[(Capability, Value)]) -> f64 {
+    sourced
+        .iter()
+        .find_map(|(cap, v)| match (cap, v) {
+            (Capability::Clock, Value::Number(n)) => Some(*n),
+            _ => None,
+        })
+        .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64())
 }
 
 /// The clock a run is sourced with, in seconds since the epoch.
