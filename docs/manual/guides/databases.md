@@ -277,6 +277,15 @@ nothing (here or anywhere else), and answers 409.
 The same transaction inserts the run's id into `holon_commits`, so a database says itself which
 runs landed in it.
 
+A crash can leave a run there and nowhere else. The server commits to the database first, then
+keeps the run's state and writes its line in the run log. A crash or a power loss between the two
+leaves the rows the run wrote and its mark in `holon_commits`, with no line in the run log, no
+event on the deployment's timeline and no answer to its caller; `holon verify` passes, since the
+log it checks is whole. A caller that got an answer is never in this case, and a stop (ctrl+c,
+SIGTERM) never leaves one. After a crash, a mark in `holon_commits` for a run the log doesn't hold
+is such a run. Its caller got no answer and may send again, which is a new run that writes again
+unless the statement itself refuses a second time (an `expect`, a unique key).
+
 On Postgres and MySQL the transaction is `serializable`, so this holds for several servers on one
 database too: two runs of different servers that each read what the other writes can't both
 commit, and the one that can't runs again. A deadlock, or a lock not had within
