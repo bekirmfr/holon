@@ -894,6 +894,8 @@ pub(crate) struct Readable {
     rows: u64,
     bytes: u64,
     statements: u64,
+    /// The run's time, as its flow reads it (`now`): a MySQL session's (engines.rs).
+    now: f64,
 }
 
 impl std::fmt::Debug for Readable {
@@ -903,8 +905,8 @@ impl std::fmt::Debug for Readable {
 }
 
 impl Readable {
-    pub(crate) fn new(folders: Arc<folders::Scoped>, permit: &Permit) -> Readable {
-        Readable { folders, granted: permit.tables_read(), limits: permit.databases.clone(), rows: 0, bytes: 0, statements: 0 }
+    pub(crate) fn new(folders: Arc<folders::Scoped>, permit: &Permit, now: f64) -> Readable {
+        Readable { folders, granted: permit.tables_read(), limits: permit.databases.clone(), rows: 0, bytes: 0, statements: 0, now }
     }
 
     /// The answer to a query (`{database, query, params, one}`), from the database as it is now,
@@ -930,7 +932,7 @@ impl Readable {
         let mut g = Gather::new(asked.sql, asked.one, rows_left, bytes_left);
         let read = match all.connection(&database, asked.database).map_err(|e| ReadError::new("connect", crate::failing::Failed::said(e)))? {
             Open::Sqlite(conn) => select(&conn.lock().unwrap(), asked.sql, asked.params, Instant::now() + self.limits.db_statement, &mut g),
-            Open::Remote(remote) => remote.read(asked.sql, asked.params, &mut g, self.limits.db_statement),
+            Open::Remote(remote) => remote.read(asked.sql, asked.params, &mut g, self.limits.db_statement, self.now),
             Open::Mongo(_) => return Err(ReadError::new("wrong_kind", format!("the database {:?} is a MongoDB: it is read with find, not SQL", asked.database))),
         };
         read.map_err(|e| gathered(&g, e))?;
@@ -1006,7 +1008,8 @@ struct CommitWork<'r> {
 /// are known by: run its reads again (with `check`) and go round again if one changed; apply each
 /// statement, checking its `expect`; mark the run done in `holon_commits` (a run marked there
 /// already applies nothing again). A Postgres or MySQL transaction then commits; with every
-/// SQLite one still open, `then` lands the run's other writes, and those commit.
+/// SQLite one still open, `then` lands the run's other writes, and those commit. `now` is the run's
+/// time, as its reads had it (engines.rs).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn commit<T>(
     folders: Option<&folders::Scoped>,
@@ -1015,6 +1018,7 @@ pub(crate) fn commit<T>(
     performed: &[(Capability, Value)],
     permit: &Permit,
     limits: &holon_host::Limits,
+    now: f64,
     check: bool,
     then: impl FnOnce() -> T,
 ) -> Commit<T> {
@@ -1149,7 +1153,7 @@ pub(crate) fn commit<T>(
                     undo(held);
                     if f.again { Commit::Again(format!("the database {:?}: {}", w.name, f.why)) } else { Commit::Refused(format!("{WRITE_FAILED}the database {:?}: {}", w.name, f.why)) }
                 };
-                let mut tx = match remote.begin(limits.commit_wait, lim.db_statement) {
+                let mut tx = match remote.begin(limits.commit_wait, lim.db_statement, now) {
                     Ok(tx) => tx,
                     Err(f) => return failed(&mut held, f),
                 };

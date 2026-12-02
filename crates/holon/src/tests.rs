@@ -14760,7 +14760,7 @@ fn each_engines_session_is_set_one_way_and_a_parameter_it_reads_as_the_clock_is_
         let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap_or_else(|e| panic!("{}: {e}", db.engine));
         let read = |sql: &str, params: &[holon_core::Value]| -> Result<BTreeMap<String, holon_core::Value>, String> {
             let mut g = Gather::new(sql, true, 10, 1 << 20);
-            remote.read(sql, params, &mut g, std::time::Duration::from_secs(10))?;
+            remote.read(sql, params, &mut g, std::time::Duration::from_secs(10), 1_800_000_000.0)?;
             match g.out.pop() {
                 Some(holon_core::Value::Record(r)) => Ok(r),
                 other => Err(format!("no row: {other:?}")),
@@ -14795,6 +14795,349 @@ fn each_engines_session_is_set_one_way_and_a_parameter_it_reads_as_the_clock_is_
             assert!(said.contains("as the time it runs"), "postgres, a time with a zone: {said:?}");
             let row = read("select $1::text as t", &now).unwrap();
             assert_eq!(row.get("t"), Some(&holon_core::Value::Text("now".into())), "postgres: {row:?}");
+        }
+    }
+}
+
+/// Statements around a string written in them (`{s}`), each place a string can stand in a read
+/// or a write: beside a column of each kind of type, in a list, a range, a function, a `case`, a
+/// `union`, a subquery. Each takes the order's id as `$1`. Whether `{s}` becomes a time is the
+/// column's or the function's to say, which only the database knows.
+const AROUND_A_STRING: &[(&str, bool)] = &[
+    ("select id from orders where id = $1 and placed > {s}", false),
+    ("select id from orders where id = $1 and status = {s}", false),
+    ("select id from orders where id = $1 and note = {s}", false),
+    ("select id from orders where id = $1 and code = {s}", false),
+    ("select id from orders where id = $1 and d = {s}", false),
+    ("select id from orders where id = $1 and tm < {s}", false),
+    ("select id from orders where id = $1 and tmtz < {s}", false),
+    ("select id from orders where id = $1 and at_ts >= {s}", false),
+    ("select id from orders where id = $1 and {s} = any(tags)", false),
+    ("select id from orders where id = $1 and tags = {s}", false),
+    ("select id from orders where id = $1 and ts = {s}", false),
+    ("select id from orders where id = $1 and status = any({s})", false),
+    ("select id from orders where id = $1 and r && {s}", false),
+    ("select id from orders where id = $1 and dr && {s}", false),
+    ("select id from orders where id = $1 and meta @> {s}", false),
+    ("select coalesce({s}, status) as x from orders where id = $1", false),
+    ("select coalesce({s}, placed) as x from orders where id = $1", false),
+    ("select greatest({s}, placed) as x from orders where id = $1", false),
+    ("select case when id = $1 then {s} else status end as x from orders", false),
+    ("select case when id = $1 then {s} else placed end as x from orders", false),
+    ("select id from orders where id = $1 and status in ({s}, 'b')", false),
+    ("select id from orders where id = $1 and placed in ({s}, placed)", false),
+    ("select id from orders where id = $1 and placed between {s} and placed", false),
+    ("select id from orders where id = $1 and status like {s}", false),
+    ("select id from orders where id = $1 and {s} is not null", false),
+    ("select {s} as x from orders where id = $1", false),
+    ("select {s} || status as x from orders where id = $1", false),
+    ("select length({s}) as x from orders where id = $1", false),
+    ("select concat({s}, status) as x from orders where id = $1", false),
+    ("select format('%s', {s}) as x from orders where id = $1", false),
+    ("select json_build_object('a', {s}) as x from orders where id = $1", false),
+    ("select id from orders where id = $1 and (placed, placed) overlaps ({s}, placed)", false),
+    ("select {s} as x from orders where id = $1 union select status from orders", false),
+    ("select placed as x from orders where id = $1 union select {s} from orders", false),
+    ("select id from orders where id = $1 and placed > {s} at time zone 'UTC'", false),
+    ("select id from orders where id = $1 and at_ts > {s} at time zone 'UTC'", false),
+    ("select id from orders where id = $1 and placed > (select {s})", false),
+    ("select id from orders o where o.id = $1 and exists (select 1 from orders p where p.placed < {s})", false),
+    ("select id from orders where id = $1 and placed + interval '1 day' > {s}", false),
+    ("select id from orders where id = $1 and d + 1 > {s}", false),
+    ("select id from orders where id = $1 and placed > {s}::timestamptz", false),
+    ("select id from orders where id = $1 and placed > cast({s} as timestamp)", false),
+    ("select id from orders where id = $1 and status = {s}::text", false),
+    ("update orders set status = {s} where id = $1", true),
+    ("update orders set placed = {s} where id = $1", true),
+    ("update orders set d = {s}, note = 'x' where id = $1", true),
+    ("insert into orders (id, status) values ($1, {s})", true),
+    ("insert into orders (id, placed) values ($1, {s})", true),
+    ("insert into orders (id, ts) values ($1, {s})", true),
+    ("delete from orders where id = $1 and placed < {s}", true),
+];
+
+/// Strings as a statement writes them: ones Postgres reads as the time it runs where it reads a
+/// time (alone, with a time, beside a zone, in a list or a range, with a prefix), and ones it
+/// never does.
+const WRITTEN_STRINGS: &[&str] = &[
+    "'now'", "'today'", "'tomorrow 10:00'", "'yesterday'", "'NOW'", "'EST now'", "'not now'", "'due today'", "'{now,today}'", "'{2026-01-01, now}'",
+    "'[today,tomorrow)'", "'2026-01-01 10:00 localtime'", "'Today 10:00 pm Europe/Paris'", "E'now'", "'now%'", "'{\"at\": \"now\"}'", "'it''s now'",
+    "'Call me now'", "'2026-01-01'",
+];
+
+/// **Guards:** on Postgres, no statement a run sends reads the database's clock through a string
+/// written in it: whatever runs, Postgres, asked of the very statement as written, doesn't read as
+/// the time it runs; and a string Postgres reads as text (`status = 'now'`) runs, as text. The
+/// sweep is every place of [`AROUND_A_STRING`] with every string of [`WRITTEN_STRINGS`], in reads
+/// and writes, each first held to `holon check`'s scan, then sent as a run sends it.
+///
+/// **Why:** whether `'now'` is the clock is the type of what is beside it, which only Postgres
+/// knows; so the server sends such a string as a parameter, Postgres types it, and the server
+/// refuses it where that is a time (engines.rs's `pg_prepare`). A string that reached Postgres as
+/// written where it is a time would answer otherwise when the run's reads are asked again at its
+/// commit, and the run would go round again for a row that didn't change. What Postgres reads as
+/// the clock is told here by Postgres itself, from the statement as written: its plan, in which
+/// it has already turned a string it read as a time into that time, either changes between two
+/// asks a moment apart, or holds today's, yesterday's or tomorrow's date.
+///
+/// **If it fails:** on "read the clock", a statement that asks Postgres the time runs, and its
+/// runs loop at their commit; on "refused", a string Postgres reads as text is refused, as every
+/// string holding `now` was before. Skipped (saying so) without `HOLON_TEST_POSTGRES`.
+#[test]
+fn no_string_a_postgres_statement_runs_with_reads_the_clock() {
+    use crate::databases::Gather;
+    use crate::engines::Remote;
+    use holon_core::Value;
+    let Some(db) = fresh_databases("pgclock").into_iter().find(|d| d.engine == "postgres") else { return };
+    let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap();
+    remote
+        .run_schema(
+            "create table orders (id integer primary key, placed timestamptz, at_ts timestamp, d date, tm time, tmtz timetz, status text, note varchar(40), \
+             code char(8), tags text[], ts timestamptz[], r tsrange, dr daterange, meta jsonb); \
+             insert into orders values (1, '2026-01-01 10:00+00', '2026-01-01 10:00', '2026-01-01', '10:00', '10:00+00', 'now', 'now', 'now', '{now}', \
+             '{2026-01-01 10:00+00}', '[2026-01-01,2026-01-02)', '[2026-01-01,2026-01-02)', '{\"at\": \"now\"}')",
+        )
+        .unwrap();
+    let mut oracle = postgres::Client::connect(&db.url, postgres::NoTls).unwrap();
+    oracle.batch_execute("set timezone = 'UTC'; set datestyle = 'ISO, MDY'").unwrap();
+    let days = oracle.query_one("select current_date::text, (current_date - 1)::text, (current_date + 1)::text", &[]).unwrap();
+    let days: [String; 3] = [days.get(0), days.get(1), days.get(2)];
+    // Whether Postgres reads the statement as written as the time it runs; none where it refuses it.
+    let mut reads_the_clock = |sql: &str| -> Option<bool> {
+        // Sent as a simple query: as text, with `$1` left for the generic plan to stand for.
+        let mut plan = || {
+            let rows = oracle.simple_query(&format!("explain (generic_plan, verbose) {sql}")).ok()?;
+            Some(rows.iter().filter_map(|m| if let postgres::SimpleQueryMessage::Row(r) = m { r.get(0).map(str::to_string) } else { None }).collect::<Vec<_>>().join("\n"))
+        };
+        let first = plan()?;
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let second = plan()?;
+        Some(first != second || days.iter().any(|d| first.contains(d.as_str())))
+    };
+    let (mut at_check, mut refused, mut over, mut ran, mut ran_holding_a_word) = (0, 0, Vec::new(), 0, 0);
+    let mut read_the_clock = Vec::new();
+    let mut text_refused = Vec::new();
+    for (around, write) in AROUND_A_STRING {
+        for written in WRITTEN_STRINGS {
+            let sql = around.replace("{s}", written);
+            if holon_core::sql::tables(&sql, *write).is_err() {
+                at_check += 1;
+                continue;
+            }
+            let id = [Value::Number(if *write { 9.0 } else { 1.0 })];
+            let sent = if *write {
+                remote.begin(std::time::Duration::from_secs(5), std::time::Duration::from_secs(5), 1_800_000_000.0).and_then(|mut tx| tx.exec(&sql, &id).map(|_| ())).map_err(|f| f.why)
+            } else {
+                remote.read(&sql, &id, &mut Gather::new(&sql, false, 10, 1 << 20), std::time::Duration::from_secs(5), 1_800_000_000.0)
+            };
+            let clock = reads_the_clock(&sql);
+            let holds_a_word = holon_core::sql::clock_strings(&sql).is_ok_and(|(_, s)| !s.is_empty());
+            match sent {
+                Ok(()) => {
+                    ran += 1;
+                    ran_holding_a_word += usize::from(holds_a_word);
+                    if clock == Some(true) {
+                        read_the_clock.push(sql.clone());
+                    }
+                }
+                Err(why) if why.contains("pass the time in as a parameter (now)") => {
+                    refused += 1;
+                    if clock != Some(true) {
+                        over.push(format!("{sql}: Postgres as written: {clock:?}"));
+                    }
+                    if around.contains("status = {s}") || around.contains("note = {s}") {
+                        text_refused.push(format!("{sql}: {why}"));
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    eprintln!("{at_check} refused at check, {refused} as they ran, {ran} ran ({ran_holding_a_word} holding a clock word); refused where Postgres as written reads no clock: {over:#?}");
+    assert!(read_the_clock.is_empty(), "{} statements that read the clock ran:\n{}", read_the_clock.len(), read_the_clock.join("\n"));
+    assert!(text_refused.is_empty(), "a string beside a text column is refused:\n{}", text_refused.join("\n"));
+    assert!(refused > 50 && ran_holding_a_word > 100 && at_check > 20, "the sweep reaches both sides: {refused} refused as they ran, {ran_holding_a_word} ran holding a clock word, {at_check} at check");
+    // As a run sees it: the row of `status = 'now'`, and the refusal saying what to do.
+    let mut g = Gather::new("", false, 10, 1 << 20);
+    remote.read("select id from orders where status = 'now'", &[], &mut g, std::time::Duration::from_secs(5), 1_800_000_000.0).unwrap();
+    assert_eq!(g.out.len(), 1, "{:?}", g.out);
+    let said = remote.read("select id from orders where placed > 'now'", &[], &mut Gather::new("", false, 10, 1 << 20), std::time::Duration::from_secs(5), 1_800_000_000.0).unwrap_err();
+    assert!(said.contains("the string 'now'") && said.contains("as a timestamptz") && said.contains("(now)"), "{said}");
+}
+
+/// **Guards:** a string written in a Postgres statement that Postgres gives no type (`'now' is not
+/// null`, two such strings compared, one in `json_build_object`) runs as the text it is, whatever
+/// language the server writes its messages in.
+///
+/// **Why:** the server sends such a string as a parameter, and Postgres refuses a parameter it can't
+/// type (42P18); the server then sends it as text. Which parameter that was must be told without
+/// reading Postgres's message, which is in the server's language (`lc_messages`): the test's
+/// database is set to German, French or Spanish where the server has one of them (it says which).
+///
+/// **If it fails:** a statement Postgres runs as written fails as a run sends it, on a server that
+/// doesn't speak English (the parameter's number read from the message's words). Skipped (saying
+/// so) without `HOLON_TEST_POSTGRES`; in English (saying so) where the server has no other
+/// language or the test's user can't set one.
+#[test]
+fn a_string_postgres_gives_no_type_runs_as_the_text_it_is_whatever_language_it_speaks() {
+    use crate::databases::Gather;
+    use crate::engines::Remote;
+    use holon_core::Value;
+    let Some(db) = fresh_databases("pgwords").into_iter().find(|d| d.engine == "postgres") else { return };
+    let mut admin = postgres::Client::connect(&db.admin, postgres::NoTls).unwrap();
+    let speaks = ["de_DE.utf8", "de_DE.UTF-8", "fr_FR.utf8", "fr_FR.UTF-8", "es_ES.utf8", "es_ES.UTF-8"]
+        .into_iter()
+        .find(|lc| admin.batch_execute(&format!("alter database {} set lc_messages = '{lc}'", db.name)).is_ok());
+    let mut check = postgres::Client::connect(&db.url, postgres::NoTls).unwrap();
+    let said = check.prepare("select 1 where $1 is null").err().map(|e| e.as_db_error().map(|d| d.message().to_string()).unwrap_or_default()).unwrap_or_default();
+    eprintln!("the server's messages: {}: {said:?}", speaks.unwrap_or("its own"));
+    if speaks.is_some() {
+        assert!(!said.contains("could not determine"), "the database speaks another language: {said:?}");
+    }
+    let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap();
+    let cases: &[(&str, Value)] = &[
+        ("select 'now' is not null as v", Value::Boolean(true)),
+        ("select 'now' = 'today' as v", Value::Boolean(false)),
+        ("select coalesce('today', 'now') as v", Value::Text("today".into())),
+        ("select json_build_object('a', 'now')::text as v", Value::Text("{\"a\" : \"now\"}".into())),
+        ("select 'x' as w, 'not now' is null as v", Value::Boolean(false)),
+    ];
+    for (sql, want) in cases {
+        let mut g = Gather::new(sql, false, 10, 1 << 20);
+        remote.read(sql, &[], &mut g, std::time::Duration::from_secs(5), 1_800_000_000.0).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let got = g.out.first().and_then(|r| if let Value::Record(r) = r { r.get("v").cloned() } else { None });
+        assert_eq!(got.as_ref(), Some(want), "{sql}: {:?}", g.out);
+    }
+}
+
+/// **Guards:** a MySQL session answers a time of day meeting a date (`dt > time '10:00'`,
+/// `cast(tm as datetime)`, `coalesce(tm, dt)`, …) with the run's own date, the one its flow reads
+/// as `now`, for its reads and for its commit's check of them alike, and a column's `default
+/// current_timestamp` written in its commit takes that time too; a connection another run used at
+/// another time answers by this run's. Each shape is held to `holon check`'s scan first: what it
+/// refuses (`date(tm)`, `timestamp(tm)`) needs no clock.
+///
+/// **Why:** MySQL gives a time of day the session's date where it meets a date, which no scan can
+/// see in a statement; asked again at the commit on another day, the read would answer otherwise.
+/// The server sets each session's time to the run's (`set timestamp`) before each read and commit
+/// (engines.rs's `my_time`); only the engine can say it took.
+///
+/// **If it fails:** a run's read takes the database's date, and its check at the commit sends it
+/// round again for a row that didn't change; or a connection keeps another run's time. Skipped
+/// (saying so) without `HOLON_TEST_MYSQL`.
+#[test]
+fn a_mysql_session_meets_a_time_of_day_with_the_runs_date() {
+    use crate::databases::Gather;
+    use crate::engines::Remote;
+    use holon_core::Value;
+    let Some(db) = fresh_databases("myclock").into_iter().find(|d| d.engine == "mysql") else { return };
+    let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap();
+    remote
+        .run_schema(
+            "create table t (id integer primary key, dt datetime not null, tm time not null, d date not null); \
+             insert into t values (1, '2020-06-01 12:00:00', '10:00:00', '2020-06-01'); \
+             create table stamped (id integer primary key, at timestamp not null default current_timestamp)",
+        )
+        .unwrap();
+    const SHAPES: &[&str] = &[
+        "select dt > time '10:00' as v from t where id = $1",
+        "select cast(tm as datetime) as v from t where id = $1",
+        "select dt > tm as v from t where id = $1",
+        "select d = tm as v from t where id = $1",
+        "select coalesce(tm, dt) as v from t where id = $1",
+        "select greatest(dt, tm) as v from t where id = $1",
+        "select least(d, tm) as v from t where id = $1",
+        "select tm between dt and dt as v from t where id = $1",
+        "select tm + interval 1 day as v from t where id = $1",
+        "select cast(tm as date) as v from t where id = $1",
+        "select id from t where id = $1 and dt < tm",
+        "select timestamp(tm) as v from t where id = $1",
+        "select date(tm) as v from t where id = $1",
+    ];
+    // 2020-01-01 and 2021-06-15, at midnight UTC: the row's date between them.
+    let (first, second) = (1_577_836_800.0, 1_623_715_200.0);
+    let id = [Value::Number(1.0)];
+    let ask = |sql: &str, now: f64| -> Vec<Value> {
+        let mut g = Gather::new(sql, false, 10, 1 << 20);
+        remote.read(sql, &id, &mut g, std::time::Duration::from_secs(5), now).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        g.out
+    };
+    let (mut taken, mut moved) = (0, 0);
+    for sql in SHAPES {
+        if holon_core::sql::tables(sql, false).is_err() {
+            continue;
+        }
+        taken += 1;
+        let at_first = ask(sql, first);
+        let at_second = ask(sql, second);
+        assert_eq!(ask(sql, first), at_first, "{sql}: the same time, after a run at another time used the connection");
+        let mut tx = remote.begin(std::time::Duration::from_secs(5), std::time::Duration::from_secs(5), first).unwrap();
+        let mut g = Gather::new(sql, false, 10, 1 << 20);
+        tx.select(sql, &id, &mut g).unwrap();
+        assert_eq!(g.out, at_first, "{sql}: its commit's check answers as its read did");
+        drop(tx);
+        moved += usize::from(at_first != at_second);
+    }
+    assert!(taken >= 10 && moved >= 6, "{taken} shapes taken, {moved} answered by the run's date");
+    let day = ask("select cast(tm as datetime) as v from t where id = $1", first);
+    assert_eq!(day, [Value::Record([("v".to_string(), Value::Text("2020-01-01T10:00:00".into()))].into())]);
+    // A row written in a commit, its time the column's default.
+    let mut tx = remote.begin(std::time::Duration::from_secs(5), std::time::Duration::from_secs(5), second).unwrap();
+    tx.exec("insert into stamped (id) values ($1)", &id).unwrap();
+    tx.commit().unwrap();
+    let stamped = ask("select at from stamped where id = $1", first);
+    assert_eq!(stamped, [Value::Record([("at".to_string(), Value::Text("2021-06-15T00:00:00Z".into()))].into())]);
+}
+
+/// **Guards:** a run's statements reach each database with the run's own time, the `now` its flow
+/// reads: on MySQL, a time of day meeting a date takes the run's date; on Postgres, a string
+/// written beside a text column runs as text and one beside a time is refused as the run reads
+/// it, saying to pass the time in. Through a deployed flow, its time fixed (2027-01-15 08:00 UTC).
+///
+/// **Why:** the engines' own tests send a time they choose; this holds that the server hands each
+/// run's reads and commit the run's own, so that its reads asked again answer the same.
+///
+/// **If it fails:** a run's database is told another time than its flow's `now` (the server's, or
+/// none), or a written string a column decides is refused or reads the clock in a real run.
+/// Skipped (saying so) without `HOLON_TEST_POSTGRES`/`HOLON_TEST_MYSQL`.
+#[test]
+fn a_runs_statements_reach_its_database_with_its_own_time() {
+    for db in fresh_databases("runclock") {
+        let state = server_with_database(&db.url);
+        let (schema, day) = if db.engine == "postgres" {
+            ("create table orders (id integer primary key, status text not null, placed timestamptz not null); insert into orders values (1, 'now', '2026-01-01 10:00+00')", "")
+        } else {
+            (
+                "create table orders (id integer primary key, status varchar(16) not null, placed datetime not null, tm time not null); insert into orders values (1, 'now', '2026-01-01 10:00:00', '10:00:00')",
+                "\nroute.get(\"/day\", () => ({ v: shop.one(\"select cast(tm as datetime) as v from orders where id = $1\", 1).v, now }))\n",
+            )
+        };
+        assert_eq!(bind_shop(&state, Some(schema)).status_code, 200, "{}", db.engine);
+        let text = format!(
+            "import {{ flow, route }} from \"holon\"\nimport {{ now }} from \"holon:clock\"\nimport shop from \"database:shop\"\n\nflow(\"clocked\", {{ port: 18191 }})\n\n\
+             route.get(\"/status\", () => shop.query(\"select id from orders where status = 'now'\"))\n\
+             route.post(\"/status\", () => {{\n  shop.exec(\"update orders set status = 'today' where id = $1\", 1, {{ expect: 1 }})\n  return {{ set: true }}\n}})\n\
+             route.get(\"/placed\", () => shop.query(\"select id from orders where placed > 'now'\")){day}"
+        );
+        let slug = deploy_text(&state, &text, "");
+        let (status, body, _) = data_call(&state, &slug, "GET", "/status", "");
+        assert_eq!((status, body.as_str()), (200, "[{\"id\":1}]"), "{}", db.engine);
+        let (status, body, _) = data_call(&state, &slug, "POST", "/status", "");
+        assert_eq!(status, 200, "{}: {body}", db.engine);
+        let (status, body, _) = data_call(&state, &slug, "GET", "/status", "");
+        assert_eq!((status, body.as_str()), (200, "[]"), "{}", db.engine);
+        if db.engine == "postgres" {
+            let (status, body, _) = data_call(&state, &slug, "GET", "/placed", "");
+            // The caller is told the fixed words; why is in the run's record.
+            let entry = log_entries(&state, &slug).last().map(serde_json::Value::to_string).unwrap_or_default();
+            assert!(status == 500 && body.contains("the database read failed (query)"), "{status}: {body}");
+            assert!(entry.contains("the string 'now'") && entry.contains("(now)"), "{entry}");
+        } else {
+            firing::fixed::from(Some(0));
+            let (status, body, _) = data_call(&state, &slug, "GET", "/day", "");
+            firing::fixed::from(None);
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "v": "2027-01-15T10:00:00", "now": 1_800_000_000 }));
         }
     }
 }
