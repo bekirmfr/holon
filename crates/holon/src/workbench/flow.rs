@@ -69,12 +69,27 @@ pub(crate) enum Row {
     Code { n: u32, text: String, notes: Vec<String> },
 }
 
-fn text(tone: Tone, s: impl Into<String>) -> Row {
-    Row::Text(tone, s.into())
+fn text(tone: Tone, s: impl AsRef<str>) -> Row {
+    Row::Text(tone, shown(s.as_ref()).into_owned())
 }
 
-fn field(k: &str, v: impl Into<String>) -> Row {
-    Row::Field(k.to_string(), v.into(), Tone::Plain)
+fn field(k: &str, v: impl AsRef<str>) -> Row {
+    Row::Field(k.to_string(), shown(v.as_ref()).into_owned(), Tone::Plain)
+}
+
+/// How many characters of one value (a run's answer, an error, a log line, a state's value) the
+/// console prepares to show: the first `SHOWN`, and how much is left out said after them.
+/// Why: a run answering 1 MB on one line had its Detail wrapped whole at every draw, 14,319 lines
+/// and 1.9 s a draw, so moving between such runs took seconds each (2026-12-02).
+pub(crate) const SHOWN: usize = 4_000;
+
+/// `s` as a pane shows it: whole up to [`SHOWN`] characters, else its first [`SHOWN`] and
+/// `… 977 KiB more`. Looks at no more of `s` than that, and copies none of it when it fits.
+pub(crate) fn shown(s: &str) -> std::borrow::Cow<'_, str> {
+    match s.char_indices().nth(SHOWN) {
+        None => std::borrow::Cow::Borrowed(s),
+        Some((at, _)) => std::borrow::Cow::Owned(format!("{}… {} more", &s[..at], crate::folders::size_text((s.len() - at) as u64))),
+    }
 }
 
 /// A state cell, as the state section lists it.

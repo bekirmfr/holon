@@ -596,7 +596,7 @@ fn log_row(l: &serde_json::Value, w: usize) -> Line<'static> {
         _ => Tone::Plain,
     };
     let dropped = l["dropped"].as_u64().is_some_and(|n| n > 0);
-    let text = l["text"].as_str().unwrap_or("").replace('\n', " ");
+    let text = crate::workbench::flow::shown(l["text"].as_str().unwrap_or("")).replace('\n', " ");
     let head = clock.chars().count().max(12) + 1 + 6 + 6;
     Line::from(vec![
         dim(pad(&clock, 13)),
@@ -758,33 +758,42 @@ pub(super) fn legend() -> Line<'static> {
 }
 
 /// Long text cut into lines of `width`, between words where it can be (a word longer than
-/// a line, a hash say, is cut where the line ends).
+/// a line, a hash say, is cut where the line ends). Of a value, only what the console shows of
+/// it ([`shown`](crate::workbench::flow::shown)): the rest is said, not wrapped.
 fn wrap(s: &str, width: usize) -> Vec<String> {
     let width = width.max(8);
+    let s = crate::workbench::flow::shown(s);
     let mut out = vec![];
     for line in s.split('\n') {
-        let mut rest: Vec<char> = line.chars().collect();
-        if rest.is_empty() {
+        let chars: Vec<char> = line.chars().collect();
+        if chars.is_empty() {
             out.push(String::new());
         }
-        while !rest.is_empty() {
+        // Where the line left to wrap starts: each line taken from it moves it on, nothing is
+        // moved down (taking from the front of the rest was quadratic in the line's length).
+        let mut from = 0;
+        while from < chars.len() {
+            let rest = &chars[from..];
             if rest.len() <= width {
-                out.push(rest.drain(..).collect());
+                out.push(rest.iter().collect());
                 break;
             }
             match rest[..=width].iter().rposition(|c| *c == ' ').filter(|&at| at > 0) {
                 Some(at) => {
                     out.push(rest[..at].iter().collect());
-                    rest.drain(..=at);
+                    from += at + 1;
                 }
-                None => out.push(rest.drain(..width).collect()),
+                None => {
+                    out.push(rest[..width].iter().collect());
+                    from += width;
+                }
             }
         }
     }
     out
 }
 
-pub(super) fn render_rows(rows: &[Row], width: usize) -> Vec<Line<'static>> {
+pub(crate) fn render_rows(rows: &[Row], width: usize) -> Vec<Line<'static>> {
     let key_width = rows.iter().filter_map(|r| if let Row::Field(k, ..) = r { Some(k.chars().count()) } else { None }).max().unwrap_or(0).min(16) + 2;
     let mut lines = vec![];
     for (i, r) in rows.iter().enumerate() {
@@ -793,7 +802,7 @@ pub(super) fn render_rows(rows: &[Row], width: usize) -> Vec<Line<'static>> {
                 if i > 0 {
                     lines.push(Line::default());
                 }
-                lines.push(Line::from(Span::styled(s.clone(), Style::new().add_modifier(Modifier::BOLD))));
+                lines.push(Line::from(Span::styled(crate::workbench::flow::shown(s).into_owned(), Style::new().add_modifier(Modifier::BOLD))));
             }
             Row::Text(t, s) => lines.extend(wrap(s, width).into_iter().map(|l| Line::from(Span::styled(l, tone(*t))))),
             Row::Field(k, v, t) => {
@@ -807,7 +816,7 @@ pub(super) fn render_rows(rows: &[Row], width: usize) -> Vec<Line<'static>> {
             Row::Legend => lines.push(legend()),
             Row::Code { n, text, notes } => {
                 let ran = !notes.is_empty();
-                lines.push(Line::from(vec![dim(format!("{n:>3} ")), Span::styled(fit(text, width.saturating_sub(4)), if ran { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() })]));
+                lines.push(Line::from(vec![dim(format!("{n:>3} ")), Span::styled(fit(&crate::workbench::flow::shown(text), width.saturating_sub(4)), if ran { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() })]));
                 let indent = text.len() - text.trim_start().len() + 4;
                 for note in notes {
                     for l in wrap(note, width.saturating_sub(indent)) {

@@ -8,6 +8,12 @@ mod editor;
 mod flow;
 pub(crate) mod modal;
 
+// What the workbench's tests count of a pane.
+#[cfg(test)]
+pub(crate) use editor::{run_details, run_errors};
+#[cfg(test)]
+pub(crate) use flow::render_rows;
+
 use holon_author::samples;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};

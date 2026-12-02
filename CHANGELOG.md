@@ -15,7 +15,9 @@
   open is read alone, whole, when you open it. Who notices: anyone reading runs of flows whose
   runs are large, on the command line, through an agent or in the terminal console. With 60 runs
   of 3 MB, its list of a flow's runs now holds all 60 in 84 KB (half a second), where it asked
-  for 200 whole runs and got the 5 newest that fit in a page, in 15 MB.
+  for 200 whole runs and got the 5 newest that fit in a page, in 15 MB. And it shows the first
+  4,000 characters of a run's value and says how much more there is (`… 977 KiB more`), where it
+  laid out a 1 MB answer whole at every redraw, about 2 seconds each.
 - **The database says whether a string in a statement is the time.** Whether Postgres reads
   `'now'` as the time a statement runs depends on the column beside it: `status = 'now'` on a
   text column is just text, `placed > 'now'` on a time column is the clock. `holon check` can't

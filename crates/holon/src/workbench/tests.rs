@@ -2126,6 +2126,12 @@ impl Api for NoSummary {
 /// "echo" deployed from a tab and run `times` times, each sent an input longer than a brief keeps;
 /// the console's calls recorded from then on.
 fn echoed(times: usize) -> (App, std::sync::Arc<crate::sync::Mutex<Vec<String>>>) {
+    // Past what a brief keeps, within what a value shown on a line keeps (agent::show).
+    echoed_with(times, crate::recorder::BRIEF_TEXT + 20)
+}
+
+/// The same, each input `pad` characters long and ending in [`TAIL`].
+fn echoed_with(times: usize, pad: usize) -> (App, std::sync::Arc<crate::sync::Mutex<Vec<String>>>) {
     let state: &'static AppState = Box::leak(Box::new(test_state()));
     let calls = std::sync::Arc::new(crate::sync::Mutex::new(vec![]));
     let mut app = App::new(None);
@@ -2135,8 +2141,7 @@ fn echoed(times: usize) -> (App, std::sync::Arc<crate::sync::Mutex<Vec<String>>>
     press(&mut app, KeyCode::Char('t'));
     press(&mut app, KeyCode::Enter);
     for i in 0..times {
-        // Past what a brief keeps, within what a value shown on a line keeps (agent::show).
-        let pad = format!("{i}{}{TAIL}", "p".repeat(crate::recorder::BRIEF_TEXT + 20));
+        let pad = format!("{i}{}{TAIL}", "p".repeat(pad));
         let ran = route(state, &req("POST", "/trigger/echo/echo", serde_json::to_vec(&serde_json::json!({ "pad": pad })).unwrap()));
         let status = ran.status_code;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body_bytes(ran)));
@@ -2262,6 +2267,78 @@ fn opening_a_run_reads_that_run_alone_and_shows_it_whole() {
     // Its list brief; the run it opens on (the newest), then the one picked, each alone.
     assert!(reads.iter().all(|(k, _)| *k == "brief" || *k == "one run"), "{reads:?}");
     assert_eq!(reads.last().map(|(_, c)| c.clone()), Some(format!("GET {}", super::client::run_path("echo", middle))), "{reads:?}");
+}
+
+/// The characters a list of screen lines hands the screen.
+fn chars_of(lines: &[ratatui::text::Line]) -> usize {
+    lines.iter().flat_map(|l| l.spans.iter()).map(|s| s.content.chars().count()).sum()
+}
+
+/// Guards: showing a run whose values are megabytes costs about what the pane shows, not the
+/// values' size: every pane that shows a run's values (a flow's Runs and History, each row and
+/// tab; its graph; the editor's View runs, Details and Errors) prepares at most
+/// `flow::SHOWN` characters of any one value, and says how much it left out.
+/// Why: a run answering 1 MB on one line had its Detail wrapped whole at every draw: 14,319
+/// lines, 1.9 s a draw, so moving between such runs with Detail open took seconds a run
+/// (2026-12-02), where Timeline, which shows no such value, was instant.
+/// If it fails: a pane builds a row or a line from a value without `flow::shown` (through
+/// `text`/`field`, `render_rows`, or `run_details`/`run_errors`).
+#[test]
+fn a_runs_values_of_megabytes_cost_what_the_pane_shows() {
+    use super::flow::SHOWN;
+    const MB: usize = 1_000_000;
+    let (mut app, _) = echoed_with(2, MB);
+    app.refresh();
+    app.open_flow("echo");
+    // One value of a pane: what `shown` keeps of it and what it says after it.
+    let most = SHOWN + 64;
+    let mut said_more = false;
+    let mut panes = 0;
+    for section in [Section::Runs, Section::History, Section::Graph] {
+        app.flow_section(section);
+        for row in 0..app.flow_rows() {
+            app.flow.sel[section as usize] = row;
+            for t in 0..super::flow::tabs(section).len() {
+                app.flow_detail_tab(t);
+                app.flow_load();
+                let rows = pane(&app);
+                for r in &rows {
+                    let one = match r {
+                        Row::Text(_, s) | Row::Field(_, s, _) => s.chars().count(),
+                        Row::Code { text, notes, .. } => text.chars().count().max(notes.iter().map(|n| n.chars().count()).max().unwrap_or(0)),
+                        _ => 0,
+                    };
+                    assert!(one <= most, "{section:?} row {row} tab {t}: a row of {one} characters");
+                }
+                let lines = super::ui::render_rows(&rows, 70);
+                let handed = chars_of(&lines);
+                assert!(handed <= rows.len().max(1) * most, "{section:?} row {row} tab {t}: {handed} characters for {} rows", rows.len());
+                said_more |= format!("{rows:?}").contains("KiB more");
+                panes += 1;
+            }
+        }
+    }
+    assert!(panes > 10, "{panes} panes looked at");
+    assert!(said_more, "what is left out of a value is said");
+    // The editor's View runs: each run's Details and Errors.
+    app.flow_section(Section::Runs);
+    press(&mut app, KeyCode::Enter);
+    let n = app.tabs[app.tab].runs.as_ref().unwrap_or_else(|| panic!("View runs: {}", note(&app))).entries.len();
+    assert_eq!(n, 2);
+    for sel in 0..n {
+        app.tabs[app.tab].runs.as_mut().unwrap().sel = sel;
+        app.reload_run(app.tab);
+        let runs = app.tabs[app.tab].runs.as_mut().unwrap();
+        // And as if it had failed saying a megabyte: what it was sent.
+        let mut failed = runs.whole.as_deref().cloned().expect("the run picked, whole");
+        failed["error"] = serde_json::json!(failed["response_body"]);
+        runs.whole = Some(std::rc::Rc::new(failed));
+        let runs = &*runs;
+        for (what, lines) in [("Details", super::ui::run_details(runs)), ("Errors", super::ui::run_errors(runs, 70))] {
+            let handed = chars_of(&lines);
+            assert!(handed <= lines.len().max(1) * most, "View runs, run {sel}, {what}: {handed} characters in {} lines", lines.len());
+        }
+    }
 }
 
 /// R79, as a class: approving a proposal deploys exactly the unit it proposed, or nothing. For
