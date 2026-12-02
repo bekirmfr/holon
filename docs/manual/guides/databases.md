@@ -156,23 +156,36 @@ route.get("/orders/:customer", (req) =>
   - SQLite's `date`, `time`, `datetime`, `julianday`, `strftime` and `unixepoch`, whatever they
     are given: they give the time now for `'now'`, which a value or a row can hold as well as the
     statement;
-  - a string Postgres could read as the time it runs: `'now'`, `'today'`, `'tomorrow'` or
-    `'yesterday'`, alone or in a date Postgres would take (`'today 10:00'`,
-    `'tomorrow Europe/Paris'`, `'{now}'`), and `'localtime'` as a time zone, the machine's.
-    Holon can't see a column's type, and Postgres turns a string into a time wherever the column
-    beside it is one, so this holds wherever the string stands and on every database:
-    `status = 'now'` is refused too. Pass such a word as a value (`status = $1`). A string
-    that can't be a date is fine: `'Call me now'`, `'open today only'`. One other word beside
-    the clock word could be a time zone, which Postgres reads with it (`'EST now'` is a time), so
-    `'not now'` and `'due today'` are refused too;
+  - a string the statement turns into a date or a time that Postgres reads as the time it runs:
+    `'now'`, `'today'`, `'tomorrow'` or `'yesterday'`, alone or in a date Postgres would take
+    (`'today 10:00'`, `'tomorrow Europe/Paris'`, `'{now}'`), written as a time
+    (`'today'::date`, `cast('now' as timestamp)`, `date 'today'`, `timestamp 'now'`); and
+    `'localtime'` as a time zone (`at time zone 'localtime'`), the machine's;
+  - such a string written right after a type's name, whatever the type (`jsonb '{"at": "now"}'`):
+    write it as a cast instead (`'{"at": "now"}'::jsonb`). Two strings side by side (`'no' 'w'`),
+    which Postgres and MySQL read as one, are refused too;
   - on Postgres, turning a column into a date or a time (`note::date`, `cast(note as timestamp)`,
     `date(note)`), since a row holding `'today'` would give the date it runs; and a time zone
     that isn't written in the statement (`at time zone $1`).
 
+  Anywhere else, whether a string is a time is the column's or the function's beside it to say,
+  and only the database knows that. So on Postgres, the server sends a string that holds one of
+  those words to the database as a value, in its place, and Postgres says what it reads it as.
+  Where that is text, it is text: `status = 'now'` and `note in ('not now', 'due today')` work as
+  written. Where it is a time, the read or write fails as it runs, naming the string and saying to
+  pass the time in: `placed > 'now'` passes `holon check`, and its first run fails. A string that
+  can't be a date (`'Call me now'`) is sent as written. MySQL reads no string as the time, and
+  SQLite only in its date functions, which are refused.
+
   `$1::timestamptz`, `cast($1 as date)`, `'2026-01-01'::date`, `date_trunc('day', placed)`,
   `date_part('hour', placed)`, `to_char(placed, 'YYYY-MM-DD')` and `at time zone 'UTC'` are fine.
   A value `"now"` (or `"today 10:00"`, …) sent where Postgres reads a time fails that read or
-  write, saying so; sent where it reads text, it is text.
+  write the same way; sent where it reads text, it is text.
+- On MySQL, a time of day meeting a date takes a date from the database: `dt > time '10:00'`,
+  `cast(tm as datetime)`, a `time` column compared to a `datetime` one. The server sets every
+  MySQL connection a run uses to the run's time, the `now` its flow reads, for its reads and
+  for the check of them when it finishes, so that date is the run's own and they answer the same.
+  A column's `default current_timestamp` written by the run takes the run's time too.
 - A number crosses as a number, `true`/`false` as 1/0 (as `true`/`false` to a Postgres boolean),
   no value as `null`, a record or list as its JSON text. A column that is `null` is a missing
   field; an integer past 2^53 comes back as text, a blob as hex.

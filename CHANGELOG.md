@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **The database says whether a string in a statement is the time.** Whether Postgres reads
+  `'now'` as the time a statement runs depends on the column beside it: `status = 'now'` on a
+  text column is just text, `placed > 'now'` on a time column is the clock. `holon check` can't
+  see column types, so it used to refuse both, and `'not now'` and `'due today'` with them. Now
+  the server sends a string holding `now`, `today`, `tomorrow`, `yesterday` or `localtime` to
+  Postgres as a value, and Postgres says what it reads it as: where that is text the statement
+  runs as written; where it is a time the read or write fails as it runs, naming the string and
+  saying to pass the time in. So `placed > 'now'` now passes `holon check` and fails on its
+  first run instead. Where the statement itself says the string is a time (`'today'::date`,
+  `timestamp 'now'`) or a time zone (`at time zone 'localtime'`), `holon check` still refuses it;
+  so it does such a string right after a type's name (`jsonb '{"at": "now"}'`, written
+  `'{"at": "now"}'::jsonb` instead), and two strings side by side (`'no' 'w'`), which Postgres
+  and MySQL read as one. On MySQL, a time of day meeting a date (`dt > time '10:00'`,
+  `cast(tm as datetime)`) took the database's date, so a run's reads, asked again as it
+  finished, could answer otherwise; every MySQL connection a run uses is now set to the run's
+  time, the `now` its flow reads, and a column's `default current_timestamp` takes that time too.
+  Who notices: a flow whose SQL holds one of these words as text, which now checks and runs; a
+  flow comparing a time column with such a string on Postgres, refused as it runs instead of at
+  check; a MySQL flow mixing times of day and dates.
 - **A database statement that can't be granted is refused at check, saying why.** A statement
   naming one of Holon's own tables (`holon_commits`, MySQL's `holon_claims`, any table whose name
   starts with `holon_`) passed `holon check`, and its deploy was then refused with
@@ -17,14 +36,11 @@
   answer no row held. `holon check` and the editor now refuse a statement that reads the clock:
   `now()` and every other function that gives the time; SQLite's `date`, `time`, `datetime`,
   `julianday`, `strftime` and `unixepoch`, whatever they are given (they read `'now'` from a
-  value or a row as well as from the statement); a string Postgres could read as the time it runs
-  (`'now'`, `'today 10:00'`, `'tomorrow Europe/Paris'`) or as the machine's time zone
-  (`'localtime'`), wherever it stands, since Holon can't see the column beside it: `status =
-  'now'` is refused too, and the word is passed as a value instead; on Postgres, a column turned
-  into a date or a time (`note::date`), and a time zone not written in the statement. A string
-  that can't be a date, such as `'Call me now'` or `'open today only'`, is fine;
-  one other word beside the clock word could be a time zone (`'EST now'` is a time), so `'not now'`
-  is refused too. The refusal says to
+  value or a row as well as from the statement); a string written as a time that Postgres reads
+  as the time it runs (`'today'::date`, `timestamp 'now'`) or the machine's time zone (`at time
+  zone 'localtime'`); on Postgres, a column turned into a date or a time (`note::date`), and a
+  time zone not written in the statement. A string whose type the column beside it decides is the
+  database's to judge (see the entry above). The refusal says to
   pass the time in as a value (`now`, from `holon:clock`). `$1::timestamptz`, `date_trunc('day',
   placed)` and `to_char(placed, …)` are fine. On Postgres, a value `"now"` sent where the
   statement takes a time fails that read or write. And every Postgres and MySQL connection is now set up the same
