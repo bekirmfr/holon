@@ -81,7 +81,9 @@ takes away; one that cut runs off leaves none. A start that finds none follows a
 have cut a run off between its commit and its line: a deployment whose state isn't the one its
 last run left says so on its timeline, and
 [`holon verify`](../guides/checking-runs.md#the-state-run-to-run) doesn't check where the next run
-began, rather than report the state as changed outside holon.
+began, rather than report the state as changed outside holon. A run it cut off after its
+commit to a database and before its line leaves its rows there and no record here:
+[Databases](../guides/databases.md) says how to tell.
 
 Closing its console on Windows gives it a few seconds before Windows ends it.
 
