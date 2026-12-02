@@ -2,7 +2,8 @@
 // useFlowLog). Why: the console read the newest 200 runs whole for each list, page and tab, 33 MB
 // on the owner's hq flow, and the browser froze; a run's page asked for the newest 200 after the
 // run before it, which read as much again and missed any run older than them ("The log here
-// holds no run #12" for a run the log holds), 2026-11-20.
+// holds no run #12" for a run the log holds), 2026-11-20. A run's page then read the runs either
+// side of it whole too, three runs' records for one (2026-12-02).
 // If it fails: a read of runs went back to paging the log from a run on; read one by `getRun` or
 // `wholeRun`, and a list's with `brief`.
 
@@ -40,7 +41,7 @@ afterEach(() => {
 });
 
 describe("a run read whole", () => {
-  it("is read by its seq, with the runs either side of it, however old", async () => {
+  it("is read alone by its seq, the runs either side of it brief, however old", async () => {
     for (const [seq, before, after] of [
       [12, 11, 13],
       [0, null, 1],
@@ -50,7 +51,10 @@ describe("a run read whole", () => {
       const r = await getRun("hq", seq);
       expect([r.run?.seq, r.before, r.after], `run ${seq}`).toEqual([seq, before, after]);
       expect(r.run?.brief, "whole").toBeUndefined();
-      expect(asked.map((q) => q.get("through")), "one read, up to the run after it").toEqual([String(seq + 1)]);
+      const whole = asked.filter((q) => q.get("brief") !== "1").map((q) => [q.get("after"), q.get("through")]);
+      expect(whole, "one run read whole: that run alone").toEqual([[seq > 0 ? String(seq - 1) : null, String(seq)]]);
+      const brief = asked.filter((q) => q.get("brief") === "1").map((q) => q.get("through"));
+      expect(brief, "the runs either side read brief, up to the run after it").toEqual([String(seq + 1)]);
     }
   });
 

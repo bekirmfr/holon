@@ -2270,7 +2270,9 @@ pub(crate) fn run_action(
 /// (`after=N-1&through=N` is run N alone, however many came after it). `brief=1` makes each run
 /// brief ([`crate::recorder::brief`]): its values cut to their first part, its timeline left out,
 /// for a page listing many. Each run whole, its steps and values: run.steps' (can.rs; the audit
-/// register's R55).
+/// register's R55). Whole runs come a page of at most [`crate::recorder::PAGE_BYTES`] of their
+/// lines at a time, the newest that fit (and the newest asked for, however long): `earlier` then
+/// names the newest left out, and `through=<earlier>` asks for the next page.
 pub(crate) fn handle_get_log(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, request: &Request) -> Response {
     log_page(deployments, slug, request, true)
 }
@@ -2295,29 +2297,53 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     };
     // Planned under one lock, so the entries, the head and the breaks agree; the older runs read
     // from its file with the lock released (R8).
+    // Whole runs are a page of at most PAGE_BYTES of their lines; a brief or a head is made of each
+    // run as it is read, one run whole at a time, and isn't bounded so (each is short).
+    let shortened = brief || !whole;
+    let most = if shortened { u64::MAX } else { crate::recorder::page_bytes() };
     let (wanted, next, head, breaks) =
-        log.with(|log| ((limit > 0).then(|| log.plan_through(after, through, limit)), log.next_seq(), log.head().to_string(), log.breaks().to_vec()));
-    let entries = match wanted.map(|w| w.read()).transpose() {
-        Ok(entries) => entries.unwrap_or_default(),
-        Err(_) => return err(500, crate::recorder::runs_unread(slug)),
-    };
-    let (entries, tallies) = if whole && brief {
-        (serde_json::Value::Array(entries.iter().map(crate::recorder::brief).collect()), tallies)
-    } else if whole {
-        (serde_json::to_value(entries).unwrap_or_default(), tallies)
+        log.with(|log| ((limit > 0).then(|| log.plan_page(after, through, limit, most)), log.next_seq(), log.head().to_string(), log.breaks().to_vec()));
+    let syncs = log.syncs();
+    let tallies = if whole {
+        tallies
     } else {
-        let heads: Vec<crate::recorder::RunHead> = entries.iter().map(Into::into).collect();
-        let counts = tallies.into_iter().map(|(label, tally)| (label, Tally { last_failure: tally.last_failure.map(|f| Failure { error: None, ..f }), ..tally })).collect();
-        (serde_json::to_value(heads).unwrap_or_default(), counts)
+        tallies.into_iter().map(|(label, tally)| (label, Tally { last_failure: tally.last_failure.map(|f| Failure { error: None, ..f }), ..tally })).collect()
     };
-    Response::json(&serde_json::json!({
-        "entries": entries,
-        "next": next,
-        "head": head,
-        "breaks": breaks,
-        "tallies": tallies,
-        "syncs": log.syncs(),
-    }))
+    macro_rules! page {
+        ($entries:expr, $earlier:expr) => {
+            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier }
+        };
+    }
+    let read = match wanted {
+        None => return Response::json(&page!(Vec::<()>::new(), None)),
+        Some(w) if whole && brief => {
+            let mut briefs = Vec::new();
+            w.read_each(|e| briefs.push(crate::recorder::brief(&e))).map(|earlier| Response::json(&page!(briefs, earlier)))
+        }
+        Some(w) if whole => w.read_page().map(|(entries, earlier)| Response::json(&page!(entries, earlier))),
+        Some(w) => {
+            let mut heads: Vec<crate::recorder::RunHead> = Vec::new();
+            w.read_each(|e| heads.push((&e).into())).map(|earlier| Response::json(&page!(heads, earlier)))
+        }
+    };
+    read.unwrap_or_else(|_| err(500, crate::recorder::runs_unread(slug)))
+}
+
+/// A page of a log, as `GET …/log` and `…/log/heads` answer it: written as it is, its runs never
+/// made a JSON value first (that and the text took several times the runs' size).
+#[derive(Serialize)]
+struct LogPage<'a, E: Serialize> {
+    entries: Vec<E>,
+    next: u64,
+    head: &'a str,
+    breaks: &'a [u64],
+    tallies: &'a BTreeMap<String, Tally>,
+    syncs: u64,
+    /// The newest run asked for that the page leaves out (by `limit`, or as the runs past it
+    /// would take the page past [`crate::recorder::PAGE_BYTES`]), older than every run on it:
+    /// `through=<earlier>` asks for the next page. Absent when it holds every run asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earlier: Option<u64>,
 }
 
 /// Keep a flow's text in the content store, as a text value: its hash (hex).

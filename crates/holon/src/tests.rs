@@ -50,6 +50,8 @@ mod semantics;
 mod writers;
 /// What is there and can't be read is an error at every reader of a deployment's runs (R92).
 mod unread_readers;
+/// One run read is one run read; no page of a log past its bound, whoever asks it.
+mod log_pages;
 /// Where the runs a log lets go of go: not chosen, none, or a folder, every way (R123).
 mod backup_choice;
 /// A request asked again with another value of its secret isn't sent again (R113).
@@ -2118,9 +2120,11 @@ const KEPT_READS: &[(&str, &str)] = &[
     ("src/recorder.rs", "fn each_kept(self"),
     ("src/recorder.rs", "pub fn kept_runs("),
     ("src/recorder.rs", "fn read_segment("),
+    ("src/recorder.rs", "fn segment_gz("),
+    ("src/recorder.rs", "fn each_segment_line("),
     ("src/recorder.rs", "fn noted<"),
     ("src/recorder.rs", "fn reading("),
-    ("src/recorder.rs", "pub fn plan_through(&self"),
+    ("src/recorder.rs", "pub fn plan_page(&self"),
     ("src/recorder.rs", "fn read_if(mut self"),
     ("src/recorder.rs", "fn read_unnoted(self"),
     ("src/recorder.rs", "pub fn after(&self, after: Option<u64>, limit: usize) -> std::io::Result"),
@@ -2158,7 +2162,9 @@ const KEPT_READS_ALLOWED: &[(&str, &str, &str)] = &[
     ("fn each_unnoted(self", "let Ok(text) = std::str::from_utf8", "bytes that aren't text are damage, as a line that doesn't open: left out, as the log leaves it out as it opens"),
     ("fn each_unnoted(self", "Err(_) => {}", "a line cut short or changed: left out, as the log leaves it out as it opens; one whose key is missing is an error before it"),
     ("fn each_kept(self", "if let Ok(entry) = crate::wire::read_json", "a line's parse: one that doesn't parse names no run, as the log leaves a damaged line out as it opens"),
-    ("fn read_segment(", "map(slug_of).unwrap_or_default()", "a path's folder name: not a read"),
+    ("fn segment_gz(", "map(slug_of).unwrap_or_default()", "a path's folder name: not a read"),
+    ("fn each_segment_line(", "line.strip_suffix('\\n').unwrap_or", "a line without its newline: not a read"),
+    ("fn each_segment_line(", "text.strip_suffix('\\r').unwrap_or", "a line without its carriage return: not a read"),
     (
         "pub fn lines_to_head_giving_up(",
         "Err(_) => still.push(",
@@ -2175,11 +2181,14 @@ const KEPT_READS_ALLOWED: &[(&str, &str, &str)] = &[
     ("fn open(values", "crate::listed(fs::read_dir(&dir)).unwrap_or_else", "noted in the packs' `unreadable`, on which the sweep refuses and the admin is warned"),
     ("pub fn get(&self", "read().unwrap_or_else(PoisonError::into_inner)", "a lock taken back from a panic, not a read"),
     ("pub fn hashes(", "read().unwrap_or_else(PoisonError::into_inner)", "a lock taken back from a panic, not a read"),
-    ("pub fn plan_through(&self", "nth(n.saturating_sub(limit)).map_or(u64::MAX", "where the newest `limit` begin, in what it keeps in memory: not a read"),
-    ("pub fn plan_through(&self", "self.entries.front().map_or(u64::MAX", "where its runs in memory begin: not a read"),
-    ("pub fn plan_through(&self", "if let Ok(i) = s.runs.binary_search_by_key", "a run's place in a segment, from what it keeps of it: not a read"),
-    ("pub fn plan_through(&self", "binary_search_by_key(seq, |l| l.seq).ok()", "a line's place in its file, from what it keeps of it: not a read"),
-    ("pub fn plan_through(&self", "self.lines.front().map_or(self.next_seq", "where its file's runs begin, from what it keeps of it: not a read"),
+    ("pub fn plan_page(&self", "nth(n.saturating_sub(limit)).map_or(u64::MAX", "where the newest `limit` begin, in what it keeps in memory: not a read"),
+    ("pub fn plan_page(&self", "self.entries.front().map_or(u64::MAX", "where its runs in memory begin: not a read"),
+    ("pub fn plan_page(&self", "if let Ok(i) = s.runs.binary_search_by_key", "a run's place in a segment, from what it keeps of it: not a read"),
+    ("pub fn plan_page(&self", "binary_search_by_key(seq, |l| l.seq).ok()", "a line's place in its file, from what it keeps of it: not a read"),
+    ("pub fn plan_page(&self", "self.lines.front().map_or(self.next_seq", "where its file's runs begin, from what it keeps of it: not a read"),
+    ("pub fn plan_page(&self", "self.entries.binary_search_by_key(&seq", "a run's place in memory, and the length of its line, from what it keeps: not a read"),
+    ("pub fn plan_page(&self", "self.lines.binary_search_by_key(&seq", "a line's length in its file, from what it keeps of it: not a read"),
+    ("fn read_unnoted(self", "kept.into_iter().rev().flatten()", "the segments' runs a page holds, read already, given oldest first: not a read"),
     ("fn read_unnoted(self", "let Ok(line) = std::str::from_utf8(&buf)", "bytes that aren't text are damage, as a line that doesn't open: left out, as the log leaves it out as it opens"),
     ("fn read_unnoted(self", "Err(_) => continue", "a line cut short or changed: left out, as the log leaves it out as it opens; one whose key is missing is an error before it"),
 ];
