@@ -3,7 +3,7 @@
 // (`GET /deployments/<slug>/changes`, changes.rs). A restore or a deploy that moved it between two
 // runs is a row of its own, so each value follows from the one below it.
 
-import { formatValue } from "./diagnostics";
+import { formatted, shownText } from "./shown";
 import type { WValue } from "./holon";
 import type { CellChange, CellHistory, VersionEntry } from "./server";
 
@@ -21,8 +21,9 @@ export type CellRow = {
   failed: boolean;
 };
 
-/** A value as the history shows it; `(none)` for a cell not set, an item not there. */
-export const shown = (v: WValue | null | undefined) => (v === null || v === undefined ? "(none)" : formatValue(v));
+/** A value as the history shows it, cut as every pane cuts one (shown.tsx); `(none)` for a cell
+ *  not set, an item not there. */
+export const shown = (v: WValue | null | undefined) => (v === null || v === undefined ? "(none)" : shownText(formatted(v)));
 
 /** What the history is of, as the language writes it: `state.moves`, `balances["a"]`, `balances`. */
 export function cellName(h: Pick<CellHistory, "name" | "item" | "collection">): string {

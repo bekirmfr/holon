@@ -309,7 +309,11 @@ A deployed flow has a page of its own (`#pulse`): its name and state, **Pause**,
   triggers: `Http :8156`, `every 2s`, `on file inbox`, `action reset`); what it may do, since
   which version and approved by whom; its latest runs; its versions; and its actions, each with
   its box and **run** ([Actions](actions.md)).
-- **Runs**: its runs, newest first; one opens on a page of its own, step by step.
+- **Runs**: its runs, newest first; one opens on a page of its own, step by step. A value there
+  longer than 4,000 characters (what the run was sent, what it answered, read or wrote) shows its
+  first 4,000 and how much more there is, `… 973 KiB more`, with ⤢ to see it whole; view mode,
+  stepping through a run and the flow's state show values the same way, as the terminal console
+  does.
 - **Logs**: what its flow wrote with `console.log` and the rest, as they come, in a terminal-style
   pane: a time, a level, the run that wrote it (a link to the run), and the text. A filter shows
   warnings or errors only; **Following** keeps reading, and pauses. A run's page shows the lines up

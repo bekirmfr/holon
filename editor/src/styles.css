@@ -353,6 +353,8 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .hl-run__name { color: var(--faint); }
 .hl-run__said { color: var(--body); overflow-wrap: anywhere; white-space: pre-wrap; }
 .hl-run__value { margin: 4px 0 0; padding: 6px 8px; font-size: 11px; color: var(--body); background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What a cut value leaves out, said after the part shown (shown.tsx). */
+.hl-shown__more { color: var(--faint); font-family: inherit; }
 .hl-run__offline pre { padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hl-gantt { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
 .hl-gantt__row { display: grid; grid-template-columns: 160px minmax(0, 1fr) 70px; gap: 8px; align-items: center; font-size: 11px; }

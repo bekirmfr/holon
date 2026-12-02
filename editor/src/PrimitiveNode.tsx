@@ -7,7 +7,8 @@
 import { memo, useState, type CSSProperties } from "react";
 import { Handle, NodeToolbar, Position, useReactFlow, useUpdateNodeInternals, type NodeProps, type Node } from "@xyflow/react";
 import { compatible, familyValues, passesExtraPrimitives, type WParam, type WPort, type WType, type WValue } from "./holon";
-import { formatValue, valueChip } from "./diagnostics";
+import { valueChip } from "./diagnostics";
+import { formatted, Shown, shownText } from "./shown";
 import { METHODS } from "./endpoint";
 
 /** Params with a fixed set of values (crypto.rs in core): picked, never typed, so a node can't
@@ -137,15 +138,31 @@ function PinnedValues({ ports, values, onUnpin }: { ports: WPort[]; values: (WVa
               ×
             </span>
           </div>
-          <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{pretty(values[i] ?? null)}</pre>
+          <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+            <Shown text={pretty(values[i] ?? null)} />
+          </pre>
         </div>
       ))}
     </div>
   );
 }
 
-/** A value laid out to read: JSON-like, indented. */
+// A value laid out once, not at every draw: by the value itself, kept while it is.
+const laidOut = new WeakMap<WValue, string>();
+
+/** A value laid out to read: JSON-like, indented (shown cut, shown.tsx; the Inspector's ⤢ has it
+ *  whole). */
 function pretty(v: WValue | null): string {
+  if (v === null) return "— (no value)";
+  let s = laidOut.get(v);
+  if (s === undefined) {
+    s = layOut(v);
+    laidOut.set(v, s);
+  }
+  return s;
+}
+
+function layOut(v: WValue): string {
   const plain = (x: WValue): unknown => {
     switch (x.type) {
       case "Record":
@@ -160,7 +177,7 @@ function pretty(v: WValue | null): string {
         return x.value;
     }
   };
-  return v === null ? "— (no value)" : JSON.stringify(plain(v), null, 2);
+  return JSON.stringify(plain(v), null, 2);
 }
 
 export type PrimitiveNodeType = Node<PrimitiveData, "primitive">;
@@ -608,7 +625,7 @@ function PrimitiveNodeImpl({ id, data, selected }: NodeProps<PrimitiveNodeType>)
                   <span
                     data-overlay
                     className="nodrag"
-                    title={v ? `${formatValue(v)}\n\nclick to pin the whole value` : "no value"}
+                    title={v ? `${shownText(formatted(v))}\n\nclick to pin the value` : "no value"}
                     onClick={v ? () => togglePin(port.name) : undefined}
                     style={chipStyle(v !== null, pinned.includes(port.name))}
                   >

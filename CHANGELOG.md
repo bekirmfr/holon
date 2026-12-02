@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The editor shows a run's large values in part.** A run's page put every value whole on the
+  page: a run sent and answering a megabyte held two million characters and froze the page for a
+  third of a second each time it opened. Now each value shows its first 4,000 characters and how
+  much more there is (`… 973 KiB more`), as the terminal console does, and ⤢ beside it shows it
+  whole; the same in view mode, stepping through a run, and a flow's state. Who notices: anyone
+  opening runs whose values are long; short values look as they did.
 - **Showing one run reads one run.** `holon runs <slug> --run N`, and an agent's `explain` with a
   run, asked the server for every run after N and picked N out of them. With large runs that
   grew with the run's age: for the oldest of 300 runs of 2.6 MB each it took 34 seconds, a
