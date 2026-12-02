@@ -819,34 +819,63 @@ fn number_text(n: f64) -> String {
 /// one, as a parameter the flow sent would be ([`pg_param`]), and sent as the text it is anywhere
 /// else (`status = 'now'` on a text column). One Postgres gives no type, which a string there would
 /// keep untyped and read as text, is sent as text (`$n::text`).
+///
+/// Which one Postgres gives no type is told by its code alone (42P18), never by its message: the
+/// message is in the server's language (`lc_messages`, which a session can't set without being a
+/// superuser), and says the parameter's number only in words. So where Postgres gives one none,
+/// the strings are made parameters one at a time, in order, each prepared with those before it as
+/// already settled and those after it as written: one Postgres then gives no type is sent as text.
 fn pg_prepare(p: &mut postgres::Client, sql: &str, params: &[Value]) -> Result<(postgres::Statement, Vec<Text>), Failure> {
     let (own, strings) = holon_core::sql::clock_strings(sql).map_err(|e| Failure::said(format!("{sql:?}: {e}")))?;
     let mut as_text = vec![false; strings.len()];
-    let stmt = loop {
+    // `sql` with its first `upto` strings parameters, the rest as written.
+    let with = |upto: usize, as_text: &[bool]| {
         let mut text = String::with_capacity(sql.len());
         let mut kept = 0;
-        for (n, s) in strings.iter().enumerate() {
+        for (n, s) in strings.iter().enumerate().take(upto) {
             text.push_str(&sql[kept..s.at.start]);
             text.push_str(&format!("${}{}", own + n + 1, if as_text[n] { "::text" } else { "" }));
             kept = s.at.end;
         }
         text.push_str(&sql[kept..]);
-        match p.prepare(&text) {
-            Ok(stmt) => break stmt,
-            Err(e) => {
-                // "could not determine data type of parameter $n"
-                let untyped = (e.code() == Some(&postgres::error::SqlState::INDETERMINATE_DATATYPE))
-                    .then(|| pg_said(&e).rsplit('$').next().and_then(|n| n.trim().parse::<usize>().ok()))
-                    .flatten()
-                    .and_then(|n| n.checked_sub(own + 1))
-                    .filter(|&k| k < strings.len() && !as_text[k]);
-                match untyped {
-                    Some(k) => as_text[k] = true,
-                    None => return Err(pg_failed(&e, sql)),
-                }
-            }
+        text
+    };
+    let untyped = |e: &postgres::Error| e.code() == Some(&postgres::error::SqlState::INDETERMINATE_DATATYPE);
+    if strings.is_empty() {
+        let stmt = p.prepare(sql).map_err(|e| pg_failed(&e, sql))?;
+        return pg_args(sql, stmt, params, &[]);
+    }
+    // Each try in a savepoint: a statement Postgres refuses to prepare aborts the transaction the
+    // read or commit runs in, and the next try would be refused for that alone.
+    let mut tried = |text: &str| -> Result<postgres::Statement, postgres::Error> {
+        p.batch_execute("savepoint holon_typed")?;
+        match p.prepare(text) {
+            Ok(stmt) => p.batch_execute("release savepoint holon_typed").map(|_| stmt),
+            Err(e) => p.batch_execute("rollback to savepoint holon_typed; release savepoint holon_typed").and(Err(e)),
         }
     };
+    let stmt = match tried(&with(strings.len(), &as_text)) {
+        Ok(stmt) => stmt,
+        Err(e) if !untyped(&e) => return Err(pg_failed(&e, sql)),
+        Err(_) => {
+            // One of the flow's own parameters has no type: that is the statement's, as written.
+            tried(sql).map_err(|e| pg_failed(&e, sql))?;
+            for k in 0..strings.len() {
+                match tried(&with(k + 1, &as_text)) {
+                    Ok(_) => {}
+                    Err(e) if untyped(&e) => as_text[k] = true,
+                    Err(e) => return Err(pg_failed(&e, sql)),
+                }
+            }
+            tried(&with(strings.len(), &as_text)).map_err(|e| pg_failed(&e, sql))?
+        }
+    };
+    pg_args(sql, stmt, params, &strings)
+}
+
+/// A prepared statement's arguments: the flow's `params`, then `strings` (each written in it that
+/// holds a clock word, sent as a parameter), refused where Postgres reads one as a time.
+fn pg_args(sql: &str, stmt: postgres::Statement, params: &[Value], strings: &[holon_core::sql::ClockString]) -> Result<(postgres::Statement, Vec<Text>), Failure> {
     let takes = stmt.params().len().saturating_sub(strings.len());
     if takes != params.len() {
         return Err(Failure::said(format!("{sql:?} takes {takes} parameters, not {}", params.len())));

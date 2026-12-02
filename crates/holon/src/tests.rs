@@ -14965,6 +14965,51 @@ fn no_string_a_postgres_statement_runs_with_reads_the_clock() {
     assert!(said.contains("the string 'now'") && said.contains("as a timestamptz") && said.contains("(now)"), "{said}");
 }
 
+/// **Guards:** a string written in a Postgres statement that Postgres gives no type (`'now' is not
+/// null`, two such strings compared, one in `json_build_object`) runs as the text it is, whatever
+/// language the server writes its messages in.
+///
+/// **Why:** the server sends such a string as a parameter, and Postgres refuses a parameter it can't
+/// type (42P18); the server then sends it as text. Which parameter that was must be told without
+/// reading Postgres's message, which is in the server's language (`lc_messages`): the test's
+/// database is set to German, French or Spanish where the server has one of them (it says which).
+///
+/// **If it fails:** a statement Postgres runs as written fails as a run sends it, on a server that
+/// doesn't speak English (the parameter's number read from the message's words). Skipped (saying
+/// so) without `HOLON_TEST_POSTGRES`; in English (saying so) where the server has no other
+/// language or the test's user can't set one.
+#[test]
+fn a_string_postgres_gives_no_type_runs_as_the_text_it_is_whatever_language_it_speaks() {
+    use crate::databases::Gather;
+    use crate::engines::Remote;
+    use holon_core::Value;
+    let Some(db) = fresh_databases("pgwords").into_iter().find(|d| d.engine == "postgres") else { return };
+    let mut admin = postgres::Client::connect(&db.admin, postgres::NoTls).unwrap();
+    let speaks = ["de_DE.utf8", "de_DE.UTF-8", "fr_FR.utf8", "fr_FR.UTF-8", "es_ES.utf8", "es_ES.UTF-8"]
+        .into_iter()
+        .find(|lc| admin.batch_execute(&format!("alter database {} set lc_messages = '{lc}'", db.name)).is_ok());
+    let mut check = postgres::Client::connect(&db.url, postgres::NoTls).unwrap();
+    let said = check.prepare("select 1 where $1 is null").err().map(|e| e.as_db_error().map(|d| d.message().to_string()).unwrap_or_default()).unwrap_or_default();
+    eprintln!("the server's messages: {}: {said:?}", speaks.unwrap_or("its own"));
+    if speaks.is_some() {
+        assert!(!said.contains("could not determine"), "the database speaks another language: {said:?}");
+    }
+    let remote = Remote::open(zeroize::Zeroizing::new(db.url.clone())).unwrap();
+    let cases: &[(&str, Value)] = &[
+        ("select 'now' is not null as v", Value::Boolean(true)),
+        ("select 'now' = 'today' as v", Value::Boolean(false)),
+        ("select coalesce('today', 'now') as v", Value::Text("today".into())),
+        ("select json_build_object('a', 'now')::text as v", Value::Text("{\"a\" : \"now\"}".into())),
+        ("select 'x' as w, 'not now' is null as v", Value::Boolean(false)),
+    ];
+    for (sql, want) in cases {
+        let mut g = Gather::new(sql, false, 10, 1 << 20);
+        remote.read(sql, &[], &mut g, std::time::Duration::from_secs(5), 1_800_000_000.0).unwrap_or_else(|e| panic!("{sql}: {e}"));
+        let got = g.out.first().and_then(|r| if let Value::Record(r) = r { r.get("v").cloned() } else { None });
+        assert_eq!(got.as_ref(), Some(want), "{sql}: {:?}", g.out);
+    }
+}
+
 /// **Guards:** a MySQL session answers a time of day meeting a date (`dt > time '10:00'`,
 /// `cast(tm as datetime)`, `coalesce(tm, dt)`, …) with the run's own date, the one its flow reads
 /// as `now`, for its reads and for its commit's check of them alike, and a column's `default
