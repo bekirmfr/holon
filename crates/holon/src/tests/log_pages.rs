@@ -121,8 +121,8 @@ fn asking_for_one_run_moves_one_runs_bytes_wherever_it_is() {
 /// agents' (`holon mcp`), the terminal console's and the web editor's (server.ts, useFlowLog.ts),
 /// and any page asked whole by hand.
 fn callers(p: &Pages) -> Vec<(&'static str, String)> {
-    // The console's (workbench/client.rs): RUNS a flow's pages show, RECENT a row reads.
-    let (runs, recent) = (200, 50);
+    // The console's, as workbench/client.rs makes them.
+    use crate::workbench::client as console;
     let one = |seq| format!("/deployments/pages/log?{}", crate::opscmd::one_run(seq));
     let (old, new) = (p.oldest + 3, p.newest - 3);
     vec![
@@ -134,9 +134,11 @@ fn callers(p: &Pages) -> Vec<(&'static str, String)> {
         ("agent explain, the newest", "/deployments/pages/log?limit=1".into()),
         ("agent call: may it read the steps", "/deployments/pages/log?limit=0".into()),
         ("agent runs", "/deployments/pages/log/heads?limit=200".into()),
-        ("console: a flow's page", format!("/deployments/pages/log?limit={runs}")),
-        ("console: View runs", format!("/deployments/pages/log?limit={runs}")),
-        ("console: a deployment's row", format!("/deployments/pages/log?limit={recent}")),
+        ("console: a flow's page and View runs", console::runs_path("pages")),
+        ("console: the list a viewer sees", console::heads_path("pages", console::RUNS)),
+        ("console: a deployment's row", console::recent_path("pages")),
+        ("console: a run picked (the oldest)", console::run_path("pages", p.oldest)),
+        ("console: a run picked (the newest)", console::run_path("pages", p.newest)),
         ("editor: a run's page", format!("/deployments/pages/log?after={}&through={new}", new - 1)),
         ("editor: the runs beside it", format!("/deployments/pages/log?after={}&through={}&brief=1", new - 2, new + 1)),
         ("editor: the list of runs", "/deployments/pages/log?brief=1".into()),

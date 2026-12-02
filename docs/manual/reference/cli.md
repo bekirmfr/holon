@@ -309,7 +309,10 @@ and shows them again). Under it, as in the web editor, a panel: the runs on its 
 (what it answered, did and called), Errors (when it failed: why, and on which line) and its
 Timeline, whose steps `←`/`→` (or a click on the line under the code) go through, each marked
 in the code and the graph, coloured by what it touches (its data purple, a call outside teal);
-`,` and `.` go to the run before and after. `alt+f`
+`,` and `.` go to the run before and after. As in the web console, a list of runs (a flow's
+page, this panel, each flow's row) holds each run in short, its values cut to their first part,
+and the run you pick is read from the server alone, whole, when you pick it: a flow whose runs
+are large still lists its newest 200. `alt+f`
 formats it, and `ctrl+pgup`/`pgdn` and `ctrl+w` move
 between and close tabs. `:` takes a command (`open <file|slug>`, `new [sample]`, `w [file]`,
 `deploy`, `flow <slug>`, `call`, `restore`, `sessions`, `run`, `pause` or `stop <slug>`,

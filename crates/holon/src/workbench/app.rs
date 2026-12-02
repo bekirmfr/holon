@@ -92,9 +92,12 @@ pub(crate) enum Pending {
 
 pub(crate) struct Runs {
     pub(crate) slug: String,
-    /// Newest first.
+    /// Newest first, each brief (or a head), as the list shows them.
     pub(crate) entries: Vec<Value>,
     pub(crate) sel: usize,
+    /// The run picked, whole, read alone when it was picked (`Client::run`); none when it couldn't
+    /// be read, and the list's then stands in.
+    pub(crate) whole: Option<std::rc::Rc<Value>>,
     pub(crate) view: Option<Result<agent::RunView, String>>,
     /// Which noted line the view is at, among those with notes.
     pub(crate) step: usize,
@@ -113,6 +116,11 @@ pub(crate) enum RunPane {
 }
 
 impl Runs {
+    /// The run picked: whole when it could be read, else as the list holds it.
+    pub(crate) fn picked(&self) -> Option<&Value> {
+        self.whole.as_deref().or_else(|| self.entries.get(self.sel))
+    }
+
     /// Its timeline: the lines (1-based) its statements ran on, in the order they ran; for a run
     /// that recorded no timing, the lines with a value, in order.
     pub(crate) fn steps(&self) -> Vec<u32> {
@@ -142,7 +150,7 @@ impl Runs {
     /// a reason: what it held up says the same). Empty when it didn't.
     pub(crate) fn errors(&self) -> Vec<(Option<u32>, String)> {
         let mut out = vec![];
-        if let Some(e) = self.entries.get(self.sel).and_then(|e| e.get("error")).and_then(Value::as_str) {
+        if let Some(e) = self.picked().and_then(|e| e.get("error")).and_then(Value::as_str) {
             out.push((None, e.to_string()));
         }
         if let Some(Ok(v)) = &self.view {
@@ -1357,11 +1365,11 @@ impl App {
             return self.fail(format!("{name}isn't deployed: deploy it (ctrl+d) to see its runs"));
         };
         let c = self.client.as_ref().unwrap();
-        match c.get(&format!("/deployments/{}/log?limit={}", crate::mcp::seg(&slug), client::RUNS)) {
+        match c.runs_page(&slug) {
             Ok(log) => {
                 let mut entries = log["entries"].as_array().cloned().unwrap_or_default();
                 entries.reverse();
-                let mut runs = Runs { slug, entries, sel: 0, view: None, step: 0, pane: RunPane::Details };
+                let mut runs = Runs { slug, entries, sel: 0, whole: None, view: None, step: 0, pane: RunPane::Details };
                 load_run(c, &mut runs);
                 self.tabs[i].runs = Some(runs);
                 self.typing = false;
@@ -2762,6 +2770,8 @@ fn flow_name(text: &str) -> Option<&str> {
 
 fn load_run(c: &Client, runs: &mut Runs) {
     runs.step = 0;
+    // The run picked, read alone and whole; the list's runs are brief.
+    runs.whole = runs.entries.get(runs.sel).and_then(|e| e["seq"].as_u64()).and_then(|seq| c.run(&runs.slug, seq).ok());
     runs.view = runs.entries.get(runs.sel).map(|e| c.run_view(&runs.slug, e));
     // A run that failed opens on why, as the web editor's does; one that didn't leaves Errors.
     if !runs.errors().is_empty() {

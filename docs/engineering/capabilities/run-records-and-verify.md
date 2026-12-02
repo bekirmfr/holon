@@ -107,7 +107,15 @@ handler's level ([Performance](../themes/performance.md#three-levels-of-record))
 `GET /deployments/<slug>/log` answers a page of runs: those after `after` up to `through`, the
 newest `limit` of them. One run is asked for by its seq alone (`after=N-1&through=N&limit=1`,
 `opscmd::one_run`): `holon runs --run`, an agent's `explain`, the editor's run page (the runs
-either side of it asked brief), so a run costs its own bytes wherever it is among those kept.
+either side of it asked brief), the terminal console's run picked (`Client::run`), so a run costs
+its own bytes wherever it is among those kept.
+
+The lists never ask for whole runs. The web console's ask `brief=1` (or `…/log/heads` where the
+reader may not read a run's steps); so do the terminal console's (`workbench/client.rs`:
+`runs_path` for a flow's page and View runs, falling back to `heads_path`; `recent_path`, heads,
+for each flow's row). Whatever shows one run in full (its detail, its steps over the text, its
+timeline, its error, explain, the graph's newest run) reads it alone with `Client::run`, which
+keeps that one run until another is asked for: never a page of them.
 
 A page of whole runs holds at most `PAGE_BYTES` (16 MiB) of their lines, the newest that fit, and
 always the newest asked for however long it is (`Log::plan_page`): the lengths of the lines in
@@ -355,7 +363,11 @@ Reading the runs (`tests/log_pages.rs`): `asking_for_one_run_moves_one_runs_byte
 (the newest, one in the file, the oldest sealed: the answer and what the server read are one
 run's bytes) and `no_log_page_builds_past_its_bound_for_any_reader` (every reader's request, the
 command line's, the agents', the console's and the editor's, against a small bound: none reads or
-answers past it, and paging by `earlier` gives every run asked for once).
+answers past it, and paging by `earlier` gives every run asked for once). The terminal console,
+driven by its keys (`workbench/tests.rs`): `every_list_of_runs_the_console_reads_is_brief_or_heads`
+(every page and tab of a flow, its row, View runs: each read of runs is brief, heads, or one run
+alone) and `opening_a_run_reads_that_run_alone_and_shows_it_whole` (one read for all of a run's
+tabs, which show its values past where a brief cuts them).
 
 End to end: `a deployment's runs export from view mode and from holon export, and holon verify
 runs each again`, and the `inbox-report`, `log-archive`, `journal`, `drop-box` and `file-audit`

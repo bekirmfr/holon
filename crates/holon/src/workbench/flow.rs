@@ -235,8 +235,20 @@ pub(crate) fn took(ms: f64) -> String {
     }
 }
 
+/// Whether a run failed: its error, or a 5xx; a run as the list of runs says it (`RunHead`, which
+/// carries no error) says so itself.
 pub(crate) fn failed(r: &Value) -> bool {
-    r["error"].is_string() || r["status"].as_u64().is_some_and(|s| s >= 500)
+    r["failed"] == true || r["error"].is_string() || r["status"].as_u64().is_some_and(|s| s >= 500)
+}
+
+/// The run `r` of a list (brief, or a head) whole, read alone ([`Client::run`]) for what shows it
+/// in full; when it can't be read (its steps aren't the caller's), `r` as the list holds it, and
+/// why.
+fn whole(c: &Client, d: &Detail, r: &Value) -> (std::rc::Rc<Value>, Option<String>) {
+    match r["seq"].as_u64().ok_or_else(|| "this run has no number".to_string()).and_then(|seq| c.run(&d.slug, seq)) {
+        Ok(w) => (w, None),
+        Err(e) => (std::rc::Rc::new(r.clone()), Some(e)),
+    }
 }
 
 /// What came in: its method and URL, else what started it.
@@ -605,8 +617,13 @@ impl App {
             // Explained as `holon explain` prints it: its text with each statement's value.
             (Section::Runs, KeyCode::Char('i')) => {
                 let Some(&i) = d.shown_runs(self.filter_of(Page::Flow)).get(sel) else { return };
-                let r = &d.runs[i];
                 let Some(c) = self.client.as_ref() else { return };
+                let Some(seq) = d.runs[i]["seq"].as_u64() else { return };
+                let r = match c.run(slug, seq) {
+                    Ok(r) => r,
+                    Err(e) => return self.fail(e),
+                };
+                let r = r.as_ref();
                 let path = match r["unit"].as_str().filter(|u| !u.is_empty()) {
                     Some(u) => format!("/deployments/{}/text?unit={u}", crate::mcp::seg(slug)),
                     None => format!("/deployments/{}/text", crate::mcp::seg(slug)),
@@ -1304,7 +1321,12 @@ impl CallForm {
 
 fn run_pane(c: &Client, d: &Detail, r: &Value, tab: usize) -> Vec<Row> {
     match tab {
-        0 => run_detail(d, r, &c.summary),
+        0 => {
+            let (r, unread) = whole(c, d, r);
+            let mut rows = run_detail(d, &r, &c.summary);
+            rows.extend(unread.map(|why| text(Tone::Dim, why)));
+            rows
+        }
         1 => match c.run_view(&d.slug, r) {
             Ok(v) => {
                 let mut rows = vec![text(Tone::Dim, v.head.clone())];
@@ -1341,6 +1363,10 @@ fn run_pane(c: &Client, d: &Detail, r: &Value, tab: usize) -> Vec<Row> {
             Err(e) => vec![text(Tone::Bad, e)],
         },
         _ => {
+            let (r, unread) = whole(c, d, r);
+            if let Some(why) = unread {
+                return vec![text(Tone::Bad, why)];
+            }
             let mut rows = vec![];
             if let Some(e) = r["error"].as_str() {
                 rows.push(text(Tone::Head, "It failed"));
@@ -1461,7 +1487,7 @@ fn history_pane(c: &Client, d: &Detail, m: Moment, tab: usize) -> Vec<Row> {
     match tab {
         0 => {
             let mut rows = match m {
-                Moment::Run(i) => run_detail(d, &d.runs[i], &c.summary).into_iter().filter(|r| matches!(r, Row::Field(..))).collect(),
+                Moment::Run(i) => run_detail(d, &whole(c, d, &d.runs[i]).0, &c.summary).into_iter().filter(|r| matches!(r, Row::Field(..))).collect(),
                 Moment::Event(i) => {
                     let e = &d.events[i];
                     let mut rows = vec![
@@ -1498,7 +1524,10 @@ fn history_pane(c: &Client, d: &Detail, m: Moment, tab: usize) -> Vec<Row> {
         },
         _ => match m {
             Moment::Run(i) => {
-                let r = &d.runs[i];
+                let (r, unread) = whole(c, d, &d.runs[i]);
+                if let Some(why) = unread {
+                    return vec![text(Tone::Bad, why)];
+                }
                 let mut rows = vec![text(Tone::Head, "What it read, as the run began")];
                 rows.extend(crate::opscmd::state_lines(&d.slug, &r["state_before"]).into_iter().map(|l| text(Tone::Plain, l)));
                 rows.push(text(Tone::Dim, if r["state_after"].is_string() { "What it left is kept: going back to it (enter) puts it back." } else { "What it left wasn't kept." }));

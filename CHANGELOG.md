@@ -10,9 +10,12 @@
   whole and the runs either side of it brief, where it read all three whole. And the server no
   longer builds a page of whole runs of any size: a page holds at most 16 MiB of them (always at
   least the newest asked for, however long), and says the newest it left out as `earlier`, which
-  `through` asks for next. Who notices: anyone reading runs of flows whose runs are large, on the
-  command line, through an agent or in the terminal console, which shows the newest runs that fit
-  in a page when 200 of them would be more.
+  `through` asks for next. The terminal console now lists runs as the web console does: its
+  lists (a flow's page, View runs, each flow's row) ask for each run in short, and the run you
+  open is read alone, whole, when you open it. Who notices: anyone reading runs of flows whose
+  runs are large, on the command line, through an agent or in the terminal console. With 60 runs
+  of 3 MB, its list of a flow's runs now holds all 60 in 84 KB (half a second), where it asked
+  for 200 whole runs and got the 5 newest that fit in a page, in 15 MB.
 - **The database says whether a string in a statement is the time.** Whether Postgres reads
   `'now'` as the time a statement runs depends on the column beside it: `status = 'now'` on a
   text column is just text, `placed > 'now'` on a time column is the clock. `holon check` can't

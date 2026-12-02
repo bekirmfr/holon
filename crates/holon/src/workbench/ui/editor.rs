@@ -638,7 +638,7 @@ fn draw_run_pane(f: &mut Frame, app: &App, area: Rect) {
         }
         RunPane::Details => {
             let mut lines: Vec<Line> = vec![];
-            if let Some(e) = runs.entries.get(runs.sel) {
+            if let Some(e) = runs.picked() {
                 lines.push(Line::from(Span::styled(agent::run_line(e), Style::new().fg(Color::White))));
             }
             match &runs.view {

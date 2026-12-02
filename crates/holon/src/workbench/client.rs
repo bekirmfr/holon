@@ -3,6 +3,8 @@
 
 use holon_author::agent;
 use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::deploycmd::{self, Staged};
 use crate::mcp::{seg, Api, Body};
@@ -48,7 +50,13 @@ pub(crate) struct Client {
     /// of: each one's hours, median and newest run, the newest runs, and the run logs' chain and
     /// witness. Null when it can't be read; a flow it doesn't cover is read run by run.
     pub(crate) summary: Value,
+    /// The one run shown whole, by its deployment and seq, as [`Client::run`] last read it (or why
+    /// it couldn't): the lists hold runs brief, and a run picked is read alone, whole, once.
+    picked: RefCell<Option<Picked>>,
 }
+
+/// A run read whole: its deployment, its seq, and it (or why it couldn't be read).
+type Picked = (String, u64, Result<Rc<Value>, String>);
 
 /// Each action's answer, or the words of its refusal.
 pub(crate) type Answers = std::collections::HashMap<String, Result<(), String>>;
@@ -117,6 +125,30 @@ pub(crate) struct Point {
 pub(crate) const RUNS: u64 = 200;
 /// How many of its latest runs each deployment's row reads, for its spark and last run.
 pub(crate) const RECENT: u64 = 50;
+
+/// What a flow's pages ask for its runs (its page's Runs and History, the editor's View runs):
+/// each run brief (`recorder::brief`: its values cut to their first part, no timeline), as the
+/// web console lists them. A run picked is read whole on its own ([`Client::run`]).
+pub(crate) fn runs_path(slug: &str) -> String {
+    format!("/deployments/{}/log?brief=1&limit={RUNS}", seg(slug))
+}
+
+/// The same for whoever may not read a run's steps (run.steps): each run as the list of runs says
+/// it (`recorder::RunHead`), never its values.
+pub(crate) fn heads_path(slug: &str, limit: u64) -> String {
+    format!("/deployments/{}/log/heads?limit={limit}", seg(slug))
+}
+
+/// What a deployment's row reads of its latest runs, for its spark and its last run: their heads,
+/// which say when each ran, how long it took and whether it failed, and nothing more.
+pub(crate) fn recent_path(slug: &str) -> String {
+    heads_path(slug, RECENT)
+}
+
+/// What a run picked asks for: that run alone, whole (`opscmd::one_run`).
+pub(crate) fn run_path(slug: &str, seq: u64) -> String {
+    format!("/deployments/{}/log?{}", seg(slug), crate::opscmd::one_run(seq))
+}
 /// A page of a collection: its items, (key, value), and the key the next starts after.
 pub(crate) type Items = (Vec<(String, Value)>, Option<String>);
 
@@ -133,7 +165,7 @@ pub(crate) fn strings(v: &Value, key: &str) -> Vec<String> {
 
 impl Client {
     pub(crate) fn new(api: Box<dyn Api>) -> Client {
-        Client { api, me: None, role: None, deployments: vec![], flows: vec![], activity: vec![], recent: Default::default(), chains: Default::default(), warnings: vec![], access_version: None, can: Default::default(), waiting_runs: vec![], waiting_runs_error: None, proposals: vec![], access_changes: vec![], access_changes_error: None, summary: Value::Null }
+        Client { api, me: None, role: None, deployments: vec![], flows: vec![], activity: vec![], recent: Default::default(), chains: Default::default(), warnings: vec![], access_version: None, can: Default::default(), waiting_runs: vec![], waiting_runs_error: None, proposals: vec![], access_changes: vec![], access_changes_error: None, summary: Value::Null, picked: RefCell::new(None) }
     }
 
     pub(crate) fn server(&self) -> String {
@@ -222,7 +254,7 @@ impl Client {
             if self.recent.get(slug).is_some_and(|(n, _)| *n == runs) {
                 continue;
             }
-            let log = if runs == 0 { None } else { self.get(&format!("/deployments/{}/log?limit={RECENT}", seg(slug))).ok() };
+            let log = if runs == 0 { None } else { self.get(&recent_path(slug)).ok() };
             let read = log.as_ref().map(|l| list(l, "entries")).unwrap_or_default();
             if let Some(l) = &log {
                 self.chains.insert(slug.to_string(), (l["breaks"].as_array().map_or(0, Vec::len), l["head"].as_str().unwrap_or_default().to_string()));
@@ -327,14 +359,10 @@ impl Client {
         let path = format!("/deployments/{}", seg(slug));
         let entry = self.deployment(slug).cloned().ok_or_else(|| format!("nothing named \"{slug}\" is deployed on {}", self.server()))?;
         let manifest = self.get(&format!("{path}/manifest"))?;
-        // A run's steps and values are run.steps' (R55). To whoever holds run.view alone, the list
-        // of runs as /log/heads says it, so the page opens and shows what they hold: the runs,
-        // the log lines, the history; a run's own tabs then say what it can't show.
-        let log = match self.get(&format!("{path}/log?limit={RUNS}")) {
-            Err(e) if e.contains("run.steps") => self.get(&format!("{path}/log/heads?limit={RUNS}"))?,
-            log => log?,
-        };
+        let log = self.runs_page(slug)?;
         let runs = list(&log, "entries");
+        // The run shown whole is read again when it is next shown.
+        self.picked.replace(None);
         let head = log["head"].as_str().unwrap_or_default().to_string();
         let breaks = log["breaks"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
         let events = list(&self.get(&format!("{path}/events"))?, "events");
@@ -367,10 +395,40 @@ impl Client {
         Ok((text.to_string(), at))
     }
 
-    /// What a run did, laid over the text of the version it ran on, compiled here.
+    /// A flow's newest runs, each brief ([`runs_path`]), as its pages list them. A run's steps
+    /// and values are run.steps': to whoever holds run.view alone, the list of runs as
+    /// /log/heads says it, so the page opens and shows what they hold: the runs, the log lines,
+    /// the history; a run's own tabs then say what it can't show.
+    pub(crate) fn runs_page(&self, slug: &str) -> Result<Value, String> {
+        match self.get(&runs_path(slug)) {
+            Err(e) if e.contains("run.steps") => self.get(&heads_path(slug, RUNS)),
+            log => log,
+        }
+    }
+
+    /// Run `seq` of `slug` whole, its steps and values, read alone ([`run_path`]) the first time
+    /// it is asked and kept until another run is: whatever shows one run in full (its detail, its
+    /// steps over the text, its timeline, its error, explain, the editor's View runs) reads it
+    /// here, never from a list, whose runs are brief. One run is kept, never a list of them.
+    pub(crate) fn run(&self, slug: &str, seq: u64) -> Result<Rc<Value>, String> {
+        if let Some((_, _, kept)) = self.picked.borrow().as_ref().filter(|(s, n, _)| s == slug && *n == seq) {
+            return kept.clone();
+        }
+        let read = self.get(&run_path(slug, seq)).and_then(|log| {
+            let entry = log["entries"].as_array().and_then(|e| e.iter().find(|r| r["seq"].as_u64() == Some(seq))).cloned();
+            entry.map(Rc::new).ok_or_else(|| format!("run #{seq} of {slug} isn't kept any more"))
+        });
+        self.picked.replace(Some((slug.to_string(), seq, read.clone())));
+        read
+    }
+
+    /// What a run did, laid over the text of the version it ran on, compiled here: the run read
+    /// whole ([`Client::run`]), whatever list `entry` came from.
     pub(crate) fn run_view(&self, slug: &str, entry: &Value) -> Result<agent::RunView, String> {
-        let query = entry.get("unit").and_then(Value::as_str).filter(|u| !u.is_empty()).map(|u| format!("?unit={u}")).unwrap_or_default();
-        agent::run_view(slug, &crate::mcp::kept_document(self.api.as_ref(), slug, &query)?, entry)
+        let seq = entry["seq"].as_u64().ok_or("this run has no number")?;
+        let whole = self.run(slug, seq)?;
+        let query = whole.get("unit").and_then(Value::as_str).filter(|u| !u.is_empty()).map(|u| format!("?unit={u}")).unwrap_or_default();
+        agent::run_view(slug, &crate::mcp::kept_document(self.api.as_ref(), slug, &query)?, &whole)
     }
 
     /// Start, pause or stop a deployment; `from` starts a stopped one from a session's state.
