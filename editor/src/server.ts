@@ -1513,15 +1513,18 @@ export async function getLog(
   return asJson(res);
 }
 
-/** Run `seq` whole, and the runs either side of it (whole too, for its page's links), read by
- *  their seqs (`after=seq-2&through=seq+1`): never more, however many runs came after it. `run` is
- *  null when the log no longer keeps it. */
+/** Run `seq` whole, read alone by its seq (`after=seq-1&through=seq`), however many runs came
+ *  after it; and the runs either side of it, for its page's links, brief (`after=seq-2&through=seq+1`):
+ *  one run's record, never three. `run` is null when the log no longer keeps it. */
 export async function getRun(slug: string, seq: number): Promise<{ run: LogEntry | null; before: number | null; after: number | null; head: string }> {
-  const { entries, head } = await getLog(slug, seq > 1 ? seq - 2 : undefined, { through: seq + 1 });
+  const [{ entries, head }, beside] = await Promise.all([
+    getLog(slug, seq > 0 ? seq - 1 : undefined, { through: seq }),
+    getLog(slug, seq > 1 ? seq - 2 : undefined, { through: seq + 1, brief: true }),
+  ]);
   return {
     run: entries.find((e) => e.seq === seq) ?? null,
-    before: entries.filter((e) => e.seq < seq).pop()?.seq ?? null,
-    after: entries.find((e) => e.seq > seq)?.seq ?? null,
+    before: beside.entries.filter((e) => e.seq < seq).pop()?.seq ?? null,
+    after: beside.entries.find((e) => e.seq > seq)?.seq ?? null,
     head,
   };
 }

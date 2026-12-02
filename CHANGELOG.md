@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Showing one run reads one run.** `holon runs <slug> --run N`, and an agent's `explain` with a
+  run, asked the server for every run after N and picked N out of them. With large runs that
+  grew with the run's age: for the oldest of 300 runs of 2.6 MB each it took 34 seconds, a
+  770 MB answer and 12 GB of the server's memory. Now each asks for run N alone, and it costs
+  the same whether it is the newest run or the oldest kept. The editor's run page reads the run
+  whole and the runs either side of it brief, where it read all three whole. And the server no
+  longer builds a page of whole runs of any size: a page holds at most 16 MiB of them (always at
+  least the newest asked for, however long), and says the newest it left out as `earlier`, which
+  `through` asks for next. Who notices: anyone reading runs of flows whose runs are large, on the
+  command line, through an agent or in the terminal console, which shows the newest runs that fit
+  in a page when 200 of them would be more.
 - **The database says whether a string in a statement is the time.** Whether Postgres reads
   `'now'` as the time a statement runs depends on the column beside it: `status = 'now'` on a
   text column is just text, `placed > 'now'` on a time column is the clock. `holon check` can't

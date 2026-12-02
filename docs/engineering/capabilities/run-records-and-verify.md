@@ -102,6 +102,25 @@ from the file and segments with it released (`Wanted::read`)
 **Synced** as [G1](../themes/resilience.md#g1-an-answered-strict-run-is-on-disk) says, at the
 handler's level ([Performance](../themes/performance.md#three-levels-of-record)).
 
+### Reading the runs
+
+`GET /deployments/<slug>/log` answers a page of runs: those after `after` up to `through`, the
+newest `limit` of them. One run is asked for by its seq alone (`after=N-1&through=N&limit=1`,
+`opscmd::one_run`): `holon runs --run`, an agent's `explain`, the editor's run page (the runs
+either side of it asked brief), so a run costs its own bytes wherever it is among those kept.
+
+A page of whole runs holds at most `PAGE_BYTES` (16 MiB) of their lines, the newest that fit, and
+always the newest asked for however long it is (`Log::plan_page`): the lengths of the lines in
+memory and in the file are kept, so those are planned under the lock; a sealed segment's are
+known as it is read, a line at a time (`each_segment_line`), the newest segment first, holding no
+more of it than what is left of the page. A page that leaves runs out names the newest of them,
+`earlier`, and `through=<earlier>` asks for the next. A brief page (`brief=1`) and the list of
+runs (`…/log/heads`) make each run short as it is read (`Wanted::read_each`), one whole at a time.
+The page is written as the answer directly, never made a JSON value first. Before, a page held
+whatever it was asked for: parsed, made a value and written, about sixteen times its lines in
+memory, and `holon runs --run N` asked for every run after N (12 GB of the server's memory for the
+oldest of 300 runs of 2.6 MB).
+
 ### The witness
 
 With `--export-heads URL` (or `HOLON_EXPORT_HEADS`; https, or http to this machine), each new head
@@ -276,6 +295,10 @@ and in the deploy dialog (`ReplayRuns.tsx`); the sample `price-rules` is the flo
 - **An unrecorded run leaves no entry** ([G8](../themes/resilience.md#g8-an-unrecorded-run-leaves-no-entry-failed-or-not-and-is-counted)),
   so verify can say nothing of it; a run that panics leaves none either (G3).
 - **Exports are whole**: one JSON value made in memory; nothing streams or exports incrementally.
+  A replay reads every run the log keeps to replay its recent ones. Neither is bounded as a page
+  of `…/log` is.
+- **The terminal console lists whole runs** (`…/log?limit=200`, and 50 for a deployment's row):
+  past `PAGE_BYTES` it shows the newest that fit.
 - **What only the chain holds** (`NOT_HELD`, audit R26): when a run began and took, when each
   step did, its session, its commit's cell and number, its tries, who called it and the grant it
   ran under (by hash) are the server's account; none is made by running the run again, so each is
@@ -327,6 +350,12 @@ such action, nothing changed), `a_replay_answers_a_request_the_run_sent_and_cant
 `a_replay_cant_tell_a_run_that_computes_with_a_secret` (and is told one that passes it along);
 `a_replay_is_bounded_whatever_the_version_does` (the grant's requests, the deadline and what it
 didn't reach, two at once) and `a_replayed_run_goes_no_further_than_what_it_missed`.
+
+Reading the runs (`tests/log_pages.rs`): `asking_for_one_run_moves_one_runs_bytes_wherever_it_is`
+(the newest, one in the file, the oldest sealed: the answer and what the server read are one
+run's bytes) and `no_log_page_builds_past_its_bound_for_any_reader` (every reader's request, the
+command line's, the agents', the console's and the editor's, against a small bound: none reads or
+answers past it, and paging by `earlier` gives every run asked for once).
 
 End to end: `a deployment's runs export from view mode and from holon export, and holon verify
 runs each again`, and the `inbox-report`, `log-archive`, `journal`, `drop-box` and `file-audit`

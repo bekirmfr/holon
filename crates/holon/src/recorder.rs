@@ -1671,12 +1671,58 @@ pub(crate) enum NotGivenUp {
 }
 
 fn read_segment(path: &Path) -> std::io::Result<String> {
-    let slug = path.parent().map(slug_of).unwrap_or_default();
-    let bytes = crate::at_rest::disk::read(path)?;
-    let gz = LineSeal::of(&slug, role::LOG).open_file(&role::segment(&slug), &bytes)?;
+    let gz = segment_gz(path)?;
     let mut text = String::new();
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&gz[..]), &mut text)?;
     Ok(text)
+}
+
+/// The segment at `path` read and opened: its lines gzipped, as [`write_segment`] made them.
+fn segment_gz(path: &Path) -> std::io::Result<zeroize::Zeroizing<Vec<u8>>> {
+    let slug = path.parent().map(slug_of).unwrap_or_default();
+    let bytes = crate::at_rest::disk::read(path)?;
+    LineSeal::of(&slug, role::LOG).open_file(&role::segment(&slug), &bytes)
+}
+
+/// The lines of the segment at `path` that `picks` names (each its place in it, oldest first, and
+/// its run's seq), opened, to `f` with that seq: read a line at a time, as it is inflated, never
+/// the segment whole (a hundred runs of megabytes each, to read one of them).
+fn each_segment_line(path: &Path, picks: &[(usize, u64)], mut f: impl FnMut(u64, &str)) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let Some(&(last, _)) = picks.last() else { return Ok(()) };
+    let gz = segment_gz(path)?;
+    let mut reader = std::io::BufReader::new(flate2::read::GzDecoder::new(&gz[..]));
+    let (mut line, mut wanted) = (String::new(), picks.iter().peekable());
+    for i in 0..=last {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        while let Some(&&(at, seq)) = wanted.peek() {
+            if at > i {
+                break;
+            }
+            wanted.next();
+            if at == i {
+                let text = line.strip_suffix('\n').unwrap_or(&line);
+                f(seq, text.strip_suffix('\r').unwrap_or(text));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's: the bytes of runs' lines a read of a log's runs parsed or copied, on this thread
+    /// (`GET …/log`'s page, [`PAGE_BYTES`]).
+    pub(crate) static BUILT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts `n` bytes of a run's line read whole, for a test ([`BUILT`]).
+fn count_built(_n: usize) {
+    #[cfg(test)]
+    BUILT.with(|b| b.set(b.get() + _n as u64));
 }
 
 /// `lines` gzipped into a segment beside the file at `file`, written aside and synced (renamed in
@@ -1920,6 +1966,56 @@ pub struct Wanted {
     /// keeps (a read of them that goes through takes the note away).
     notes: Option<(Place, String)>,
     whole: bool,
+    /// How much of what is asked for a page holds ([`Log::plan_page`]).
+    page: Page,
+}
+
+/// How much a read of a log's runs holds ([`Log::plan_page`]): unbounded, or a page of at most so
+/// many bytes of their lines.
+#[derive(Debug, Clone, Copy)]
+struct Page {
+    /// Whether the page is bounded by bytes.
+    bounded: bool,
+    /// The bytes of the sealed runs' lines it may read yet, the newest first: what those in memory
+    /// and in the file left of the page.
+    sealed_budget: u64,
+    /// Whether a run of the file's or memory's is on the page: else the newest sealed one is, however
+    /// long it is.
+    some: bool,
+    /// The newest run asked for it leaves out, known as it was planned.
+    earlier: Option<u64>,
+}
+
+#[cfg(test)]
+impl Page {
+    /// Every run asked for, unbounded.
+    const ALL: Page = Page { bounded: false, sealed_budget: u64::MAX, some: false, earlier: None };
+}
+
+/// The most of a log's lines one page of its runs reads whole (`GET /deployments/<slug>/log`): 16
+/// MiB, as a run reads from databases by default (`max_db_read_bytes`) and a feed's websocket message
+/// holds at most (ws.rs). What the page then holds, its runs parsed and written as the answer, is
+/// a few times that, and the answer is within the 64 MiB an agent's client reads of one (mcp.rs).
+/// A run longer than it is read alone, as its own page. Asking for more gives the newest that fit
+/// and, as `earlier`, the newest left out: `through` it asks for the next page.
+pub(crate) const PAGE_BYTES: u64 = 16 << 20;
+
+/// The bound a page of whole runs is read to ([`PAGE_BYTES`]); a test's own on its thread, so a
+/// page past it shows with runs of kilobytes.
+#[cfg(not(test))]
+pub(crate) fn page_bytes() -> u64 {
+    PAGE_BYTES
+}
+
+#[cfg(test)]
+pub(crate) fn page_bytes() -> u64 {
+    PAGE_BYTES_HERE.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's [`page_bytes`] on its thread.
+    pub(crate) static PAGE_BYTES_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(PAGE_BYTES) };
 }
 
 /// Where a run's line is in a log's file: its offset, its length, and the run's seq.
@@ -1939,6 +2035,23 @@ impl Wanted {
         self.read_if(|_| true)
     }
 
+    /// The runs, as `read` gives them, and the newest asked for that the page leaves out, if any
+    /// ([`Log::plan_page`]): older than every run on it.
+    pub fn read_page(self) -> std::io::Result<(Vec<LogEntry>, Option<u64>)> {
+        let mut out = Vec::new();
+        let earlier = self.read_each(|e| out.push(e))?;
+        Ok((out, earlier))
+    }
+
+    /// The runs, oldest first, each given to `f` as it is read, none of the others held meanwhile
+    /// (but those the page holds of a sealed segment, read before they are given): what lists
+    /// them shortened (a run's head, a brief) holds one run whole at a time. The newest asked
+    /// for that the page leaves out, as [`read_page`](Wanted::read_page).
+    pub fn read_each(mut self, f: impl FnMut(LogEntry)) -> std::io::Result<Option<u64>> {
+        let (notes, whole) = (self.notes.take(), self.whole);
+        noted(notes, self.read_unnoted(|_| true, f), whole)
+    }
+
     /// As `read`, parsing only the file's lines `keep` says may hold what is looked for.
     ///
     /// An error, never fewer runs, when what holds them is there and can't be read: what was
@@ -1948,30 +2061,75 @@ impl Wanted {
     /// outside holon) is left out, as the log leaves it out as it opens.
     fn read_if(mut self, keep: impl Fn(&str) -> bool) -> std::io::Result<Vec<LogEntry>> {
         let (notes, whole) = (self.notes.take(), self.whole);
-        noted(notes, self.read_unnoted(keep), whole)
+        let mut out = Vec::new();
+        noted(notes, self.read_unnoted(keep, |e| out.push(e)), whole)?;
+        Ok(out)
     }
 
-    /// [`read_if`](Wanted::read_if), its outcome noted by it.
-    fn read_unnoted(self, keep: impl Fn(&str) -> bool) -> std::io::Result<Vec<LogEntry>> {
+    /// [`read_if`](Wanted::read_if), its outcome noted by it, each run given to `f`; the newest
+    /// asked for that the page leaves out.
+    fn read_unnoted(self, keep: impl Fn(&str) -> bool, mut f: impl FnMut(LogEntry)) -> std::io::Result<Option<u64>> {
         use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
         if let Some(e) = self.failed {
             return Err(e);
         }
-        let mut out = Vec::new();
-        for (path, picks) in self.sealed {
-            let text = match read_segment(&path) {
-                Ok(text) => text,
-                // A segment let go of since: its runs are no longer kept.
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(reading(format!("its sealed segment {} can't be read", segment_name(&path)), e)),
-            };
-            let lines: Vec<&str> = text.lines().collect();
-            for (i, seq) in picks {
-                let Some(line) = lines.get(i) else { continue };
-                if !keep(line) {
-                    continue;
+        let mut page = self.page;
+        let segment_unread = |path: &Path, e: Error| reading(format!("its sealed segment {} can't be read", segment_name(path)), e);
+        if page.bounded {
+            // The newest segment first, what is left of the page spent on its newest runs; those
+            // kept read whole, then given oldest first.
+            let mut kept: Vec<Vec<(u64, String)>> = Vec::new();
+            let segments = self.sealed.into_iter().rev();
+            for (path, picks) in segments {
+                if page.sealed_budget == 0 && page.some {
+                    page.earlier = picks.last().map(|(_, seq)| *seq);
+                    break;
                 }
-                out.extend(run_of(line, seq));
+                let mut held: VecDeque<(u64, String)> = VecDeque::new();
+                let mut bytes = 0u64;
+                let mut dropped = None;
+                let read = each_segment_line(&path, &picks, |seq, line| {
+                    if !keep(line) {
+                        return;
+                    }
+                    bytes += line.len() as u64;
+                    held.push_back((seq, line.to_string()));
+                    while bytes > page.sealed_budget && (held.len() > 1 || page.some) {
+                        let Some((seq, line)) = held.pop_front() else { break };
+                        bytes -= line.len() as u64;
+                        dropped = Some(seq);
+                    }
+                });
+                match read {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) => return Err(segment_unread(&path, e)),
+                }
+                page.some |= !held.is_empty();
+                page.sealed_budget = page.sealed_budget.saturating_sub(bytes);
+                kept.push(held.into());
+                if dropped.is_some() {
+                    page.earlier = dropped;
+                    break;
+                }
+            }
+            for (seq, line) in kept.into_iter().rev().flatten() {
+                count_built(line.len());
+                run_of(&line, seq).into_iter().for_each(&mut f);
+            }
+        } else {
+            for (path, picks) in &self.sealed {
+                let read = each_segment_line(path, picks, |seq, line| {
+                    if keep(line) {
+                        count_built(line.len());
+                        run_of(line, seq).into_iter().for_each(&mut f);
+                    }
+                });
+                match read {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) => return Err(segment_unread(path, e)),
+                }
             }
         }
         if let Some((mut file, at)) = self.file {
@@ -1997,11 +2155,12 @@ impl Wanted {
                 if !keep(&line) {
                     continue;
                 }
-                out.extend(run_of(&line, seq));
+                count_built(line.len());
+                run_of(&line, seq).into_iter().for_each(&mut f);
             }
         }
-        out.extend(self.memory);
-        Ok(out)
+        self.memory.into_iter().for_each(f);
+        Ok(page.earlier)
     }
 }
 
@@ -3254,12 +3413,56 @@ impl Log {
     /// newest `limit` of those. A page asking for one run by its seq (and the runs beside it) reads
     /// those alone, however many came after it.
     pub fn plan_through(&self, after: Option<u64>, through: Option<u64>, limit: usize) -> Wanted {
+        self.plan_page(after, through, limit, u64::MAX)
+    }
+
+    /// [`plan_through`](Self::plan_through) for a page of at most `most_bytes` of the runs' lines
+    /// (as kept: the line in memory or in the file, a sealed segment's opened): the newest of those
+    /// asked for that fit, and always the newest of them, however long it is, so any one run can be
+    /// read. What a page holds of the runs, parsed and answered as JSON, is a few times their lines
+    /// (`GET …/log`, [`PAGE_BYTES`]): a page asking for runs many megabytes long, hundreds of them,
+    /// built gigabytes. The runs it leaves out, by `limit` or by bytes, are older than every run it
+    /// holds; `earlier` says the newest of them (`Wanted::read_page`), for the next page to ask
+    /// `through` it.
+    pub fn plan_page(&self, after: Option<u64>, through: Option<u64>, limit: usize, most_bytes: u64) -> Wanted {
         let wanted = |seq: u64| after.is_none_or(|a| seq > a) && through.is_none_or(|t| seq <= t);
         let newer = self.kept.iter().filter(|(seq, ..)| wanted(*seq));
         let n = newer.clone().count();
-        let from = newer.clone().nth(n.saturating_sub(limit)).map_or(u64::MAX, |(seq, ..)| *seq);
-        let memory: Vec<LogEntry> = self.entries.iter().filter(|e| e.seq >= from && wanted(e.seq)).cloned().collect();
+        let mut from = newer.clone().nth(n.saturating_sub(limit)).map_or(u64::MAX, |(seq, ..)| *seq);
+        // The newest left out by `limit`.
+        let mut earlier = n.checked_sub(limit.saturating_add(1)).and_then(|i| newer.clone().nth(i)).map(|(seq, ..)| *seq);
         let in_memory_from = self.entries.front().map_or(u64::MAX, |e| e.seq);
+        // By bytes, the newest first: those in memory and in the file, whose lines' lengths it
+        // keeps; a sealed run's is known as its segment is read, which spends what is left
+        // (`sealed_budget`).
+        let (mut used, mut some, mut sealed_budget) = (0u64, false, most_bytes);
+        for seq in newer.clone().map(|(seq, ..)| *seq).filter(|seq| *seq >= from).collect::<Vec<_>>().into_iter().rev() {
+            let len = if seq >= in_memory_from {
+                self.entries.binary_search_by_key(&seq, |e| e.seq).ok().and_then(|i| self.entry_lines.get(i).copied())
+            } else {
+                self.lines.binary_search_by_key(&seq, |l| l.seq).ok().map(|i| self.lines[i].len)
+            };
+            let Some(len) = len.map(|l| l as u64) else {
+                sealed_budget = most_bytes.saturating_sub(used);
+                break;
+            };
+            if some && used.saturating_add(len) > most_bytes {
+                (from, earlier, sealed_budget) = (seq + 1, Some(seq), 0);
+                break;
+            }
+            (used, some) = (used.saturating_add(len), true);
+            sealed_budget = most_bytes.saturating_sub(used);
+        }
+        let memory: Vec<LogEntry> = self
+            .entries
+            .iter()
+            .zip(&self.entry_lines)
+            .filter(|(e, _)| e.seq >= from && wanted(e.seq))
+            .map(|(e, len)| {
+                count_built(*len);
+                e.clone()
+            })
+            .collect();
         let mut older: Vec<u64> = newer.map(|(seq, ..)| *seq).filter(|seq| *seq >= from && *seq < in_memory_from).collect();
         // Those sealed, by segment: each its place in it.
         let mut sealed: Vec<(PathBuf, Vec<(usize, u64)>)> = Vec::new();
@@ -3298,7 +3501,8 @@ impl Log {
             },
             _ => None,
         };
-        Wanted { memory, file, sealed, line_seal: self.line_seal.clone(), failed, notes: self.notes(), whole: after.is_none() && limit == usize::MAX }
+        let page = Page { bounded: most_bytes != u64::MAX, sealed_budget, some, earlier };
+        Wanted { memory, file, sealed, line_seal: self.line_seal.clone(), failed, notes: self.notes(), whole: after.is_none() && limit == usize::MAX && earlier.is_none(), page }
     }
 
     /// The seq the next entry will get.
@@ -4247,7 +4451,7 @@ mod tests {
         // one past the file's end, are left out.
         let odd = dir.join("odd.jsonl");
         let missing = crate::at_rest::testing::line_of_missing_key(Some((7, "")));
-        let read = |at: Vec<At>| Wanted { memory: Vec::new(), file: Some((std::fs::File::open(&odd).unwrap(), at)), sealed: Vec::new(), line_seal: Some(seal_of(&odd)), failed: None, notes: None, whole: true }.read();
+        let read = |at: Vec<At>| Wanted { memory: Vec::new(), file: Some((std::fs::File::open(&odd).unwrap(), at)), sealed: Vec::new(), line_seal: Some(seal_of(&odd)), failed: None, notes: None, whole: true, page: Page::ALL }.read();
         std::fs::write(&odd, format!("{missing}
 not a sealed line
 ")).unwrap();

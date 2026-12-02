@@ -296,6 +296,12 @@ list or fields of a record, 6 levels deep) and its step-by-step timeline left ou
 `"brief": true`. The web console lists runs brief and reads a run whole when one is opened: a flow
 that builds a page at each step keeps about 170 KB a run, and 200 of them whole are 33 MB.
 
+A page of whole runs holds at most 16 MiB of them: the newest of those asked for that fit, and
+always the newest asked for, however long it is, so one run can always be read alone. A page
+that leaves runs out says the newest of them as `earlier`; asking again with `through` set to it
+gives the next page. `holon runs <slug> --run N` and an agent's `explain` ask for run N alone, so
+it costs the same whether it is the newest run or the oldest kept.
+
 What a role may not do is refused with 403, saying why. A path the control plane has no route for
 is answered 404, once its caller has signed in (401 before).
 

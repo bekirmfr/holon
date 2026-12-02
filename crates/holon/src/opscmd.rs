@@ -617,6 +617,15 @@ pub(crate) fn produced_lines(v: &Value) -> Vec<String> {
     lines
 }
 
+/// The query of `GET …/log` that asks for run `seq` alone, however many runs came after it: what
+/// whatever shows one run asks (`holon runs --run`, the agents' `explain`).
+pub(crate) fn one_run(seq: u64) -> String {
+    match seq.checked_sub(1) {
+        Some(before) => format!("after={before}&through={seq}&limit=1"),
+        None => format!("through={seq}&limit=1"),
+    }
+}
+
 const RUNS_USAGE: &str = "usage: holon runs <slug> [--last N] [--waiting] [--run N] [--json] [--server PORT|URL]
 
   A deployment's runs, oldest first: what started each (its route), its status, how long it took,
@@ -663,8 +672,8 @@ pub(crate) fn runs(args: &[String]) -> i32 {
             eprintln!("{WHO}: --run is a run's number");
             return 2;
         };
-        let after = if seq == 0 { String::new() } else { format!("after={}&", seq - 1) };
-        let log = match cmdline::json(WHO, &args, "GET", &format!("{path}/log?{after}limit=100000"), None) {
+        // That run alone, however many came after it.
+        let log = match cmdline::json(WHO, &args, "GET", &format!("{path}/log?{}", one_run(seq)), None) {
             Ok(v) => v,
             Err(code) => return code,
         };

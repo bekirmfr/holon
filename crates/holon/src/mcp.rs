@@ -926,8 +926,8 @@ fn run_action(api: &dyn Api, slug: &str, name: &str, input: Value) -> Result<Str
 /// statement did; or, where its steps aren't the caller's to read (run.steps, R55), why not and
 /// who gives them, as the server says it.
 fn explains(api: &dyn Api, slug: &str, seq: u64) -> String {
-    let after = if seq == 0 { String::new() } else { format!("after={}&", seq - 1) };
-    match json_of(api, "GET", &format!("/deployments/{}/log?{after}limit=1", seg(slug)), None) {
+    // Asked as the steps are, for none of them (`limit=0`): only whether they may be read.
+    match json_of(api, "GET", &format!("/deployments/{}/log?limit=0", seg(slug)), None) {
         Ok(_) => format!("This was run {seq}: `explain` with run {seq} shows what each statement did."),
         Err(refused) => format!("This was run {seq}. Its steps aren't yours to read: {refused}"),
     }
@@ -1055,10 +1055,10 @@ fn explain(api: &dyn Api, slug: &str, run: Option<u64>) -> Result<String, String
     let log = format!("/deployments/{}/log", seg(slug));
     let entry = match run {
         None => json_of(api, "GET", &format!("{log}?limit=1"), None)?.get("entries").and_then(Value::as_array).and_then(|e| e.last().cloned()),
-        Some(seq) => {
-            let after = if seq == 0 { String::new() } else { format!("after={}&", seq - 1) };
-            json_of(api, "GET", &format!("{log}?{after}limit=100000"), None)?.get("entries").and_then(Value::as_array).and_then(|e| e.iter().find(|e| e.get("seq").and_then(Value::as_u64) == Some(seq)).cloned())
-        }
+        Some(seq) => json_of(api, "GET", &format!("{log}?{}", crate::opscmd::one_run(seq)), None)?
+            .get("entries")
+            .and_then(Value::as_array)
+            .and_then(|e| e.iter().find(|e| e.get("seq").and_then(Value::as_u64) == Some(seq)).cloned()),
     };
     let Some(entry) = entry else {
         return Err(match run {
