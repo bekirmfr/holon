@@ -403,7 +403,9 @@ A removed deployment's records (`tests/removal_records.rs`):
 read and each write to the sealed file, stays within a few runs' lines and the buffers, for runs in
 memory, in the file and sealed) and `a_removed_deployments_records_hold_every_kept_run_and_verify`
 (the archive is the whole log's export byte for byte, holds every kept run and verifies); in
-`at_rest.rs`, `sealing_as_it_is_written_makes_what_sealing_whole_makes`.
+`at_rest.rs`, `a_file_sealed_in_pieces_opens_to_what_was_written`,
+`a_file_sealed_in_pieces_changed_any_way_doesnt_open` and
+`an_export_sealed_whole_before_still_opens`.
 
 End to end: `a deployment's runs export from view mode and from holon export, and holon verify
 runs each again`, and the `inbox-report`, `log-archive`, `journal`, `drop-box` and `file-audit`
