@@ -32,6 +32,7 @@ import type { Inspected } from "./holonText";
 import { useNodeDocs } from "./NodeDocs";
 import { WordSection } from "./InspectorText";
 import { fieldMarks, type MayHere } from "./mayHere";
+import { cut, formatted, Shown, shownText } from "./shown";
 
 const small: CSSProperties = {
   font: "inherit",
@@ -50,7 +51,7 @@ const bad = "var(--bad)";
 const changedBg = "var(--warn-bg)";
 
 const time = (ms: number) => new Date(ms).toLocaleTimeString();
-const show = (v: WValue | null | undefined) => (v === null || v === undefined ? "—" : formatValue(v));
+const show = (v: WValue | null | undefined) => (v === null || v === undefined ? "—" : formatted(v));
 const us = (t: number) => (t >= 1000 ? `${(t / 1000).toFixed(2)}ms` : `${t.toFixed(0)}µs`);
 
 /** An outbound request as one line: `GET https://… → 200`, or `→ blocked_host`. */
@@ -759,7 +760,7 @@ function LogTab({
                   <span style={{ color: dim, width: 22, flexShrink: 0 }}>s{e.session}</span>
                   <span style={{ flex: 1, color: ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
                     {runLabel(e)}
-                    {e.url && e.route ? <span style={{ color: dim }}> · {e.url}</span> : null}
+                    {e.url && e.route ? <span style={{ color: dim }}> · <Shown text={e.url} /></span> : null}
                   </span>
                   <span style={{ width: 56, display: "flex", gap: 3, alignItems: "center", flexShrink: 0, overflow: "hidden" }}>
                     {acts.map((a) => (
@@ -805,14 +806,14 @@ function LogTab({
               {selected ? (
                 <>
                   {selected.url && (
-                    <div style={{ color: ink }}>{selected.method} {selected.url}</div>
+                    <div style={{ color: ink }}><Shown text={`${selected.method ?? ""} ${selected.url}`} /></div>
                   )}
-                  {selected.request && <Field name="request" value={formatValue(selected.request)} rawValue={selected.request} />}
+                  {selected.request && <Field name="request" value={formatted(selected.request)} rawValue={selected.request} />}
                   {selected.sourced.map(([cap, v]) => (
-                    <Field key={cap} name={cap.toLowerCase()} value={formatValue(v)} rawValue={v} />
+                    <Field key={cap} name={cap.toLowerCase()} value={formatted(v)} rawValue={v} />
                   ))}
                   {selected.performed.map((p, i) => (
-                    <Field key={i} name={`did ${p.capability}`} value={formatValue(p.payload)} rawValue={p.payload} />
+                    <Field key={i} name={`did ${p.capability}`} value={formatted(p.payload)} rawValue={p.payload} />
                   ))}
                   {selected.response_body !== null && (
                     <Field name={answeredHead(selected.status)} value={selected.response_body || "(empty)"} rawValue={selected.response_body ? { type: "Text" as const, value: selected.response_body } : undefined} />
@@ -827,7 +828,7 @@ function LogTab({
                     }),
                   )}
                   {(selected.reads ?? []).map((r, i) => (
-                    <Field key={`r${i}`} name="read" value={`${formatValue(r.request)} → ${r.answer ? formatValue(r.answer) : "nothing"}`} />
+                    <Field key={`r${i}`} name="read" value={`${formatted(r.request)} → ${r.answer ? formatted(r.answer) : "nothing"}`} />
                   ))}
                   {(selected.retries ?? 0) > 0 && (
                     <Field name="ran again" value={`${selected.retries}× — what it read changed before it could commit, so it ran again from the new state`} color="var(--warn)" />
@@ -839,7 +840,7 @@ function LogTab({
                     // An approval's decision, said: who approved, or who declined and why; then
                     // each step's decision, a line each, with the binding that let it.
                     const decided = decisionSaid(v);
-                    if (decided === null) return <Field key={name} name={`event ${name}`} value={formatValue(v)} rawValue={v} />;
+                    if (decided === null) return <Field key={name} name={`event ${name}`} value={formatted(v)} rawValue={v} />;
                     return [
                       <Field key={name} name={`approval ${name}`} value={decided} rawValue={v} />,
                       ...decisionsOf(v).map((d, i) => (
@@ -905,18 +906,41 @@ function LogTab({
   );
 }
 
+/** A name and its value, the value cut (shown.tsx): ⤢ opens it whole, as it always does for a
+ *  value, and for any text cut too. */
 function Field({ name, value, color, rawValue }: { name: string; value: string; color?: string; rawValue?: WValue }) {
   const [modalOpen, setModalOpen] = useState(false);
+  const whole: WValue | null = rawValue ?? (cut(value).rest > 0 ? { type: "Text", value } : null);
   return (
     <div style={{ display: "flex", gap: 8 }}>
       {/* A long name (a hash used as a key) wraps within its share instead of crowding out the value. */}
       <span style={{ color: dim, minWidth: 90, maxWidth: "40%", flexShrink: 0, overflowWrap: "anywhere" }}>{name}</span>
-      <span style={{ color: color ?? ink, overflowWrap: "anywhere", whiteSpace: "pre-wrap", flex: 1, minWidth: 0 }}>{value}</span>
-      {rawValue != null && (
+      <span style={{ color: color ?? ink, overflowWrap: "anywhere", whiteSpace: "pre-wrap", flex: 1, minWidth: 0 }}>
+        <Shown text={value} />
+      </span>
+      {whole != null && (
         <button onClick={() => setModalOpen(true)} style={{ ...small, padding: "0px 4px", fontSize: 10, lineHeight: 1.4, flexShrink: 0 }} title="view value">⤢</button>
       )}
-      {modalOpen && rawValue != null && <ValueModal value={rawValue} portName={name} onClose={() => setModalOpen(false)} />}
+      {modalOpen && whole != null && <ValueModal value={whole} portName={name} onClose={() => setModalOpen(false)} />}
     </div>
+  );
+}
+
+/** A value's text cut (shown.tsx), and ⤢ to see it whole when it was: for the places beside the
+ *  view mode's panes that show a run's values (a run's page, the flow's state). `whole` is the
+ *  value the text was written from; a text alone opens as itself. */
+export function ShownWhole({ text, whole, name }: { text: string; whole?: WValue | null; name: string }) {
+  const [open, setOpen] = useState(false);
+  if (cut(text).rest === 0) return <>{text}</>;
+  const value: WValue = whole ?? { type: "Text", value: text };
+  return (
+    <>
+      <Shown text={text} />{" "}
+      <button onClick={() => setOpen(true)} style={{ ...small, padding: "0px 4px", fontSize: 10, lineHeight: 1.4 }} title="view value">
+        ⤢
+      </button>
+      {open && <ValueModal value={value} portName={name} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -924,10 +948,10 @@ type RunSection = { key: string; value: string; color?: string; rawValue?: WValu
 
 function runSectionsForCompare(e: LogEntry): RunSection[] {
   const s: RunSection[] = [];
-  if (e.url) s.push({ key: `${e.method ?? "GET"} ${e.url}`, value: "" });
-  if (e.request) s.push({ key: "request", value: formatValue(e.request), rawValue: e.request });
-  for (const [cap, v] of e.sourced) s.push({ key: cap.toLowerCase(), value: formatValue(v), rawValue: v });
-  for (const p of e.performed) s.push({ key: `did ${p.capability.toLowerCase()}`, value: formatValue(p.payload), rawValue: p.payload });
+  if (e.url) s.push({ key: shownText(`${e.method ?? "GET"} ${e.url}`), value: "" });
+  if (e.request) s.push({ key: "request", value: formatted(e.request), rawValue: e.request });
+  for (const [cap, v] of e.sourced) s.push({ key: cap.toLowerCase(), value: formatted(v), rawValue: v });
+  for (const p of e.performed) s.push({ key: `did ${p.capability.toLowerCase()}`, value: formatted(p.payload), rawValue: p.payload });
   if (e.response_body !== null) s.push({ key: "answered", value: `${e.status == null ? "" : `${e.status}: `}${e.response_body || "(empty)"}`, rawValue: e.response_body ? { type: "Text" as const, value: e.response_body } : undefined });
   if (e.error) s.push({ key: "error", value: e.error, color: bad });
   const rounds = e.rounds ?? [];
@@ -937,12 +961,12 @@ function runSectionsForCompare(e: LogEntry): RunSection[] {
   }
   const reads = e.reads ?? [];
   if (reads.length > 0) {
-    const lines = reads.map((r) => `${formatValue(r.request)} → ${r.answer ? formatValue(r.answer) : "nothing"}`);
+    const lines = reads.map((r) => `${formatted(r.request)} → ${r.answer ? formatted(r.answer) : "nothing"}`);
     s.push({ key: "read", value: lines.join("\n") });
   }
   if ((e.retries ?? 0) > 0) s.push({ key: "ran again", value: `${e.retries}×`, color: "var(--warn)" });
   if ((e.parked ?? []).length > 0) s.push({ key: "waiting at", value: (e.parked ?? []).join(", "), color: "var(--warn)" });
-  for (const [name, v] of Object.entries(e.events ?? {})) s.push({ key: `event ${name}`, value: formatValue(v), rawValue: v });
+  for (const [name, v] of Object.entries(e.events ?? {})) s.push({ key: `event ${name}`, value: formatted(v), rawValue: v });
   if (e.run_id) s.push({ key: "run", value: `${e.run_id.slice(0, 16)}… · grant ${(e.grant ?? "").slice(0, 12)}…`, color: dim });
   return s;
 }
@@ -993,12 +1017,12 @@ function CompareModal({ a, b, onClose }: { a: LogEntry; b: LogEntry; onClose: ()
             return (
               <div key={key} style={{ display: "grid", gridTemplateColumns: "1fr 110px 1fr", padding: "4px 14px", gap: 8, borderBottom: "1px solid color-mix(in srgb, var(--border) 13%, transparent)", alignItems: "start" }}>
                 <div style={{ color: rowA?.color ?? (rowA ? ink : dim), fontSize: 12, fontFamily: "var(--mono)", whiteSpace: "pre-wrap", wordBreak: "break-word", minHeight: 16, display: "flex", alignItems: "flex-start", gap: 4 }}>
-                  <span style={{ flex: 1 }}>{rowA?.value !== undefined ? (rowA.value || <span style={{ color: dim }}>—</span>) : <span style={{ color: dim }}>—</span>}</span>
+                  <span style={{ flex: 1 }}>{rowA?.value !== undefined ? (rowA.value ? <Shown text={rowA.value} /> : <span style={{ color: dim }}>—</span>) : <span style={{ color: dim }}>—</span>}</span>
                   {rowA?.rawValue && <button onClick={(e) => { e.stopPropagation(); setViewValue({ value: rowA!.rawValue!, name: `${key} · run #${a.seq}` }); }} style={{ ...small, padding: "0px 4px", fontSize: 9, flexShrink: 0, lineHeight: 1.4 }} title="view value">⤢</button>}
                 </div>
                 <div style={{ color: keyColor, fontSize: 10, textAlign: "center", paddingTop: 3, fontWeight: bothPresent ? 600 : 400, wordBreak: "break-word" }}>{key}</div>
                 <div style={{ color: rowB?.color ?? (rowB ? ink : dim), fontSize: 12, fontFamily: "var(--mono)", whiteSpace: "pre-wrap", wordBreak: "break-word", minHeight: 16, display: "flex", alignItems: "flex-start", gap: 4 }}>
-                  <span style={{ flex: 1 }}>{rowB?.value !== undefined ? (rowB.value || <span style={{ color: dim }}>—</span>) : <span style={{ color: dim }}>—</span>}</span>
+                  <span style={{ flex: 1 }}>{rowB?.value !== undefined ? (rowB.value ? <Shown text={rowB.value} /> : <span style={{ color: dim }}>—</span>) : <span style={{ color: dim }}>—</span>}</span>
                   {rowB?.rawValue && <button onClick={(e) => { e.stopPropagation(); setViewValue({ value: rowB!.rawValue!, name: `${key} · run #${b.seq}` }); }} style={{ ...small, padding: "0px 4px", fontSize: 9, flexShrink: 0, lineHeight: 1.4 }} title="view value">⤢</button>}
                 </div>
               </div>
@@ -1180,11 +1204,11 @@ function TimelineTab({
               key={`x${i}`}
               onClick={() => onPickNode(x.id)}
               style={{ display: "flex", gap: 8, alignItems: "center", padding: "2px 0", cursor: "pointer" }}
-              title={line}
+              title={shownText(line)}
             >
               <span style={{ width: 22, textAlign: "right", color: dim }}>↗</span>
               <span style={{ width: 170, color: ok ? ink : bad, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                round {x.round + 1} · {line}
+                round {x.round + 1} · <Shown text={line} />
               </span>
               <div style={{ flex: 1, position: "relative", height: 10, background: "var(--surface-2)", borderRadius: 2 }}>
                 <div
@@ -1555,14 +1579,14 @@ function StateModal({
                       </td>
                       <td style={{ ...cell }}>
                         <div style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
-                          <span style={{ color: ink, flex: 1, fontFamily: "var(--mono)", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{show(beforeVal)}</span>
+                          <span style={{ color: ink, flex: 1, fontFamily: "var(--mono)", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}><Shown text={show(beforeVal)} /></span>
                           {vBtn(beforeVal, k + " · before")}
                         </div>
                       </td>
                       <td style={{ ...cell }}>
                         {moved ? (
                           <div style={{ display: "flex", gap: 4, alignItems: "flex-start" }}>
-                            <span style={{ color: "var(--warn)", flex: 1, fontFamily: "var(--mono)", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{show(afterVal)}</span>
+                            <span style={{ color: "var(--warn)", flex: 1, fontFamily: "var(--mono)", overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}><Shown text={show(afterVal)} /></span>
                             {vBtn(afterVal, k + " · after")}
                           </div>
                         ) : (
@@ -1764,7 +1788,7 @@ function ComponentTab({
             <Field
               key={i}
               name={st.label}
-              value={st.outputs === null ? "(not kept)" : st.outputs.map((o) => (o === null ? "—" : formatValue(o))).join(" · ") + `  ${us(st.us)}`}
+              value={st.outputs === null ? "(not kept)" : st.outputs.map((o) => (o === null ? "—" : formatted(o))).join(" · ") + `  ${us(st.us)}`}
             />
           ))}
         </Section>
@@ -2021,7 +2045,7 @@ function Port({ port, value, ran }: { port: WPort; value: WValue | null | undefi
       </div>
       {ran && (
         <div style={{ color: value === null || value === undefined ? dim : "var(--body)", wordBreak: "break-word", whiteSpace: "pre-wrap" }}>
-          {show(value)}
+          <Shown text={show(value)} />
         </div>
       )}
       {modalOpen && value != null && <ValueModal value={value} portName={port.name} onClose={() => setModalOpen(false)} />}

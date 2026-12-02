@@ -6,12 +6,13 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { CellHistoryInline, useCellHistory } from "./CellHistory";
-import { formatValue } from "./diagnostics";
+import { formatted } from "./shown";
 import { filesWritten } from "./flowFacts";
 import type { WValue } from "./holon";
 import { isCollectionCell } from "./replay";
 import { getCollectionItems, getDeploymentState, ServerError } from "./server";
 import { useFlowLog } from "./useFlowLog";
+import { ShownWhole } from "./ViewPanes";
 
 const PAGE = 20;
 const COLLECTION = "#collection:";
@@ -74,7 +75,9 @@ function ValueRow({ slug, name, item, value, version, counted = false, onOpenRun
     <Fragment>
       <tr>
         <td className="hl-flow__what">{item ?? name}</td>
-        <td className="hl-flow__value">{formatValue(value)}</td>
+        <td className="hl-flow__value">
+          <ShownWhole text={formatted(value)} whole={value} name={item ?? name} />
+        </td>
         <td className="hl-flow__cell-end">
           <button className="hl-cellhistory__open" aria-expanded={open} aria-label={`history of ${item === undefined ? `state.${name}` : `${name}[${JSON.stringify(item)}]`}`} title="the runs that changed it" onClick={() => setOpen(!open)}>
             {label}

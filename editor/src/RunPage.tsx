@@ -8,16 +8,18 @@ import { LogsPane } from "./LogsPane";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { decidedLine, decisionSaid, decisionsOf } from "./decisions";
 import { useDialog } from "./Dialog";
-import { formatValue } from "./diagnostics";
 import type { WValue } from "./holon";
 import { secretUses, witnessed, type Witness } from "./flowFacts";
 import { executionOrder, nodeTimings } from "./replay";
 import type { Route } from "./routes";
 import { answeredHead, field, outside, runLabel, runOutcome, startedBy, text, uncaughtSaid } from "./runs";
 import { downloadRuns, getDeployedDocument, getRun, getSummary, ServerError, type FlowDocument, type LogEntry } from "./server";
+import { formatted } from "./shown";
+import { ShownWhole } from "./ViewPanes";
 import { useKeys } from "./ui/Keys";
 
-const show = (v: WValue | null | undefined) => (v === null || v === undefined ? "—" : formatValue(v));
+// A value as the page writes it, cut to what a pane shows (shown.tsx) where it is put on the page.
+const show = (v: WValue | null | undefined) => (v === null || v === undefined ? "—" : formatted(v));
 const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 const us = (t: number) => (t >= 1000 ? `${(t / 1000).toFixed(2)} ms` : `${t.toFixed(0)} µs`);
 
@@ -146,8 +148,16 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
         <Tile label="did outside" value={`↗${sent} ✎${did}`} />
         {(run.retries ?? 0) > 0 && <Tile label="ran again" value={String(run.retries)} />}
       </div>
-      {run.error && <div className="hl-flow__banner hl-flow__bad">{run.error}</div>}
-      {!run.error && uncaughtSaid(run) && <div className="hl-flow__banner hl-flow__bad">failed: {uncaughtSaid(run)}</div>}
+      {run.error && (
+        <div className="hl-flow__banner hl-flow__bad">
+          <ShownWhole text={run.error} name="error" />
+        </div>
+      )}
+      {!run.error && uncaughtSaid(run) && (
+        <div className="hl-flow__banner hl-flow__bad">
+          failed: <ShownWhole text={uncaughtSaid(run)!} name="failed" />
+        </div>
+      )}
 
       <Section title="Steps">
         {steps.length === 0 ? (
@@ -169,14 +179,18 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
 
       <div className="hl-flow__columns">
         <Section title="In">
-          {run.url && <Line name="request">{`${run.method ?? ""} ${run.url}`}</Line>}
-          {run.request && <Value v={run.request} />}
+          {run.url && (
+            <Line name="request">
+              <ShownWhole text={`${run.method ?? ""} ${run.url}`} name="request" />
+            </Line>
+          )}
+          {run.request && <Value v={run.request} name="request" />}
           {run.body && <Line name="body">{`${run.body.size} bytes, kept by hash ${run.body.hash.slice(0, 12)}`}</Line>}
           {given
             .filter(([, v]) => decisionSaid(v) === null)
             .map(([name, v]) => (
               <Line key={name} name={`event ${name}`}>
-                {show(v)}
+                <ShownWhole text={show(v)} whole={v} name={`event ${name}`} />
               </Line>
             ))}
           <Line name="started by">
@@ -184,8 +198,14 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
           </Line>
         </Section>
         <Section title="Out">
-          {run.response_body !== null ? <Line name={answeredHead(run.status)}>{run.response_body || "(empty)"}</Line> : <p className="hl-flow__note">no answer</p>}
-          {run.outputs.length > 0 && run.response_body === null && run.outputs.map((v, i) => <Value key={i} v={v} />)}
+          {run.response_body !== null ? (
+            <Line name={answeredHead(run.status)}>
+              <ShownWhole text={run.response_body || "(empty)"} name={answeredHead(run.status)} />
+            </Line>
+          ) : (
+            <p className="hl-flow__note">no answer</p>
+          )}
+          {run.outputs.length > 0 && run.response_body === null && run.outputs.map((v, i) => <Value key={i} v={v} name={`output ${i + 1}`} />)}
         </Section>
       </div>
 
@@ -193,10 +213,12 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
         <Section title="Decided">
           {decided.map(([name, v]) => (
             <div key={name} role="group" aria-label={`approval ${name}`}>
-              <Line name={`approval ${name}`}>{decisionSaid(v)}</Line>
+              <Line name={`approval ${name}`}>
+                <ShownWhole text={decisionSaid(v) ?? ""} name={`approval ${name}`} />
+              </Line>
               {decisionsOf(v).map((d, i) => (
                 <Line key={i} name={d.approved ? "✓" : "✗"}>
-                  {decidedLine(d, when)}
+                  <ShownWhole text={decidedLine(d, when)} name={`approval ${name}`} />
                 </Line>
               ))}
             </div>
@@ -208,12 +230,12 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
         <Section title="Read">
           {run.sourced.map(([cap, v]) => (
             <Line key={cap} name={cap.toLowerCase()}>
-              {show(v)}
+              <ShownWhole text={show(v)} whole={v} name={cap.toLowerCase()} />
             </Line>
           ))}
           {(run.reads ?? []).map((r, i) => (
             <Line key={`r${i}`} name={r.file ? "file" : "collection"}>
-              {r.file ? `${r.file.hash.slice(0, 12)} · ${r.file.size} bytes` : `${show(r.request)} → ${show(r.answer)}`}
+              <ShownWhole text={r.file ? `${r.file.hash.slice(0, 12)} · ${r.file.size} bytes` : `${show(r.request)} → ${show(r.answer)}`} name="read" />
             </Line>
           ))}
           {run.sourced.length === 0 && (run.reads ?? []).length === 0 && <p className="hl-flow__note">nothing from outside</p>}
@@ -221,12 +243,12 @@ export function RunDetail({ slug, seq, navigate }: { slug: string; seq: number; 
         <Section title="Did outside">
           {exchanges.map((x, i) => (
             <Line key={`x${i}`} name="↗ sent">
-              {`${text(field(x.request, "method"))} ${text(field(x.request, "url"))} → ${text(field(x.response, "error")) || text(field(x.response, "status"))}`}
+              <ShownWhole text={`${text(field(x.request, "method"))} ${text(field(x.request, "url"))} → ${text(field(x.response, "error")) || text(field(x.response, "status"))}`} name="sent" />
             </Line>
           ))}
           {run.performed.map((p, i) => (
             <Line key={`p${i}`} name={`✎ ${p.capability}`}>
-              {show(p.payload)}
+              <ShownWhole text={show(p.payload)} whole={p.payload} name={p.capability} />
             </Line>
           ))}
           {exchanges.length === 0 && run.performed.length === 0 && <p className="hl-flow__note">nothing</p>}
@@ -305,8 +327,12 @@ function Line({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
-function Value({ v }: { v: WValue | null }) {
-  return <pre className="hl-run__value">{show(v)}</pre>;
+function Value({ v, name }: { v: WValue | null; name: string }) {
+  return (
+    <pre className="hl-run__value">
+      <ShownWhole text={show(v)} whole={v} name={name} />
+    </pre>
+  );
 }
 
 function Fact({ name, children }: { name: string; children: ReactNode }) {
