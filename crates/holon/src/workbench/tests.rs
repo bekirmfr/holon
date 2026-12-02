@@ -1216,7 +1216,7 @@ fn a_run_that_failed_opens_on_why_and_on_which_line() {
         not_run: vec![],
     };
     let entry = serde_json::json!({ "seq": 3, "kind": "request", "method": "GET", "url": "/nearest/kittne", "status": 500, "duration_ms": 2.5, "error": "closest gave nothing" });
-    let mut runs = Runs { slug: "nearest".into(), entries: vec![entry], sel: 0, view: Some(Ok(view)), step: 0, pane: RunPane::Details };
+    let mut runs = Runs { slug: "nearest".into(), entries: vec![entry], sel: 0, whole: None, view: Some(Ok(view)), step: 0, pane: RunPane::Details };
     assert_eq!(runs.errors(), [(None, "closest gave nothing".to_string()), (Some(6), "closest gave nothing: out of fuel".to_string())]);
     assert_eq!(runs.panes(), [RunPane::Details, RunPane::Errors, RunPane::Timeline]);
     runs.pane = RunPane::Errors;
@@ -2097,6 +2097,247 @@ fn the_editor_shows_what_the_server_keeps_only_to_its_grants() {
         }
         let strays: Vec<String> = called.lock().unwrap().iter().filter(|c| !editor.routes.iter().any(|r| crate::surfaces::calls(r, c))).cloned().collect();
         assert!(strays.is_empty(), "the editor called, as {name}, what surfaces.rs's row of editor doesn't name: {strays:?}");
+    }
+}
+
+/// A flow that answers what it is sent: a run's input and answer are as long as what came in.
+const ECHO: &str = "import { action, flow } from \"holon\"\n\nflow(\"echo\")\n\nexport const echo = action((input) => {\n  const said = input.pad\n  return said\n})\n";
+
+/// What the end of each run's input says, past where a brief cuts a text (`recorder::BRIEF_TEXT`).
+const TAIL: &str = "tail_marker_91";
+
+/// The console on a server whose summary can't be read, so each deployment's row reads its own
+/// latest runs, as it does for a flow the summary doesn't cover.
+struct NoSummary(Recorded);
+
+impl Api for NoSummary {
+    fn server(&self) -> String {
+        self.0.server()
+    }
+    fn send(&self, method: &str, path: &str, body: Option<Body>) -> Result<(u16, Vec<u8>), String> {
+        if path.starts_with("/summary") {
+            self.0 .1.lock().unwrap().push(format!("{method} {path}"));
+            return Ok((404, br#"{"error":"no summary here"}"#.to_vec()));
+        }
+        self.0.send(method, path, body)
+    }
+}
+
+/// "echo" deployed from a tab and run `times` times, each sent an input longer than a brief keeps;
+/// the console's calls recorded from then on.
+fn echoed(times: usize) -> (App, std::sync::Arc<crate::sync::Mutex<Vec<String>>>) {
+    // Past what a brief keeps, within what a value shown on a line keeps (agent::show).
+    echoed_with(times, crate::recorder::BRIEF_TEXT + 20)
+}
+
+/// The same, each input `pad` characters long and ending in [`TAIL`].
+fn echoed_with(times: usize, pad: usize) -> (App, std::sync::Arc<crate::sync::Mutex<Vec<String>>>) {
+    let state: &'static AppState = Box::leak(Box::new(test_state()));
+    let calls = std::sync::Arc::new(crate::sync::Mutex::new(vec![]));
+    let mut app = App::new(None);
+    app.attach(Client::new(Box::new(NoSummary(Recorded(InProcess(state, None), std::sync::Arc::clone(&calls))))));
+    tab_with(&mut app, ECHO);
+    ctrl(&mut app, 'd');
+    press(&mut app, KeyCode::Char('t'));
+    press(&mut app, KeyCode::Enter);
+    for i in 0..times {
+        let pad = format!("{i}{}{TAIL}", "p".repeat(pad));
+        let ran = route(state, &req("POST", "/trigger/echo/echo", serde_json::to_vec(&serde_json::json!({ "pad": pad })).unwrap()));
+        let status = ran.status_code;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body_bytes(ran)));
+    }
+    calls.lock().unwrap().clear();
+    (app, calls)
+}
+
+/// The console's reads of a deployment's runs, from what it called: each `GET …/log` and
+/// `…/log/heads`, as (what it is, the call).
+fn run_reads(calls: &[String]) -> Vec<(&'static str, String)> {
+    calls
+        .iter()
+        .filter_map(|c| {
+            let path = c.strip_prefix("GET ")?;
+            let (at, query) = path.split_once('?').unwrap_or((path, ""));
+            let kind = if at.ends_with("/log/heads") {
+                "heads"
+            } else if !at.ends_with("/log") {
+                return None;
+            } else if query.split('&').any(|q| q == "brief=1") {
+                "brief"
+            } else if query.split('&').find_map(|q| q.strip_prefix("through=")).and_then(|s| s.parse::<u64>().ok()).is_some_and(|seq| query == crate::opscmd::one_run(seq)) {
+                "one run"
+            } else {
+                "whole runs"
+            };
+            Some((kind, c.clone()))
+        })
+        .collect()
+}
+
+/// Guards: every list of runs the terminal console reads (a deployment's row on the flows page
+/// and the overview, a flow's page and every section and tab of it, the editor's View runs) asks
+/// for each run brief or as its head, never whole; the only whole run it reads is one run alone,
+/// the one shown, as the web console does.
+/// Why: the console asked a page of 200 whole runs for a flow's page and for View runs, and 50
+/// for each row: with runs of 3 MB, about 600 MB for one list; and since a page of whole runs is
+/// bounded, such a list showed only the few newest runs.
+/// If it fails: a list in `workbench/` asks `…/log` without `brief=1` (use `client::runs_path` or
+/// `recent_path`), or something shows a run from a page of whole runs instead of `Client::run`.
+#[test]
+fn every_list_of_runs_the_console_reads_is_brief_or_heads() {
+    let (mut app, calls) = echoed(3);
+    app.refresh();
+    for page in [Page::Flows, Page::Overview] {
+        app.go(page);
+        screen(&mut app, 200, 50);
+    }
+    app.open_flow("echo");
+    for (section, _) in super::flow::SECTIONS {
+        app.flow_section(section);
+        for row in 0..3 {
+            app.flow.sel[section as usize] = row;
+            for t in 0..super::flow::tabs(section).len().max(1) {
+                app.flow_detail_tab(t);
+                app.flow_load();
+                screen(&mut app, 200, 50);
+            }
+        }
+    }
+    app.flow_section(Section::Runs);
+    app.flow_pick(List::Section, 1);
+    press(&mut app, KeyCode::Char('i'));
+    assert!(matches!(app.modal, Some(Modal::Lines { .. })), "explained: {}", note(&app));
+    app.modal = None;
+    press(&mut app, KeyCode::Enter);
+    assert!(app.tabs[app.tab].runs.is_some(), "View runs: {}", note(&app));
+    for code in [KeyCode::Down, KeyCode::Down, KeyCode::Up] {
+        press(&mut app, code);
+        screen(&mut app, 200, 50);
+    }
+    let reads = run_reads(&calls.lock().unwrap());
+    let whole: Vec<&String> = reads.iter().filter(|(k, _)| *k == "whole runs").map(|(_, c)| c).collect();
+    assert!(whole.is_empty(), "pages of whole runs asked: {whole:?}");
+    for kind in ["brief", "heads", "one run"] {
+        assert!(reads.iter().any(|(k, _)| *k == kind), "no {kind} read among {reads:?}");
+    }
+}
+
+/// Guards: opening a run (its row on a flow's page, in the editor's View runs) reads that run
+/// alone, whole, once for all its tabs; and shows it whole, as before: its answer past where the
+/// list's brief cuts it, its values over the text.
+/// Why: the lists now hold runs brief (their values cut, no timeline), so a run shown from the
+/// list would show less.
+/// If it fails: a run's pane is made from the list's entry instead of `Client::run`, or
+/// `Client::run` keeps no run between tabs, or reads more than the one.
+#[test]
+fn opening_a_run_reads_that_run_alone_and_shows_it_whole() {
+    let (mut app, calls) = echoed(3);
+    app.refresh();
+    app.open_flow("echo");
+    app.flow_section(Section::Runs);
+    let listed = app.detail.as_ref().unwrap().runs.clone();
+    assert!(listed.iter().all(|r| r["brief"] == true && !r.to_string().contains(TAIL)), "the list's runs are brief: {listed:?}");
+    // The oldest first (the newest was read as the section opened on it), then the newest again.
+    let (oldest, newest) = (listed[0]["seq"].as_u64().unwrap(), listed[2]["seq"].as_u64().unwrap());
+    for (row, seq) in [(2, oldest), (0, newest)] {
+        calls.lock().unwrap().clear();
+        app.flow_pick(List::Section, row);
+        let mut shown = vec![];
+        for t in 0..super::flow::tabs(Section::Runs).len() {
+            app.flow_detail_tab(t);
+            shown.push(pane(&app));
+        }
+        let reads = run_reads(&calls.lock().unwrap());
+        assert_eq!(reads, [("one run", format!("GET {}", super::client::run_path("echo", seq)))], "run #{seq}: read alone, once");
+        let detail = format!("{:?}", shown[0]);
+        assert!(detail.contains(&format!("#{seq}")) && detail.contains(TAIL), "run #{seq}: its answer whole: {detail}");
+        assert!(shown[1].iter().any(|r| matches!(r, Row::Code { notes, .. } if notes.iter().any(|n| n.contains(TAIL)))), "run #{seq}: its values over the text: {:?}", shown[1]);
+        assert!(shown[2].iter().any(|r| matches!(r, Row::Bar { .. })), "run #{seq}: its timeline: {:?}", shown[2]);
+    }
+    // The same in the editor's View runs: the run picked, whole.
+    app.flow_pick(List::Section, 1);
+    calls.lock().unwrap().clear();
+    press(&mut app, KeyCode::Enter);
+    let runs = app.tabs[app.tab].runs.as_ref().unwrap_or_else(|| panic!("View runs: {}", note(&app)));
+    let middle = listed[1]["seq"].as_u64().unwrap();
+    assert_eq!(runs.entries[runs.sel]["seq"].as_u64(), Some(middle));
+    assert!(runs.picked().is_some_and(|r| r["brief"].is_null() && r.to_string().contains(TAIL)), "the run picked, whole");
+    assert!(runs.view.as_ref().is_some_and(|v| v.as_ref().is_ok_and(|v| v.notes.values().flatten().any(|n| n.contains(TAIL)))), "its values over the text");
+    let reads = run_reads(&calls.lock().unwrap());
+    // Its list brief; the run it opens on (the newest), then the one picked, each alone.
+    assert!(reads.iter().all(|(k, _)| *k == "brief" || *k == "one run"), "{reads:?}");
+    assert_eq!(reads.last().map(|(_, c)| c.clone()), Some(format!("GET {}", super::client::run_path("echo", middle))), "{reads:?}");
+}
+
+/// The characters a list of screen lines hands the screen.
+fn chars_of(lines: &[ratatui::text::Line]) -> usize {
+    lines.iter().flat_map(|l| l.spans.iter()).map(|s| s.content.chars().count()).sum()
+}
+
+/// Guards: showing a run whose values are megabytes costs about what the pane shows, not the
+/// values' size: every pane that shows a run's values (a flow's Runs and History, each row and
+/// tab; its graph; the editor's View runs, Details and Errors) prepares at most
+/// `flow::SHOWN` characters of any one value, and says how much it left out.
+/// Why: a run answering 1 MB on one line had its Detail wrapped whole at every draw: 14,319
+/// lines, 1.9 s a draw, so moving between such runs with Detail open took seconds a run
+/// (2026-12-02), where Timeline, which shows no such value, was instant.
+/// If it fails: a pane builds a row or a line from a value without `flow::shown` (through
+/// `text`/`field`, `render_rows`, or `run_details`/`run_errors`).
+#[test]
+fn a_runs_values_of_megabytes_cost_what_the_pane_shows() {
+    use super::flow::SHOWN;
+    const MB: usize = 1_000_000;
+    let (mut app, _) = echoed_with(2, MB);
+    app.refresh();
+    app.open_flow("echo");
+    // One value of a pane: what `shown` keeps of it and what it says after it.
+    let most = SHOWN + 64;
+    let mut said_more = false;
+    let mut panes = 0;
+    for section in [Section::Runs, Section::History, Section::Graph] {
+        app.flow_section(section);
+        for row in 0..app.flow_rows() {
+            app.flow.sel[section as usize] = row;
+            for t in 0..super::flow::tabs(section).len() {
+                app.flow_detail_tab(t);
+                app.flow_load();
+                let rows = pane(&app);
+                for r in &rows {
+                    let one = match r {
+                        Row::Text(_, s) | Row::Field(_, s, _) => s.chars().count(),
+                        Row::Code { text, notes, .. } => text.chars().count().max(notes.iter().map(|n| n.chars().count()).max().unwrap_or(0)),
+                        _ => 0,
+                    };
+                    assert!(one <= most, "{section:?} row {row} tab {t}: a row of {one} characters");
+                }
+                let lines = super::ui::render_rows(&rows, 70);
+                let handed = chars_of(&lines);
+                assert!(handed <= rows.len().max(1) * most, "{section:?} row {row} tab {t}: {handed} characters for {} rows", rows.len());
+                said_more |= format!("{rows:?}").contains("KiB more");
+                panes += 1;
+            }
+        }
+    }
+    assert!(panes > 10, "{panes} panes looked at");
+    assert!(said_more, "what is left out of a value is said");
+    // The editor's View runs: each run's Details and Errors.
+    app.flow_section(Section::Runs);
+    press(&mut app, KeyCode::Enter);
+    let n = app.tabs[app.tab].runs.as_ref().unwrap_or_else(|| panic!("View runs: {}", note(&app))).entries.len();
+    assert_eq!(n, 2);
+    for sel in 0..n {
+        app.tabs[app.tab].runs.as_mut().unwrap().sel = sel;
+        app.reload_run(app.tab);
+        let runs = app.tabs[app.tab].runs.as_mut().unwrap();
+        // And as if it had failed saying a megabyte: what it was sent.
+        let mut failed = runs.whole.as_deref().cloned().expect("the run picked, whole");
+        failed["error"] = serde_json::json!(failed["response_body"]);
+        runs.whole = Some(std::rc::Rc::new(failed));
+        let runs = &*runs;
+        for (what, lines) in [("Details", super::ui::run_details(runs)), ("Errors", super::ui::run_errors(runs, 70))] {
+            let handed = chars_of(&lines);
+            assert!(handed <= lines.len().max(1) * most, "View runs, run {sel}, {what}: {handed} characters in {} lines", lines.len());
+        }
     }
 }
 

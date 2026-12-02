@@ -7,7 +7,7 @@ mod access;
 mod admin;
 mod app;
 mod approvals;
-mod client;
+pub(crate) mod client;
 mod diff;
 mod flow;
 mod graph;

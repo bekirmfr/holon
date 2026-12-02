@@ -256,7 +256,8 @@ impl GraphView {
                         rows.push(text(Tone::Dim, "It recorded no value here: Runs shows the whole run over its text.".into()));
                     }
                     rows.extend(code(&|n| v.notes.get(&n).cloned().unwrap_or_default()));
-                    if let Some(e) = entry["error"].as_str() {
+                    // Its error whole, from the run read whole for the view (the list's is cut).
+                    if let Some(e) = c.run(&d.slug, seq).ok().and_then(|w| w["error"].as_str().map(str::to_string)) {
                         rows.push(Row::Field("Failed".into(), e.lines().next().unwrap_or_default().to_string(), Tone::Bad));
                     }
                 }

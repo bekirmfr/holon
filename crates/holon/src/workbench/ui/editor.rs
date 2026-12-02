@@ -14,6 +14,7 @@ use ratatui::Frame;
 use super::{bold, coloured, dim, fit, list, pad, panel, ACCENT, BAD, DARK, DIM, GOOD, PICKED, WARN};
 use crate::workbench::app::{App, Click, HomeRow, List, RunPane, Show, Tab};
 use crate::workbench::client::Client;
+use crate::workbench::flow::shown;
 
 pub(super) fn colour(class: Class) -> Style {
     let c = match class {
@@ -619,48 +620,56 @@ fn draw_run_pane(f: &mut Frame, app: &App, area: Rect) {
     let width = inner.width.saturating_sub(1) as usize;
     match runs.pane {
         RunPane::Timeline => draw_timeline(f, app, inner),
-        RunPane::Errors => {
-            let text = |line: u32| match &runs.view {
-                Some(Ok(v)) => v.text.get(line as usize - 1).map(|l| l.trim().to_string()).unwrap_or_default(),
-                _ => String::new(),
-            };
-            let mut lines = vec![];
-            for (line, why) in runs.errors() {
-                match line {
-                    Some(n) => {
-                        lines.push(Line::from(vec![coloured(format!("line {n}  "), WARN), Span::raw(fit(&text(n), width.saturating_sub(10)))]));
-                        lines.push(Line::from(vec![Span::raw("  "), coloured(why, BAD)]));
-                    }
-                    None => lines.push(Line::from(vec![coloured("failed: ", BAD), Span::raw(why)])),
-                }
+        RunPane::Errors => f.render_widget(Paragraph::new(run_errors(runs, width)).wrap(Wrap { trim: false }), inner),
+        RunPane::Details => f.render_widget(Paragraph::new(run_details(runs)).wrap(Wrap { trim: false }), inner),
+    }
+}
+
+/// The Errors tab of the run picked: why it failed, and on which line; each value as the console
+/// shows one ([`shown`]).
+pub(crate) fn run_errors(runs: &crate::workbench::app::Runs, width: usize) -> Vec<Line<'static>> {
+    let text = |line: u32| match &runs.view {
+        Some(Ok(v)) => v.text.get(line as usize - 1).map(|l| l.trim().to_string()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let mut lines = vec![];
+    for (line, why) in runs.errors() {
+        match line {
+            Some(n) => {
+                lines.push(Line::from(vec![coloured(format!("line {n}  "), WARN), Span::raw(fit(&text(n), width.saturating_sub(10)))]));
+                lines.push(Line::from(vec![Span::raw("  "), coloured(shown(&why).into_owned(), BAD)]));
             }
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
-        }
-        RunPane::Details => {
-            let mut lines: Vec<Line> = vec![];
-            if let Some(e) = runs.entries.get(runs.sel) {
-                lines.push(Line::from(Span::styled(agent::run_line(e), Style::new().fg(Color::White))));
-            }
-            match &runs.view {
-                Some(Ok(v)) => {
-                    if v.no_steps {
-                        lines.push(Line::from(dim("This run recorded no steps: the values are left out.")));
-                    }
-                    for l in &v.after {
-                        let (name, rest) = l.split_once(": ").unwrap_or((l.as_str(), ""));
-                        let colour = if name.starts_with("failed") { BAD } else { ACCENT };
-                        lines.push(Line::from(vec![coloured(format!("{}  ", name.trim_end()), colour), Span::raw(rest.to_string())]));
-                    }
-                    if v.after.is_empty() {
-                        lines.push(Line::from(dim("It answered nothing and did nothing outside: its values are in the code above.")));
-                    }
-                }
-                Some(Err(e)) => lines.push(Line::from(coloured(e.clone(), BAD))),
-                None => lines.push(Line::from(dim("No runs yet: call it, and they show here."))),
-            }
-            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+            None => lines.push(Line::from(vec![coloured("failed: ", BAD), Span::raw(shown(&why).into_owned())])),
         }
     }
+    lines
+}
+
+/// The Details tab of the run picked: what it answered, did and called; each value as the
+/// console shows one ([`shown`]).
+pub(crate) fn run_details(runs: &crate::workbench::app::Runs) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line> = vec![];
+    if let Some(e) = runs.picked() {
+        lines.push(Line::from(Span::styled(shown(&agent::run_line(e)).into_owned(), Style::new().fg(Color::White))));
+    }
+    match &runs.view {
+        Some(Ok(v)) => {
+            if v.no_steps {
+                lines.push(Line::from(dim("This run recorded no steps: the values are left out.")));
+            }
+            for l in &v.after {
+                let (name, rest) = l.split_once(": ").unwrap_or((l.as_str(), ""));
+                let colour = if name.starts_with("failed") { BAD } else { ACCENT };
+                lines.push(Line::from(vec![coloured(format!("{}  ", name.trim_end()), colour), Span::raw(shown(rest).into_owned())]));
+            }
+            if v.after.is_empty() {
+                lines.push(Line::from(dim("It answered nothing and did nothing outside: its values are in the code above.")));
+            }
+        }
+        Some(Err(e)) => lines.push(Line::from(coloured(shown(e).into_owned(), BAD))),
+        None => lines.push(Line::from(dim("No runs yet: call it, and they show here."))),
+    }
+    lines
 }
 
 /// The text a run ran on: what it played lit, the rest dimmed, the step picked marked, and
