@@ -8,6 +8,9 @@
   much more there is (`… 973 KiB more`), as the terminal console does, and ⤢ beside it shows it
   whole; the same in view mode, stepping through a run, and a flow's state. Who notices: anyone
   opening runs whose values are long; short values look as they did.
+- **A run that couldn't write says what it couldn't write.** A request whose database write failed
+  (another program held the file too long, say) or whose state couldn't be kept was answered
+  "a file this flow writes couldn't be written"; it now names the database or the state.
 - **Showing one run reads one run.** `holon runs <slug> --run N`, and an agent's `explain` with a
   run, asked the server for every run after N and picked N out of them. With large runs that
   grew with the run's age: for the oldest of 300 runs of 2.6 MB each it took 34 seconds, a

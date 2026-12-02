@@ -350,7 +350,7 @@ fn a_run_whose_file_fails_names_it_only_as_the_flow_does() {
     std::fs::create_dir_all(&head).unwrap();
     run_action_named(&state, &slug, "bump", json!({}));
     let (error, entry) = last();
-    assert!(error.starts_with(crate::folders::WRITE_FAILED) && error.contains("the state it left"), "the head's row ran: {error}");
+    assert!(error.starts_with(crate::firing::STATE_WRITE_FAILED) && error.contains("the state it left"), "the head's row ran: {error}");
     neither_where_nor_why("the state's head", &entry, &data, &[]);
     nowhere("the state's head", &entry);
 
@@ -678,4 +678,155 @@ fn keys_that_cant_be_written_tell_whoever_rotated_or_forgot_neither_where_nor_wh
     assert_eq!(send("/admin/keys/rotate", serde_json::json!({ "scope": scope })).0, 200, "written again");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(dir.with_extension("root"));
+}
+
+/// A store whose value puts fail while its switch is on: a disk full for a while.
+struct FullWhile(MemStore, Arc<std::sync::atomic::AtomicBool>);
+
+impl Store for FullWhile {
+    fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError> {
+        self.0.put(unit)
+    }
+    fn get(&self, key: &Hash) -> Result<Option<Unit>, StoreError> {
+        self.0.get(key)
+    }
+    fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StoreError::Io(std::io::Error::other("the disk is full")));
+        }
+        self.0.put_value(value)
+    }
+    fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
+        self.0.get_value(key)
+    }
+}
+
+/// Guards: each kind of thing a run fails to write is named as that kind to its caller and in its
+/// record, by every place such a failure is born that a request can reach here: a file past its
+/// folder's cap, a run past its file limits, a folder another run holds past commit_wait (files);
+/// a statement the commit refuses, the database held by another program past commit_wait, and by
+/// another run (databases); a collection's put the store can't take, the state's head that can't
+/// be written (the state); and a file and the state at once (more than one kind, which names
+/// none). Each row's request answers 500 with its kind's sentence, and its record's error starts
+/// with its kind's words and names what failed. Not reached here: a file read changed by another
+/// deployment's run in the last try (a file), and a database whose commit fails after another's
+/// landed (a database); their kinds are given where they are born, in `firing.rs`.
+/// Why: a run whose database was held by another program was told a file couldn't be written:
+/// the answer was picked by the error's first words, and every commit failure but a database's
+/// refusal began with the files' words.
+/// If it fails: the row names the place whose failure is said as another kind: give it its kind
+/// where it is born (`firing::Unwritten`), never a default.
+#[test]
+fn each_kind_of_thing_a_run_fails_to_write_is_named_as_that_kind_to_its_caller_and_in_its_record() {
+    use crate::firing::Unwritten;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = std::env::temp_dir().join(format!("holon-unwritten-{}-{}", std::process::id(), rand::random::<u32>()));
+    let (data, notes) = (dir.join("data"), dir.join("notes"));
+    for d in [&data, &notes] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let full = Arc::new(AtomicBool::new(false));
+    let state = test_state_in(SharedStore::new(Box::new(FullWhile(MemStore::new(), Arc::clone(&full)))), Place::parse(&data.join("deployments.json").to_string_lossy()));
+    let policy = "[grants]\nallow_plain_http = true\nallow_private_addresses = true\n[limits]\nclaim_wait_ms = 50\ncommit_wait_ms = 50\nmax_db_statements = 1\nmax_file_write_bytes = 1000";
+    *state.policy.write().unwrap() = Arc::new(Policy::parse(policy).unwrap());
+    let bound = serde_json::json!({ "name": "notes", "path": notes.display().to_string(), "access": "read-write", "keep": "bytes", "cap": 10 });
+    assert_eq!(route(&state, &req("POST", "/admin/folders", serde_json::to_vec(&bound).unwrap())).status_code, 200);
+    let db = dir.join("shop.db");
+    let bound = serde_json::json!({ "name": "shop", "path": db.display().to_string(), "access": "read-write", "schema": "create table orders (id text primary key)" });
+    assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&bound).unwrap())).status_code, 200);
+    let slug = deploy_text(
+        &state,
+        r#"import { flow, route } from "holon"
+import state from "state"
+import shop from "database:shop"
+import notes from "folder:notes"
+import items from "collection:items"
+
+flow("kinds", { port: 8391 })
+
+route.post("/file", (req) => {
+  notes["n.txt"] = req.body
+  return "ok"
+})
+
+route.post("/row/:id", (req) => {
+  shop.exec("insert into orders (id) values ($1)", req.params.id)
+  return "ok"
+})
+
+route.post("/rows/:id", (req) => {
+  shop.exec("insert into orders (id) values ($1)", `${req.params.id}a`)
+  shop.exec("insert into orders (id) values ($1)", `${req.params.id}b`)
+  return "ok"
+})
+
+route.post("/count", () => {
+  state.count = (state.count ?? 0) + 1
+  return "ok"
+})
+
+route.post("/item/:id", (req) => {
+  const saved = items.put(req.params.id, req.body)
+  return "ok"
+})
+
+route.post("/both/:id", (req) => {
+  const saved = items.put(req.params.id, req.body)
+  notes["n.txt"] = req.body
+  return "ok"
+})
+"#,
+        "",
+    );
+    let head = crate::persist::state_head_for(&state.deployments_path, &slug).unwrap();
+    let too_long = "a line longer than the folder's cap";
+    let past_limits = "x".repeat(1500);
+    // What a row holds while its request runs: let go as the row ends.
+    type Held = Box<dyn std::any::Any>;
+    let none = || -> Held { Box::new(()) };
+    let by_another_program = || -> Held {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch("begin immediate").unwrap();
+        Box::new(c)
+    };
+    let locked = |wanted: Vec<crate::locks::Wanted>| -> Held { Box::new(state.folders.locks.take(wanted, std::time::Instant::now() + super::EVENTUALLY).unwrap()) };
+    let database_by_another_run = || locked(state.folders.databases.locks_on(&slug, ["shop".to_string()].into()));
+    let folder_by_another_run = || locked(crate::folders::Scoped::new(Arc::clone(&state.folders), &slug).run_locks(&BTreeSet::new(), &["notes".to_string()].into()));
+    let disk_full = || -> Held {
+        full.store(true, Ordering::SeqCst);
+        Box::new(())
+    };
+    let head_blocked = || -> Held {
+        let _ = std::fs::remove_file(&head);
+        std::fs::create_dir_all(&head).unwrap();
+        Box::new(())
+    };
+    type Row<'a> = (&'a str, &'a str, &'a str, &'a dyn Fn() -> Held, Unwritten, &'a [&'a str]);
+    let rows: [Row; 9] = [
+        ("a file past its folder's cap", "/file", too_long, &none, Unwritten::File, &["\"notes\""]),
+        ("a run past its file limits", "/file", past_limits.as_str(), &none, Unwritten::File, &["max_file_write_bytes"]),
+        ("a folder another run holds past commit_wait", "/file", "short", &folder_by_another_run, Unwritten::File, &["its commit waited for the folder \"notes\""]),
+        ("a statement the commit refuses", "/rows/a", "", &none, Unwritten::Database, &["max_db_statements"]),
+        ("the database held by another program past commit_wait", "/row/b", "", &by_another_program, Unwritten::Database, &["another program held the database \"shop\""]),
+        ("the database held by another run past commit_wait", "/row/c", "", &database_by_another_run, Unwritten::Database, &["its commit waited for the database \"shop\""]),
+        ("a collection's put the store can't take", "/item/k", "v", &disk_full, Unwritten::State, &["the collection \"items\"", crate::firing::STATE_NOT_WRITTEN]),
+        ("the state's head that can't be written", "/count", "", &head_blocked, Unwritten::State, &["the state it left"]),
+        ("a collection's put and a file at once", "/both/k", too_long, &disk_full, Unwritten::Several, &["the collection \"items\"", "\"notes\""]),
+    ];
+    let mut wrong = Vec::new();
+    for (what, path, body, hold, kind, names) in rows {
+        let held = hold();
+        let (status, answer, _) = data_call(&state, &slug, "POST", path, body);
+        drop(held);
+        full.store(false, Ordering::SeqCst);
+        let _ = std::fs::remove_dir_all(&head);
+        let entry = log_entries(&state, &slug).last().cloned().unwrap();
+        let error = entry["error"].as_str().unwrap_or("").to_string();
+        let told = serde_json::from_str::<serde_json::Value>(&answer).ok().and_then(|a| a["error"].as_str().map(str::to_string)).unwrap_or_default();
+        if (status, told.as_str()) != (500, kind.told()) || Unwritten::of(&error) != Some(kind) || !names.iter().all(|n| error.contains(n)) {
+            wrong.push(format!("{what}: told {status} {told:?}, its record {error:?}"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "named as another kind, or not named:\n{}", wrong.join("\n"));
 }

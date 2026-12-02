@@ -231,7 +231,8 @@ impl From<ReadError> for String {
     }
 }
 /// What the error of a run whose file write didn't land starts with (a folder past its cap, a
-/// copy whose source changed): such a run answers 500, not what it said it did.
+/// copy whose source changed; `firing::Unwritten`): such a run answers 500, not what it said it
+/// did.
 pub(crate) const WRITE_FAILED: &str = "not every write landed: ";
 /// What the host's own temporary files start with: never a flow's.
 const TMP_PREFIX: &str = ".holon-tmp-";
