@@ -569,7 +569,10 @@ fn random_nonce() -> [u8; NONCE] {
 }
 
 fn seal_with(key: &Key, aad: &[u8], plain: &[u8]) -> Vec<u8> {
-    let nonce = random_nonce();
+    seal_with_nonce(key, aad, plain, random_nonce())
+}
+
+fn seal_with_nonce(key: &Key, aad: &[u8], plain: &[u8], nonce: [u8; NONCE]) -> Vec<u8> {
     let sealed = XChaCha20Poly1305::new(key.as_slice().into())
         .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad })
         .expect("sealing an in-memory value can't fail");
@@ -1374,10 +1377,124 @@ fn promote(file: &mut KeysFile, next: Staged) {
 /// `bytes` sealed under `scope` for `role` and written to `path` atomically, owner-only. Its
 /// error says only [`crate::failing::FILE_UNWRITTEN`]: where and why go to stderr (audit R87).
 pub(crate) fn write_private(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> std::io::Result<()> {
+    write_private_with(keys, path, scope, role, |out| std::io::Write::write_all(out, bytes).map(|()| true)).map(drop)
+}
+
+/// [`write_private`], what is sealed written by `fill` as it is made, and sealed as it is written
+/// ([`Sealer`]): the file is the one [`Keyring::seal_file`] would make of all `fill` wrote, byte
+/// for byte but its nonce, and none of it is held whole. `fill` answering false writes nothing:
+/// the file isn't there afterwards (false), as when it fails, its error said as `write_private`'s.
+pub(crate) fn write_private_with(keys: &Keyring, path: &Path, scope: &str, role: &str, fill: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<bool>) -> std::io::Result<bool> {
+    use std::io::Write;
     data_folder(Some(path))
-        .and_then(|()| keys.seal_file(scope, role, bytes).map_err(std::io::Error::other))
-        .and_then(|sealed| crate::sealing::write_private(path, &sealed))
+        .and_then(|()| keys.current(scope).map_err(std::io::Error::other))
+        .and_then(|(version, key)| {
+            crate::sealing::write_private_with(path, |file| {
+                let header = file_header(scope, version);
+                let mut out = std::io::BufWriter::with_capacity(64 << 10, file);
+                out.write_all(&header)?;
+                let mut sealer = Sealer::new(&key, &file_aad(&header, role), random_nonce(), out)?;
+                if !fill(&mut sealer)? {
+                    return Ok(false);
+                }
+                sealer.finish()?.flush()?;
+                Ok(true)
+            })
+        })
         .map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+}
+
+/// XChaCha20-Poly1305 (RFC 8439's construction, the extended nonce's), sealing what is written
+/// to it as it is written to `out`: its nonce, then each byte sealed, then, at
+/// [`finish`](Sealer::finish), the tag. What it writes is what [`seal_with`] makes of all it was
+/// given, with the same nonce, byte for byte (a test holds this), so [`open_with`] opens it; and
+/// it holds no more than one write's bytes.
+pub(crate) struct Sealer<W: std::io::Write> {
+    cipher: chacha20::XChaCha20,
+    mac: poly1305::Poly1305,
+    /// What of the sealed bytes hasn't made a whole block of the tag's yet.
+    partial: [u8; 16],
+    partial_len: usize,
+    aad_len: u64,
+    len: u64,
+    buf: Vec<u8>,
+    out: W,
+}
+
+impl<W: std::io::Write> Sealer<W> {
+    /// Sealing under `key` with `aad`, `nonce` written to `out` first.
+    pub(crate) fn new(key: &Key, aad: &[u8], nonce: [u8; NONCE], mut out: W) -> std::io::Result<Sealer<W>> {
+        use chacha20::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
+        use poly1305::universal_hash::{KeyInit, UniversalHash};
+        out.write_all(&nonce)?;
+        let mut cipher = chacha20::XChaCha20::new(key.as_slice().into(), nonce.as_slice().into());
+        // The tag's key, the keystream's first 32 bytes; the sealed bytes from its second block.
+        let mut mac_key = Zeroizing::new([0u8; 32]);
+        cipher.apply_keystream(&mut *mac_key);
+        let mut mac = poly1305::Poly1305::new(mac_key.as_slice().into());
+        cipher.seek(64u64);
+        mac.update_padded(aad);
+        Ok(Sealer { cipher, mac, partial: [0; 16], partial_len: 0, aad_len: aad.len() as u64, len: 0, buf: Vec::new(), out })
+    }
+
+    /// The sealed bytes added to the tag, block by block, what is short of a block kept for the next.
+    fn tag_over(&mut self, mut sealed: &[u8]) {
+        use poly1305::universal_hash::UniversalHash;
+        if self.partial_len > 0 {
+            let take = (16 - self.partial_len).min(sealed.len());
+            self.partial[self.partial_len..self.partial_len + take].copy_from_slice(&sealed[..take]);
+            self.partial_len += take;
+            sealed = &sealed[take..];
+            if self.partial_len < 16 {
+                return;
+            }
+            self.mac.update_padded(&self.partial);
+            self.partial_len = 0;
+        }
+        let whole = sealed.len() / 16 * 16;
+        self.mac.update_padded(&sealed[..whole]);
+        let rest = &sealed[whole..];
+        self.partial[..rest.len()].copy_from_slice(rest);
+        self.partial_len = rest.len();
+    }
+
+    /// The tag written after what was sealed: `out`, to flush.
+    pub(crate) fn finish(mut self) -> std::io::Result<W> {
+        use poly1305::universal_hash::UniversalHash;
+        let partial = self.partial;
+        self.mac.update_padded(&partial[..self.partial_len]);
+        let mut lengths = [0u8; 16];
+        lengths[..8].copy_from_slice(&self.aad_len.to_le_bytes());
+        lengths[8..].copy_from_slice(&self.len.to_le_bytes());
+        self.mac.update_padded(&lengths);
+        let tag = self.mac.finalize();
+        self.out.write_all(&tag)?;
+        Ok(self.out)
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Sealer<W> {
+    fn write(&mut self, plain: &[u8]) -> std::io::Result<usize> {
+        use chacha20::cipher::StreamCipher;
+        // What one sealing may hold (chacha20poly1305's own bound): its counter's 2^32 blocks.
+        if (self.len + plain.len() as u64) / 64 >= u64::from(u32::MAX) {
+            return Err(std::io::Error::other("too long to seal as one file"));
+        }
+        let mut buf = std::mem::take(&mut self.buf);
+        buf.clear();
+        buf.extend_from_slice(plain);
+        self.cipher.apply_keystream(&mut buf);
+        crate::recorder::note_held();
+        self.tag_over(&buf);
+        self.len += buf.len() as u64;
+        let written = self.out.write_all(&buf);
+        self.buf = buf;
+        written.map(|()| plain.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
 }
 
 /// The file at `path`, sealed for `role`, opened: `Ok(None)` if there is none. A file that
@@ -1738,6 +1855,12 @@ pub(crate) fn write_sealed(path: &Path, scope: &str, role: &str, bytes: &[u8]) -
     write_private(keys(), path, scope, role, bytes)
 }
 
+/// [`write_sealed`], what is sealed written by `fill` as it is made ([`write_private_with`]):
+/// false from `fill`, nothing written.
+pub(crate) fn write_sealed_with(path: &Path, scope: &str, role: &str, fill: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<bool>) -> std::io::Result<bool> {
+    write_private_with(keys(), path, scope, role, fill)
+}
+
 /// The file at `path` sealed for `role`, opened under the server's keyring: `Ok(None)` if there
 /// is none; an error if it doesn't open (a plain one where a sealed one belongs included).
 pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
@@ -1839,6 +1962,38 @@ mod tests {
 
     fn root_arg(dir: &Path, name: &str) -> String {
         format!("file:{}", dir.join(name).display())
+    }
+
+    /// Guards: what is sealed as it is written (`Sealer`, a removed deployment's records) is what
+    /// sealing it whole makes, byte for byte, given the same nonce, however it is cut into writes
+    /// (none, one byte, a block's edge, across blocks, the tag's 16-byte blocks and the cipher's
+    /// 64-byte ones), and opens as any sealed file does; changed by a bit, it doesn't.
+    /// Why: the records of a removed deployment were sealed whole, the whole log held in memory to
+    /// do it; written as they are made, they must still open in `holon verify` with the folder's
+    /// keys, as every archive before them does.
+    /// If it fails: `Sealer` no longer makes RFC 8439's XChaCha20-Poly1305 as chacha20poly1305 does
+    /// (the tag's key, the counter's start, the padding or the lengths block).
+    #[test]
+    fn sealing_as_it_is_written_makes_what_sealing_whole_makes() {
+        let key: Key = Zeroizing::new(*blake3::hash(b"a test's key").as_bytes());
+        let nonce: [u8; NONCE] = std::array::from_fn(|i| i as u8 * 7);
+        let aad = b"HLA1 a header\0export: shop";
+        for len in [0usize, 1, 15, 16, 17, 63, 64, 65, 1000, 70_000] {
+            let plain: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+            let whole = seal_with_nonce(&key, aad, &plain, nonce);
+            for cut in [1usize, 5, 16, 33, 64, 4096] {
+                let mut sealer = Sealer::new(&key, aad, nonce, Vec::new()).unwrap();
+                for part in plain.chunks(cut) {
+                    std::io::Write::write_all(&mut sealer, part).unwrap();
+                }
+                let streamed = sealer.finish().unwrap();
+                assert!(streamed == whole, "{len} bytes written {cut} at a time");
+            }
+            assert_eq!(open_with(&key, aad, &whole).unwrap().as_slice(), &plain[..], "{len} bytes open");
+            let mut changed = whole.clone();
+            *changed.last_mut().unwrap() ^= 1;
+            assert!(open_with(&key, aad, &changed).is_none(), "{len} bytes, changed");
+        }
     }
 
     /// Guards: a keyring opens only under the root it was made under: a wrong root, a missing

@@ -17,6 +17,10 @@ homepage = "https://github.com/bekirmfr/holon"
 [dependencies]
 # Encryption at rest (at_rest.rs): XChaCha20-Poly1305, a 192-bit random nonce per record.
 chacha20poly1305 = "0.10"
+# The same construction, sealed as it is written (at_rest.rs `Sealer`): a removed deployment's
+# records, never held whole. Both are what chacha20poly1305 is built on.
+chacha20 = "0.9"
+poly1305 = "0.8"
 argon2 = "0.5"
 # `holon update` (selfmanage.rs): the newest release, and the installer that fetches it.
 axoupdater = { version = "0.10", default-features = false, features = ["blocking", "github_releases"] }

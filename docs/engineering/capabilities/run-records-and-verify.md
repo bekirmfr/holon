@@ -162,6 +162,27 @@ of the deployment's secrets), what was left out or no longer kept, and the deplo
 their head. `holon export <slug>` writes it (`--to`, `--as`, `-o`, `--max-files-bytes`,
 `--without-files`).
 
+### A removed deployment's records
+
+Removing a deployment writes its runs as an export to `<logs>/removed/<slug>-runs-<ms>.json.gz`
+(`keep_records`) before its log goes, and so does the backup, of each batch a cut-back let go of
+(storage.rs `archive_one`). Both are written as the log is read: `LogCell::to_remove` plans the
+read (and the runs an admin gives up), `Removal::each_to_head` gives the lines to the head one at
+a time (a sealed segment inflated a line at a time, `segment_lines`), `verify::write_export` writes
+each as JSON as it comes, gzip compresses it, and `at_rest::Sealer` seals it as it is written,
+into a file written aside and renamed in once whole. What is held is about one run's line, the
+gzip's and the files' buffers, the units the runs ran and the names of the texts they read; the
+texts themselves are read one at a time, twice (which to ship, then each as it is written). The
+export inside is what it was before, byte for byte (`write_export` writes serde_json's own output
+of `export_of`; a test holds this); the gzip of it may differ by a few bytes, as gzip's output
+depends on how its input is handed to it; the sealing is RFC 8439's XChaCha20-Poly1305, as
+`chacha20poly1305` makes it whole (a test holds this too). `write_export` buffers what it writes:
+serde_json hands a line over in pieces between the characters it escapes, and a gzip handed each
+piece alone took about a minute where read whole took ten seconds. A read or a write that fails
+leaves no file and nothing removed, as before. Read whole first, a removal held three to four
+times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the server from 140 MiB to
+2.5 GiB for a few seconds; written as it is read, to 151 MiB, in 8 seconds against 10.
+
 ### `holon verify`
 
 `read_export` reads a `.json` or, by its gzip magic, a `.json.gz` (a backup's). `check` then:
@@ -302,9 +323,10 @@ and in the deploy dialog (`ReplayRuns.tsx`); the sample `price-rules` is the flo
   with no outputs kept (`left_out`).
 - **An unrecorded run leaves no entry** ([G8](../themes/resilience.md#g8-an-unrecorded-run-leaves-no-entry-failed-or-not-and-is-counted)),
   so verify can say nothing of it; a run that panics leaves none either (G3).
-- **Exports are whole**: one JSON value made in memory; nothing streams or exports incrementally.
-  A replay reads every run the log keeps to replay its recent ones. Neither is bounded as a page
-  of `…/log` is.
+- **Exports asked for are whole**: `GET …/export` (and `?run=N`, which reads every line to find
+  one) is one JSON value made in memory. A replay reads every run the log keeps to replay its
+  recent ones. Neither is bounded as a page of `…/log` is. A removal's records and the backup's
+  archives are written as they are read; `holon verify` reads an export whole.
 - **The terminal console lists whole runs** (`…/log?limit=200`, and 50 for a deployment's row):
   past `PAGE_BYTES` it shows the newest that fit.
 - **What only the chain holds** (`NOT_HELD`, audit R26): when a run began and took, when each
@@ -368,6 +390,13 @@ driven by its keys (`workbench/tests.rs`): `every_list_of_runs_the_console_reads
 (every page and tab of a flow, its row, View runs: each read of runs is brief, heads, or one run
 alone) and `opening_a_run_reads_that_run_alone_and_shows_it_whole` (one read for all of a run's
 tabs, which show its values past where a brief cuts them).
+
+A removed deployment's records (`tests/removal_records.rs`):
+`removing_a_deployment_reads_its_runs_one_at_a_time` (what the removing thread holds, at each line
+read and each write to the sealed file, stays within a few runs' lines and the buffers, for runs in
+memory, in the file and sealed) and `a_removed_deployments_records_hold_every_kept_run_and_verify`
+(the archive is the whole log's export byte for byte, holds every kept run and verifies); in
+`at_rest.rs`, `sealing_as_it_is_written_makes_what_sealing_whole_makes`.
 
 End to end: `a deployment's runs export from view mode and from holon export, and holon verify
 runs each again`, and the `inbox-report`, `log-archive`, `journal`, `drop-box` and `file-audit`

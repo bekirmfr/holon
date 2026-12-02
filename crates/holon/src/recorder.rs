@@ -1102,7 +1102,7 @@ pub struct Log {
     unread: Option<String>,
     /// The sealed segments in `unread`, each by the runs its name says it holds
     /// (`<first>-<last>.jsonl.gz`), and where it is: what an admin may give up, removing the
-    /// deployment ([`LogCell::lines_to_head_giving_up`], release audit R110).
+    /// deployment ([`LogCell::to_remove`], release audit R110).
     unread_segments: Vec<(u64, u64, PathBuf)>,
     /// Whether `unread` holds what isn't one of them: its segments' folder not listed, or a
     /// segment whose name says no runs. What is missing isn't known by run then, and nothing of it
@@ -1639,23 +1639,55 @@ pub(crate) fn joined(spans: impl IntoIterator<Item = (u64, u64)>) -> Vec<(u64, u
     out
 }
 
-/// `lines`, a log's read whole, ending at `head`: from the newest, the head is the last line, or
-/// one of the few written since it was taken.
-fn to_head(lines: &mut Vec<String>, head: &str) {
-    if let Some(at) = lines.iter().rposition(|l| line_hash(l) == head) {
-        lines.truncate(at + 1);
-    }
+/// Each of `lines` to `f`, oldest first, ending at `head`: through the last line that hashes to
+/// it, as read; all of them when none does (the file changed outside holon, for the check to say
+/// so). The head is the newest line or one of the few written since it was taken, so what is held
+/// is a line, and those read after the head until it is met again or the lines end (none, but a
+/// line that is there twice).
+fn each_to_head(lines: Lines, head: &str, mut f: impl FnMut(&str)) -> std::io::Result<()> {
+    let (mut met, mut after): (bool, Vec<String>) = (false, Vec::new());
+    lines.each(|line| {
+        let is_head = line_hash(line) == head;
+        if !met {
+            f(line);
+            met = is_head;
+        } else if is_head {
+            after.drain(..).for_each(|l| f(&l));
+            f(line);
+        } else {
+            after.push(line.to_string());
+        }
+    })
 }
 
-/// What a removal read of a log ([`LogCell::lines_to_head_giving_up`]): its lines to its head, as
-/// `lines_to_head` reads them but for the runs given up; those runs, and the sealed segments that
-/// held them, to keep beside the records (deploy.rs).
+/// What a removal read of a log ([`LogCell::lines_to_head_giving_up`]), whole: for the tests.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct GivenUpRead {
     pub(crate) lines: Vec<String>,
     pub(crate) head: String,
     pub(crate) given_up: Vec<(u64, u64)>,
     pub(crate) segments: Vec<PathBuf>,
+}
+
+/// What a deployment's removal reads of its log ([`LogCell::to_remove`]): its lines to its head,
+/// as `lines_to_head` reads them but for the runs given up, read a line at a time
+/// ([`each_to_head`](Removal::each_to_head)); those runs, and the sealed segments that held them,
+/// to keep beside the records (deploy.rs).
+pub(crate) struct Removal {
+    lines: Lines,
+    pub(crate) head: String,
+    pub(crate) given_up: Vec<(u64, u64)>,
+    pub(crate) segments: Vec<PathBuf>,
+}
+
+impl Removal {
+    /// Each line to the head, oldest first, to `f` as it is read: no line held but the one
+    /// given ([`each_to_head`]). An error, the lines before it given, when what the log holds
+    /// is there and can't all be read (`Lines::each`).
+    pub(crate) fn each_to_head(self, f: impl FnMut(&str)) -> std::io::Result<()> {
+        each_to_head(self.lines, &self.head, f)
+    }
 }
 
 /// Why a removal's read of a log didn't go.
@@ -1688,28 +1720,57 @@ fn segment_gz(path: &Path) -> std::io::Result<zeroize::Zeroizing<Vec<u8>>> {
 /// its run's seq), opened, to `f` with that seq: read a line at a time, as it is inflated, never
 /// the segment whole (a hundred runs of megabytes each, to read one of them).
 fn each_segment_line(path: &Path, picks: &[(usize, u64)], mut f: impl FnMut(u64, &str)) -> std::io::Result<()> {
-    use std::io::BufRead;
     let Some(&(last, _)) = picks.last() else { return Ok(()) };
-    let gz = segment_gz(path)?;
-    let mut reader = std::io::BufReader::new(flate2::read::GzDecoder::new(&gz[..]));
-    let (mut line, mut wanted) = (String::new(), picks.iter().peekable());
-    for i in 0..=last {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
-        }
+    let mut wanted = picks.iter().peekable();
+    segment_lines(path, |i, text| {
         while let Some(&&(at, seq)) = wanted.peek() {
             if at > i {
                 break;
             }
             wanted.next();
             if at == i {
-                let text = line.strip_suffix('\n').unwrap_or(&line);
-                f(seq, text.strip_suffix('\r').unwrap_or(text));
+                f(seq, text);
             }
+        }
+        i < last
+    })
+}
+
+/// Each line of the segment at `path`, opened, to `f` with its place in it (from 0), oldest
+/// first, until `f` answers false: read a line at a time as it is inflated, the segment never
+/// whole (only its gzipped bytes, as it is sealed whole). An error once one is met, the lines
+/// before it given.
+fn segment_lines(path: &Path, mut f: impl FnMut(usize, &str) -> bool) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let gz = segment_gz(path)?;
+    let mut reader = std::io::BufReader::new(flate2::read::GzDecoder::new(&gz[..]));
+    let mut line = String::new();
+    for i in 0.. {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
+        let text = line.strip_suffix('\n').unwrap_or(&line);
+        if !f(i, text.strip_suffix('\r').unwrap_or(text)) {
+            break;
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's: the most bytes this thread held (`holon_core::memory::held`) at any of the
+    /// places a removal's records pass through as they are read and written ([`note_held`]):
+    /// each line of a log read, each write to a sealed file.
+    pub(crate) static HELD_PEAK: std::cell::Cell<i64> = const { std::cell::Cell::new(i64::MIN) };
+}
+
+/// Notes what this thread holds now, for a test ([`HELD_PEAK`]).
+#[inline]
+pub(crate) fn note_held() {
+    #[cfg(test)]
+    HELD_PEAK.with(|p| p.set(p.get().max(holon_core::memory::held())));
 }
 
 #[cfg(test)]
@@ -1885,9 +1946,16 @@ impl Lines {
             self.memory.iter().for_each(|l| f(l));
             return Ok(());
         };
+        // A segment a line at a time, as it is inflated: a hundred runs of megabytes each are
+        // never held at once (a removal's records read each line of every one).
         for p in self.segments {
-            match read_segment(&p) {
-                Ok(text) => text.lines().for_each(&mut f),
+            let read = segment_lines(&p, |_, line| {
+                note_held();
+                f(line);
+                true
+            });
+            match read {
+                Ok(()) => {}
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
                 Err(e) => drop(failed.get_or_insert(reading(format!("its sealed segment {} can't be read", segment_name(&p)), e))),
             }
@@ -1915,6 +1983,7 @@ impl Lines {
                 }
                 let bytes = line.strip_suffix(b"\n").unwrap_or(&line);
                 let Ok(text) = std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes)) else { continue };
+                note_held();
                 match &self.seal {
                     Some(seal) => match seal.read(text) {
                         Ok(plain) => f(&plain),
@@ -2306,14 +2375,26 @@ impl LogCell {
     pub fn lines_to_head(&self) -> std::io::Result<(Vec<String>, String)> {
         let (its, head) = self.with(|log| (log.its_lines(), log.head().to_string()));
         let mut lines = Vec::new();
-        its.each(|l| lines.push(l.to_string()))?;
-        to_head(&mut lines, &head);
+        each_to_head(its, &head, |l| lines.push(l.to_string()))?;
         Ok((lines, head))
     }
 
     /// Its lines to its head, as [`lines_to_head`](LogCell::lines_to_head) reads them, for its
-    /// deployment's removal, giving up `give_up`: the runs of its sealed segments that couldn't
-    /// be read as it opened (`Log::unread`), on an admin's word (deploy.rs, release audit R110).
+    /// deployment's removal, giving up `give_up` ([`to_remove`](LogCell::to_remove)), read whole.
+    #[cfg(test)]
+    pub fn lines_to_head_giving_up(&self, give_up: &[(u64, u64)]) -> Result<GivenUpRead, NotGivenUp> {
+        let removal = self.to_remove(give_up)?;
+        let (head, given_up, segments) = (removal.head.clone(), removal.given_up.clone(), removal.segments.clone());
+        let mut lines = Vec::new();
+        removal.each_to_head(|l| lines.push(l.to_string())).map_err(NotGivenUp::Read)?;
+        Ok(GivenUpRead { lines, head, given_up, segments })
+    }
+
+    /// What its deployment's removal reads of it, giving up `give_up`: the runs of its sealed
+    /// segments that couldn't be read as it opened (`Log::unread`), on an admin's word (deploy.rs,
+    /// release audit R110). Read after, a line at a time ([`Removal::each_to_head`]), as the
+    /// removal writes its records: its lines to its head, as `lines_to_head` reads them but for
+    /// the runs given up.
     ///
     /// Each such segment is read again first: one that reads now is read with the rest, and
     /// nothing of it is given up. The runs of those that still don't are what it can't read now;
@@ -2321,7 +2402,7 @@ impl LogCell {
     /// [`NotGivenUp::Named`] with them, and nothing is read. None left: its lines whole, nothing
     /// given up, whatever was named. What isn't known by run can't be given up
     /// ([`NotGivenUp::Unknown`]); and any other read that fails fails it, as `lines_to_head`.
-    pub fn lines_to_head_giving_up(&self, give_up: &[(u64, u64)]) -> Result<GivenUpRead, NotGivenUp> {
+    pub fn to_remove(&self, give_up: &[(u64, u64)]) -> Result<Removal, NotGivenUp> {
         let (mut its, head, unread) = self.with(|log| (log.its_lines(), log.head().to_string(), log.unread.as_ref().map(|_| (log.unread_segments.clone(), log.unread_unknown))));
         let mut still: Vec<(u64, u64, PathBuf)> = Vec::new();
         if let Some((segments, unknown)) = unread {
@@ -2329,11 +2410,12 @@ impl LogCell {
                 return Err(NotGivenUp::Unknown);
             }
             for (first, last, path) in segments {
-                // A segment that reads now is read again below, in its place among the others (their
-                // names sort by run); one that doesn't, or is gone, can't be read now. Why, for the
-                // admin, is in the warning noted as it opened.
-                match read_segment(&path) {
-                    Ok(_) => its.segments.push(path),
+                // A segment that reads now (inflated through, a line at a time, none kept) is read
+                // again below, in its place among the others (their names sort by run); one that
+                // doesn't, or is gone, can't be read now. Why, for the admin, is in the warning
+                // noted as it opened.
+                match segment_lines(&path, |_, _| true) {
+                    Ok(()) => its.segments.push(path),
                     Err(_) => still.push((first, last, path)),
                 }
             }
@@ -2345,11 +2427,8 @@ impl LogCell {
             // What it couldn't read as it opened is read again, or given up.
             its.unread = None;
         }
-        let mut lines = Vec::new();
-        its.each(|l| lines.push(l.to_string())).map_err(NotGivenUp::Read)?;
-        to_head(&mut lines, &head);
         let given_up = joined(still.iter().map(|(a, b, _)| (*a, *b)));
-        Ok(GivenUpRead { lines, head, given_up, segments: still.into_iter().map(|(.., p)| p).collect() })
+        Ok(Removal { lines: its, head, given_up, segments: still.into_iter().map(|(.., p)| p).collect() })
     }
 
     /// The runs it keeps, read a run at a time, and whether they could all be read: what a

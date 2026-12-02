@@ -1760,18 +1760,25 @@ pub(crate) fn handle_delete_deployment(
     let log = Arc::clone(&held.0);
     log.with(|log| log.close());
     // Its records whole, or none and nothing removed: the log goes once they are kept.
-    let read = match log.lines_to_head_giving_up(give_up) {
+    let read = match log.to_remove(give_up) {
         Ok(read) => read,
         Err(not) => {
             log.with(|log| log.reopen());
             return not_removed(slug, give_up, not);
         }
     };
+    let (given_up_runs, segments) = (read.given_up.clone(), read.segments.clone());
     let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let given_up: Vec<verify::GivenUp> = read.given_up.iter().map(|&(from, to)| verify::GivenUp { from, to, by: by.map(String::from), at_ms }).collect();
-    let records = match keep_records(store, folders, deployments_path, slug, held, (read.lines, read.head), given_up, at_ms) {
+    let given_up: Vec<verify::GivenUp> = given_up_runs.iter().map(|&(from, to)| verify::GivenUp { from, to, by: by.map(String::from), at_ms }).collect();
+    let records = match keep_records(store, folders, deployments_path, slug, held, read, given_up, at_ms) {
         Ok(at) => at,
-        Err(e) => {
+        // Its log read as its records were written, and not all of it could be: as a read that
+        // failed before them, nothing written and nothing removed.
+        Err(Kept::Unread(e)) => {
+            log.with(|log| log.reopen());
+            return not_removed(slug, give_up, recorder::NotGivenUp::Read(e));
+        }
+        Err(Kept::Unwritten(e)) => {
             log.with(|log| log.reopen());
             // Where and why (the removed records' file, the OS's words) go to the admin (R71).
             let told = format!("{slug:?}'s run records couldn't be kept, so nothing was removed");
@@ -1800,7 +1807,7 @@ pub(crate) fn handle_delete_deployment(
             // What was given up, moved beside its records before its log's files go: the only copy
             // of those runs, should a copy of its keys or a repair read them later.
             if let Some(at) = &records {
-                keep_given_up(at, &read.segments);
+                keep_given_up(at, &segments);
             }
             dep.log.with(|log| {
                 log.note_removed();
@@ -1820,7 +1827,7 @@ pub(crate) fn handle_delete_deployment(
     };
     match removed {
         Some(dep) => {
-            *given = read.given_up.clone();
+            *given = given_up_runs.clone();
             dep.channels.close();
             dep.sockets.close_all(websockets::REMOVED);
             if let Err(e) = persist_deployments(deployments_path, deployments) {
@@ -1833,8 +1840,8 @@ pub(crate) fn handle_delete_deployment(
                 None => p.display().to_string(),
             });
             answer["records"] = serde_json::json!(records);
-            if !read.given_up.is_empty() {
-                answer["given_up"] = serde_json::json!(read.given_up);
+            if !given_up_runs.is_empty() {
+                answer["given_up"] = serde_json::json!(given_up_runs);
             }
             Response::json(&answer)
         }
@@ -1851,10 +1858,17 @@ pub(crate) fn removed_file(deployments_path: &Place, slug: &str, at_ms: u64, unt
 }
 
 /// Write a deployment's log and timeline (`held`: its log, its secrets' redactor, its events and
-/// their head; `lines`, its log's read to its head) as an export, gzipped and sealed as a
+/// their head; `read`, its log's read to its head) as an export, gzipped and sealed as a
 /// backup's is (storage.rs, at_rest.rs §5.5; `holon verify` opens it with the data folder's
 /// keys), naming the runs `given_up` in it, sealed with it: kept as long as its retention would
 /// have kept its newest run. Where it went, or None with no data folder or nothing on record.
+///
+/// Written as its log is read, a line at a time: read, written as JSON, gzipped and sealed as it
+/// goes (verify.rs `write_export`, at_rest.rs `Sealer`), so what it holds is about one run's line
+/// whatever the log keeps; read whole first, three to four times the log's bytes were held at
+/// once (540 MiB of runs took the server from 256 MiB to 2 GiB for a few seconds, 2026-12-02).
+/// The export in it is what writing it whole made, byte for byte. Written aside and renamed in
+/// once whole (`sealing::write_private_with`): a read or a write that fails leaves none.
 #[allow(clippy::too_many_arguments)]
 fn keep_records(
     store: &SharedStore,
@@ -1862,26 +1876,44 @@ fn keep_records(
     deployments_path: &Place,
     slug: &str,
     (log, redactor, events, events_head): (Arc<recorder::LogCell>, crate::secrets::Redactor, Vec<String>, String),
-    (lines, head): (Vec<String>, String),
+    read: recorder::Removal,
     given_up: Vec<verify::GivenUp>,
     at_ms: u64,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<PathBuf>, Kept> {
     let max_age_ms = log.with(|log| log.max_age_ms());
     let Some(to) = removed_file(deployments_path, slug, at_ms, max_age_ms.map(|age| at_ms.saturating_add(age))) else { return Ok(None) };
-    if lines.is_empty() && events.is_empty() && given_up.is_empty() {
-        return Ok(None);
-    }
-    let mut export = verify::export_of(store, folders, Some(&redactor), slug, lines, head, events, events_head, u64::MAX)?;
-    export.given_up = given_up;
-    let json = serde_json::to_vec(&export).map_err(|e| e.to_string())?;
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    std::io::Write::write_all(&mut gz, &json).map_err(|e| e.to_string())?;
-    let bytes = gz.finish().map_err(|e| e.to_string())?;
     if let Some(dir) = to.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(dir).map_err(|e| Kept::Unwritten(e.to_string()))?;
     }
-    crate::at_rest::write_sealed(&to, &crate::at_rest::deployment(slug), &crate::at_rest::role::export(slug), &bytes).map_err(|e| e.to_string())?;
-    Ok(Some(to))
+    let head = read.head.clone();
+    let around = verify::Around { slug, head: &head, events: &events, events_head: &events_head, given_up: &given_up };
+    let mut unread = None;
+    let written = crate::at_rest::write_sealed_with(&to, &crate::at_rest::deployment(slug), &crate::at_rest::role::export(slug), |sealed| {
+        let mut gz = flate2::write::GzEncoder::new(sealed, flate2::Compression::default());
+        let lines = verify::write_export(&mut gz, store, folders, Some(&redactor), around, |each| {
+            read.each_to_head(each).map_err(|e| {
+                unread = Some(e);
+                std::io::Error::other("its run log can't all be read")
+            })
+        })?;
+        gz.finish()?;
+        // Nothing on record: no file.
+        Ok(lines > 0 || !events.is_empty() || !given_up.is_empty())
+    });
+    match (written, unread) {
+        (_, Some(e)) => Err(Kept::Unread(e)),
+        (Ok(true), None) => Ok(Some(to)),
+        (Ok(false), None) => Ok(None),
+        (Err(e), None) => Err(Kept::Unwritten(e.to_string())),
+    }
+}
+
+/// Why a removed deployment's records weren't kept ([`keep_records`]).
+enum Kept {
+    /// Its log couldn't all be read, as a read before them fails (`recorder::NotGivenUp::Read`).
+    Unread(std::io::Error),
+    /// They couldn't be written: why, for the admin.
+    Unwritten(String),
 }
 
 /// What a removal whose log's read didn't go answers (`handle_delete_deployment`): nothing kept,

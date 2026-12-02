@@ -1398,18 +1398,23 @@ fn archive_one(state: &AppState, slug: &str, batch: &Path) -> Result<(), String>
     // Opened first, so the archive's head is over its lines as made (at_rest.rs §5.5).
     let opened = crate::at_rest::read_sealed(batch, &crate::at_rest::role::batch(slug))?.ok_or("gone meanwhile")?;
     let text = std::str::from_utf8(&opened).map_err(|e| e.to_string())?;
-    let lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let Some(last) = lines.last() else { return std::fs::remove_file(batch).map_err(|e| e.to_string()) };
+    let Some(last) = text.lines().last() else { return std::fs::remove_file(batch).map_err(|e| e.to_string()) };
     let head = crate::recorder::line_hash(last);
     let redactor = state.deployments.lock().unwrap().get(slug).map(|d| crate::secrets::Redactor::of(&d.secrets));
-    let export = crate::verify::export_of(&state.store, &state.folders, redactor.as_ref(), slug, lines, head, Vec::new(), String::new(), u64::MAX)?;
-    let json = serde_json::to_vec(&export).map_err(|e| e.to_string())?;
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    std::io::Write::write_all(&mut gz, &json).map_err(|e| e.to_string())?;
-    let bytes = gz.finish().map_err(|e| e.to_string())?;
     let name = batch.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let to = batch.with_file_name(export_name(slug, name).ok_or("not a batch's name")?);
-    crate::at_rest::write_sealed(&to, &crate::at_rest::deployment(slug), &crate::at_rest::role::export(slug), &bytes).map_err(|e| e.to_string())?;
+    // Written as it is made, as a removed deployment's records are (deploy.rs `keep_records`): the
+    // batch's text, opened, is all it holds whole.
+    let around = crate::verify::Around { slug, head: &head, events: &[], events_head: "", given_up: &[] };
+    crate::at_rest::write_sealed_with(&to, &crate::at_rest::deployment(slug), &crate::at_rest::role::export(slug), |sealed| {
+        let mut gz = flate2::write::GzEncoder::new(sealed, flate2::Compression::default());
+        crate::verify::write_export(&mut gz, &state.store, &state.folders, redactor.as_ref(), around, |each| {
+            text.lines().for_each(each);
+            Ok(())
+        })?;
+        gz.finish().map(|_| true)
+    })
+    .map_err(|e| e.to_string())?;
     std::fs::remove_file(batch).map_err(|e| e.to_string())
 }
 
