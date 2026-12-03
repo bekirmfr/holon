@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.39
+
 - **The editor shows a run's large values in part.** A run's page put every value whole on the
   page: a run sent and answering a megabyte held two million characters and froze the page for a
   third of a second each time it opened. Now each value shows its first 4,000 characters and how
