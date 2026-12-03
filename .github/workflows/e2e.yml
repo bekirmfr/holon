@@ -81,6 +81,13 @@ jobs:
             echo "under 5 GB free: removing the kept build and npm's cache"
             rm -rf "$CARGO_TARGET_DIR" ~/.npm/_cacache
           fi
+          # A runner killed mid-build (out of memory, its host restarted) leaves a library it was
+          # writing empty in the kept build, and every later build stops on it ("invalid metadata
+          # files", "memory map must have a non-zero length", 2026-12-03). An empty one is removed,
+          # and cargo builds it again. Not caught: one cut short but not empty.
+          if [ -d "$CARGO_TARGET_DIR" ]; then
+            find "$CARGO_TARGET_DIR" -type f -size 0 \( -name '*.rlib' -o -name '*.rmeta' -o -name '*.o' -o -name '*.a' -o -name '*.so' -o -name '*.wasm' \) -print -delete || true
+          fi
           df -h "$GITHUB_WORKSPACE"
           # rustup, installed by an earlier run, on the PATH: the toolchain action looks for it and
           # otherwise downloads its installer again (a minute or more from one runner).
