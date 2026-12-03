@@ -325,57 +325,30 @@ pub(crate) fn export_of(
     budget: u64,
 ) -> Result<Export, String> {
     let budget = if redactor.is_some() { budget } else { 0 };
-    let mut units = BTreeMap::new();
-    let entries: Vec<LogEntry> = lines.iter().filter_map(|l| crate::wire::read_json::<LogEntry>(l.as_bytes()).ok()).collect();
+    let mut named = Named::default();
+    lines.iter().for_each(|l| named.add(l));
     let (mut blobs, mut blob_bytes) = (BTreeMap::new(), BTreeMap::new());
     let (mut held, mut left_out, mut not_kept) = (0u64, LeftOut { files: 0, bytes: 0 }, 0u64);
-    let mut seen = BTreeSet::new();
-    let read_files = entries.iter().flat_map(|e| &e.reads).filter_map(|r| Some((r.file.as_ref()?.blob.as_ref()?, reads_bytes(&r.request))));
-    // And each request body kept by hash (`LogEntry::body`), as a text: shipped as a file's is.
-    let read_files = read_files.chain(entries.iter().filter_map(|e| Some((e.body.as_ref()?.blob.as_ref()?, false))));
-    for (blob, bytes) in read_files {
-        if !seen.insert((blob.clone(), bytes)) {
+    for (blob, bytes) in &named.files() {
+        let Some(kept) = file_kept(store, folders, redactor, blob, *bytes)? else {
+            not_kept += 1;
             continue;
-        }
-        // A file read as bytes is shipped as its bytes, in base64; one read as text, as its text.
-        let kept = if bytes { folders.blobs.get(blob)? } else { folders::kept_text(folders, store, blob)?.map(String::into_bytes) };
-        match kept {
-            // A file holding one of the deployment's secrets isn't shipped: it is as if the
-            // server didn't keep it, and verify asks for the file instead.
-            Some(kept) if redactor.is_none_or(|r| crate::secrets::bytes_hold(&kept, &|t| r.holds(t))) => not_kept += 1,
-            Some(kept) => {
-                let size = kept.len() as u64;
-                if held.saturating_add(size) > budget {
-                    left_out.files += 1;
-                    left_out.bytes += size;
-                    continue;
-                }
-                held += size;
-                if bytes {
-                    blob_bytes.insert(blob.clone(), holon_core::bytes_text(&kept, "base64").expect("base64 writes any bytes"));
-                } else {
-                    blobs.insert(blob.clone(), String::from_utf8(kept).expect("a kept text is text"));
-                }
-            }
-            None => not_kept += 1,
-        }
-    }
-    let mut queue: Vec<Hash> = entries.iter().filter_map(|e| parse_hash(&e.unit)).collect();
-    while let Some(h) = queue.pop() {
-        let key = to_hex(&h);
-        if units.contains_key(&key) {
-            continue;
-        }
-        let unit = match store.get(&h) {
-            Ok(Some(unit)) => unit,
-            Ok(None) => continue,
-            Err(e) => return Err(format!("store error: {e:?}")),
         };
-        queue.extend(child_refs(&unit));
-        if let Ok(bytes) = encode_preimage(&unit) {
-            units.insert(key, hex_of(&bytes));
+        let size = kept.len() as u64;
+        if held.saturating_add(size) > budget {
+            left_out.files += 1;
+            left_out.bytes += size;
+            continue;
+        }
+        held += size;
+        // A file read as bytes is shipped as its bytes, in base64; one read as text, as its text.
+        if *bytes {
+            blob_bytes.insert(blob.clone(), holon_core::bytes_text(&kept, "base64").expect("base64 writes any bytes"));
+        } else {
+            blobs.insert(blob.clone(), String::from_utf8(kept).expect("a kept text is text"));
         }
     }
+    let units = units_of(store, named.units)?;
     let files_left_out = (left_out.files > 0).then_some(left_out);
     Ok(Export {
         export: FORMAT.into(),
@@ -394,24 +367,222 @@ pub(crate) fn export_of(
     })
 }
 
+/// What an export's lines name, gathered a line at a time: the units their runs ran, and the
+/// files they read (and request bodies) that their entries keep by hash, each once, in the order
+/// an export's budget takes them: every run's reads, oldest first, then their bodies.
+#[derive(Default)]
+struct Named {
+    units: BTreeSet<Hash>,
+    /// Each file by its place in the content store, and whether it was read as bytes.
+    reads: Vec<(String, bool)>,
+    bodies: Vec<String>,
+    seen: BTreeSet<(String, bool)>,
+}
+
+impl Named {
+    /// What `line` names, if it is a run's: one that doesn't parse names nothing.
+    fn add(&mut self, line: &str) {
+        let Ok(e) = crate::wire::read_json::<LogEntry>(line.as_bytes()) else { return };
+        for read in e.reads.iter().filter_map(|r| Some((r.file.as_ref()?.blob.clone()?, reads_bytes(&r.request)))) {
+            if self.seen.insert(read.clone()) {
+                self.reads.push(read);
+            }
+        }
+        // And each request body kept by hash (`LogEntry::body`), as a text: shipped as a file's is.
+        self.bodies.extend(e.body.and_then(|b| b.blob));
+        self.units.extend(parse_hash(&e.unit));
+    }
+
+    /// The files named, each once: the reads, then the bodies not read as a text already.
+    fn files(&mut self) -> Vec<(String, bool)> {
+        let mut files = std::mem::take(&mut self.reads);
+        for body in std::mem::take(&mut self.bodies) {
+            if self.seen.insert((body.clone(), false)) {
+                files.push((body, false));
+            }
+        }
+        files
+    }
+}
+
+/// The text (or bytes, `bytes`) of the file at `blob` in the content store, as an export ships
+/// it: none if the server doesn't keep it, or it holds one of the deployment's secrets
+/// (`redactor`'s; none at all without one), and verify asks for the file instead.
+fn file_kept(store: &SharedStore, folders: &folders::Folders, redactor: Option<&crate::secrets::Redactor>, blob: &str, bytes: bool) -> Result<Option<Vec<u8>>, String> {
+    let kept = if bytes { folders.blobs.get(blob)? } else { folders::kept_text(folders, store, blob)?.map(String::into_bytes) };
+    Ok(kept.filter(|kept| redactor.is_some_and(|r| !crate::secrets::bytes_hold(kept, &|t| r.holds(t)))))
+}
+
+/// Every unit `roots` ran, and those they call, from the store: by hash (hex), their canonical
+/// bytes (hex).
+fn units_of(store: &SharedStore, roots: BTreeSet<Hash>) -> Result<BTreeMap<String, String>, String> {
+    let mut units = BTreeMap::new();
+    let mut queue: Vec<Hash> = roots.into_iter().collect();
+    while let Some(h) = queue.pop() {
+        let key = to_hex(&h);
+        if units.contains_key(&key) {
+            continue;
+        }
+        let unit = match store.get(&h) {
+            Ok(Some(unit)) => unit,
+            Ok(None) => continue,
+            Err(e) => return Err(format!("store error: {e:?}")),
+        };
+        queue.extend(child_refs(&unit));
+        if let Ok(bytes) = encode_preimage(&unit) {
+            units.insert(key, hex_of(&bytes));
+        }
+    }
+    Ok(units)
+}
+
+/// What [`write_export`] writes, but its lines: the deployment's timeline and what was given up.
+pub(crate) struct Around<'a> {
+    pub(crate) slug: &'a str,
+    pub(crate) head: &'a str,
+    pub(crate) events: &'a [String],
+    pub(crate) events_head: &'a str,
+    pub(crate) given_up: &'a [GivenUp],
+}
+
+/// An export written to `out` as it is made, its lines given by `lines` one at a time (to the
+/// function it is handed): what serde_json writes of [`export_of`]'s export of them, with every
+/// file text the server keeps (no budget), its `given_up` set, byte for byte (a test holds this),
+/// and none of its lines held but the one being written. The files' texts are read twice, once to
+/// tell which it ships and once as each is written, so they too are held one at a time. What a
+/// removed deployment's records are (deploy.rs) and a backup's archive of what a log let go
+/// (storage.rs). How many lines it wrote; an error from `lines` is answered as it is.
+pub(crate) fn write_export(
+    into: &mut dyn std::io::Write,
+    store: &SharedStore,
+    folders: &folders::Folders,
+    redactor: Option<&crate::secrets::Redactor>,
+    around: Around<'_>,
+    lines: impl FnOnce(&mut dyn FnMut(&str)) -> std::io::Result<()>,
+) -> std::io::Result<u64> {
+    use std::io::Write;
+    fn string(out: &mut dyn Write, s: &str) -> std::io::Result<()> {
+        serde_json::to_writer(out, s).map_err(std::io::Error::from)
+    }
+    // Buffered: serde_json writes a string a piece at a time, between each character it escapes,
+    // and a line is JSON inside a string, so each run's line is thousands of small writes. Handed
+    // to a gzip one at a time, each is a call into the compressor: removing a board of 486 kept
+    // runs (a 735 MB log) took about a minute so, 8 seconds buffered, 10 read whole. Not to be
+    // taken out.
+    let mut buffered = std::io::BufWriter::with_capacity(64 << 10, into);
+    let out: &mut dyn Write = &mut buffered;
+    write!(out, "{{\"export\":")?;
+    string(out, FORMAT)?;
+    write!(out, ",\"deployment\":")?;
+    string(out, around.slug)?;
+    write!(out, ",\"head\":")?;
+    string(out, around.head)?;
+    write!(out, ",\"lines\":[")?;
+    let (mut named, mut written, mut failed) = (Named::default(), 0u64, None);
+    lines(&mut |line: &str| {
+        if failed.is_some() {
+            return;
+        }
+        named.add(line);
+        let wrote = if written == 0 { Ok(()) } else { out.write_all(b",") }.and_then(|()| string(out, line));
+        written += 1;
+        if let Err(e) = wrote {
+            failed = Some(e);
+        }
+    })?;
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    write!(out, "],\"units\":{{")?;
+    fn to_io(e: impl ToString) -> std::io::Error {
+        std::io::Error::other(e.to_string())
+    }
+    for (i, (hash, bytes)) in units_of(store, std::mem::take(&mut named.units)).map_err(to_io)?.iter().enumerate() {
+        if i > 0 {
+            out.write_all(b",")?;
+        }
+        string(out, hash)?;
+        out.write_all(b":")?;
+        string(out, bytes)?;
+    }
+    out.write_all(b"}")?;
+    // Which files it ships, each read and let go; then each, read again as it is written: kept by
+    // its hash, the text is the same.
+    let mut shipped: BTreeSet<(bool, &str)> = BTreeSet::new();
+    let mut not_kept = 0u64;
+    let files = named.files();
+    for (blob, bytes) in &files {
+        match file_kept(store, folders, redactor, blob, *bytes).map_err(to_io)? {
+            Some(_) => drop(shipped.insert((*bytes, blob.as_str()))),
+            None => not_kept += 1,
+        }
+    }
+    for (bytes, field) in [(false, "blobs"), (true, "blob_bytes")] {
+        let mut first = true;
+        for (_, blob) in shipped.range((bytes, "")..).take_while(|(b, _)| *b == bytes) {
+            let kept = file_kept(store, folders, redactor, blob, bytes).map_err(to_io)?;
+            let Some(kept) = kept else { return Err(to_io(format!("a file its runs read went while their records were written ({blob}): try again"))) };
+            write!(out, "{}", if first { format!(",\"{field}\":{{") } else { ",".into() })?;
+            first = false;
+            string(out, blob)?;
+            out.write_all(b":")?;
+            if bytes {
+                string(out, &holon_core::bytes_text(&kept, "base64").expect("base64 writes any bytes"))?;
+            } else {
+                string(out, std::str::from_utf8(&kept).map_err(to_io)?)?;
+            }
+        }
+        if !first {
+            out.write_all(b"}")?;
+        }
+    }
+    if not_kept > 0 {
+        write!(out, ",\"files_not_kept\":{not_kept}")?;
+    }
+    if !around.events.is_empty() {
+        write!(out, ",\"events\":")?;
+        serde_json::to_writer(&mut *out, around.events)?;
+    }
+    if !around.events_head.is_empty() {
+        write!(out, ",\"events_head\":")?;
+        string(out, around.events_head)?;
+    }
+    if !around.given_up.is_empty() {
+        write!(out, ",\"given_up\":")?;
+        serde_json::to_writer(&mut *out, around.given_up)?;
+    }
+    out.write_all(b"}")?;
+    buffered.flush()?;
+    Ok(written)
+}
+
 /// An export from its file: as written, or gzipped (a backup's, storage.rs).
 /// The export at `path`: plain as `holon export` writes it, gzipped, or sealed as the server
 /// keeps one on disk (a backup's archive, a removed deployment's records; at_rest.rs §5.5), which
-/// `keys` opens: asked for only then, so a plain export needs none.
+/// `keys` opens: asked for only then, so a plain export needs none. Read as it is opened and
+/// gunzipped (one sealed in pieces a piece at a time, at_rest.rs `open_export_reader`): what is
+/// held whole is its JSON text and the export made of it.
 pub(crate) fn read_export(path: &Path, keys: impl FnOnce() -> Result<std::sync::Arc<crate::at_rest::Keyring>, String>) -> Result<Export, String> {
-    let mut bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let sealed = crate::at_rest::is_sealed(&bytes);
-    if sealed {
+    use std::io::{BufRead, Read};
+    let mut file = std::io::BufReader::with_capacity(64 << 10, std::fs::File::open(path).map_err(|e| e.to_string())?);
+    let sealed = crate::at_rest::is_sealed(file.fill_buf().map_err(|e| e.to_string())?);
+    let opened: Box<dyn Read> = if sealed {
         let keys = keys()?;
-        bytes = crate::at_rest::open_export(&keys, &bytes).map(|mut plain| std::mem::take(&mut *plain)).map_err(|e| format!("it is sealed, and doesn't open: {e}"))?;
-    }
-    let text = if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut text).map_err(|e| format!("it is gzipped, but: {e}"))?;
-        text
+        crate::at_rest::open_export_reader(&keys, file).map_err(|e| format!("it is sealed, and doesn't open: {e}"))?
     } else {
-        String::from_utf8(bytes).map_err(|e| e.to_string())?
+        Box::new(file)
     };
+    // A piece that doesn't open is said as the file not opening, wherever it is met.
+    let said = |e: std::io::Error, otherwise: &dyn Fn(std::io::Error) -> String| {
+        if e.get_ref().is_some_and(|inner| inner.is::<crate::at_rest::Unreadable>()) { format!("it is sealed, and doesn't open: {e}") } else { otherwise(e) }
+    };
+    let mut opened = std::io::BufReader::with_capacity(64 << 10, opened);
+    let mut text = String::new();
+    if opened.fill_buf().map_err(|e| said(e, &|e| e.to_string()))?.starts_with(&[0x1f, 0x8b]) {
+        flate2::bufread::GzDecoder::new(opened).read_to_string(&mut text).map_err(|e| said(e, &|e| format!("it is gzipped, but: {e}")))?;
+    } else {
+        opened.read_to_string(&mut text).map_err(|e| said(e, &|e| e.to_string()))?;
+    }
     let mut export: Export = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     export.sealed = sealed;
     Ok(export)

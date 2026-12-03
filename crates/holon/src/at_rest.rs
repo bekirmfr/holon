@@ -12,6 +12,9 @@
 //! - **Two record formats.** A whole file: `"HLA1"`, the scope's length and name, the version
 //!   (u32 LE), the nonce, the ciphertext and tag. A line, or one value kept in a text: `a1.<v>.`
 //!   and the nonce, ciphertext and tag in base64url, so a file of lines still splits on `\n`.
+//!   An export kept on disk is a whole file sealed in pieces as it is written ([`Pieces`]):
+//!   `"HLA2"` in place of `"HLA1"`, a 19-byte nonce, and pieces of 64 KiB under STREAM, each with
+//!   its tag, so neither its writer nor its reader holds it whole; one sealed whole still opens.
 //!   Each binds what it is for (`role`) as associated data, so a record moved to another role,
 //!   scope or version fails to open; a line's doesn't name its place in a log, so a cut-back
 //!   copies sealed lines byte for byte (§4). A run log's line is sealed apart from its `seq` and
@@ -1179,22 +1182,46 @@ impl Keyring {
     /// [`Keyring::open_file`], refused unless it was sealed under `scope` when one is named: a
     /// file one deployment wrote, copied where another's belongs, opens for neither there, as its
     /// header alone would let it (release audit K8).
+    /// Sealed whole or in pieces (§4), it opens either way: a file sealed in pieces is opened as
+    /// it is read (`open_after`, as [`open_export_reader`] opens one), a piece at a time.
     pub(crate) fn open_file_in(&self, expected: Option<&str>, role: &str, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, Unreadable> {
-        let rest = bytes.strip_prefix(MAGIC.as_slice()).ok_or(Unreadable::NotSealed)?;
-        let damaged = || Unreadable::Damaged("its header is cut short".into());
-        let (&len, rest) = rest.split_first().ok_or_else(damaged)?;
-        let len = usize::from(len);
-        if rest.len() < len + 4 {
-            return Err(damaged());
+        let header = header_in(bytes)?;
+        if header.pieces {
+            let mut plain = Zeroizing::new(Vec::new());
+            let mut opened = self.open_after(&bytes[..header.len], expected, role, &bytes[header.len..])?;
+            std::io::Read::read_to_end(&mut opened, &mut plain).map_err(unreadable_of)?;
+            return Ok(plain);
         }
-        let scope = std::str::from_utf8(&rest[..len]).map_err(|_| Unreadable::Damaged("its scope isn't text".into()))?;
+        let Header { scope, version, len, .. } = header;
         if let Some(expected) = expected.filter(|e| *e != scope) {
             return Err(Unreadable::Damaged(format!("it is sealed under {scope:?}, where one of {expected:?} belongs (moved from another deployment's place)")));
         }
-        let version = u32::from_le_bytes(rest[len..len + 4].try_into().expect("four bytes"));
         let key = self.version(scope, version)?;
-        let header = &bytes[..MAGIC.len() + 1 + len + 4];
-        open_with(&key, &file_aad(header, role), &rest[len + 4..]).ok_or_else(|| Unreadable::Damaged(format!("it doesn't open as {role:?} under {scope:?} version {version} (changed, or sealed by another folder's keys)")))
+        open_with(&key, &file_aad(&bytes[..len], role), &bytes[len..]).ok_or_else(|| Unreadable::Damaged(format!("it doesn't open as {role:?} under {scope:?} version {version} (changed, or sealed by another folder's keys)")))
+    }
+
+    /// What follows `header` in `from`, opened as the header says (§4), as it is read: a file
+    /// sealed in pieces gives each piece once its tag holds, holding one piece at a time; one
+    /// sealed whole is read and opened whole first. Its read errors are [`Unreadable`]s, kept
+    /// inside (`InvalidData`).
+    fn open_after<'a>(&self, header: &[u8], expected: Option<&str>, role: &str, mut from: impl std::io::Read + 'a) -> Result<Box<dyn std::io::Read + 'a>, Unreadable> {
+        let Header { pieces, scope, version, len } = header_in(header)?;
+        if let Some(expected) = expected.filter(|e| *e != scope) {
+            return Err(Unreadable::Damaged(format!("it is sealed under {scope:?}, where one of {expected:?} belongs (moved from another deployment's place)")));
+        }
+        let key = self.version(scope, version)?;
+        let why = format!("it doesn't open as {role:?} under {scope:?} version {version} (changed, or sealed by another folder's keys)");
+        let aad = file_aad(&header[..len], role);
+        if !pieces {
+            let mut sealed = Vec::new();
+            from.read_to_end(&mut sealed).map_err(|e| Unreadable::Damaged(format!("it can't be read: {e}")))?;
+            let plain = open_with(&key, &aad, &sealed).ok_or(Unreadable::Damaged(why))?;
+            return Ok(Box::new(OpenWhole { plain, at: 0 }));
+        }
+        let mut nonce = [0u8; PIECES_NONCE];
+        from.read_exact(&mut nonce).map_err(|_| Unreadable::Damaged("it is cut short before its first piece".into()))?;
+        let stream = StreamOpener::new(key.as_slice().into(), nonce.as_slice().into());
+        Ok(Box::new(OpenPieces { stream: Some(stream), aad, from, ahead: None, piece: Zeroizing::new(Vec::with_capacity(PIECE + TAG)), at: 0, why, failed: false }))
     }
 
     /// `plain` sealed as one line (or one value kept in a text) under `scope`, for `role`: no
@@ -1261,10 +1288,15 @@ impl Keyring {
 
 /// A whole file's header: magic, the scope's length and name, the version.
 fn file_header(scope: &str, version: u32) -> Vec<u8> {
+    header_of(MAGIC, scope, version)
+}
+
+/// A sealed file's header, `magic` saying which form it is (§4): whole, or in pieces.
+fn header_of(magic: &[u8; 4], scope: &str, version: u32) -> Vec<u8> {
     let scope = scope.as_bytes();
     assert!(scope.len() <= usize::from(u8::MAX), "a scope's name fits its length byte");
-    let mut header = Vec::with_capacity(MAGIC.len() + 1 + scope.len() + 4);
-    header.extend_from_slice(MAGIC);
+    let mut header = Vec::with_capacity(magic.len() + 1 + scope.len() + 4);
+    header.extend_from_slice(magic);
     header.push(scope.len() as u8);
     header.extend_from_slice(scope);
     header.extend_from_slice(&version.to_le_bytes());
@@ -1378,6 +1410,253 @@ pub(crate) fn write_private(keys: &Keyring, path: &Path, scope: &str, role: &str
         .and_then(|()| keys.seal_file(scope, role, bytes).map_err(std::io::Error::other))
         .and_then(|sealed| crate::sealing::write_private(path, &sealed))
         .map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+}
+
+/// What `fill` writes, sealed in pieces under `scope` for `role` as it is written ([`Pieces`],
+/// §4's file sealed in pieces), and written to `path` atomically, owner-only: none of it is held
+/// but the piece being sealed. `fill` answering false writes nothing: the file isn't there
+/// afterwards (false), as when it fails, its error said as [`write_private`]'s.
+pub(crate) fn write_private_with(keys: &Keyring, path: &Path, scope: &str, role: &str, fill: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<bool>) -> std::io::Result<bool> {
+    use std::io::Write;
+    data_folder(Some(path))
+        .and_then(|()| keys.current(scope).map_err(std::io::Error::other))
+        .and_then(|(version, key)| {
+            crate::sealing::write_private_with(path, |file| {
+                let header = header_of(PIECES_MAGIC, scope, version);
+                let mut out = std::io::BufWriter::with_capacity(PIECE + TAG, file);
+                out.write_all(&header)?;
+                let mut sealer = Pieces::new(&key, file_aad(&header, role), out)?;
+                if !fill(&mut sealer)? {
+                    return Ok(false);
+                }
+                sealer.finish()?.flush()?;
+                Ok(true)
+            })
+        })
+        .map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+}
+
+/// What a file sealed in pieces starts with (§4): a whole file's header, this in place of its
+/// magic, so which form a file is is read, not guessed, and bound into every piece's associated
+/// data with the rest of the header.
+const PIECES_MAGIC: &[u8; 4] = b"HLA2";
+/// What each piece of a file sealed in pieces holds of what was sealed, the last up to this:
+/// 64 KiB. Small enough that a reader or a writer holds little (a piece and its tag), large
+/// enough that the tags cost nothing to speak of (16 bytes in 64 KiB) and a piece is one write
+/// of the buffers on either side of it (the export's, the file's).
+const PIECE: usize = 64 << 10;
+/// A piece's tag.
+const TAG: usize = 16;
+/// What STREAM's nonce is (the file's own, random): XChaCha20's 24 bytes but the piece's 4-byte
+/// counter and 1-byte last flag, which STREAM adds to it for each piece.
+const PIECES_NONCE: usize = NONCE - 5;
+
+/// XChaCha20-Poly1305 under STREAM (Hoang, Reyhanitabar, Rogaway and Vizár; the `aead` crate's
+/// `stream`, big-endian 32-bit counter): each piece sealed alone, under the file's nonce with its
+/// place and whether it is the last added, so a piece moved, dropped or repeated, or the file cut
+/// at a piece's end, doesn't open, and a piece from another file (another nonce) neither.
+type StreamSealer = chacha20poly1305::aead::stream::EncryptorBE32<XChaCha20Poly1305>;
+type StreamOpener = chacha20poly1305::aead::stream::DecryptorBE32<XChaCha20Poly1305>;
+
+/// What is written to it sealed in pieces of [`PIECE`] bytes as it is written to `out`: the file's
+/// nonce first, then each piece sealed once it is full and more comes, then, at
+/// [`finish`](Pieces::finish), the last, which may be short or empty (an empty file is one empty
+/// last piece). Each piece's associated data is the file's header and its role.
+pub(crate) struct Pieces<W: std::io::Write> {
+    /// None once the last is sealed.
+    stream: Option<StreamSealer>,
+    aad: Vec<u8>,
+    /// The piece being filled, wiped when dropped (a file given up before its end).
+    piece: Zeroizing<Vec<u8>>,
+    out: W,
+}
+
+impl<W: std::io::Write> Pieces<W> {
+    /// Sealing under `key` with `aad` for each piece, a random nonce written to `out` first.
+    pub(crate) fn new(key: &Key, aad: Vec<u8>, mut out: W) -> std::io::Result<Pieces<W>> {
+        let mut nonce = [0u8; PIECES_NONCE];
+        getrandom::fill(&mut nonce).expect("the OS random source failed");
+        out.write_all(&nonce)?;
+        let stream = StreamSealer::new(key.as_slice().into(), nonce.as_slice().into());
+        Ok(Pieces { stream: Some(stream), aad, piece: Zeroizing::new(Vec::with_capacity(PIECE + TAG)), out })
+    }
+
+    /// The piece filled, sealed (not the last) and written.
+    fn seal_next(&mut self) -> std::io::Result<()> {
+        let stream = self.stream.as_mut().ok_or_else(|| std::io::Error::other("sealed to its end already"))?;
+        stream.encrypt_next_in_place(&self.aad, &mut *self.piece).map_err(|_| std::io::Error::other("too long to seal as one file"))?;
+        crate::recorder::note_held();
+        self.out.write_all(&self.piece)?;
+        self.piece.clear();
+        Ok(())
+    }
+
+    /// The last piece sealed and written: `out`, to flush.
+    pub(crate) fn finish(mut self) -> std::io::Result<W> {
+        let stream = self.stream.take().ok_or_else(|| std::io::Error::other("sealed to its end already"))?;
+        stream.encrypt_last_in_place(&self.aad, &mut *self.piece).map_err(|_| std::io::Error::other("too long to seal as one file"))?;
+        self.out.write_all(&self.piece)?;
+        Ok(self.out)
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Pieces<W> {
+    fn write(&mut self, plain: &[u8]) -> std::io::Result<usize> {
+        let mut rest = plain;
+        while !rest.is_empty() {
+            // A full piece is sealed only once more comes: the last may be full too.
+            if self.piece.len() == PIECE {
+                self.seal_next()?;
+            }
+            let take = (PIECE - self.piece.len()).min(rest.len());
+            self.piece.extend_from_slice(&rest[..take]);
+            rest = &rest[take..];
+        }
+        Ok(plain.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
+}
+
+/// A file sealed in pieces ([`Pieces`]) opened a piece at a time as it is read: a piece is given
+/// only once its tag holds, and the end only once the last piece's does, so whoever reads it
+/// never reads a byte that was changed, moved or cut away. Its errors are
+/// [`Unreadable::Damaged`], kept inside (`InvalidData`); once one is met, every read after it
+/// fails too.
+struct OpenPieces<R: std::io::Read> {
+    /// None once the last piece is opened.
+    stream: Option<StreamOpener>,
+    aad: Vec<u8>,
+    from: R,
+    /// The byte read past a piece to tell it isn't the last.
+    ahead: Option<u8>,
+    piece: Zeroizing<Vec<u8>>,
+    at: usize,
+    /// What a piece that doesn't open says.
+    why: String,
+    failed: bool,
+}
+
+impl<R: std::io::Read> OpenPieces<R> {
+    fn damaged(&mut self, why: String) -> std::io::Error {
+        self.failed = true;
+        std::io::Error::new(std::io::ErrorKind::InvalidData, Unreadable::Damaged(why))
+    }
+
+    /// The next piece read and opened into `piece`.
+    fn open_next(&mut self) -> std::io::Result<()> {
+        use std::io::Read;
+        self.piece.clear();
+        self.piece.extend(self.ahead.take());
+        let want = PIECE + TAG;
+        let short = want - self.piece.len();
+        (&mut self.from).take(short as u64).read_to_end(&mut self.piece)?;
+        // The last piece is the one the file ends after: a byte more says it isn't.
+        let mut one = [0u8; 1];
+        let last = loop {
+            match std::io::Read::read(&mut self.from, &mut one) {
+                Ok(0) => break true,
+                Ok(_) => break false,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        };
+        if !last {
+            self.ahead = Some(one[0]);
+        }
+        let opened = if last {
+            let Some(stream) = self.stream.take() else { return Err(self.damaged("it goes on past its last piece".into())) };
+            stream.decrypt_last_in_place(&self.aad, &mut *self.piece)
+        } else {
+            let Some(stream) = self.stream.as_mut() else { return Err(self.damaged("it goes on past its last piece".into())) };
+            stream.decrypt_next_in_place(&self.aad, &mut *self.piece)
+        };
+        if opened.is_err() {
+            let why = self.why.clone();
+            return Err(self.damaged(why));
+        }
+        self.at = 0;
+        Ok(())
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for OpenPieces<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.failed {
+            return Err(self.damaged("a piece before didn't open".into()));
+        }
+        while self.at == self.piece.len() {
+            if self.stream.is_none() {
+                return Ok(0);
+            }
+            self.open_next()?;
+        }
+        let n = (self.piece.len() - self.at).min(out.len());
+        out[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// A file sealed whole, opened, read as one.
+struct OpenWhole {
+    plain: Zeroizing<Vec<u8>>,
+    at: usize,
+}
+
+impl std::io::Read for OpenWhole {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let n = (self.plain.len() - self.at).min(out.len());
+        out[..n].copy_from_slice(&self.plain[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// A sealed file's header read from `from`: not sealed if it doesn't start with a sealed file's
+/// magic (either form's), damaged if it is cut short.
+fn read_header(from: &mut impl std::io::Read) -> Result<Vec<u8>, Unreadable> {
+    let mut header = vec![0u8; MAGIC.len() + 1];
+    from.read_exact(&mut header).map_err(|_| Unreadable::NotSealed)?;
+    if !is_sealed(&header) {
+        return Err(Unreadable::NotSealed);
+    }
+    let len = usize::from(header[MAGIC.len()]);
+    let at = header.len();
+    header.resize(at + len + 4, 0);
+    from.read_exact(&mut header[at..]).map_err(|_| Unreadable::Damaged("its header is cut short".into()))?;
+    Ok(header)
+}
+
+/// What a sealed file's header says: whether it is sealed in pieces, its scope, its version, and
+/// how long the header is.
+struct Header<'a> {
+    pieces: bool,
+    scope: &'a str,
+    version: u32,
+    len: usize,
+}
+
+/// The header `bytes` start with.
+fn header_in(bytes: &[u8]) -> Result<Header<'_>, Unreadable> {
+    let pieces = bytes.starts_with(PIECES_MAGIC.as_slice());
+    let rest = bytes.strip_prefix(if pieces { PIECES_MAGIC.as_slice() } else { MAGIC.as_slice() }).ok_or(Unreadable::NotSealed)?;
+    let damaged = || Unreadable::Damaged("its header is cut short".into());
+    let (&len, rest) = rest.split_first().ok_or_else(damaged)?;
+    let len = usize::from(len);
+    if rest.len() < len + 4 {
+        return Err(damaged());
+    }
+    let scope = std::str::from_utf8(&rest[..len]).map_err(|_| Unreadable::Damaged("its scope isn't text".into()))?;
+    let version = u32::from_le_bytes(rest[len..len + 4].try_into().expect("four bytes"));
+    Ok(Header { pieces, scope, version, len: MAGIC.len() + 1 + len + 4 })
+}
+
+/// An io error from opening a file ([`OpenPieces`]) as what it says of the file.
+fn unreadable_of(e: std::io::Error) -> Unreadable {
+    e.get_ref().and_then(|inner| inner.downcast_ref::<Unreadable>()).cloned().unwrap_or_else(|| Unreadable::Damaged(format!("it can't be read: {e}")))
 }
 
 /// The file at `path`, sealed for `role`, opened: `Ok(None)` if there is none. A file that
@@ -1545,15 +1824,25 @@ pub(crate) mod role {
 /// An export kept on disk (a backup's archive, a removed deployment's records), opened by
 /// `keys`: sealed under its deployment's scope for `role::export` of it, so which deployment it
 /// is comes from the header, and a file sealed as anything else doesn't open as one.
+#[cfg(test)]
 pub(crate) fn open_export(keys: &Keyring, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    let scope = bytes
-        .strip_prefix(MAGIC.as_slice())
-        .and_then(|rest| rest.split_first())
-        .and_then(|(&len, rest)| rest.get(..usize::from(len)))
-        .and_then(|scope| std::str::from_utf8(scope).ok())
-        .ok_or("its header is cut short")?;
+    let scope = header_in(bytes).map_err(|_| "its header is cut short")?.scope;
+    keys.open_file(&export_role(scope)?, bytes).map_err(|e| e.to_string())
+}
+
+/// [`open_export`] as it is read from `from`: one sealed in pieces (what the server writes now)
+/// a piece at a time, one sealed whole (what it wrote before) whole. Its read errors are
+/// [`Unreadable`]s, kept inside (`InvalidData`).
+pub(crate) fn open_export_reader<'a>(keys: &Keyring, mut from: impl std::io::Read + 'a) -> Result<Box<dyn std::io::Read + 'a>, String> {
+    let header = read_header(&mut from).map_err(|_| "its header is cut short")?;
+    let scope = header_in(&header).map_err(|_| "its header is cut short")?.scope;
+    keys.open_after(&header, None, &export_role(scope)?, from).map_err(|e| e.to_string())
+}
+
+/// The role an export sealed under `scope` is sealed for: a deployment's scope's alone.
+fn export_role(scope: &str) -> Result<String, String> {
     let slug = scope.strip_prefix(&deployment("")).ok_or_else(|| format!("it is sealed under {scope:?}, not a deployment's"))?;
-    keys.open_file(&role::export(slug), bytes).map_err(|e| e.to_string())
+    Ok(role::export(slug))
 }
 
 /// Whether the file at `path` is a table written in clear, as releases before the server sealed
@@ -1563,9 +1852,9 @@ fn written_in_clear(path: &Path) -> bool {
     path.is_file() && std::fs::read(path).is_ok_and(|b| !b.is_empty() && !is_sealed(&b))
 }
 
-/// Whether `bytes` are sealed whole (§4): what `holon verify` needs keys for.
+/// Whether `bytes` are a sealed file, whole or in pieces (§4): what `holon verify` needs keys for.
 pub(crate) fn is_sealed(bytes: &[u8]) -> bool {
-    bytes.starts_with(MAGIC.as_slice())
+    bytes.starts_with(MAGIC.as_slice()) || bytes.starts_with(PIECES_MAGIC.as_slice())
 }
 
 /// How a line log is sealed (§4, §5.1, §5.2): each line on its own, under `scope`, for `role`, so
@@ -1738,6 +2027,12 @@ pub(crate) fn write_sealed(path: &Path, scope: &str, role: &str, bytes: &[u8]) -
     write_private(keys(), path, scope, role, bytes)
 }
 
+/// [`write_sealed`], what is sealed written by `fill` as it is made and sealed in pieces
+/// ([`write_private_with`]): false from `fill`, nothing written.
+pub(crate) fn write_sealed_with(path: &Path, scope: &str, role: &str, fill: impl FnOnce(&mut dyn std::io::Write) -> std::io::Result<bool>) -> std::io::Result<bool> {
+    write_private_with(keys(), path, scope, role, fill)
+}
+
 /// The file at `path` sealed for `role`, opened under the server's keyring: `Ok(None)` if there
 /// is none; an error if it doesn't open (a plain one where a sealed one belongs included).
 pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
@@ -1839,6 +2134,159 @@ mod tests {
 
     fn root_arg(dir: &Path, name: &str) -> String {
         format!("file:{}", dir.join(name).display())
+    }
+
+    /// `plain` sealed in pieces under `scope` for `role`, written `cut` bytes at a time, as
+    /// [`write_private_with`] writes a file, in memory.
+    fn in_pieces(keys: &Keyring, scope: &str, role: &str, plain: &[u8], cut: usize) -> Vec<u8> {
+        let (version, key) = keys.current(scope).unwrap();
+        let header = header_of(PIECES_MAGIC, scope, version);
+        let mut sealer = Pieces::new(&key, file_aad(&header, role), header.clone()).unwrap();
+        for part in plain.chunks(cut.max(1)) {
+            std::io::Write::write_all(&mut sealer, part).unwrap();
+        }
+        sealer.finish().unwrap()
+    }
+
+    /// What an export gives read as it is opened ([`open_export_reader`]), `size` bytes a read:
+    /// what it gave before it failed, and whether it failed.
+    fn read_in(keys: &Keyring, file: &[u8], size: usize) -> (Vec<u8>, Result<(), String>) {
+        let mut got = Vec::new();
+        let mut opened = match open_export_reader(keys, file) {
+            Ok(opened) => opened,
+            Err(e) => return (got, Err(e)),
+        };
+        let mut buf = vec![0u8; size];
+        loop {
+            match std::io::Read::read(&mut opened, &mut buf) {
+                Ok(0) => return (got, Ok(())),
+                Ok(n) => got.extend_from_slice(&buf[..n]),
+                Err(e) => return (got, Err(e.to_string())),
+            }
+        }
+    }
+
+    /// Guards: a file sealed in pieces (§4: an export kept on disk) opens to exactly what was
+    /// written, however long (empty, a byte, a piece less one, a piece, a piece and one, several
+    /// pieces) and however it was cut into writes, whole ([`Keyring::open_file`]) and as it is
+    /// read ([`open_export_reader`], in reads of any size); and it is as long as its header,
+    /// its nonce, what was sealed and a tag a piece.
+    /// Why: a removed deployment's records and a backup's archives are sealed so, as they are
+    /// written, and read so; a length or a write's edge that lost or repeated a byte would show
+    /// only in `holon verify`, as runs that aren't there.
+    #[test]
+    fn a_file_sealed_in_pieces_opens_to_what_was_written() {
+        let keys = Keyring::memory();
+        let (scope, role) = (deployment("shop"), role::export("shop"));
+        for len in [0usize, 1, PIECE - 1, PIECE, PIECE + 1, 3 * PIECE + 5] {
+            let plain: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+            let pieces = len.div_ceil(PIECE).max(1);
+            for cut in [1usize, 7, 4096, PIECE, PIECE + 3] {
+                if cut == 1 && len > PIECE + 1 {
+                    continue;
+                }
+                let file = in_pieces(&keys, &scope, &role, &plain, cut);
+                let header = header_of(PIECES_MAGIC, &scope, keys.current(&scope).unwrap().0).len();
+                assert_eq!(file.len(), header + PIECES_NONCE + len + pieces * TAG, "{len} bytes written {cut} at a time");
+                assert!(keys.open_file(&role, &file).unwrap().as_slice() == plain.as_slice(), "{len} bytes written {cut} at a time, opened whole");
+                for size in [1usize, 1000, PIECE + 1] {
+                    if size == 1 && len > PIECE + 1 {
+                        continue;
+                    }
+                    let (got, done) = read_in(&keys, &file, size);
+                    assert_eq!(done, Ok(()), "{len} bytes written {cut} at a time, read {size} at a time");
+                    assert!(got == plain, "{len} bytes written {cut} at a time, read {size} at a time");
+                }
+            }
+        }
+    }
+
+    /// Guards: a file sealed in pieces, changed in any of the ways one can be changed without the
+    /// keys, doesn't open, whole or as it is read, and read as it is, gives nothing of the piece
+    /// that doesn't open nor anything after it: a bit flipped in its nonce or in any piece (the
+    /// first, one between, the last); two pieces swapped; a piece dropped from between; the file
+    /// cut at a piece's end (its last piece gone, or all but its first); a piece repeated; bytes
+    /// after its last; a piece of another file of the same deployment and role, of another role,
+    /// or of another scope, put in one's place; its form in the header changed (to a whole
+    /// file's); its header's scope another's; opened as another role's.
+    /// Why: the archive of a removed deployment's runs is what `holon verify` and an auditor trust
+    /// them by; sealed in pieces, each piece's tag alone can't say it is in its place, in its file,
+    /// or that none came after it: STREAM's counter and last flag, and the file's own nonce, must.
+    /// If it fails: the case named was let through: a piece opened at another place than its own,
+    /// a file taken as ended where its last piece isn't, or a piece of another file opened.
+    #[test]
+    fn a_file_sealed_in_pieces_changed_any_way_doesnt_open() {
+        let keys = Keyring::memory();
+        let (scope, role) = (deployment("shop"), role::export("shop"));
+        let plain: Vec<u8> = (0..3 * PIECE + 100).map(|i| (i * 31 % 251) as u8).collect();
+        let file = in_pieces(&keys, &scope, &role, &plain, 4096);
+        let start = header_of(PIECES_MAGIC, &scope, keys.current(&scope).unwrap().0).len() + PIECES_NONCE;
+        let at = |i: usize| start + i * (PIECE + TAG);
+        let piece = |f: &[u8], i: usize| f[at(i)..(at(i) + PIECE + TAG).min(f.len())].to_vec();
+        let with = |f: &[u8], i: usize, p: &[u8]| [&f[..at(i)], p, &f[(at(i) + PIECE + TAG).min(f.len())..]].concat();
+        let flip = |i: usize| {
+            let mut f = file.clone();
+            f[i] ^= 1;
+            f
+        };
+        let another = in_pieces(&keys, &scope, &role, &plain, 4096);
+        let other_role = in_pieces(&keys, &scope, &role::export("other"), &plain, 4096);
+        let other_scope = in_pieces(&keys, &deployment("other"), &role, &plain, 4096);
+        let swapped = [&file[..at(0)], piece(&file, 1).as_slice(), piece(&file, 0).as_slice(), &file[at(2)..]].concat();
+        let as_whole = [b"HLA1".as_slice(), &file[4..]].concat();
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("a bit of its nonce", flip(start - 1)),
+            ("a bit of its first piece", flip(at(0) + 5)),
+            ("a bit of a piece between", flip(at(1) + PIECE / 2)),
+            ("a bit of its last piece's tag", flip(file.len() - 1)),
+            ("two pieces swapped", swapped),
+            ("a piece dropped from between", [&file[..at(1)], &file[at(2)..]].concat()),
+            ("cut where its last piece begins", file[..at(3)].to_vec()),
+            ("cut after its first piece", file[..at(1)].to_vec()),
+            ("cut before its first piece", file[..at(0)].to_vec()),
+            ("a piece repeated", [&file[..at(2)], piece(&file, 1).as_slice(), &file[at(2)..]].concat()),
+            ("bytes after its last piece", [&file[..], [0u8; TAG + 1].as_slice()].concat()),
+            ("a piece of another file of its", with(&file, 1, &piece(&another, 1))),
+            ("a piece of another role's", with(&file, 1, &piece(&other_role, 1))),
+            ("a piece of another scope's", with(&file, 1, &piece(&other_scope, 1))),
+            ("its form changed to a whole file's", as_whole),
+            ("another scope's header", [&other_scope[..header_of(PIECES_MAGIC, &deployment("other"), 1).len()], &file[start - PIECES_NONCE..]].concat()),
+        ];
+        assert!(keys.open_file(&role, &file).unwrap().as_slice() == plain.as_slice(), "unchanged, it opens");
+        assert!(keys.open_file(&role::export("other"), &file).is_err(), "opened as another role's");
+        for (what, changed) in cases {
+            assert!(keys.open_file(&role, &changed).is_err(), "{what}: opened whole");
+            for size in [1000usize, PIECE + TAG + 1] {
+                let (got, done) = read_in(&keys, &changed, size);
+                assert!(done.is_err(), "{what}: read {size} at a time to its end");
+                // What it gave before it failed is whole pieces of what was written, in their place.
+                assert!(got.len() % PIECE == 0 && plain.starts_with(&got), "{what}: read {size} at a time gave {} bytes not its own", got.len());
+            }
+        }
+    }
+
+    /// Guards: an export sealed whole, as the server wrote a removed deployment's records and a
+    /// backup's archives before they were sealed in pieces, still opens, whole and as it is read
+    /// ([`open_export`], [`open_export_reader`]), beside one sealed in pieces; and a file sealed
+    /// in pieces opens as an export only for its own deployment's role.
+    /// Why: the owner keeps archives written before this, and `holon verify` must still read them.
+    #[test]
+    fn an_export_sealed_whole_before_still_opens() {
+        let keys = Keyring::memory();
+        let plain = b"{\"export\":\"holon-runs/1\"}".repeat(5000);
+        let whole = keys.seal_file(&deployment("shop"), &role::export("shop"), &plain).unwrap();
+        assert!(whole.starts_with(MAGIC.as_slice()));
+        let pieces = in_pieces(&keys, &deployment("shop"), &role::export("shop"), &plain, 1000);
+        assert!(pieces.starts_with(PIECES_MAGIC.as_slice()));
+        for (form, file) in [("whole", &whole), ("in pieces", &pieces)] {
+            assert!(is_sealed(file), "{form}");
+            assert!(open_export(&keys, file).unwrap().as_slice() == plain.as_slice(), "{form}, opened whole");
+            let mut read = Vec::new();
+            std::io::Read::read_to_end(&mut open_export_reader(&keys, file.as_slice()).unwrap(), &mut read).unwrap();
+            assert!(read == plain, "{form}, opened as it is read");
+        }
+        let segment = in_pieces(&keys, &deployment("shop"), &role::segment("shop"), &plain, 1000);
+        assert!(open_export(&keys, &segment).is_err(), "sealed for another role");
     }
 
     /// Guards: a keyring opens only under the root it was made under: a wrong root, a missing

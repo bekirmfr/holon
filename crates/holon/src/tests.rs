@@ -52,6 +52,8 @@ mod writers;
 mod unread_readers;
 /// One run read is one run read; no page of a log past its bound, whoever asks it.
 mod log_pages;
+/// Removing a deployment holds a run at a time; its records are its whole log's export.
+mod removal_records;
 /// Where the runs a log lets go of go: not chosen, none, or a folder, every way (R123).
 mod backup_choice;
 /// A request asked again with another value of its secret isn't sent again (R113).
@@ -1548,7 +1550,7 @@ fn the_runs_a_log_lets_go_of_are_backed_up_as_exports_verify_checks() {
     let no_keys = unique_temp_path("backup-no-keys");
     for p in &exports {
         let bytes = std::fs::read(p).unwrap();
-        assert!(bytes.starts_with(b"HLA1"), "{}", p.display());
+        assert!(bytes.starts_with(b"HLA2"), "sealed in pieces: {}", p.display());
         let e = verify::read_export(p, || verify::keys_for(Some(&no_keys), None)).err().unwrap();
         assert!(e.contains("keys.json") && e.contains("--data") && e.contains("--root-key"), "{e}");
         let e = verify::read_export(p, || Ok(std::sync::Arc::new(crate::at_rest::Keyring::memory()))).err().unwrap();
@@ -2122,6 +2124,7 @@ const KEPT_READS: &[(&str, &str)] = &[
     ("src/recorder.rs", "fn read_segment("),
     ("src/recorder.rs", "fn segment_gz("),
     ("src/recorder.rs", "fn each_segment_line("),
+    ("src/recorder.rs", "fn segment_lines("),
     ("src/recorder.rs", "fn noted<"),
     ("src/recorder.rs", "fn reading("),
     ("src/recorder.rs", "pub fn plan_page(&self"),
@@ -2131,7 +2134,9 @@ const KEPT_READS: &[(&str, &str)] = &[
     ("src/recorder.rs", "pub fn shows(&self"),
     ("src/recorder.rs", "fn shows_in("),
     ("src/recorder.rs", "pub fn lines_to_head("),
-    ("src/recorder.rs", "pub fn lines_to_head_giving_up("),
+    ("src/recorder.rs", "pub fn to_remove("),
+    ("src/recorder.rs", "fn each_to_head(lines"),
+    ("src/recorder.rs", "pub(crate) fn each_to_head(self"),
     ("src/recorder.rs", "pub fn open_retaining("),
     ("src/events.rs", "pub(crate) fn try_lines("),
     ("src/at_rest.rs", "pub(crate) fn try_read_lines("),
@@ -2163,10 +2168,10 @@ const KEPT_READS_ALLOWED: &[(&str, &str, &str)] = &[
     ("fn each_unnoted(self", "Err(_) => {}", "a line cut short or changed: left out, as the log leaves it out as it opens; one whose key is missing is an error before it"),
     ("fn each_kept(self", "if let Ok(entry) = crate::wire::read_json", "a line's parse: one that doesn't parse names no run, as the log leaves a damaged line out as it opens"),
     ("fn segment_gz(", "map(slug_of).unwrap_or_default()", "a path's folder name: not a read"),
-    ("fn each_segment_line(", "line.strip_suffix('\\n').unwrap_or", "a line without its newline: not a read"),
-    ("fn each_segment_line(", "text.strip_suffix('\\r').unwrap_or", "a line without its carriage return: not a read"),
+    ("fn segment_lines(", "line.strip_suffix('\\n').unwrap_or", "a line without its newline: not a read"),
+    ("fn segment_lines(", "text.strip_suffix('\\r').unwrap_or", "a line without its carriage return: not a read"),
     (
-        "pub fn lines_to_head_giving_up(",
+        "pub fn to_remove(",
         "Err(_) => still.push(",
         "a segment that couldn't be read as the log opened, read again: still failing is runs it can't read now, which only an admin's exact word gives up; none is taken as none",
     ),
@@ -8995,8 +9000,8 @@ fn a_removed_deployment_keeps_its_run_records_and_its_slug_starts_a_new_chain() 
     assert_eq!(kept.parent(), Some(logs.with_file_name("removed").as_path()), "{}", kept.display());
     assert!(!logs.exists(), "its live log goes");
 
-    // Sealed as the deployment's export (at_rest.rs §5.5): it opens under the server's keys only.
-    assert!(std::fs::read(&kept).unwrap().starts_with(b"HLA1"));
+    // Sealed as the deployment's export (at_rest.rs §5.5), in pieces: it opens under the server's keys only.
+    assert!(std::fs::read(&kept).unwrap().starts_with(b"HLA2"));
     assert!(verify::read_export(&kept, || Ok(std::sync::Arc::new(crate::at_rest::Keyring::memory()))).is_err());
     let export = verify::read_export(&kept, || Ok(std::sync::Arc::clone(crate::at_rest::keys()))).unwrap();
     assert_eq!((export.lines.len(), export.head.as_str()), (3, head.as_str()));

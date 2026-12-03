@@ -375,6 +375,12 @@ pub(crate) fn append_private(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private_with(path, |file| file.write_all(bytes).map(|()| true)).map(drop)
+}
+
+/// [`write_private`], its bytes written by `fill` as they are made: false from `fill`, nothing is
+/// moved into place, and the temporary file goes (false).
+pub(crate) fn write_private_with(path: &Path, fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<bool>) -> std::io::Result<bool> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
@@ -390,13 +396,15 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         }
         let mut file = options.open(&tmp)?;
         restrict_to_owner(&tmp)?;
-        file.write_all(bytes)?;
+        if !fill(&mut file)? {
+            return Ok(false);
+        }
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, path)?;
-        holon_host::sync_dir_of(path)
+        holon_host::sync_dir_of(path).map(|()| true)
     })();
-    if result.is_err() {
+    if !matches!(result, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
     }
     result

@@ -27,6 +27,15 @@
   for 200 whole runs and got the 5 newest that fit in a page, in 15 MB. And it shows the first
   4,000 characters of a run's value and says how much more there is (`… 977 KiB more`), where it
   laid out a 1 MB answer whole at every redraw, about 2 seconds each.
+- **Removing a deployment no longer holds all its runs in memory.** `holon remove` keeps the
+  removed deployment's runs in a file beside the logs; it read them all into memory first, then
+  wrote the file, so for a few seconds the server held three to four times their size (a board
+  with a 735 MB log took it from 140 MiB to 2.5 GiB). Now the runs are read and written one at a
+  time (the same board: 151 MiB), and the file holds the same records as before. The file is now
+  sealed in pieces, so it can be opened a piece at a time too, and a piece changed, moved or cut
+  away is caught; files kept before this still open, in `holon verify` too. The backup's archives
+  of what a log lets go of are written the same way. Who notices: hosts removing deployments that
+  keep many large runs.
 - **The database says whether a string in a statement is the time.** Whether Postgres reads
   `'now'` as the time a statement runs depends on the column beside it: `status = 'now'` on a
   text column is just text, `placed > 'now'` on a time column is the clock. `holon check` can't
