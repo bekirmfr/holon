@@ -13814,7 +13814,7 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
     let (export, values) = exported(&state, "c");
     let failed = |v: &mut serde_json::Value, why: String| v["error"] = why.into();
     let written = format!("{}the file \"r.md\": no room", folders::WRITE_FAILED);
-    let refused = format!("{}the collection \"seen\": not a record, {}", folders::WRITE_FAILED, firing::STATE_NOT_WRITTEN);
+    let refused = format!("{}the collection \"seen\": not a record, {}", firing::STATE_WRITE_FAILED, firing::STATE_NOT_WRITTEN);
     // As the server writes an entry of a run that ran nothing (`FiredRun::nothing`).
     let emptied = |v: &mut serde_json::Value| {
         for (key, none) in [("outputs", serde_json::json!([])), ("performed", serde_json::json!([])), ("rounds", serde_json::json!([])), ("reads", serde_json::json!([])), ("state_before", serde_json::json!({}))] {

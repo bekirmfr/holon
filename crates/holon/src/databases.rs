@@ -39,7 +39,8 @@ use crate::*;
 
 /// The table in each writable database where a run's commit marks it done (its id).
 pub(crate) const COMMITS_TABLE: &str = "holon_commits";
-/// What the error of a run whose database writes didn't land starts with: it answers 500.
+/// What the error of a run whose database writes didn't land starts with (`firing::Unwritten`):
+/// it answers 500.
 pub(crate) const WRITE_FAILED: &str = "a database write didn't land: ";
 /// What the error of a run whose statement changed other than the rows it expects starts with:
 /// nothing it did was written, and it answers 409 (the data said no; it isn't run again).

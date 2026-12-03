@@ -224,6 +224,69 @@ pub(crate) const TURNED_AWAY: &str = "(its run lock) past claim_wait";
 /// landed, so the state it left is the one it began with.
 pub(crate) const STATE_NOT_WRITTEN: &str = "so none of its state's writes landed";
 
+/// The kind of thing a run failed to write, named where the failure is born (each place that
+/// says a write didn't land gives its kind; none falls to a default): the run's error starts with
+/// the kind's words ([`Unwritten::said`]), and a request's caller is told the kind's sentence
+/// ([`Unwritten::told`], listeners.rs), read back from those words. Failures of more than one kind
+/// in one run are [`Unwritten::Several`], which names none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unwritten {
+    /// A file in a bound folder: one that didn't land, a run past its file limits, or one it
+    /// read that changed before it could commit.
+    File,
+    /// A bound database: a statement refused, a commit that failed, or the database held by
+    /// another program past commit_wait.
+    Database,
+    /// The flow's own state: a state or collection write refused, or the state it left (its
+    /// snapshot, or the head naming it) not kept.
+    State,
+    /// More than one of the above in one run.
+    Several,
+}
+
+/// What the error of a run whose state's writes, or the state it left, didn't land starts with.
+pub(crate) const STATE_WRITE_FAILED: &str = "a state write didn't land: ";
+
+/// What the error of a run whose writes of more than one kind didn't land starts with.
+pub(crate) const WRITES_FAILED: &str = "writes of more than one kind didn't land: ";
+
+impl Unwritten {
+    pub(crate) const ALL: [Unwritten; 4] = [Unwritten::File, Unwritten::Database, Unwritten::State, Unwritten::Several];
+
+    /// What the run's error starts with.
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Unwritten::File => folders::WRITE_FAILED,
+            Unwritten::Database => databases::WRITE_FAILED,
+            Unwritten::State => STATE_WRITE_FAILED,
+            Unwritten::Several => WRITES_FAILED,
+        }
+    }
+
+    /// What a request's caller is told (a 500): the kind, and that the run log says why.
+    pub(crate) fn told(self) -> &'static str {
+        match self {
+            Unwritten::File => "a file this flow writes couldn't be written: its run log says why",
+            Unwritten::Database => "a database this flow writes couldn't be written: its run log says why",
+            Unwritten::State => "this flow's state couldn't be written: its run log says why",
+            Unwritten::Several => "more than one kind of thing this flow writes couldn't be written: its run log says why",
+        }
+    }
+
+    /// The kind a run's error says didn't land, if it says one did.
+    pub(crate) fn of(error: &str) -> Option<Unwritten> {
+        Unwritten::ALL.into_iter().find(|k| error.starts_with(k.said()))
+    }
+
+    /// The kind of every failure in `failed`: theirs if they are all of one, else `Several`.
+    fn of_all(failed: &[(Unwritten, String)]) -> Unwritten {
+        match failed.first() {
+            Some((kind, _)) if failed.iter().all(|(k, _)| k == kind) => *kind,
+            _ => Unwritten::Several,
+        }
+    }
+}
+
 /// One run, whatever started it: a request, an action, a clock, a file, a message, a mail, or a
 /// waiting run going on. Everything a run is held to arrives here, so it takes them all.
 ///
@@ -372,7 +435,7 @@ fn fire_run(
                     });
                     let done = match landed {
                         databases::Commit::Done(mut failed, db) => {
-                            failed.extend(db);
+                            failed.extend(db.into_iter().map(|e| (Unwritten::Database, e)));
                             not_all_written(&mut a.run, failed);
                             true
                         }
@@ -396,7 +459,7 @@ fn fire_run(
                     }
                 }
                 Ok(_) => {}
-                Err(resource) => eprintln!("holon: run {} waited past commit_wait for {resource}: it runs again", a.run.run_id),
+                Err((_, resource)) => eprintln!("holon: run {} waited past commit_wait for {resource}: it runs again", a.run.run_id),
             }
         }
         records = match waits.claiming.take() {
@@ -457,17 +520,18 @@ fn fire_run(
                 commit(&mut live, store, staged, &a.run.performed)
             }) {
                 databases::Commit::Done(mut failed, db) => {
-                    failed.extend(db);
+                    failed.extend(db.into_iter().map(|e| (Unwritten::Database, e)));
                     not_all_written(&mut a.run, failed);
                     keep_state(cell, &mut a.run, &live, store);
                     count_commit(cell, &mut a.run);
                 }
                 databases::Commit::Refused(why) => refused(&mut a.run, &why),
-                databases::Commit::Again(why) => nothing_written(&mut a.run, &why),
+                databases::Commit::Again(why) => nothing_written(&mut a.run, Unwritten::Database, &why),
             }
         }
-        Ok(_) => nothing_written(&mut a.run, "a file it read was changed by another deployment's run as it ran"),
-        Err(resource) => nothing_written(&mut a.run, &format!("its commit waited for {resource} past commit_wait_ms")),
+        // In this last try only a file read can have changed: its state was held all along.
+        Ok(_) => nothing_written(&mut a.run, Unwritten::File, "a file it read was changed by another deployment's run as it ran"),
+        Err((kind, resource)) => nothing_written(&mut a.run, kind, &format!("its commit waited for {resource} past commit_wait_ms")),
     }
     a.run.retries = OPTIMISTIC_ATTEMPTS;
     a.run.claims = records;
@@ -549,51 +613,59 @@ fn panicked(permit: &Permit, secrets: &Vault, inputs: &[Option<Value>], extra_so
     run
 }
 
-/// What a run whose writes didn't all land says: the run happened, and these didn't.
-fn not_all_written(run: &mut FiredRun, failed: Vec<String>) {
+/// What a run whose writes didn't all land says: the run happened, and these didn't, each with
+/// the kind of thing it was.
+fn not_all_written(run: &mut FiredRun, failed: Vec<(Unwritten, String)>) {
     if !failed.is_empty() && run.error.is_none() {
-        run.error = Some(format!("{}{}", folders::WRITE_FAILED, failed.join("; ")));
+        let kind = Unwritten::of_all(&failed);
+        let said: Vec<String> = failed.into_iter().map(|(_, why)| why).collect();
+        run.error = Some(format!("{}{}", kind.said(), said.join("; ")));
     }
 }
 
-/// What a run that couldn't commit at all says: nothing it did was written, and why.
-fn nothing_written(run: &mut FiredRun, why: &str) {
+/// What a run that couldn't commit at all says: nothing it did was written, and why, for the kind
+/// of thing that stopped it.
+fn nothing_written(run: &mut FiredRun, kind: Unwritten, why: &str) {
     if run.error.is_none() && !run.performed.is_empty() {
-        run.error = Some(format!("{}nothing it did was written: {why}", folders::WRITE_FAILED));
+        run.error = Some(format!("{}nothing it did was written: {why}", kind.said()));
     }
 }
 
 /// What a run whose database commit was refused says: nothing it did was written, and why (an
-/// `expect` the data didn't meet says so first: databases::UNMET).
+/// `expect` the data didn't meet says so first: databases::UNMET). Every refusal is a database's.
 fn refused(run: &mut FiredRun, why: &str) {
+    if run.error.is_some() {
+        return;
+    }
     if why.starts_with(databases::UNMET) {
-        if run.error.is_none() {
-            run.error = Some(format!("{why}: nothing it did was written"));
-        }
-    } else if let Some(why) = why.strip_prefix(databases::WRITE_FAILED) {
-        if run.error.is_none() {
-            run.error = Some(format!("{}nothing it did was written: {why}", databases::WRITE_FAILED));
-        }
+        run.error = Some(format!("{why}: nothing it did was written"));
     } else {
-        nothing_written(run, why);
+        let why = why.strip_prefix(databases::WRITE_FAILED).unwrap_or(why);
+        run.error = Some(format!("{}nothing it did was written: {why}", Unwritten::Database.said()));
     }
 }
 
 /// The commit locks on the shared resources a run read or writes (locks.rs), taken in order and
-/// waiting `commit_wait` at most: the error names the one it waited for.
+/// waiting `commit_wait` at most: the error names the one it waited for, and its kind (a
+/// database's, or a folder's or file's).
 fn commit_locks(
     folders: Option<&folders::Scoped>,
     reads: &[collections::Read],
     performed: &[(Capability, Value)],
     limits: &holon_host::Limits,
-) -> Result<Vec<locks::Guard>, String> {
+) -> Result<Vec<locks::Guard>, (Unwritten, String)> {
     let Some(f) = folders else { return Ok(Vec::new()) };
+    let in_databases = f.all.databases.commit_locks(&f.deployment, reads, performed);
+    let databases: BTreeSet<String> = in_databases.iter().map(|w| w.label.clone()).collect();
     let mut wanted = f.commit_locks(reads, performed);
-    wanted.extend(f.all.databases.commit_locks(&f.deployment, reads, performed));
+    wanted.extend(in_databases);
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    f.all.locks.take(wanted, std::time::Instant::now() + limits.commit_wait)
+    f.all.locks.take(wanted, std::time::Instant::now() + limits.commit_wait).map_err(|label| {
+        let kind = if databases.contains(&label) { Unwritten::Database } else { Unwritten::File };
+        (kind, label)
+    })
 }
 
 /// Whether `live` still holds everything a run that started from `start` could have read: each
@@ -678,13 +750,13 @@ fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store:
     match cell.save(live, store) {
         Ok(hex) => {
             if changed && let Err(e) = cell.write_head(&hex) {
-                not_all_written(run, vec![format!("the state it left: {e}")]);
+                not_all_written(run, vec![(Unwritten::State, format!("the state it left: {e}"))]);
             }
             run.state_after = Some(hex);
         }
         Err(e) => {
             match changed {
-                true => not_all_written(run, vec![format!("the state it left wasn't kept: {e}")]),
+                true => not_all_written(run, vec![(Unwritten::State, format!("the state it left wasn't kept: {e}"))]),
                 false => eprintln!("holon: run {}: the state it left wasn't kept: {e}", run.run_id),
             }
             run.state_after = crate::restore::snapshot_hash(live).ok();
@@ -697,7 +769,7 @@ fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store:
 /// then each file written or deleted, in its order (`staged`: their bytes are beside their names
 /// already). What didn't land, and why: its state's writes, or a file that couldn't be written
 /// (the others still are).
-fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, performed: &[(Capability, Value)]) -> Vec<String> {
+fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, performed: &[(Capability, Value)]) -> Vec<(Unwritten, String)> {
     let mut next = live.clone();
     let mut refused = Vec::new();
     for (cap, payload) in performed {
@@ -721,10 +793,10 @@ fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, perfor
     if refused.is_empty() {
         *live = next;
     } else {
-        failed.push(format!("{}, {STATE_NOT_WRITTEN}", refused.join("; ")));
+        failed.push((Unwritten::State, format!("{}, {STATE_NOT_WRITTEN}", refused.join("; "))));
     }
-    failed.extend(staged.land());
-    for e in &failed {
+    failed.extend(staged.land().into_iter().map(|e| (Unwritten::File, e)));
+    for (_, e) in &failed {
         eprintln!("holon: {e}");
     }
     failed
@@ -1066,7 +1138,7 @@ fn run_attempt(
         timeline,
         rounds: outcome.rounds,
         error: past_limit
-            .map(|e| format!("{}{e}", folders::WRITE_FAILED))
+            .map(|e| format!("{}{e}", Unwritten::File.said()))
             .or(past_packs.map(|e| format!("{}{e}", channels::SEND_FAILED)))
             .or(past_mails.map(|e| format!("{}{e}", mails::SEND_FAILED)))
             .or(past_queued.map(|e| format!("{}{e}", queues::SEND_FAILED)))
@@ -2285,12 +2357,12 @@ mod commit_checks {
                 let mut performed = goods.clone();
                 performed.insert(at, bad.clone());
                 let (live, failed) = land(&performed, &memory());
-                assert!(failed.len() == 1 && failed[0].contains("none of its state's writes landed"), "{what}, at {at}: {failed:?}");
+                assert!(failed.len() == 1 && failed[0].0 == Unwritten::State && failed[0].1.contains("none of its state's writes landed"), "{what}, at {at}: {failed:?}");
                 assert_eq!(hash(&live), hash(&start), "{what}, at {at}: the state as it was");
             }
         }
         let (live, failed) = land(&goods, &full());
-        assert!(failed.len() == 1 && failed[0].contains("none of its state's writes landed"), "a full store: {failed:?}");
+        assert!(failed.len() == 1 && failed[0].0 == Unwritten::State && failed[0].1.contains("none of its state's writes landed"), "a full store: {failed:?}");
         assert_eq!(hash(&live), hash(&start), "a full store: the state as it was");
 
         // Keeping the state it left: its head, a file, or a folder in the way of one.
@@ -2310,7 +2382,7 @@ mod commit_checks {
             run.start_state = Some(start.clone());
             keep_state(&cell, &mut run, live, &store);
             let said = run.error.clone().unwrap_or_default();
-            assert_eq!(said.starts_with(folders::WRITE_FAILED) && said.contains("the state it left"), fails, "{head:?}, changed: {}: {said:?}", !std::ptr::eq(live, &start));
+            assert_eq!(said.starts_with(STATE_WRITE_FAILED) && said.contains("the state it left"), fails, "{head:?}, changed: {}: {said:?}", !std::ptr::eq(live, &start));
             if !fails && std::ptr::eq(live, &changed) {
                 assert_eq!(crate::persist::read_state_head(head).ok().flatten(), run.state_after, "its head names the snapshot it left");
             }

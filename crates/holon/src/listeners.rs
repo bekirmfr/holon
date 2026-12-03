@@ -255,19 +255,16 @@ fn serve_flow(
         answer = data::DataResponse::json_error(500, "the request's handler failed");
     }
     // A read the host couldn't do fails its line (S2 step 4): uncaught, the route answers 500 with
-    // its failure, as for any other. One whose database writes didn't land did nothing it said:
-    // 500; one whose statement didn't change the rows it expects is the data saying no: nothing
-    // it did was written.
+    // its failure, as for any other. One whose writes didn't land (a database's, a file's, its
+    // state's) didn't do what it answered: 500, naming the kind of thing that wasn't written, as
+    // its error does (`firing::Unwritten`); one whose statement didn't change the rows it expects
+    // is the data saying no: nothing it did was written.
     let error = ran.as_ref().and_then(|r| r.error.as_deref());
-    if error.is_some_and(|e| e.starts_with(databases::WRITE_FAILED)) {
-        answer = data::DataResponse::json_error(500, "a database this flow writes couldn't be written: its run log says why");
+    if let Some(kind) = error.and_then(crate::firing::Unwritten::of) {
+        answer = data::DataResponse::json_error(500, kind.told());
     }
     if let Some(unmet) = error.filter(|e| e.starts_with(databases::UNMET)) {
         answer = data::DataResponse::json_error(409, unmet);
-    }
-    // One whose file write didn't land (a folder past its cap, say) didn't do what it answered.
-    if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(folders::WRITE_FAILED)) {
-        answer = data::DataResponse::json_error(500, "a file this flow writes couldn't be written: its run log says why");
     }
     // One whose packs were past its limits did nothing.
     if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(channels::SEND_FAILED)) {
