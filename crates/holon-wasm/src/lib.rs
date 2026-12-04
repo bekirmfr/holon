@@ -1294,6 +1294,114 @@ pub fn kept_layout_of(canvas: JsValue, text: &str) -> Result<JsValue, JsError> {
     to_js(&serde_json::json!({ "unit": unit, "layout": layout }))
 }
 
+/// One reading of a text for every pane of the editor (its background compile): what
+/// [`compile_holon`], [`kept_canvas`] and [`holon_mistakes`] each say of `text`, from ONE
+/// `lang::compile` (each of the three compiles it again, and the compile is nearly all their
+/// time). `{ok: true, name, doc, names, lines, spans, mistakes, unit, placed, kept_error}`: `doc`
+/// is the kept canvas (its trace, bindings, source, and `layout` put on it) when the text has a
+/// unit, else the text's document as [`compile_holon`] gives it, with `kept_error` what
+/// [`kept_canvas`] would throw. A text that doesn't compile: `{ok: false, error, mistakes}`,
+/// `error` as [`compile_holon`] throws it (`line:col: message`).
+///
+/// A trial: the kept part repeats holon-author's `agent::plan` from the compiled text, since
+/// `plan` takes only the text; a test holds the two to the same answer for every sample.
+#[wasm_bindgen]
+pub fn compile_text(text: &str, layout: JsValue) -> Result<JsValue, JsError> {
+    let layout: Option<serde_json::Value> = if layout.is_null() || layout.is_undefined() { None } else { Some(from_js(layout, "layout")?) };
+    to_js(&compiled_once(text, layout.as_ref()))
+}
+
+fn compiled_once(text: &str, layout: Option<&serde_json::Value>) -> serde_json::Value {
+    use lang::ast::{HeaderKind, Pos, Span};
+    use serde_json::json;
+    const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } };
+    let at = Offsets::new(text);
+    let mistake = |span: Span, message: &str| json!({ "from": at.offset(span.start), "to": at.offset(span.end), "message": message });
+    let c = match lang::compile(text) {
+        Ok(c) => c,
+        Err(e) => {
+            let span = if e.span.start.line == 0 { START } else { e.span };
+            return json!({ "ok": false, "error": e.to_string(), "mistakes": [mistake(span, &e.message)] });
+        }
+    };
+    let mut store = MapResolver::new();
+    holon_author::text::restore(&c.doc, &mut store, &Names::new());
+    let settings = c.doc.server.clone().unwrap_or_default();
+    let server = flow::derive_server(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit());
+    let unit = flow::flow_unit(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit());
+    // The mistakes of a text that compiles, as editing.rs's `mistakes` says them: at its `flow(…)`.
+    let mut problems = server.errors.clone();
+    match &unit {
+        Err(e) => problems.push(e.clone()),
+        Ok(hash) => problems.extend(store.resolve(hash).and_then(|u| holon_core::unclassified(u, &store))),
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    problems.retain(|p| seen.insert(p.clone()));
+    let flow_span = lang::ts::parse(text).ok().and_then(|f| f.headers.iter().find(|h| matches!(h.kind, HeaderKind::Flow(_))).map(|h| h.span)).unwrap_or(START);
+    let mistakes: Vec<_> = problems.iter().map(|m| mistake(flow_span, m)).collect();
+    // The kept canvas, as agent.rs's `plan` and `canvas_of` make it.
+    let kept = (|| -> Result<(serde_json::Value, String, Option<&'static str>), String> {
+        c.name.as_ref().ok_or("the text needs a `flow <name>` line: the name is what it deploys as")?;
+        if !server.errors.is_empty() {
+            return Err(server.errors.join("\n"));
+        }
+        let hash = unit.clone()?;
+        let root = store.resolve(&hash).ok_or("the flow's unit wasn't stored")?.clone();
+        let handlers = !(server.endpoints.is_empty() && server.clocks.is_empty() && server.files.is_empty() && server.mails.is_empty() && server.feeds.is_empty() && server.queues.is_empty() && server.websockets.is_empty() && server.actions.is_empty());
+        let trace = if !handlers {
+            let all: Vec<_> = c.doc.nodes.iter().collect();
+            std::collections::BTreeMap::from([("*".to_string(), flow::trace_of(&root, &all))])
+        } else {
+            server.trace.clone()
+        };
+        let mut document = serde_json::to_value(&c.doc).map_err(|e| e.to_string())?;
+        document["trace"] = json!(trace);
+        if !c.names.is_empty() {
+            document["bindings"] = json!(c.names);
+        }
+        document["source"] = serde_json::Value::String(text.to_string());
+        let unit = to_hex(&hash);
+        let layout: Option<holon_author::kept_layout::Layout> = layout.filter(|l| !l.is_null()).map(|l| serde_json::from_value(l.clone()).map_err(|e| format!("its layout doesn't read: {e}"))).transpose()?;
+        let placed = layout.map(|l| match holon_author::kept_layout::apply(&mut document, &unit, &l) {
+            holon_author::kept_layout::Placed::AsDrawn => "as_drawn",
+            holon_author::kept_layout::Placed::OtherCode => "other_code",
+        });
+        Ok((document, unit, placed))
+    })();
+    let lines: std::collections::BTreeMap<&String, u32> = c.spans.iter().map(|(id, s)| (id, s.start.line)).collect();
+    let spans = spans_of(text, &c.spans);
+    let (doc, unit, placed, kept_error) = match kept {
+        Ok((doc, unit, placed)) => (doc, Some(unit), placed, None),
+        Err(e) => (serde_json::to_value(&c.doc).unwrap_or_default(), None, None, Some(e)),
+    };
+    json!({ "ok": true, "name": c.name, "doc": doc, "names": c.names, "lines": lines, "spans": spans, "mistakes": mistakes, "unit": unit, "placed": placed, "kept_error": kept_error })
+}
+
+/// The classes [`holon_highlight_flat`] numbers, by number: editing.rs's `Class`, lowercase.
+const CLASSES: [holon_author::editing::Class; 16] = {
+    use holon_author::editing::Class::*;
+    [Comment, Keyword, Noun, Function, Definition, Parameter, Member, Property, Method, Path, String, Escape, Interpolation, Number, Boolean, Operator]
+};
+
+/// The names of the classes [`holon_highlight_flat`] numbers.
+#[wasm_bindgen]
+pub fn holon_highlight_classes() -> Vec<String> {
+    CLASSES.iter().map(|c| format!("{c:?}").to_lowercase()).collect()
+}
+
+/// [`holon_highlight`] as numbers, three per stretch (`from`, `to`, its class's place in
+/// [`holon_highlight_classes`]): a large text's colours cross as one array, not an object each.
+#[wasm_bindgen]
+pub fn holon_highlight_flat(source: &str) -> Vec<u32> {
+    let at = Offsets::new(source);
+    let mut out = Vec::new();
+    for h in holon_author::editing::highlight(source) {
+        let class = CLASSES.iter().position(|c| *c == h.class).unwrap_or(0) as u32;
+        out.extend([at.offset(h.span.start) as u32, at.offset(h.span.end) as u32, class]);
+    }
+    out
+}
+
 /// Each node's range in `source`, as the editor counts it: `[from, to]` in UTF-16 offsets.
 fn spans_of(source: &str, spans: &std::collections::BTreeMap<String, lang::ast::Span>) -> std::collections::BTreeMap<String, [usize; 2]> {
     let at = Offsets::new(source);
@@ -2368,5 +2476,53 @@ mod wasm_tests {
         assert!(compatible(s("Number"), s("Number")).unwrap());
         assert!(compatible(s("Number"), s("Any")).unwrap());
         assert!(!compatible(s("Number"), s("Text")).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod compiled_once_tests {
+    use super::*;
+
+    /// The editor's one compile says what the three bridge functions it stands for say, for every
+    /// sample: the kept canvas and its unit (`agent::canvas_of`), the names and ranges
+    /// (`compile_holon`'s), the mistakes (`editing::mistakes`).
+    #[test]
+    fn one_compile_says_what_the_three_say() {
+        for s in holon_author::samples::samples() {
+            let once = compiled_once(s.text, None);
+            assert_eq!(once["ok"], true, "{}", s.name);
+            let (doc, unit, placed) = holon_author::agent::canvas_of(s.text, None).unwrap();
+            assert_eq!(once["doc"], doc, "{}", s.name);
+            assert_eq!(once["unit"], unit.as_str(), "{}", s.name);
+            assert!(placed.is_none() && once["placed"].is_null());
+            let c = lang::compile(s.text).unwrap();
+            assert_eq!(once["names"], serde_json::json!(c.names), "{}", s.name);
+            assert_eq!(once["spans"], serde_json::json!(spans_of(s.text, &c.spans)), "{}", s.name);
+            let at = Offsets::new(s.text);
+            let mistakes: Vec<_> = holon_author::editing::mistakes(s.text).into_iter().map(|m| serde_json::json!({ "from": at.offset(m.span.start), "to": at.offset(m.span.end), "message": m.message })).collect();
+            assert_eq!(once["mistakes"], serde_json::json!(mistakes), "{}", s.name);
+            // Its colours as numbers are its colours.
+            let flat = holon_highlight_flat(s.text);
+            let names = holon_highlight_classes();
+            let coloured = holon_author::editing::highlight(s.text);
+            assert_eq!(flat.len(), coloured.len() * 3, "{}", s.name);
+            for (h, f) in coloured.iter().zip(flat.chunks(3)) {
+                assert_eq!((at.offset(h.span.start) as u32, at.offset(h.span.end) as u32, format!("{:?}", h.class).to_lowercase()), (f[0], f[1], names[f[2] as usize].clone()), "{}", s.name);
+            }
+        }
+    }
+
+    /// A text that doesn't compile says its mistake where `compile_holon` and `holon_mistakes` do;
+    /// one that compiles to no unit keeps its document and says why it has no canvas to keep.
+    #[test]
+    fn one_compile_says_a_mistake_as_the_three_do() {
+        let bad = "import { flow } from \"holon\"\nflow(\"x\")\nconst a = nope(1)\n";
+        let once = compiled_once(bad, None);
+        let e = lang::compile(bad).unwrap_err();
+        assert_eq!(once["ok"], false);
+        assert_eq!(once["error"], e.to_string());
+        let at = Offsets::new(bad);
+        let m = &holon_author::editing::mistakes(bad)[0];
+        assert_eq!(once["mistakes"], serde_json::json!([{ "from": at.offset(m.span.start), "to": at.offset(m.span.end), "message": m.message }]));
     }
 }
