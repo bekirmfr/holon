@@ -16,7 +16,7 @@ import type { PrimitiveNodeType } from "./PrimitiveNode";
 import type { TextLinked, TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
 import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
-import { andThen, BACKGROUND, doneWith, requestCompiled, Superseded, when, type Compiled, type CompiledOk, type Handle } from "./compiler";
+import { andThen, BACKGROUND, compiledNow, doneWith, requestChecked, requestCompiled, Superseded, when, type Compiled, type CompiledOk, type Handle } from "./compiler";
 import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
@@ -134,7 +134,7 @@ export function useTextPane({
     if (synced.current?.key === k) return doneWith(synced.current);
     const base: Handle<string> = f.text.key === k && f.text.synced !== null ? doneWith(f.text.synced) : printLater(printedNameKept(f.name, f.text.synced), canvasDoc(), ev, undefined, asked());
     return andThen(base, (written) =>
-      andThen(requestCompiled(written, undefined, asked()), (c) => {
+      andThen(requestChecked(written, undefined, asked()), (c) => {
         if (!c.ok) throw holonErrorOf(c);
         // The canvas changed while its text compiled: this is no longer its sync.
         if (now.current.key !== k) throw new Superseded();
@@ -151,7 +151,8 @@ export function useTextPane({
   // What the pane waits on: the canvas written as text, or what was typed compiled. While it
   // does, the text and the canvas are not yet one flow, and the pane says so.
   const [writing, setWriting] = useState(false);
-  const [behind, setBehind] = useState(false);
+  // `checking`: its steps are had, and it waits only for its text to be checked.
+  const [behind, setBehind] = useState<false | "compiling" | "checking">(false);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
@@ -218,10 +219,13 @@ export function useTextPane({
   const apply = useCallback(
     (typed: string) => {
       compiling.current?.release();
-      const h = requestCompiled(typed, undefined, asked());
+      // The canvas can be edited: it takes the steps of a text that is taken, and until then
+      // shows the last one that was.
+      const lowered = compiledNow(typed)?.ok === true;
+      const h = requestChecked(typed, undefined, asked());
       compiling.current = h;
       const mine = () => compiling.current === h;
-      if (!h.done) setBehind(true);
+      if (!h.done) setBehind(lowered ? "checking" : "compiling");
       const over = () => {
         if (!mine()) return false;
         compiling.current = null;
@@ -414,7 +418,7 @@ export function useTextPane({
   return {
     open: text.open,
     /** The canvas shows an earlier text while what was typed compiles. */
-    behind: !viewing && behind,
+    behind: !viewing && behind !== false,
     toggle,
     revealNode,
     pane: {
@@ -423,7 +427,7 @@ export function useTextPane({
       onEdit,
       linked,
       onCursor,
-      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : behind ? WORDS.behind : writing ? WORDS.writing : status,
+      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : behind === "checking" ? WORDS.checking : behind ? WORDS.behind : writing ? WORDS.writing : status,
       width,
       onWidth: setWidth,
       onClose: toggle,

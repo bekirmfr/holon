@@ -6,7 +6,7 @@
 
 import { compile_holon, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_mistakes, holon_usage } from "../wasm/holon_wasm.js";
 import { documentUnits, knownNames, restoreDocument } from "./docUnits";
-import { compiledNow, requestCompiled, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
+import { checkedNow, compiledNow, requestChecked, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
 import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
@@ -56,7 +56,8 @@ export function bindingsOf(source: string, canvas: Graph, ev: Evaluator): Record
 export async function bindingsOfLater(source: string, canvas: Graph, ev: Evaluator, asked: Asked = {}): Promise<Record<string, string> | null> {
   let c: CompiledOk | CompiledBad;
   try {
-    c = compiledNow(source) ?? (await requestCompiled(source, null, asked).promise);
+    // What a deploy sends: from a text that is taken, never from its steps alone.
+    c = checkedNow(source) ?? (await requestChecked(source, null, asked).promise);
   } catch {
     return null;
   }

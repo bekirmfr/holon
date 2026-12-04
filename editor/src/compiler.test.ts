@@ -1,0 +1,388 @@
+// One compile and one check per text, shared by every pane, and nothing kept of a text not checked.
+//
+// Guards:
+// - a result is kept under everything that was read to make it (the text, the layout, the
+//   compiler's version): one answered from what is kept is byte for byte the one compiled now;
+// - a text is lowered once and checked once however many panes, saves and deploys ask;
+// - a text the write-back check refuses can't be kept or deployed: before its verdict is had,
+//   after, and when asked while the check is still running;
+// - a verdict answers for the text it was worked out on and no other: one that lands late, for an
+//   older text, opens nothing for a newer one;
+// - only a canvas that is read, and held to the code the server runs, is drawn from a text's
+//   steps before its verdict: one that can be edited waits for it, and gets nothing of a text
+//   refused;
+// - a text nested near the bound and past it is answered the same by the steps, the check and the
+//   two in one pass, on the wasm build the worker runs, and none of them traps.
+//
+// Why: the editor draws a deployed version's canvas from its text's steps before the check has
+// ended (the check is most of a compile's time, compiler.ts), and keeps results to share them. A
+// key that left an input out would show one text's canvas for another; a save or a deploy that
+// didn't wait would send a text the compiler refuses; a canvas edited before its verdict would be
+// written back as another text than the one typed.
+//
+// If it fails: a stale canvas is shown for a text or a layout, a refused text is saved or
+// proposed from the editor, or a person edits steps the compiler does not stand behind.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { check_text, compile_checked, compile_steps, compile_text, compiler_version, initSync, kept_layout_from } from "../wasm/holon_wasm.js";
+import type { WorkerAsk, WorkerSaid } from "./compileWorker";
+import * as here from "./compiler";
+import type { CompileInput, Compiled, CompiledOk } from "./compiler";
+import type { FlowDocument } from "./server";
+import { samples } from "./samples";
+
+const WASM = readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"));
+initSync({ module: WASM });
+
+// Every sample compiled a few times over (chess alone is seconds).
+const LONG = 30_000;
+
+/** A text that lowers to steps and that the write-back check refuses (holon-author's on_par.rs
+ *  `OWED`, "an action awaiting its own flow's action"). */
+const REFUSED = 'import { action, flow } from "holon"\nimport { go } from "flow:me"\n\nflow("me")\n\nexport const go = action(async (input) => {\n  const r = await go(input)\n  return r\n})\n';
+
+/** `doc` with its first node moved: a canvas drawn by hand. */
+function moved(doc: FlowDocument): FlowDocument {
+  const nodes = (doc.nodes as { position: { x: number; y: number } }[]).map((n, i) => (i === 0 ? { ...n, position: { x: n.position.x + 40, y: n.position.y + 8 } } : n));
+  return { ...doc, nodes };
+}
+
+describe("a result kept is the result compiled now", () => {
+  afterEach(() => here.forgetCompiled());
+
+  // A test a sample: each compiles its text a few times over (chess alone is seconds).
+  it.each(samples().map((s) => [s.name, s] as const))(
+    "%s, with no layout and with one: kept, asked again, and compiled afresh are the same bytes",
+    (_name, s) => {
+      const fresh = JSON.stringify(compile_steps(here.inputOf(s.text, null)));
+      const first = here.requestCompiled(s.text, null, { flow: s.name }).value!;
+      expect(JSON.stringify(first)).toBe(fresh);
+      // Asked again: the one kept, not another compile.
+      expect(here.requestCompiled(s.text, null, { flow: s.name }).value).toBe(first);
+      // The steps shown before the check are the steps of a compile held to it.
+      expect(fresh).toBe(JSON.stringify(compile_text(s.text, null)));
+      // With a layout: another result, its own bytes.
+      const c = first as CompiledOk;
+      const { layout } = kept_layout_from(moved(c.doc), c.unit!, c.doc) as { layout: unknown };
+      expect(layout).not.toBeNull();
+      const drawn = here.requestCompiled(s.text, layout, { flow: s.name }).value!;
+      expect(drawn).not.toBe(first);
+      expect(JSON.stringify(drawn)).toBe(JSON.stringify(compile_steps(here.inputOf(s.text, layout))));
+      expect(JSON.stringify(drawn)).not.toBe(fresh);
+      // Asked for checked with nothing had (one pass over the text): the same bytes again, and
+      // then the one kept for who asks for its steps.
+      here.forgetCompiled();
+      const checked = here.requestChecked(s.text, null, { flow: s.name }).value!;
+      expect(JSON.stringify(checked)).toBe(fresh);
+      expect(here.requestCompiled(s.text, null, { flow: s.name }).value).toBe(checked);
+      expect(here.verdictNow(s.text)).toEqual({ ok: true });
+    },
+    LONG,
+  );
+
+  it("a text nested near the bound and past it: the steps, the check and the one pass answer the same, and none traps", () => {
+    const nested = (n: number) => `import { flow, route } from "holon"\n\nflow("deep", { port: 8999 })\n\nfunction f(x) {\n  return x + 1\n}\n\nroute.post("/", (req) => {\n  const a = req.json.a\n  return ${"f(".repeat(n)}a${")".repeat(n)}\n})\n`;
+    // The compiler's bound is 128 levels (holon-author's nesting.rs).
+    for (const n of [8, 112, 120, 128, 129, 512]) {
+      const text = nested(n);
+      const steps = compile_steps(here.inputOf(text, null)) as Compiled;
+      const verdict = check_text({ text, version: compiler_version() }) as here.Verdict;
+      const whole = compile_checked(here.inputOf(text, null)) as Compiled;
+      expect(JSON.stringify(whole), String(n)).toBe(JSON.stringify(verdict.ok ? steps : verdict));
+      expect(JSON.stringify(whole), String(n)).toBe(JSON.stringify(compile_text(text, null)));
+      if (!steps.ok) expect(JSON.stringify(steps), String(n)).toBe(JSON.stringify(verdict));
+    }
+    expect((compile_steps(here.inputOf(nested(8), null)) as Compiled).ok).toBe(true);
+    const past = compile_steps(here.inputOf(nested(512), null)) as Compiled;
+    expect(!past.ok && past.error).toMatch(/levels deep/);
+    // The bridge still answers after: nothing fell.
+    expect((compile_steps(here.inputOf(samples()[0].text, null)) as Compiled).ok).toBe(true);
+  });
+
+  it("a result is kept under every field a compile reads: change any one, and it is another key", () => {
+    // Every field of the input, each with another value: a field added to CompileInput and not
+    // listed here doesn't type-check.
+    const base = { text: "a", layout: { unit: "u", at: { h: [[1, 2]] } }, version: "1" } satisfies Record<keyof CompileInput, unknown>;
+    const other = { text: "b", layout: { unit: "u", at: { h: [[1, 3]] } }, version: "2" } satisfies Record<keyof CompileInput, unknown>;
+    for (const field of Object.keys(base) as (keyof CompileInput)[]) {
+      expect(here.keyOf("compile", { ...base, [field]: other[field] }), field).not.toBe(here.keyOf("compile", base));
+    }
+    // Written the same however its fields were put in; a layout absent is one key with null.
+    expect(here.keyOf("compile", { version: "1", layout: { at: { h: [[1, 2]] }, unit: "u" }, text: "a" })).toBe(here.keyOf("compile", base));
+    expect(here.keyOf("compile", here.inputOf("a", undefined))).toBe(here.keyOf("compile", here.inputOf("a", null)));
+    // The check reads no layout: its key is the text and the version.
+    expect(here.keyOf("check", { text: "a", version: "1" })).not.toBe(here.keyOf("check", { text: "a", version: "2" }));
+    expect(here.keyOf("check", { text: "a", version: "1" })).not.toBe(here.keyOf("compile", { text: "a", layout: null, version: "1" }));
+  });
+
+  it("the compiler reads the input and nothing else: a field it doesn't know, one missing, or another compiler's is refused", () => {
+    const input = here.inputOf(samples()[0].text, null);
+    expect(input.version).toBe(compiler_version());
+    expect((compile_steps(input) as Compiled).ok).toBe(true);
+    expect(() => compile_steps({ ...input, extra: 1 })).toThrow(/extra/);
+    expect(() => compile_steps({ text: input.text, layout: null })).toThrow(/version/);
+    expect(() => compile_steps({ ...input, version: "other" })).toThrow(/compiler other/);
+    expect(() => check_text({ text: input.text, version: input.version, layout: null })).toThrow(/layout/);
+  });
+
+  it("two compiles of one flow are kept, not a third", () => {
+    const [a, b, c] = ["1", "2", "3"].map((n) => samples()[0].text.replace(/$/, `\n// ${n}\n`));
+    const first = here.requestCompiled(a, null, { flow: "f" }).value;
+    here.requestCompiled(b, null, { flow: "f" });
+    expect(here.requestCompiled(a, null, { flow: "f" }).value).toBe(first);
+    here.requestCompiled(c, null, { flow: "f" });
+    // `b` was used longest ago: it went, and is compiled again when asked.
+    expect(here.compiledNow(a)).toBe(first);
+    const again = here.requestCompiled(b, null, { flow: "f" }).value;
+    expect(JSON.stringify(again)).toBe(JSON.stringify(compile_steps(here.inputOf(b, null))));
+  });
+});
+
+// ── with a worker ───────────────────────────────────────────────────────────────────────────
+// The page's side as it runs in a browser: asks go to a worker and are answered later. The worker
+// here answers when the test says, with the bridge's own answers, so a test stands between a
+// text's steps and its verdict.
+type Sent = { id: number; ask: WorkerAsk };
+class FakeWorker {
+  static all: FakeWorker[] = [];
+  static asked: WorkerAsk[] = [];
+  onmessage: ((e: { data: WorkerSaid }) => void) | null = null;
+  onerror: ((e: unknown) => void) | null = null;
+  waiting: Sent[] = [];
+  ended = false;
+  constructor() {
+    FakeWorker.all.push(this);
+  }
+  postMessage(m: Sent) {
+    FakeWorker.asked.push(m.ask);
+    this.waiting.push(m);
+  }
+  terminate() {
+    this.ended = true;
+    this.waiting = [];
+  }
+  /** Answer what waits, as compileWorker.ts does. */
+  answer() {
+    const m = this.waiting.shift();
+    if (!m) return false;
+    try {
+      this.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1 } });
+    } catch (e) {
+      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1 } });
+    }
+    return true;
+  }
+}
+function answerOf(ask: WorkerAsk): unknown {
+  if (ask.op === "compile") return compile_steps(ask.input);
+  if (ask.op === "check") return check_text(ask.input);
+  if (ask.op === "whole") return compile_checked(ask.input);
+  if (ask.op === "keep") {
+    const c = compile_steps(ask.input) as Compiled;
+    if (!c.ok) throw new Error(c.error);
+    return kept_layout_from(JSON.parse(ask.canvas), c.unit!, c.doc);
+  }
+  throw new Error(`not answered here: ${ask.op}`);
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 5));
+/** The worker answers the next thing waiting of `op`; false when nothing of it waits. */
+async function answer(op: WorkerAsk["op"]): Promise<boolean> {
+  await tick();
+  const w = FakeWorker.all.find((x) => !x.ended && x.waiting[0]?.ask.op === op);
+  if (!w) return false;
+  w.answer();
+  await tick();
+  return true;
+}
+const count = (op: WorkerAsk["op"]) => FakeWorker.asked.filter((a) => a.op === op).length;
+const settled = async (p: Promise<unknown>) => Promise.race([p.then(() => "kept" as const, () => "refused" as const), tick().then(() => "waiting" as const)]);
+
+async function withWorker() {
+  FakeWorker.all = [];
+  FakeWorker.asked = [];
+  vi.resetModules();
+  vi.stubGlobal("Worker", FakeWorker);
+  // The modules are loaded anew, the bridge with them.
+  (await import("../wasm/holon_wasm.js")).initSync({ module: WASM });
+  const compiler = await import("./compiler");
+  const { flowToKeepLater, keptDocumentLater, takenDocument } = await import("./keptFlow");
+  expect(compiler.BACKGROUND).toBe(true);
+  return { compiler, flowToKeepLater, keptDocumentLater, takenDocument };
+}
+/** `text`'s steps, straight from the bridge. */
+const stepsOf = (text: string) => compile_steps(here.inputOf(text, null)) as CompiledOk;
+
+describe("with a worker: steps at once, one check per text, and nothing kept before it", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("a text's steps are answered before its check, which then runs though nobody asked for it", async () => {
+    const { compiler } = await withWorker();
+    const text = samples()[0].text;
+    const h = compiler.requestCompiled(text, null, { flow: "f" });
+    expect(await answer("compile")).toBe(true);
+    expect(((await h.promise) as Compiled).ok).toBe(true);
+    // Not checked yet: the steps alone are no answer to what must be checked.
+    expect(compiler.verdictNow(text)).toBeUndefined();
+    expect(compiler.checkedNow(text)).toBeUndefined();
+    expect(await answer("check")).toBe(true);
+    expect(compiler.verdictNow(text)).toEqual({ ok: true });
+    expect(compiler.checkedNow(text)).toBe(await h.promise);
+  });
+
+  it("one compile and one check of a text, however many panes, saves and deploys ask", async () => {
+    const { compiler, flowToKeepLater } = await withWorker();
+    const text = samples()[0].text;
+    const asks = [compiler.requestCompiled(text, null), compiler.requestChecked(text), compiler.requestCompiled(text), compiler.requestChecked(text, null)];
+    expect(await answer("compile")).toBe(true);
+    const c = (await asks[0].promise) as CompiledOk;
+    const saving = flowToKeepLater(moved(c.doc), text, c.unit, { flow: "f" });
+    const verdicts = [compiler.requestVerdict(text), compiler.requestVerdict(text)];
+    expect(await answer("check")).toBe(true);
+    expect(await answer("keep")).toBe(true);
+    expect((await saving).layout).not.toBeNull();
+    for (const a of asks) expect(((await a.promise) as Compiled).ok).toBe(true);
+    for (const v of verdicts) expect(await v.promise).toEqual({ ok: true });
+    // Asked again once had: from what is kept.
+    expect(compiler.requestChecked(text).value).toBe(c);
+    const again = flowToKeepLater(c.doc, text, c.unit);
+    expect(await answer("keep")).toBe(true);
+    expect((await again).layout).toBeNull();
+    expect([count("compile"), count("check")]).toEqual([1, 1]);
+  });
+
+  it("a text the check refuses can't be kept or deployed: asked while it is checked, after, or before it was ever compiled", async () => {
+    const { compiler, flowToKeepLater } = await withWorker();
+    const h = compiler.requestCompiled(REFUSED, null, { flow: "f" });
+    expect(await answer("compile")).toBe(true);
+    const c = (await h.promise) as CompiledOk;
+    // Its steps are shown: the canvas has them, and its unit.
+    expect(c.ok && c.unit !== null).toBe(true);
+    const said = (check_text({ text: REFUSED, version: compiler_version() }) as { error: string }).error;
+
+    // Deploy or save clicked while the check runs: it waits, and nothing is read off the canvas.
+    const during = flowToKeepLater(c.doc, REFUSED, c.unit, { flow: "f" });
+    expect(await settled(during)).toBe("waiting");
+    expect(count("keep")).toBe(0);
+    expect(await answer("check")).toBe(true);
+    await expect(during).rejects.toThrow(said);
+
+    // After the verdict: refused at once, from what is kept.
+    await expect(flowToKeepLater(c.doc, REFUSED, c.unit)).rejects.toThrow(said);
+    // What shows mistakes says the text failed, as a compile held to the check does.
+    expect(compiler.checkedNow(REFUSED)).toEqual(compile_text(REFUSED, null));
+    expect(await compiler.requestChecked(REFUSED).promise).toEqual(compile_text(REFUSED, null));
+    expect([count("compile"), count("check"), count("keep")]).toEqual([1, 1, 0]);
+
+    // Before anything was compiled (a canvas printed and kept straight away): checked first.
+    compiler.forgetCompiled();
+    const before = flowToKeepLater(c.doc, REFUSED, c.unit);
+    expect(await settled(before)).toBe("waiting");
+    expect(await answer("check")).toBe(true);
+    await expect(before).rejects.toThrow(said);
+    expect(count("keep")).toBe(0);
+  });
+
+  it("asked for checked with nothing had: one pass over the text gives its steps and its verdict, each kept as if asked alone", async () => {
+    const { compiler } = await withWorker();
+    const text = samples()[0].text;
+    const h = compiler.requestChecked(text, null, { flow: "f" });
+    // Who asks for its steps meanwhile waits on the same pass.
+    const beside = compiler.requestCompiled(text, null, { flow: "f" });
+    expect(compiler.compiledNow(text)).toBeUndefined();
+    expect(await answer("whole")).toBe(true);
+    const c = await h.promise;
+    expect(JSON.stringify(c)).toBe(JSON.stringify(stepsOf(text)));
+    expect(await beside.promise).toBe(c);
+    expect(compiler.compiledNow(text)).toBe(c);
+    expect(compiler.verdictNow(text)).toEqual({ ok: true });
+    expect(compiler.requestChecked(text).value).toBe(c);
+    expect(await answer("check")).toBe(false);
+    expect([count("whole"), count("compile"), count("check")]).toEqual([1, 0, 0]);
+
+    // A text refused: what the check says, and no steps kept of it.
+    const bad = compiler.requestChecked(REFUSED, null, { flow: "g" });
+    expect(await answer("whole")).toBe(true);
+    expect(await bad.promise).toEqual(compile_text(REFUSED, null));
+    expect(compiler.compiledNow(REFUSED)).toBeUndefined();
+    expect(compiler.verdictNow(REFUSED)).toEqual(compile_text(REFUSED, null));
+  });
+
+  it("a verdict answers for its own text: one landing late, for an older text, lets nothing of a newer one be kept", async () => {
+    const { compiler, flowToKeepLater } = await withWorker();
+    const older = samples()[0].text;
+    const c = stepsOf(REFUSED);
+    // The older text's check is running when the newer text is to be kept.
+    const first = compiler.requestVerdict(older, { flow: "f" });
+    const saving = flowToKeepLater(c.doc, REFUSED, c.unit, { flow: "f" });
+    expect(await answer("check")).toBe(true);
+    expect(await first.promise).toEqual({ ok: true });
+    // The older text is taken; the newer one is still not checked, and nothing was read of it.
+    expect(compiler.verdictNow(older)).toEqual({ ok: true });
+    expect(compiler.verdictNow(REFUSED)).toBeUndefined();
+    expect(await settled(saving)).toBe("waiting");
+    expect(count("keep")).toBe(0);
+    expect(await answer("check")).toBe(true);
+    await expect(saving).rejects.toThrow((check_text({ text: REFUSED, version: compiler_version() }) as { error: string }).error);
+    expect(count("keep")).toBe(0);
+    // Nor does it answer for the same text under another compiler.
+    expect(compiler.keyOf("check", { text: older, version: "another" })).not.toBe(compiler.keyOf("check", { text: older, version: compiler_version() }));
+  });
+
+  it("a canvas is drawn from steps alone only where it is read and held to the server's code; one to edit waits for the verdict", async () => {
+    const { compiler, keptDocumentLater, takenDocument } = await withWorker();
+    const text = samples()[0].text;
+    const unit = stepsOf(text).unit!;
+    // Read only, held to the unit that runs: drawn when its steps are lowered.
+    const view = keptDocumentLater(text, null, unit, { flow: "f" }, "steps");
+    expect(await answer("compile")).toBe(true);
+    const shown = await view;
+    expect(compiler.verdictNow(text)).toBeUndefined();
+    // To be edited: the same canvas, once its text is taken.
+    const edit = keptDocumentLater(text, null, unit, { flow: "f" });
+    const passing = takenDocument(shown);
+    expect(await settled(edit)).toBe("waiting");
+    expect(await settled(passing)).toBe("waiting");
+    expect(await answer("check")).toBe(true);
+    expect(await edit).toBe(shown);
+    expect(await passing).toBe(shown);
+
+    // Held to no unit, steps alone are not asked for: it is checked whatever was asked.
+    const other = `${text}\n// other\n`;
+    const loose = keptDocumentLater(other, null, null, { flow: "f" }, "steps");
+    expect(await answer("whole")).toBe(true);
+    await loose;
+    expect(compiler.verdictNow(other)).toEqual({ ok: true });
+
+    // A text refused: its steps can be read where they are held to what runs; nothing to edit.
+    const bad = stepsOf(REFUSED);
+    const read = keptDocumentLater(REFUSED, null, bad.unit, { flow: "g" }, "steps");
+    expect(await answer("compile")).toBe(true);
+    const doc = await read;
+    const toEdit = keptDocumentLater(REFUSED, null, bad.unit, { flow: "g" });
+    toEdit.catch(() => undefined);
+    const pass = takenDocument(doc);
+    expect(await answer("check")).toBe(true);
+    await expect(toEdit).rejects.toThrow((check_text({ text: REFUSED, version: compiler_version() }) as { error: string }).error);
+    expect(await pass).toBeNull();
+  });
+
+  it("a text typed over is not checked for nobody; the newest is", async () => {
+    const { compiler } = await withWorker();
+    const [a, b, c] = ["1", "2", "3"].map((n) => `${samples()[0].text}\n// ${n}\n`);
+    for (const text of [a, b, c]) {
+      const h = compiler.requestCompiled(text, null, { flow: "f" });
+      // A compile goes before a check that waits or runs.
+      expect(await answer("compile")).toBe(true);
+      await h.promise;
+    }
+    // Two compiles of the flow are kept: the first text's check was let go with its compile.
+    expect(compiler.compiledNow(a)).toBeUndefined();
+    while (await answer("check"));
+    expect(compiler.verdictNow(a)).toBeUndefined();
+    expect(compiler.verdictNow(b)).toEqual({ ok: true });
+    expect(compiler.verdictNow(c)).toEqual({ ok: true });
+  });
+});

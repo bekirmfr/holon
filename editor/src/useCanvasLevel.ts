@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Edge } from "@xyflow/react";
 import type { Evaluator } from "./holon";
 import { documentText, printLater, type FlowGraph, type GraphRow } from "./holonText";
-import { compiledNow, requestCompiled, requestGraph, when, type Handle } from "./compiler";
+import { checkedNow, compiledNow, requestChecked, requestCompiled, requestGraph, when, type Handle } from "./compiler";
 import { getDeployedDocument } from "./server";
 import { rowsFromCompiled, keepLevel, LEVELS, lineAt, rowOnCanvas, rowsMay, type CanvasLevel, type RowMay } from "./canvasLevel";
 import { groupByStatements, type Grouped } from "./statementGroups";
@@ -183,20 +183,21 @@ export function useCanvasLevel({
   const rowsText = statements && shown?.graph ? shown.text : null;
   const [rowsTick, setRowsTick] = useState(0);
   useEffect(() => {
-    if (rowsText === null || compiledNow(rowsText)) return;
-    const h = requestCompiled(rowsText, undefined, { flow: name.current });
+    // In view (read only) from the text's steps; while editing, once the text is taken.
+    if (rowsText === null || (viewing ? compiledNow(rowsText) : checkedNow(rowsText))) return;
+    const h = (viewing ? requestCompiled : requestChecked)(rowsText, undefined, { flow: name.current });
     let on = true;
     when(h, () => on && setRowsTick((n) => n + 1));
     return () => {
       on = false;
       h.release();
     };
-  }, [rowsText]);
+  }, [rowsText, viewing]);
   const compiled = useMemo(() => {
-    const c = rowsText === null ? undefined : compiledNow(rowsText);
+    const c = rowsText === null ? undefined : viewing ? compiledNow(rowsText) : checkedNow(rowsText);
     return c ? rowsFromCompiled(rowsText!, c, ev) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rowsText, ev, rowsTick]);
+  }, [rowsText, ev, rowsTick, viewing]);
   const may = useMemo((): Map<string, RowMay[]> | null => (inspecting && graph && compiled ? rowsMay(graph, compiled, ev) : null), [inspecting, graph, compiled, ev]);
 
   const canvas = useRef({ nodes, edges });
@@ -231,7 +232,7 @@ export function useCanvasLevel({
     if (!against || deployedNow.current?.key === againstKey) return;
     let live = true;
     const said = (text: string | null) => live && setDeployedText({ key: againstKey!, text });
-    getDeployedDocument(against.slug, against.unit).then(
+    getDeployedDocument(against.slug, against.unit, {}, "steps").then(
       (doc) => {
         try {
           said(documentText(against.slug, doc));

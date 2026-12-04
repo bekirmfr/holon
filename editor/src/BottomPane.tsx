@@ -6,6 +6,7 @@
 // both modes.
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { WORDS } from "./compilingWords";
 import { textMistakes } from "./holonText";
 import { follow, format, type Route } from "./routes";
 import { replaySummary, whyOf } from "./ReplayRuns";
@@ -83,6 +84,7 @@ export function EditBottomPane({
   tab,
   onTab,
   problems,
+  pending = false,
   panels,
   onClose,
 }: {
@@ -90,6 +92,8 @@ export function EditBottomPane({
   tab: EditTab;
   onTab: (t: EditTab) => void;
   problems: number;
+  /** The text's mistakes are not known yet: no count is a count of none. */
+  pending?: boolean;
   panels: Record<EditTab, ReactNode>;
   onClose: () => void;
 }) {
@@ -102,7 +106,7 @@ export function EditBottomPane({
           {EDIT_TABS.map(([t, label]) => (
             <button key={t} role="tab" aria-selected={t === tab} className="hl-bottom__tab" onClick={() => onTab(t)}>
               {label}
-              {t === "problems" && <span className={problems > 0 ? "hl-bottom__count hl-bottom__count--bad" : "hl-bottom__count"}>{problems}</span>}
+              {t === "problems" && <span className={problems > 0 ? "hl-bottom__count hl-bottom__count--bad" : "hl-bottom__count"}>{problems === 0 && pending ? "…" : problems}</span>}
             </button>
           ))}
         </div>
@@ -150,8 +154,9 @@ export function problemsFrom(text: string, found: { from: number; message: strin
 }
 
 /** Problems: the text's mistakes, a row each; a row's click goes to its line. `checked` is what
- *  the last Check said. */
-export function ProblemsTab({ problems, checked, onGo }: { problems: Problem[]; checked: string; onGo: (p: Problem) => void }) {
+ *  the last Check said. `pending`: the text is still compiled or checked, so none found yet is
+ *  not none. */
+export function ProblemsTab({ problems, pending = false, checked, onGo }: { problems: Problem[]; pending?: boolean; checked: string; onGo: (p: Problem) => void }) {
   return (
     <div className="hl-problems">
       {checked && (
@@ -159,7 +164,11 @@ export function ProblemsTab({ problems, checked, onGo }: { problems: Problem[]; 
           {checked}
         </div>
       )}
-      {problems.length === 0 ? (
+      {problems.length === 0 && pending ? (
+        <p className="hl-bottom__none" role="status">
+          {WORDS.checkingProblems}
+        </p>
+      ) : problems.length === 0 ? (
         <p className="hl-bottom__none">No problems: the text reads as `holon check` would have it.</p>
       ) : (
         <ul className="hl-problems__list" aria-label="problems">

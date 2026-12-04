@@ -4,13 +4,16 @@
 // the worker to drop a compile that is out of date (a wasm call can't be interrupted).
 
 import { tidyPositions } from "./canvasTidy";
+import type { CheckInput, Compiled, CompileInput } from "./compiler";
 import init, {
   Evaluator,
-  compile_text,
+  check_text,
+  compile_checked,
+  compile_steps,
   holon_complete,
   holon_format,
   holon_graph,
-  kept_layout_of,
+  kept_layout_from,
   holon_highlight_classes,
   holon_highlight_flat,
   holon_hover,
@@ -18,10 +21,12 @@ import init, {
 } from "../wasm/holon_wasm.js";
 
 export type WorkerAsk =
-  | { op: "compile"; text: string; layout: unknown }
+  | { op: "compile"; input: CompileInput }
+  | { op: "check"; input: CheckInput }
+  | { op: "whole"; input: CompileInput }
   | { op: "graph"; text: string; every: boolean }
   | { op: "print"; name: string | null; doc: string; names: Record<string, string>; bindings: Record<string, string> | null; lines?: boolean }
-  | { op: "keep"; canvas: string; text: string }
+  | { op: "keep"; canvas: string; input: CompileInput }
   | { op: "facts"; doc: string; port: string; args: [string[], string[], string[]] }
   | { op: "tidy"; heights: Float64Array; widths: Float64Array; wires: Int32Array }
   | { op: "format"; text: string }
@@ -34,6 +39,16 @@ export type WorkerAsk =
 export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; memory?: number } | { id: number; ok: false; error: string; ms: number; fatal?: boolean };
 
 const ready = init();
+
+/** The last text compiled with no layout, and its steps: what a save or a deploy of that text
+ *  reads its layout beside, without lowering the text again. One, so one flow's document. */
+let last: { text: string; said: Compiled } | null = null;
+function steps(input: CompileInput): Compiled {
+  if (input.layout === null && last?.text === input.text) return last.said;
+  const said = compile_steps(input) as Compiled;
+  if (input.layout === null) last = { text: input.text, said };
+  return said;
+}
 let classes: string[] | null = null;
 
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/.{2}/g) ?? [], (b) => parseInt(b, 16));
@@ -73,7 +88,15 @@ const tried = <T,>(f: () => T, otherwise: T): T => {
 function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
   switch (ask.op) {
     case "compile":
-      return { value: compile_text(ask.text, ask.layout ?? null) };
+      return { value: steps(ask.input) };
+    case "check":
+      return { value: check_text(ask.input) };
+    case "whole": {
+      // The steps and the check in one pass: a text taken is also what a save of it reads.
+      const said = compile_checked(ask.input) as Compiled;
+      if (said.ok && ask.input.layout === null) last = { text: ask.input.text, said };
+      return { value: said };
+    }
     case "graph":
       return { value: holon_graph(ask.text, ask.every) };
     case "print": {
@@ -101,8 +124,14 @@ function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
         ev.free();
       }
     }
-    case "keep":
-      return { value: kept_layout_of(JSON.parse(ask.canvas), ask.text) };
+    case "keep": {
+      // As holon-author's `layout_of`, from the text's steps (its last compile here, or lowered
+      // now), not from a compile of its own.
+      const c = steps(ask.input);
+      if (!c.ok) throw new Error(c.error);
+      if (c.kept_error !== null || c.unit === null) throw new Error(c.kept_error ?? "the text has no unit");
+      return { value: kept_layout_from(JSON.parse(ask.canvas), c.unit, c.doc) };
+    }
     case "facts": {
       // What App.tsx works out of a canvas when its structure changes, each as it does there.
       const doc = JSON.parse(ask.doc) as { nodes: unknown[]; edges: unknown[]; units?: string[]; modules?: { engine: string; params: unknown }[] };

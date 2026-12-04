@@ -28,7 +28,7 @@ import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/sea
 import { foldGutter, foldKeymap, foldService, matchBrackets } from "@codemirror/language";
 import { useDark } from "./look";
 import type { Inspected, TextRange } from "./holonText";
-import { requestColours, requestCompiled, requestCompletions, requestFormatted, requestHover, requestInspected, when, type Colours, type Compiled, type Handle } from "./compiler";
+import { requestChecked, requestColours, requestCompletions, requestFormatted, requestHover, requestInspected, when, type Colours, type Compiled, type Handle } from "./compiler";
 
 /** A change that came from outside the pane (the canvas, a tab switch): not the person typing. */
 const outside = Annotation.define<boolean>();
@@ -236,7 +236,7 @@ const mistakes = linter(
   async (view) => {
     checking.get(view)?.release();
     const text = view.state.doc.toString();
-    const h = requestCompiled(text);
+    const h = requestChecked(text);
     checking.set(view, h);
     let found: Compiled;
     try {

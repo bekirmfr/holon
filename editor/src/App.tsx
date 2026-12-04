@@ -1710,9 +1710,10 @@ function Canvas({
           tab={bottom.tab}
           onTab={bottom.setTab}
           problems={bottom.problems.length}
+          pending={bottom.pending}
           onClose={() => onBottomShown(false)}
           panels={{
-            problems: <ProblemsTab problems={bottom.problems} checked={bottom.checked} onGo={goToProblem} />,
+            problems: <ProblemsTab problems={bottom.problems} pending={bottom.pending} checked={bottom.checked} onGo={goToProblem} />,
             try: (
               <TryRequest
                 key={flowName ?? ""}

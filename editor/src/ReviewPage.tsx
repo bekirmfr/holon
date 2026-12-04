@@ -128,7 +128,7 @@ export function ReviewPage({
           : await getFlow(slug);
       // The version deployed now keeps no text when it was deployed without one (by hash): this
       // one is read whole, beside nothing.
-      const deployedDoc = entry ? await getDeployedDocument(slug).catch((e: unknown) => (e instanceof ServerError && e.status === 404 ? null : Promise.reject(e))) : null;
+      const deployedDoc = entry ? await getDeployedDocument(slug, undefined, {}, "steps").catch((e: unknown) => (e instanceof ServerError && e.status === 404 ? null : Promise.reject(e))) : null;
       const versions = entry ? await getVersions(slug) : [];
       const { hash, document } = await prepare(slug, saved.document);
       // What it shows is its document; what approving deploys is the unit that builds. The server

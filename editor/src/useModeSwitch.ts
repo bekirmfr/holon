@@ -12,6 +12,7 @@ import { useCallback, useRef, type MutableRefObject } from "react";
 import type { Edge, Viewport } from "@xyflow/react";
 import { restoreDocument } from "./docUnits";
 import { blankTab, settingsOf, type FlowMeta, type Mode, type TabState } from "./tabs";
+import { takenDocument } from "./keptFlow";
 import { getDeployedDocument, getFlow, getRun, type DeploymentEntry, type FlowDocument } from "./server";
 import { newHistory, snapshotOf, type Snapshot } from "./useCanvasHistory";
 import type { History } from "./history";
@@ -83,7 +84,7 @@ export function useModeSwitch({
       const still = ask();
       let doc: FlowDocument;
       try {
-        doc = await getDeployedDocument(slug);
+        doc = await getDeployedDocument(slug, undefined, {}, "steps");
       } catch (e) {
         if (still()) setError(e instanceof Error ? e.message : String(e));
         return;
@@ -144,7 +145,8 @@ export function useModeSwitch({
       return;
     }
     // What is deployed now, not an earlier version a run may be shown on.
-    const doc = await getDeployedDocument(viewing).catch(() => viewDoc.current);
+    // To be edited, so from a text that is taken: the canvas in view was drawn from its steps.
+    const doc = await getDeployedDocument(viewing).catch(() => takenDocument(viewDoc.current));
     let t: TabState | null = null;
     if (flowName) {
       try {

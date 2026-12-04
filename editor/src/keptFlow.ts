@@ -5,8 +5,8 @@
 // through the bridge), with its layout put back on it when it was drawn for that code. What is
 // sent to be kept is the text (as typed, or the canvas printed) and the layout of the canvas.
 
-import { kept_canvas, kept_layout_of } from "../wasm/holon_wasm.js";
-import { compiled, requestKept, type Asked } from "./compiler";
+import { kept_canvas, kept_layout_from, kept_layout_of } from "../wasm/holon_wasm.js";
+import { compiled, requestCompiled, requestKept, requestVerdict, type Asked, type Held } from "./compiler";
 import type { FlowDocument } from "./server";
 
 /** Where a hand-drawn canvas's nodes are, handler by handler in its trace's order, and the code
@@ -42,9 +42,12 @@ export function savedDocument(text: string, layout?: Layout | null): FlowDocumen
 
 /** {@link keptDocument}, compiled off the page's thread (compiler.ts) and once per text: who asks
  *  for the same text and layout again (the status tab, then the editor) gets the one result.
- *  `flow` names it for the indicator. The document is shared by all who ask: read, not changed. */
-export async function keptDocumentLater(text: string, layout?: Layout | null, unit?: string | null, asked: Asked = {}): Promise<FlowDocument> {
-  const c = await compiled(text, layout ?? null, asked);
+ *  `flow` names it for the indicator. The document is shared by all who ask: read, not changed.
+ *  `held`: `checked` (any canvas that can be edited, saved or sent: its text is taken first), or
+ *  `steps` for a canvas that is only read and is held to `unit`, the code the server runs. */
+export async function keptDocumentLater(text: string, layout?: Layout | null, unit?: string | null, asked: Asked = {}, held: Held = "checked"): Promise<FlowDocument> {
+  // Before its text is checked, only a canvas held to the code the server runs: any other waits.
+  const c = await compiled(text, layout ?? null, asked, unit ? held : "checked");
   if (!c.ok) throw new Error(c.error);
   if (c.kept_error !== null || c.unit === null) throw new Error(c.kept_error ?? "the text has no unit");
   if (unit && c.unit !== unit) {
@@ -53,6 +56,19 @@ export async function keptDocumentLater(text: string, layout?: Layout | null, un
     );
   }
   return c.doc;
+}
+
+/** `doc` when the text it was compiled from is taken (asked for now, or already had), else
+ *  null: what a canvas drawn from its steps alone ({@link keptDocumentLater}, `steps`) passes
+ *  before it may be edited. A document that keeps no text was not compiled from one. */
+export async function takenDocument(doc: FlowDocument | null, asked: Asked = {}): Promise<FlowDocument | null> {
+  const text = (doc as { source?: string | null } | null)?.source;
+  if (!doc || typeof text !== "string") return doc;
+  try {
+    return (await requestVerdict(text, asked).promise).ok ? doc : null;
+  } catch {
+    return null;
+  }
 }
 
 /** {@link savedDocument}, compiled off the page's thread. */
@@ -72,12 +88,24 @@ export function flowToKeep(canvas: FlowDocument, text: string, unit: string | nu
   return keptAs(kept_layout_of(canvas, text) as Kept, text, unit);
 }
 
-/** {@link flowToKeep}, worked out off the page's thread (compiler.ts): the text is compiled for
- *  it, which for a very large flow froze the page for as long as a compile, at every save and
- *  deploy. `asked.flow` names it for the indicator. */
+/** {@link flowToKeep} off the page's thread (compiler.ts), from the text's one compile and its
+ *  one check: nothing is kept or deployed of a text not checked, so this waits for the verdict
+ *  (already had, being worked out, or asked for now) and throws what it refuses the text with;
+ *  the layout is then read off the canvas beside the text's steps, not from a compile of its
+ *  own. `asked.flow` names it for the indicator. */
 export async function flowToKeepLater(canvas: FlowDocument, text: string, unit: string | null, asked: Asked = {}): Promise<KeptFlow> {
-  const kept = await requestKept<Kept>(() => canvas, text, () => kept_layout_of(canvas, text) as Kept, asked).promise;
+  const verdict = await requestVerdict(text, asked).promise;
+  if (!verdict.ok) throw new Error(verdict.error);
+  const kept = await requestKept<Kept>(() => canvas, text, () => keptFrom(canvas, text), asked).promise;
   return keptAs(kept, text, unit);
+}
+
+/** What the worker's `keep` answers, here (where there are no workers). */
+function keptFrom(canvas: FlowDocument, text: string): Kept {
+  const c = requestCompiled(text, null).value!;
+  if (!c.ok) throw new Error(c.error);
+  if (c.kept_error !== null || c.unit === null) throw new Error(c.kept_error ?? "the text has no unit");
+  return kept_layout_from(canvas, c.unit, c.doc) as Kept;
 }
 
 type Kept = { unit: string; layout: Layout | null };

@@ -225,6 +225,16 @@ describe("Problems", () => {
     expect(c.textContent).toContain("Checked: no mistakes.");
     expect(c.textContent).toContain("No problems");
   });
+
+  // Guards: Problems never says a text has no problems before its check has answered.
+  // If it fails: a text the check will refuse reads as fine while it is still being checked.
+  it("says it is checking, not that there are none, while the text's check has not answered", () => {
+    const c = mount(<ProblemsTab problems={[]} pending checked="" onGo={() => undefined} />);
+    expect(c.textContent).toContain("Checking the text");
+    expect(c.textContent).not.toContain("No problems");
+    const tabs = mount(<EditBottomPane shown tab="problems" onTab={() => undefined} problems={0} pending panels={{} as Record<EditTab, ReactNode>} onClose={() => undefined} />);
+    expect(tabs.querySelector(".hl-bottom__count")?.textContent).toBe("…");
+  });
 });
 
 describe("Replay the draft", () => {

@@ -185,7 +185,7 @@ function useDocument(slug: string, unit: string | undefined): FlowDocument | nul
   useEffect(() => {
     let live = true;
     setDoc(null);
-    if (unit) getDeployedDocument(slug, unit).then((d) => live && setDoc(d), () => undefined);
+    if (unit) getDeployedDocument(slug, unit, {}, "steps").then((d) => live && setDoc(d), () => undefined);
     return () => {
       live = false;
     };

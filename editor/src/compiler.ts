@@ -1,9 +1,23 @@
 // The compiler, asked from the page and run off its thread (a trial; compileWorker.ts).
 //
 // - One result per text. Every pane that needs a text compiled (the status tab, the canvas, the
-//   text pane, Problems) asks here; the same text (with the same layout) is compiled once, and
-//   those who ask while it compiles wait on the one compile. `compile_text` (the bridge) answers
-//   what `compile_holon`, `kept_canvas` and `holon_mistakes` each compiled the text again for.
+//   text pane, Problems, a save, a deploy) asks here; the same text (with the same layout) is
+//   compiled once, and those who ask while it compiles wait on the one compile.
+// - Kept by everything it reads. A compile takes one value, its input ({text, layout, the
+//   compiler's version}: `CompileInput`), and is kept under that whole value written out
+//   (`keyOf`): there is no input a key could leave out, and no two inputs with one key. In the
+//   page's memory only, two results a flow at most.
+// - Steps, and the check. Whether a text is taken (its steps written back as the same text:
+//   `check_text`, most of a compile's time) is worked out once per text, in the worker, and kept
+//   the same way, under the text and the compiler's version: a verdict answers for that text and
+//   no other. What must not go on with a text not checked waits for it (`requestChecked`): a
+//   canvas that can be edited, a text's mistakes shown, a save, a deploy; nothing is kept or
+//   deployed of a text not checked. Where nothing is had of a text, its steps and its verdict
+//   come from one pass over it (`compile_checked`).
+// - Steps alone, where they can only be read. A canvas that can't be edited and is held to the
+//   code the server runs (a deployed version's) is drawn from the steps as soon as they are
+//   lowered (`requestCompiled`, `compile_steps`), and the text is checked after, unasked, so the
+//   verdict is there when the person goes on to edit it.
 // - Latest wins. Whoever asks holds a handle; released while its compile still runs and nobody
 //   else waits on it, the worker is ended and started again (a wasm call can't be interrupted,
 //   and the newest text would otherwise wait behind a compile nobody wants). Starting a worker
@@ -19,7 +33,7 @@
 // before, and `done` handles let callers go on in the same tick.
 
 import { estimateHeight, tidyPositions, type TidyNode } from "./canvasTidy";
-import { compile_text, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_usage } from "../wasm/holon_wasm.js";
+import { check_text, compile_checked, compile_steps, compiler_version, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_usage } from "../wasm/holon_wasm.js";
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import { predictMs, recordMs } from "./compileTimes";
 import type { FlowDocument } from "./server";
@@ -42,6 +56,14 @@ export type CompiledOk = {
 };
 export type CompiledBad = { ok: false; error: string; mistakes: Mistake[] };
 export type Compiled = CompiledOk | CompiledBad;
+
+/** Everything a compile reads (the bridge's `compile_steps` takes this and nothing else, and
+ *  refuses a field it doesn't know or one missing). */
+export type CompileInput = { text: string; layout: unknown; version: string };
+/** Everything the write-back check reads (it reads no layout). */
+export type CheckInput = { text: string; version: string };
+/** Whether a text is taken (the bridge's `check_text`): refused, it says what a compile said. */
+export type Verdict = { ok: true } | CompiledBad;
 
 /** A request dropped because a newer one took its place. */
 export class Superseded extends Error {
@@ -137,6 +159,8 @@ type Job = {
   startedAt: number | null;
   predictedMs: number;
   settled: boolean;
+  /** Where its answer is kept, when not under its own key. */
+  keepAs?: (value: unknown) => void;
 };
 type Lane = { name: LaneName; worker: Worker | null; queue: Job[]; running: Job | null; starts: number };
 
@@ -153,16 +177,35 @@ const inflight = new Map<string, Job>();
 // another one: the size is the workroom's text, so of a flow that large two are kept (what is
 // shown and what it was), and of small flows hundreds.
 const KEEP_CHARS = 1_000_000;
-const results = new Map<string, { value: unknown; size: number }>();
-function keep(key: string, value: unknown, size: number) {
+/** Compiles kept of one flow: what is shown and what it was. */
+const KEEP_PER_FLOW = 2;
+/** Verdicts kept: each is a few words, under its whole text. */
+const KEEP_VERDICTS = 4;
+type Result = { value: unknown; size: number; op: WorkerAsk["op"]; flow: string | null; text: string | null };
+const results = new Map<string, Result>();
+function forget(key: string) {
+  const r = results.get(key);
+  if (!r) return;
   results.delete(key);
-  results.set(key, { value, size });
+  // A text no compile is kept of any more is not checked for nobody.
+  if (r.op === "compile" && r.text !== null && ![...results.values()].some((o) => o.op === "compile" && o.text === r.text)) {
+    checking.get(r.text)?.release();
+    checking.delete(r.text);
+  }
+}
+function keep(key: string, value: unknown, size: number, of: { op: WorkerAsk["op"]; flow: string | null; text: string | null }) {
+  results.delete(key);
+  results.set(key, { value, size, ...of });
+  const same = (op: string, flow?: string | null) => [...results].filter(([, r]) => r.op === op && (flow === undefined || r.flow === flow)).map(([k]) => k);
+  if (of.op === "compile" && of.flow !== null) for (const k of same("compile", of.flow).slice(0, -KEEP_PER_FLOW)) forget(k);
+  if (of.op === "check") for (const k of same("check").slice(0, -KEEP_VERDICTS)) forget(k);
   let total = 0;
-  for (const r of results.values()) total += r.size;
-  for (const k of [...results.keys()]) {
+  for (const r of results.values()) if (r.op !== "check") total += r.size;
+  for (const [k, r] of [...results]) {
     if (total <= KEEP_CHARS || results.size <= 2) break;
-    total -= results.get(k)!.size;
-    results.delete(k);
+    if (r.op === "check") continue;
+    total -= r.size;
+    forget(k);
   }
 }
 function kept(key: string): { value: unknown } | undefined {
@@ -204,7 +247,7 @@ const note = (r: Ran) => {
   ran.push(r);
   if (ran.length > 500) ran.splice(0, ran.length - 500);
 };
-if (typeof window !== "undefined") (window as unknown as { __holonCompiler?: unknown }).__holonCompiler = { ran, lanes, results, ask: (text: string, flow: string) => requestCompiled(text, null, { flow, label: `compile ${flow}` }), colours: (text: string) => requestColours(text) };
+if (typeof window !== "undefined") (window as unknown as { __holonCompiler?: unknown }).__holonCompiler = { ran, lanes, results, forget: () => forgetCompiled(), verdict: (text: string) => requestVerdict(text), ask: (text: string, flow: string) => requestCompiled(text, null, { flow, label: `compile ${flow}` }), colours: (text: string) => requestColours(text) };
 
 /** Runs `f` in a task of its own, after the page has had a chance to draw and take input. Not
  *  a timer: those are held back in a page that is not in front. Returns how to call it off. */
@@ -274,9 +317,12 @@ function settle(job: Job, value: unknown) {
   job.settled = true;
   if (job.key !== null) {
     inflight.delete(job.key);
-    keep(job.key, value, job.size);
+    if (job.keepAs) job.keepAs(value);
+    else keep(job.key, value, job.size, { op: job.ask.op, flow: job.flow, text: textOf(job.ask) });
   }
   job.resolve(value);
+  // A text whose steps were just answered is checked next, once, whoever asks or nobody.
+  if (job.ask.op === "compile" && (value as Compiled).ok) checkAfter(job.ask.input.text, job.flow);
 }
 function fail(job: Job, e: unknown) {
   if (job.settled) return;
@@ -328,7 +374,7 @@ function drop(job: Job) {
 export type Asked = { label?: string; flow?: string | null; priority?: number; signal?: AbortSignal };
 
 /** Ask a worker; `direct` answers on this thread where there are no workers. */
-function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: number, direct: () => T, opts: Asked = {}): Handle<T> {
+function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: number, direct: () => T, opts: Asked = {}, keepAs?: (value: unknown) => void): Handle<T> {
   if (key !== null) {
     const r = kept(key);
     if (r) return doneWith(r.value as T);
@@ -337,7 +383,8 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     // As it was: on this thread, at once. What throws, throws from the promise.
     try {
       const value = direct();
-      if (key !== null) keep(key, value, size);
+      if (key !== null && keepAs) keepAs(value);
+      else if (key !== null) keep(key, value, size, { op: ask.op, flow: opts.flow ?? null, text: textOf(ask) });
       return doneWith(value);
     } catch (e) {
       return failedWith<T>(e);
@@ -356,14 +403,15 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     });
     // One dropped with nobody waiting is not an error anyone must catch.
     promise.catch(() => undefined);
-    job = { id: nextId++, lane, ask, key, label: opts.label ?? ask.op, flow: opts.flow ?? null, size, priority: opts.priority ?? 0, waiters: 1, promise, resolve, reject, startedAt: null, predictedMs: 0, settled: false };
+    job = { id: nextId++, lane, ask, key, label: opts.label ?? ask.op, flow: opts.flow ?? null, size, priority: opts.priority ?? 0, waiters: 1, promise, resolve, reject, startedAt: null, predictedMs: 0, settled: false, keepAs };
     if (key !== null) inflight.set(key, job);
     const l = lanes[lane];
     l.queue.push(job);
     // What is asked for now goes before what is read ahead (an earlier version's canvas): one of
     // those running is put back in line, to start again after.
+    // A check running gives way to a compile only: anything else asked is short, and waits.
     const behind = l.running;
-    if (behind && job.priority < behind.priority) {
+    if (behind && job.priority < behind.priority && (behind.ask.op !== "check" || ask.op === "compile" || ask.op === "whole")) {
       l.running = null;
       note({ op: behind.ask.op, label: behind.label, size: behind.size, ms: performance.now() - behind.startedAt!, waitedMs: 0, memory: null, ended: "dropped" });
       end(l);
@@ -399,17 +447,38 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
 
 // ── a text compiled ─────────────────────────────────────────────────────────────────────────
 const SEP = "\u0000";
-const compileKey = (text: string, layout: unknown) => `compile${SEP}${layout == null ? "" : JSON.stringify(layout)}${SEP}${text}`;
+let version: string | null = null;
+/** The one value a compile of `text` with `layout` reads. */
+export const inputOf = (text: string, layout: unknown): CompileInput => ({ text, layout: layout ?? null, version: (version ??= compiler_version()) });
+/** `value` written out, the same however its fields were put in. */
+const written = (value: unknown): string => JSON.stringify(value, (_k, v: unknown) => (v !== null && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, (v as Record<string, unknown>)[k]])) : v));
+/** What a result is kept under: the whole of what was read to make it, written out. Not a
+ *  digest of it: two inputs can't share a key, and the cost is the text held once more. */
+export const keyOf = (op: "compile" | "check", input: CompileInput | CheckInput): string => `${op}${SEP}${written(input)}`;
+const compileKey = (text: string, layout: unknown) => keyOf("compile", inputOf(text, layout));
+const textOf = (ask: WorkerAsk): string | null => (ask.op === "compile" || ask.op === "check" || ask.op === "whole" ? ask.input.text : null);
+/** The one value a check of `text` reads. */
+const checkInputOf = (text: string): CheckInput => ({ text, version: inputOf(text, null).version });
 /** The layouts each text was compiled with: who asks for a text with any layout takes one. */
 const layoutsOf = new Map<string, Set<string>>();
 
 /** `text` compiled (with `layout` on its canvas; `undefined`: with any, where one is kept or
  *  being compiled, else with none). Compiled once: asked again, it is answered from what is kept. */
 export function requestCompiled(text: string, layout?: unknown, opts: Asked = {}): Handle<Compiled> {
+  const { key, input } = keyFor(text, layout);
+  const lowered = () => asked<Compiled>("heavy", { op: "compile", input }, key, text.length, () => compile_steps(input) as Compiled, { label: "compile", ...opts });
+  // Being compiled and checked in one pass: its steps are that pass's, when it takes the text.
+  if (!results.has(key) && !inflight.has(key) && inflight.has(wholeKey(key))) return andThen(whole(key, input, opts), (c) => (c.ok ? doneWith(c) : lowered()));
+  return lowered();
+}
+
+/** The key and the input of `text` compiled with `layout` (`undefined`: with any kept or being
+ *  compiled, else with none). */
+function keyFor(text: string, layout: unknown): { key: string; input: CompileInput } {
   let key = compileKey(text, layout ?? null);
   if (layout === undefined) {
     for (const k of layoutsOf.get(text) ?? []) {
-      if (results.has(k) || inflight.has(k)) {
+      if (onTheWay(k)) {
         key = k;
         break;
       }
@@ -420,15 +489,89 @@ export function requestCompiled(text: string, layout?: unknown, opts: Asked = {}
   known.add(key);
   // Texts nothing is kept of or being compiled for are forgotten (each key holds its whole text).
   if (layoutsOf.size > 8) {
-    for (const [t, ks] of layoutsOf) if (t !== text && ![...ks].some((k) => results.has(k) || inflight.has(k))) layoutsOf.delete(t);
+    for (const [t, ks] of layoutsOf) if (t !== text && !ks.has(key) && ![...ks].some(onTheWay)) layoutsOf.delete(t);
   }
-  const sent = key === compileKey(text, null) ? null : (layout ?? null);
-  return asked<Compiled>("heavy", { op: "compile", text, layout: sent }, key, text.length, () => compile_text(text, sent) as Compiled, { label: "compile", ...opts });
+  return { key, input: inputOf(text, key === compileKey(text, null) ? null : layout) };
 }
 
-/** {@link requestCompiled}, for who waits to the end (or until `opts.signal` aborts). */
-export function compiled(text: string, layout?: unknown, opts: Asked = {}): Promise<Compiled> {
-  const h = requestCompiled(text, layout, opts);
+// ── a text compiled and checked in one pass ─────────────────────────────────────────────────
+/** What the one pass that makes the compile kept under `key` is asked under. */
+const wholeKey = (key: string) => `whole${key.slice("compile".length)}`;
+/** Whether the compile kept under `key` is had or being made (alone, or in one pass). */
+const onTheWay = (key: string) => results.has(key) || inflight.has(key) || inflight.has(wholeKey(key));
+/** `input`'s steps and its verdict from one pass over the text (the bridge's `compile_checked`),
+ *  each kept where it would be had it been asked for alone: the steps under the compile's key
+ *  when the text is taken, the verdict under the check's. Of a text refused, no steps are kept. */
+function whole(key: string, input: CompileInput, opts: Asked): Handle<Compiled> {
+  const of = { flow: opts.flow ?? null, text: input.text };
+  const size = input.text.length;
+  return asked<Compiled>("heavy", { op: "whole", input }, wholeKey(key), size, () => compile_checked(input) as Compiled, { label: "compile", ...opts }, (value) => {
+    const c = value as Compiled;
+    if (c.ok) keep(key, c, size, { op: "compile", ...of });
+    keep(keyOf("check", checkInputOf(input.text)), c.ok ? ({ ok: true } satisfies Verdict) : c, size, { op: "check", ...of });
+  });
+}
+
+// ── a text checked ──────────────────────────────────────────────────────────────────────────
+/** After the compiles asked for, before what only a level of the canvas waits for. */
+const CHECK = 0.5;
+/** The checks started here for texts just compiled, by text: let go when no compile of the text
+ *  is kept any more (it was typed over). */
+const checking = new Map<string, Handle<Verdict>>();
+function checkAfter(text: string, flow: string | null) {
+  if (!WORKERS || checking.has(text)) return;
+  const h = requestVerdict(text, { flow, priority: CHECK });
+  if (h.done) return;
+  checking.set(text, h);
+  h.promise.then(
+    () => checking.delete(text),
+    () => checking.delete(text),
+  );
+}
+
+/** Whether `text` is taken: worked out once per text, off the page's thread, and kept. Asked for
+ *  now (a save, a deploy, a pane's mistakes), it goes before what is read ahead. */
+export function requestVerdict(text: string, opts: Asked = {}): Handle<Verdict> {
+  const input = checkInputOf(text);
+  return asked<Verdict>("heavy", { op: "check", input }, keyOf("check", input), text.length, () => check_text(input) as Verdict, { label: "check", ...opts });
+}
+
+/** The verdict on `text` if it is had already. */
+export function verdictNow(text: string): Verdict | undefined {
+  return results.get(keyOf("check", checkInputOf(text)))?.value as Verdict | undefined;
+}
+
+/** `text`'s compile held to the check, if both are had already (without workers: worked out
+ *  now): never starts a worker. Its steps alone are not an answer here. */
+export function checkedNow(text: string): Compiled | undefined {
+  const c = compiledNow(text);
+  if (!c || !c.ok) return c;
+  const v = verdictNow(text) ?? (WORKERS ? undefined : requestVerdict(text).value);
+  return v === undefined ? undefined : v.ok ? c : v;
+}
+
+/** {@link requestCompiled}, held to the check: `text`'s steps when it is taken, else what the
+ *  check refuses it with, as a compile that failed. For what must not go on with a text not
+ *  checked: a canvas that can be edited, its mistakes shown, a save, a deploy. With neither its
+ *  steps nor its verdict had or on the way, both come from one pass over the text ({@link whole});
+ *  else each is waited for where it is. */
+export function requestChecked(text: string, layout?: unknown, opts: Asked = {}): Handle<Compiled> {
+  const said = verdictNow(text);
+  if (said && !said.ok) return doneWith<Compiled>(said);
+  const { key, input } = keyFor(text, layout);
+  if (!said && !results.has(key) && !inflight.has(key) && !inflight.has(keyOf("check", checkInputOf(text)))) return whole(key, input, opts);
+  return andThen(requestCompiled(text, layout, opts), (c) => (c.ok ? andThen(requestVerdict(text, opts), (v) => doneWith<Compiled>(v.ok ? c : v)) : doneWith(c)));
+}
+
+/** What a canvas is drawn from: `checked`, its text's steps once the text is taken (any canvas
+ *  that can be edited, saved or sent); `steps`, its steps as soon as they are lowered, for a
+ *  canvas that is only read. */
+export type Held = "checked" | "steps";
+
+/** {@link requestChecked} (or, `held` to its steps alone, {@link requestCompiled}), for who waits
+ *  to the end (or until `opts.signal` aborts). */
+export function compiled(text: string, layout?: unknown, opts: Asked = {}, held: Held = "checked"): Promise<Compiled> {
+  const h = held === "steps" ? requestCompiled(text, layout, opts) : requestChecked(text, layout, opts);
   if (opts.signal && !h.done) {
     if (opts.signal.aborted) h.release();
     else opts.signal.addEventListener("abort", h.release, { once: true });
@@ -471,17 +614,19 @@ export function requestPrinted<P = string>(name: string | null, docOf: () => unk
 }
 
 /** What keeping a canvas sends beside its text (keptFlow.ts's flowToKeep): the code its text
- *  compiles to and where its nodes were moved. The text is compiled for it, so for a large flow
- *  it is as long as a compile. `direct` works it out here, where there are no workers. */
+ *  compiles to and where its nodes were moved, read off the canvas beside the text's steps: the
+ *  worker's last compile when it was of this text, else its steps lowered for it (not checked
+ *  again: who keeps waits for the text's one verdict). `direct`: where there are no workers. */
 export function requestKept<K>(canvasOf: () => unknown, text: string, direct: () => K, opts: Asked = {}): Handle<K> {
-  if (!WORKERS) return asked<K>("heavy", { op: "keep", canvas: "", text }, null, 0, direct, opts);
+  const input = inputOf(text, null);
+  if (!WORKERS) return asked<K>("heavy", { op: "keep", canvas: "", input }, null, 0, direct, opts);
   let json: string;
   try {
     json = JSON.stringify(canvasOf());
   } catch (e) {
     return failedWith<K>(e);
   }
-  return asked<K>("heavy", { op: "keep", canvas: json, text }, null, text.length, direct, { label: "keep the flow", ...opts });
+  return asked<K>("heavy", { op: "keep", canvas: json, input }, null, text.length, direct, { label: "keep the flow", ...opts });
 }
 
 /** What a canvas declares (its server, what it would ask for, where its secrets go), worked out
@@ -560,6 +705,8 @@ export function requestCompletions<C>(text: string, offset: number): Handle<C[]>
 
 /** For the tests: forget what is kept. */
 export function forgetCompiled() {
+  for (const h of checking.values()) h.release();
+  checking.clear();
   results.clear();
   layoutsOf.clear();
 }

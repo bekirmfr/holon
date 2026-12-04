@@ -101,7 +101,7 @@ export function StatusTab({
         const before = read[i - 1].items;
         // Unknown, or no item holds this far back: no earlier version changes what is said.
         if (before === null || !shown[i].text || !m.items.some((item) => read.slice(0, i).every((v) => v.items!.includes(item)))) break;
-        const items = await getDeployedDocument(slug, shown[i].unit, { priority: READ_AHEAD, signal: leaving.signal, label: `compile ${slug} v${shown[i].number}` }).then((d) => manifestOf(d).items, () => null);
+        const items = await getDeployedDocument(slug, shown[i].unit, { priority: READ_AHEAD, signal: leaving.signal, label: `compile ${slug} v${shown[i].number}` }, "steps").then((d) => manifestOf(d).items, () => null);
         if (stale) return;
         read[i] = { ...read[i], items };
         setSince(sinceOf(m.items, read));
