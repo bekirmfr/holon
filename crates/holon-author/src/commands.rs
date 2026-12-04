@@ -14,7 +14,7 @@ use holon_core::{consent_name, MapResolver, Resolver};
 
 use crate::composites::Names;
 use crate::describe::{describe_item, describe_item_sending};
-use crate::flow::{derive_server, flow_unit, DerivedServer};
+use crate::flow::{derive_server, DerivedServer};
 use crate::lang::{self, Lowered};
 use crate::text;
 use crate::wire::WParam;
@@ -77,6 +77,11 @@ fn port_of(c: &Lowered) -> &str {
 /// in other flows; deploy refuses it (docs/L4s/triggers-L4.md fork 14).
 pub fn starts_nothing(c: &Lowered, store: &mut MapResolver) -> bool {
     let server = derive_server(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings());
+    starts_nothing_of(&server)
+}
+
+/// [`starts_nothing`], of the server derived from it.
+fn starts_nothing_of(server: &DerivedServer) -> bool {
     server.endpoints.is_empty() && server.clocks.is_empty() && server.files.is_empty() && server.mails.is_empty() && server.feeds.is_empty() && server.queues.is_empty() && server.websockets.is_empty() && server.actions.is_empty()
 }
 
@@ -85,8 +90,8 @@ pub fn starts_nothing(c: &Lowered, store: &mut MapResolver) -> bool {
 /// refuses, a route's answer. Each under its handler, with the line of the text the node is on.
 /// `holon check` and an agent's `check` tool print these, so a person at the canvas, a person at
 /// a terminal and an agent read the same of a flow; nothing when it does none of them.
-pub(crate) fn with_its_secrets(c: &Lowered, store: &mut MapResolver) -> Vec<String> {
-    let said = crate::flow::secret_lines(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings());
+pub(crate) fn with_its_secrets(c: &Lowered, server: &DerivedServer, store: &mut MapResolver) -> Vec<String> {
+    let said = crate::flow::secret_lines_of(server, &c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings());
     if said.is_empty() {
         return vec![];
     }
@@ -114,7 +119,8 @@ pub const STARTS_NOTHING: &str = "nothing would start a run: add a route, a webs
 /// is the mistake, as the deploy refuses it, never a permission on something unnamed.
 fn derive(c: &Lowered, store: &mut MapResolver) -> (DerivedServer, Result<(String, Vec<String>), String>) {
     let server = derive_server(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings());
-    let unit = flow_unit(&c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings()).and_then(|hash| {
+    // The server just derived, not derived again: `derive_server` answers the same for the same flow.
+    let unit = crate::flow::flow_unit_of(&server, &c.doc.nodes, &c.doc.edges, store, port_of(c), c.doc.unit_settings()).and_then(|hash| {
         let unit = store.resolve(&hash);
         if let Some(why) = unit.and_then(|u| holon_core::unclassified(u, store)) {
             return Err(why);
@@ -265,7 +271,7 @@ pub fn check(file: &str, source: &str) -> Report {
     if !never_keep.is_empty() {
         out.push(format!("it never keeps: {}", never_keep.join(", ")));
     }
-    out.extend(with_its_secrets(&c, &mut store));
+    out.extend(with_its_secrets(&c, &server, &mut store));
     out.extend(while_it_runs(&caps));
     // Where a lazy feed handler is moves once its record is on disk: a crash runs again what the
     // last sync didn't cover (host-capabilities L4 §5.9.4).
@@ -273,7 +279,7 @@ pub fn check(file: &str, source: &str) -> Report {
     // A lazy queue handler's message is deleted once the sync covering its record is done: a
     // crash before it hands out again what it didn't cover (§5.9.9).
     out.extend(server.queues.iter().filter(|q| q.log == "lazy").map(|q| format!("{} is lazy: after a crash, the messages of its last second may run again", q.label)));
-    if problems.is_empty() && starts_nothing(&c, &mut store) {
+    if problems.is_empty() && starts_nothing_of(&server) {
         out.push(STARTS_NOTHING.into());
     }
     problems.splice(0..0, server.errors);
