@@ -300,6 +300,19 @@ pub struct FlowBuilder {
     /// When kept (`Some`), each holon's unit, by hash, with the node each of its children is, in
     /// the unit's order: what a run's steps inside it were (`flow::trace_of`).
     pub holon_traces: Option<BTreeMap<String, Vec<String>>>,
+    /// The js engine's unit as placed under each budget (fuel, memory): its hash and interface.
+    /// The unit is the engine's 3.2 MB of bytes, so it is made, hashed and stored once, the first
+    /// time a budget is placed; `store` keeps it from then on.
+    engines: HashMap<(Option<u64>, Option<u64>), PlacedEngine>,
+}
+
+/// The js engine as [`FlowBuilder::place_js_engine`] places it: its hash, and its ports and params.
+#[derive(Clone)]
+struct PlacedEngine {
+    hex: String,
+    inputs: Vec<WPort>,
+    outputs: Vec<WPort>,
+    params: Vec<WParam>,
 }
 
 impl Default for FlowBuilder {
@@ -310,7 +323,7 @@ impl Default for FlowBuilder {
 
 impl FlowBuilder {
     pub fn new() -> FlowBuilder {
-        FlowBuilder { store: MapResolver::new(), counter: 0, holons: vec![], names: BTreeMap::new(), frames: vec![Frame::new(String::new())], holon_traces: None }
+        FlowBuilder { store: MapResolver::new(), counter: 0, holons: vec![], names: BTreeMap::new(), frames: vec![Frame::new(String::new())], holon_traces: None, engines: HashMap::new() }
     }
 
     fn frame(&mut self) -> &mut Frame {
@@ -565,15 +578,22 @@ impl FlowBuilder {
     /// (the defaults when not given): a module unit stored here, placed as a node with its
     /// interface, `engine(source: Text, args: List<Any>) -> (result: Record)`. Answers its id.
     pub fn place_js_engine(&mut self, fuel: Option<u64>, memory: Option<u64>) -> Result<String, String> {
-        let unit = crate::modules::js_engine_unit(fuel, memory);
-        let (inputs, outputs, params) = (
-            unit.inputs.iter().map(WPort::from_core).collect(),
-            unit.outputs.iter().map(WPort::from_core).collect(),
-            unit.params.iter().map(WParam::from_core).collect(),
-        );
-        let hash = self.store.insert(unit).map_err(|e| format!("the js engine doesn't store: {e:?}"))?;
-        let hex = crate::to_hex(&hash);
-        let data = NodeData::new("js", PlacedBody::Module { hash: hex }, inputs, outputs, params);
+        let engine = match self.engines.get(&(fuel, memory)) {
+            Some(engine) => engine.clone(),
+            None => {
+                let unit = crate::modules::js_engine_unit(fuel, memory);
+                let (inputs, outputs, params) = (
+                    unit.inputs.iter().map(WPort::from_core).collect(),
+                    unit.outputs.iter().map(WPort::from_core).collect(),
+                    unit.params.iter().map(WParam::from_core).collect(),
+                );
+                let hash = self.store.insert(unit).map_err(|e| format!("the js engine doesn't store: {e:?}"))?;
+                let engine = PlacedEngine { hex: crate::to_hex(&hash), inputs, outputs, params };
+                self.engines.insert((fuel, memory), engine.clone());
+                engine
+            }
+        };
+        let data = NodeData::new("js", PlacedBody::Module { hash: engine.hex }, engine.inputs, engine.outputs, engine.params);
         let id = self.next_id("js");
         let position = self.next_spot();
         self.frame().push_node(Node::placed(&id, position, data));

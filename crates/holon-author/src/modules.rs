@@ -114,4 +114,20 @@ mod tests {
         let other = Unit { body: UnitBody::Module { bytes: b"\0asm\x01\0\0\0".to_vec() }, ..unit.clone() };
         assert!(entry_of(&other, &hash).is_none());
     }
+
+    /// Each js step runs on the engine of its own budget: the builder makes the engine's unit once
+    /// per budget and reuses it, so steps of other budgets placed in any order each still get the
+    /// one made for theirs, and the store holds it.
+    #[test]
+    fn each_js_step_gets_the_engine_of_its_own_budget() {
+        let mut b = crate::builder::FlowBuilder::new();
+        let budgets = [(None, None), (None, Some(64)), (Some(1_000), None), (None, None), (Some(1_000), Some(64)), (None, Some(64))];
+        for (fuel, memory) in budgets {
+            let id = b.place_js_engine(fuel, memory).unwrap();
+            let want = hash_unit(&js_engine_unit(fuel, memory)).unwrap();
+            let crate::canvas::PlacedBody::Module { hash } = &b.data(&id).unwrap().body else { panic!("{id} isn't a module") };
+            assert_eq!(hash, &to_hex(&want), "fuel {fuel:?}, memory {memory:?}");
+            assert!(b.store.resolve(&want).is_some(), "fuel {fuel:?}, memory {memory:?}: not stored");
+        }
+    }
 }
