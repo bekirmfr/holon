@@ -1,5 +1,5 @@
-// The words the editor says while a compile runs off the page's thread (a trial: the owner's to
-// choose; all of them are here, so one file changes them).
+// The words the editor says while a compile runs off the page's thread. Not decided yet (the
+// owner's to choose): all of them are here, so one file changes them.
 
 export const WORDS = {
   /** The indicator's verb, before what it compiles ("Compiling payments"). */
@@ -15,7 +15,6 @@ export const WORDS = {
   waiting: (n: number) => (n === 1 ? "1 more waiting" : `${n} more waiting`),
   /** Why a large canvas has no unit yet: what it declares is still being worked out. */
   readingCanvas: "still reading the canvas",
-  step: (at: number, of: number) => `${at} of ${of}`,
 };
 
 /** What each kind of request is called beside its flow's name. */

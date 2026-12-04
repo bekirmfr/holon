@@ -174,10 +174,8 @@ function kept(key: string): { value: unknown } | undefined {
 
 // ── what the indicator reads ────────────────────────────────────────────────────────────────
 export type Running = { id: number; label: string; flow: string | null; op: WorkerAsk["op"]; startedAt: number; predictedMs: number; size: number };
-/** `done`: how many requests were answered since the compiler last had nothing to do. */
-export type CompilerState = { running: Running[]; waiting: number; done: number };
-let state: CompilerState = { running: [], waiting: 0, done: 0 };
-let doneInARow = 0;
+export type CompilerState = { running: Running[]; waiting: number };
+let state: CompilerState = { running: [], waiting: 0 };
 const listeners = new Set<() => void>();
 function publish() {
   const running: Running[] = [];
@@ -188,8 +186,7 @@ function publish() {
     if (lane.running) running.push({ id: lane.running.id, label: lane.running.label, flow: lane.running.flow, op: lane.running.ask.op, startedAt: lane.running.startedAt!, predictedMs: lane.running.predictedMs, size: lane.running.size });
     waiting += lane.queue.length;
   }
-  if (running.length === 0 && waiting === 0) doneInARow = 0;
-  state = { running, waiting, done: doneInARow };
+  state = { running, waiting };
   for (const l of listeners) l();
 }
 export const compilerState = () => state;
@@ -243,7 +240,6 @@ function workerOf(lane: Lane): Worker {
       const waitedMs = performance.now() - job.startedAt!;
       note({ op: job.ask.op, label: job.label, size: job.size, ms: said.ms, waitedMs, memory: (said.ok ? said.memory : undefined) ?? null, ended: said.ok ? "answered" : "failed" });
       recordMs(job.ask.op, job.size, said.ms, job.flow);
-      if (lane.name === "heavy") doneInARow++;
       if (said.ok) settle(job, said.value);
       else fail(job, new Error(said.error));
       // A trap leaves the wasm instance as it fell: the next request gets a new one.
