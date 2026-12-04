@@ -111,6 +111,9 @@ pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
     }
     let into = |id: &str, input: &str| wires_into.get(id).and_then(|ws| ws.iter().copied().find(|w| w.input() == input));
     let node = |id: &str| by_id.get(id).filter(|n| n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str());
+    // How many wires leave a node. The `feeds(n) == 1` checks below are defensive: every `not` and
+    // `has_value` lowering makes over a failure or a link is made fresh, one wire in and one out
+    // (`link`, `tie`, `stmt_tied`), so no text reaches them with a count other than one.
     let feeds = |id: &str| leaving.get(id).copied().unwrap_or(0);
     let composite = |id: &str| by_id.get(id).is_some_and(|n| matches!(n.data.body, PlacedBody::Composite { .. }));
     let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && (node(&w.source).is_some_and(|n| holon_core::fails_with(n, true)) || composite(&w.source)));
