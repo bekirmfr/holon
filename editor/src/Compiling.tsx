@@ -16,10 +16,11 @@ const SHOW_AFTER_MS = 400;
  *  the page, however small the part, took about half a second (measured in the trial). */
 const TICK_MS = 1000;
 
-/** "Compiling payments", "Writing the text of payments". */
+/** "Compiling payments", "Reading the statements of payments": what is done, and the flow it is
+ *  done for (where the request named none, what is done alone). */
 function titleOf(r: Running): string {
-  const what = r.label.replace(/^(compile|write|format)\s*/, "").replace(/\s+as text$/, "");
-  return `${KINDS[r.op] ?? WORDS.compiling}${what && what !== r.op ? ` ${what}` : ""}`;
+  const does = KINDS[r.op] ?? WORDS.compiling;
+  return r.flow ? `${does} ${r.flow}` : does.replace(/ of$/, "");
 }
 
 export function Compiling() {

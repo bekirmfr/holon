@@ -445,9 +445,15 @@ export function compiledNow(text: string): Compiled | undefined {
 }
 
 // ── the rest of what is long ────────────────────────────────────────────────────────────────
-/** The text's statement graph (holonText.ts's holonGraph), once per text. */
+/** What may wait: a request with this priority lets one asked for now (a compile, a canvas's
+ *  facts) go first, also when it is already running (it starts again after). */
+const BEHIND = 1;
+
+/** The text's statement graph (holonText.ts's holonGraph), once per text. It reads the whole
+ *  flow again (minutes for a very large one, measured in the trial), and only a level of the
+ *  canvas waits for it: what a deploy or a save needs goes before it. */
 export function requestGraph<G>(text: string, every = false, opts: Asked = {}): Handle<G> {
-  return asked<G>("heavy", { op: "graph", text, every }, `graph${SEP}${every ? 1 : 0}${SEP}${text}`, text.length, () => holon_graph(text, every) as G, { label: "statements", ...opts });
+  return asked<G>("heavy", { op: "graph", text, every }, `graph${SEP}${every ? 1 : 0}${SEP}${text}`, text.length, () => holon_graph(text, every) as G, { label: "statements", priority: BEHIND, ...opts });
 }
 
 /** A canvas written as text. `direct` prints it here, where there are no workers. */
