@@ -31,6 +31,39 @@ const param = (n: PrimitiveNodeType, name: string) => {
  * then in order. A node of `a` with no like node in `b` is left out.
  */
 export function sameGraph(a: Graph, b: Graph): Map<string, string> {
+  // Asked again for the same two documents (each row picked asks), the last answer.
+  if (lastSame && lastSame.a.nodes === a.nodes && lastSame.a.edges === a.edges && lastSame.b.nodes === b.nodes && lastSame.b.edges === b.edges) return lastSame.to;
+  const to = sameAsIs(a, b) ?? sameByShape(a, b);
+  lastSame = { a, b, to };
+  return to;
+}
+
+let lastSame: { a: Graph; b: Graph; to: Map<string, string> } | null = null;
+
+const wireOf = (e: Edge) => `${e.source}\u0000${e.sourceHandle ?? ""}\u0000${e.target}\u0000${e.targetHandle ?? ""}`;
+
+/** The two documents are one canvas (the canvas was made from this compile, and nothing in it
+ *  changed since): each node of `a` is in `b` under its own id with the very same data, and the
+ *  wires are the same ones. Then each node is itself, and nothing has to be told apart: for a
+ *  large flow the telling apart was seconds (measured in the trial). Null when they differ. */
+function sameAsIs(a: Graph, b: Graph): Map<string, string> | null {
+  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return null;
+  const inB = new Map(b.nodes.map((n) => [n.id, n]));
+  if (inB.size !== b.nodes.length) return null;
+  const to = new Map<string, string>();
+  for (const n of a.nodes) {
+    const m = inB.get(n.id);
+    if (!m || (m !== n && m.data !== n.data)) return null;
+    to.set(n.id, n.id);
+  }
+  if (to.size !== a.nodes.length) return null;
+  const wires = new Set(b.edges.map(wireOf));
+  if (wires.size !== b.edges.length) return null;
+  for (const e of a.edges) if (!wires.has(wireOf(e))) return null;
+  return to;
+}
+
+function sameByShape(a: Graph, b: Graph): Map<string, string> {
   const codes = new Map<string, number>();
   const code = (s: string) => {
     let c = codes.get(s);
