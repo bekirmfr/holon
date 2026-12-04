@@ -223,6 +223,14 @@ function Canvas({
     const r = requestAnimationFrame(() => fitWaiting.current && void fitView(fitWaiting.current));
     return () => cancelAnimationFrame(r);
   }, [hasNodes, fitView]);
+  // A canvas put in place whole with nodes already there (View to Edit and back, of a flow kept
+  // with its layout): nothing lays it out, so nothing fitted it, and it stayed at the view its
+  // document says (zoom 0: nothing in sight). Fitted whenever nodes are shown at no zoom at all.
+  useEffect(() => {
+    if (DRAW_ALL || nodes.length === 0) return;
+    const r = requestAnimationFrame(() => getViewport().zoom === 0 && void fitView({ padding: 0.1 }));
+    return () => cancelAnimationFrame(r);
+  }, [nodes, getViewport, fitView]);
   const idRef = useRef(0);
   // The one in-browser workspace every placed composite lives in (see Projection below).
   // Declared first because saving and opening a flow read and fill it too.
