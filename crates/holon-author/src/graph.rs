@@ -408,9 +408,11 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
         // The wires between rows, each once, in the order the rows come.
         let mut from: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut outside: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        // A wait's hold reads the action's input, or the hold before: its wires are no row's.
-        for w in doc.edges.iter().filter(|w| !holds.contains(w.source.as_str()) && !holds.contains(w.target.as_str())) {
-            let Some(&t) = row_of.get(w.target.as_str()) else { continue };
+        // A wait's hold reads the action's input, or the hold before: its wires are no row's. Only
+        // the wires into this band's nodes are looked at (`wires_into`), not every wire of the flow
+        // per band; the order they come in doesn't matter, each row's lists are sorted below.
+        let into_band = row_of.iter().flat_map(|(&id, &t)| wires_into.get(id).into_iter().flatten().map(move |w| (w, t)));
+        for (w, t) in into_band.filter(|(w, _)| !holds.contains(w.source.as_str()) && !holds.contains(w.target.as_str())) {
             match row_of.get(w.source.as_str()) {
                 Some(&s) if s != t => from.entry(t).or_default().push(s),
                 Some(_) => {}
