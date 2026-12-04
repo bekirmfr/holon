@@ -11,9 +11,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Edge } from "@xyflow/react";
 import type { Evaluator } from "./holon";
-import { documentText, holonGraph, printHolon, type FlowGraph, type GraphRow } from "./holonText";
+import { documentText, printLater, type FlowGraph, type GraphRow } from "./holonText";
+import { compiledNow, requestCompiled, requestGraph, when, type Handle } from "./compiler";
 import { getDeployedDocument } from "./server";
-import { compileRows, keepLevel, LEVELS, lineAt, rowOnCanvas, rowsMay, type CanvasLevel, type RowMay } from "./canvasLevel";
+import { rowsFromCompiled, keepLevel, LEVELS, lineAt, rowOnCanvas, rowsMay, type CanvasLevel, type RowMay } from "./canvasLevel";
 import { groupByStatements, type Grouped } from "./statementGroups";
 import { graphRun, rowsOnCanvas, type RunOnCanvas } from "./runRows";
 import type { GraphRun } from "./StatementGraph";
@@ -45,6 +46,7 @@ export function useCanvasLevel({
   onPicked,
   run = null,
   deployed = null,
+  viewSource = null,
 }: {
   flow: FlowMeta;
   setFlow: (update: (m: FlowMeta) => FlowMeta) => void;
@@ -70,6 +72,9 @@ export function useCanvasLevel({
   run?: RunOnCanvas | null;
   /** In Edit, the flow's deployment and the version it runs: the rows new against it are marked. */
   deployed?: { slug: string; unit: string } | null;
+  /** In View runs, the text the version shown was kept as (useTextPane.ts's): drawn as it is,
+   *  the canvas not printed for it. */
+  viewSource?: string | null;
 }) {
   const viewing = flow.viewing !== null;
   const level: CanvasLevel = flow.level;
@@ -97,17 +102,29 @@ export function useCanvasLevel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [canvasKey, flow.settings, flow.name],
   );
-  const typed = !viewing && flow.text.value !== null && flow.text.key === key ? flow.text.value : null;
-  const printed = useMemo(() => {
-    if (!statements || typed !== null) return null;
-    try {
-      return printHolon(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev);
-    } catch {
-      return null;
-    }
+  const typed = !viewing && flow.text.value !== null && flow.text.key === key ? flow.text.value : viewing ? viewSource : null;
+  // The canvas printed, off the page's thread (compiler.ts): until it is, the last graph stays.
+  const printing = statements && typed === null;
+  const [printedFor, setPrintedFor] = useState<{ key: string; text: string | null } | null>(null);
+  useEffect(() => {
+    if (!printing) return;
+    const h = printLater(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, undefined, { flow: flow.name });
+    let on = true;
+    when(
+      h,
+      (text) => on && setPrintedFor({ key, text }),
+      () => on && setPrintedFor({ key, text: null }),
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
     // Printed again when the canvas's structure changes, as the text pane prints it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statements, typed === null, key, ev]);
+  }, [printing, key, ev]);
+  const printed = printing && printedFor?.key === key ? printedFor.text : null;
+  /** The canvas is being printed: nothing new to draw yet. */
+  const waiting = printing && printedFor?.key !== key;
   const source = typed ?? printed;
 
   const [drawn, setDrawn] = useState<Drawn | null>(null);
@@ -123,22 +140,35 @@ export function useCanvasLevel({
     const last = drawnNow.current?.tab === tab ? drawnNow.current : null;
     const was = fresh.current ? null : last;
     fresh.current = false;
+    if (waiting) {
+      fresh.current = was === null;
+      return;
+    }
     if (source === null) {
       setDrawn({ tab, text: last?.text ?? "", graph: last?.graph ?? null, error: "the canvas can't be written as text yet" });
       return;
     }
     if (was && was.text === source && was.error === null) return;
+    // The graph is read off the page's thread; a text typed over lets its reading go.
+    let h: Handle<FlowGraph> | null = null;
     const draw = () => {
-      try {
-        setDrawn({ tab, text: source, graph: holonGraph(source), error: null });
-      } catch (e) {
-        setDrawn({ tab, text: last?.text ?? source, graph: last?.graph ?? null, error: message(e) });
-      }
+      h = requestGraph<FlowGraph>(source, false, { flow: name.current });
+      when(
+        h,
+        (graph) => setDrawn({ tab, text: source, graph, error: null }),
+        (e) => setDrawn({ tab, text: last?.text ?? source, graph: last?.graph ?? null, error: message(e) }),
+      );
     };
-    if (!was) return draw();
+    if (!was) {
+      draw();
+      return () => h?.release();
+    }
     const t = setTimeout(draw, PAUSE_MS);
-    return () => clearTimeout(t);
-  }, [statements, source, tab]);
+    return () => {
+      clearTimeout(t);
+      h?.release();
+    };
+  }, [statements, source, tab, waiting]);
   const shown = drawn?.tab === tab ? drawn : null;
   const graph = shown?.graph ?? null;
 
@@ -148,7 +178,25 @@ export function useCanvasLevel({
   const cursorLine = caret !== null && paneText !== null ? lineAt(paneText, caret) : null;
 
   // The graph's text compiled: which nodes each row stands for, and what each may do.
-  const compiled = useMemo(() => (statements && shown?.graph ? compileRows(shown.text, ev) : null), [statements, shown?.graph, shown?.text, ev]);
+  // From the text's one compile (compiler.ts): had already where the text pane or the canvas
+  // asked for it, else awaited off the page's thread.
+  const rowsText = statements && shown?.graph ? shown.text : null;
+  const [rowsTick, setRowsTick] = useState(0);
+  useEffect(() => {
+    if (rowsText === null || compiledNow(rowsText)) return;
+    const h = requestCompiled(rowsText, undefined, { flow: name.current });
+    let on = true;
+    when(h, () => on && setRowsTick((n) => n + 1));
+    return () => {
+      on = false;
+      h.release();
+    };
+  }, [rowsText]);
+  const compiled = useMemo(() => {
+    const c = rowsText === null ? undefined : compiledNow(rowsText);
+    return c ? rowsFromCompiled(rowsText!, c, ev) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowsText, ev, rowsTick]);
   const may = useMemo((): Map<string, RowMay[]> | null => (inspecting && graph && compiled ? rowsMay(graph, compiled, ev) : null), [inspecting, graph, compiled, ev]);
 
   const canvas = useRef({ nodes, edges });
@@ -200,15 +248,24 @@ export function useCanvasLevel({
     // The key says the deployment and its version.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [againstKey]);
-  const againstGraph = useMemo((): FlowGraph | null => {
-    if (againstKey === null || deployedText?.key !== againstKey || deployedText.text === null) return null;
-    try {
-      return holonGraph(deployedText.text);
-    } catch {
+  const againstText = againstKey !== null && deployedText?.key === againstKey ? deployedText.text : null;
+  const [againstDrawn, setAgainstDrawn] = useState<{ text: string; graph: FlowGraph | null } | null>(null);
+  useEffect(() => {
+    if (againstText === null) return;
+    const h = requestGraph<FlowGraph>(againstText, false, { flow: name.current, priority: 1 });
+    let on = true;
+    when(
+      h,
+      (graph) => on && setAgainstDrawn({ text: againstText, graph }),
       // The version deployed has no graph: nothing is marked new.
-      return null;
-    }
-  }, [againstKey, deployedText]);
+      () => on && setAgainstDrawn({ text: againstText, graph: null }),
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
+  }, [againstText]);
+  const againstGraph = againstText !== null && againstDrawn?.text === againstText ? againstDrawn.graph : null;
   // The row picked last: the Inspector shows it while the cursor is where picking it put it.
   const [picked, setPicked] = useState<PickedRow | null>(null);
   const onPick = useCallback(

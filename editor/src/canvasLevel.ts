@@ -5,6 +5,9 @@
 // so it opens again where it was left. A row of the statement graph stands for nodes: opening it
 // frames them on the Nodes level, and what they may do is what its row may.
 
+import { compiledParts } from "./holonText";
+import type { Compiled } from "./compiler";
+import { restoreUnits } from "./docUnits";
 import type { Edge } from "@xyflow/react";
 import { describeItem, manifestItems, type Evaluator } from "./holon";
 import { compileHolon, type FlowGraph, type GraphRow } from "./holonText";
@@ -70,6 +73,22 @@ export function lineAt(text: string, offset: number): number {
 /** A text compiled, to tell which nodes its rows stand for: its document, and each node's name in
  *  the text (else its id) and the line it is written on. Null when it doesn't compile. */
 export type RowsCompiled = { nodes: PrimitiveNodeType[]; edges: Edge[]; nameOf: (id: string) => string; lineOf: (id: string) => number | null };
+
+/** {@link compileRows} from the text's one compile (compiler.ts), had off the page's thread. */
+export function rowsFromCompiled(text: string, c: Compiled, ev: Evaluator): RowsCompiled | null {
+  if (!c.ok) return null;
+  restoreUnits(c.doc, ev);
+  const { names, spans } = compiledParts(c);
+  return {
+    nodes: c.doc.nodes as PrimitiveNodeType[],
+    edges: c.doc.edges as Edge[],
+    nameOf: (id) => names.get(id) ?? id,
+    lineOf: (id) => {
+      const s = spans.get(id);
+      return s ? lineAt(text, s.from) : null;
+    },
+  };
+}
 
 export function compileRows(text: string, ev: Evaluator): RowsCompiled | null {
   try {

@@ -141,6 +141,14 @@ export function problemsOf(text: string | null): Problem[] {
   });
 }
 
+/** {@link problemsOf} from mistakes already found (the text's one compile, compiler.ts). */
+export function problemsFrom(text: string, found: { from: number; message: string }[]): Problem[] {
+  return found.map((m) => {
+    const from = Math.min(m.from, text.length);
+    return { from, line: text.slice(0, from).split("\n").length, message: m.message };
+  });
+}
+
 /** Problems: the text's mistakes, a row each; a row's click goes to its line. `checked` is what
  *  the last Check said. */
 export function ProblemsTab({ problems, checked, onGo }: { problems: Problem[]; checked: string; onGo: (p: Problem) => void }) {

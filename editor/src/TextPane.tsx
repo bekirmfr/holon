@@ -7,7 +7,7 @@
 // run: what didn't run dimmed, the step marked, values in notes beside what made them.
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Annotation, Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Annotation, ChangeSet, Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction, type ChangeDesc } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -27,7 +27,8 @@ import { linter, lintGutter } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { foldGutter, foldKeymap, foldService, matchBrackets } from "@codemirror/language";
 import { useDark } from "./look";
-import { inspectAt, textColours, textCompletions, textFormatted, textHover, textMistakes, type Inspected, type TextRange } from "./holonText";
+import type { Inspected, TextRange } from "./holonText";
+import { requestColours, requestCompiled, requestCompletions, requestFormatted, requestHover, requestInspected, when, type Colours, type Compiled, type Handle } from "./compiler";
 
 /** A change that came from outside the pane (the canvas, a tab switch): not the person typing. */
 const outside = Annotation.define<boolean>();
@@ -70,26 +71,94 @@ const mark = (cls: string) => {
   return m;
 };
 
-function colour(view: EditorView): DecorationSet {
-  const b = new RangeSetBuilder<Decoration>();
-  let last = 0;
-  for (const c of textColours(view.state.doc.toString())) {
-    if (c.to > c.from && c.from >= last) {
-      b.add(c.from, c.to, mark(c.class));
-      last = c.to;
-    }
-  }
-  return b.finish();
-}
+/** The colours of a text came (off the page's thread): the view draws them. */
+const coloured = StateEffect.define<null>();
+/** How long typing pauses before the colours are asked for again. */
+const COLOUR_PAUSE_MS = 60;
 
+// The colours (the language's, through the bridge), worked out off the page's thread and drawn
+// for the lines in view only. A key draws nothing again: the marks in view move with the text,
+// and the text's colours are asked for after a short pause; the newest answer wins. Until it
+// comes, what was coloured stays coloured as it was, moved to where the text now has it.
 const colours = ViewPlugin.fromClass(
   class {
-    decorations: DecorationSet;
-    constructor(view: EditorView) {
-      this.decorations = colour(view);
+    decorations: DecorationSet = Decoration.none;
+    /** The last colours had, and the changes made to the text since they were asked for. */
+    had: Colours | null = null;
+    since: ChangeDesc | null = null;
+    asked: Handle<Colours> | null = null;
+    askedSince: ChangeDesc | null = null;
+    timer: ReturnType<typeof setTimeout> | null = null;
+    gone = false;
+    constructor(readonly view: EditorView) {
+      this.ask(true);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged) this.decorations = colour(u.view);
+      if (u.docChanged) {
+        this.decorations = this.decorations.map(u.changes);
+        this.since = this.since ? this.since.composeDesc(u.changes.desc) : u.changes.desc;
+        if (this.askedSince) this.askedSince = this.askedSince.composeDesc(u.changes.desc);
+        if (this.timer) clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.ask(false), COLOUR_PAUSE_MS);
+      }
+      if (u.viewportChanged || u.transactions.some((t) => t.effects.some((e) => e.is(coloured)))) this.decorations = this.draw();
+    }
+    ask(first: boolean) {
+      this.timer = null;
+      if (this.gone) return;
+      this.asked?.release();
+      const h = requestColours(this.view.state.doc.toString());
+      this.asked = h;
+      // The changes typed while it is worked out: its places are the text's as asked.
+      this.askedSince = null;
+      const now = h.done;
+      when(h, (c) => {
+        if (this.asked !== h || this.gone) return;
+        this.asked = null;
+        this.had = c;
+        this.since = this.askedSince;
+        this.askedSince = null;
+        // Had at once (no workers): drawn here; else the view is told to draw.
+        if (now && first) this.decorations = this.draw();
+        else this.view.dispatch({ effects: coloured.of(null) });
+      });
+      if (!now) this.askedSince = ChangeSet.empty(this.view.state.doc.length).desc;
+    }
+    /** The marks of the lines in view, from the colours had, each moved through what was typed since. */
+    draw(): DecorationSet {
+      const c = this.had;
+      if (!c) return Decoration.none;
+      const b = new RangeSetBuilder<Decoration>();
+      const n = c.spans.length / 3;
+      const end = this.view.state.doc.length;
+      const back = this.since?.invertedDesc ?? null;
+      let last = 0;
+      for (const { from, to } of this.view.visibleRanges) {
+        // Where the view's start was in the text the colours are of; then the first stretch from there.
+        const was = back ? back.mapPos(from, -1) : from;
+        let lo = 0;
+        let hi = n;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (c.spans[mid * 3 + 1] <= was) lo = mid + 1;
+          else hi = mid;
+        }
+        for (let i = lo; i < n; i++) {
+          const f = this.since ? this.since.mapPos(c.spans[i * 3], 1) : c.spans[i * 3];
+          const t = this.since ? this.since.mapPos(c.spans[i * 3 + 1], -1) : c.spans[i * 3 + 1];
+          if (f >= to) break;
+          if (t > f && f >= last && t <= end) {
+            b.add(f, t, mark(c.classes[c.spans[i * 3 + 2]] ?? "none"));
+            last = t;
+          }
+        }
+      }
+      return b.finish();
+    }
+    destroy() {
+      this.gone = true;
+      if (this.timer) clearTimeout(this.timer);
+      this.asked?.release();
     }
   },
   { decorations: (v) => v.decorations },
@@ -157,10 +226,29 @@ const linked = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 });
 
+/** The compile each pane's mistakes wait on: asked for again, the one before is let go, so a
+ *  text typed over is not compiled on for its mistakes (compiler.ts: the latest wins). */
+const checking = new WeakMap<EditorView, Handle<Compiled>>();
+
+// The text's mistakes, from the one compile of it every pane shares (compiler.ts), off the page's
+// thread: the same compile the canvas is drawn from and Problems lists.
 const mistakes = linter(
-  (view) => {
+  async (view) => {
+    checking.get(view)?.release();
+    const text = view.state.doc.toString();
+    const h = requestCompiled(text);
+    checking.set(view, h);
+    let found: Compiled;
+    try {
+      found = await h.promise;
+    } catch {
+      // Let go for a newer text, or the compiler stopped: nothing to mark from this one.
+      return [];
+    }
+    // Typed on while it compiled: these are another text's places.
+    if (view.state.doc.length !== text.length || view.state.doc.toString() !== text) return [];
     const length = view.state.doc.length;
-    return textMistakes(view.state.doc.toString()).map((m) => ({
+    return found.mistakes.map((m) => ({
       from: Math.min(m.from, length),
       // A mistake at a point is shown on the character there.
       to: Math.min(Math.max(m.to, m.from + 1), length),
@@ -187,8 +275,8 @@ const braces = foldService.of((state, from) => {
 /** Find and replace (Ctrl+F; the selection is what is looked for), with Ctrl+D left to deploy. */
 const finding = [search({ top: true }), highlightSelectionMatches(), keymap.of(searchKeymap.filter((k) => k.key !== "Mod-d"))];
 
-const hover = hoverTooltip((view, pos) => {
-  const said = textHover(view.state.doc.toString(), pos);
+const hover = hoverTooltip(async (view, pos) => {
+  const said = await requestHover(view.state.doc.toString(), pos).promise.catch(() => null);
   if (!said) return null;
   return {
     pos: said.from,
@@ -205,12 +293,14 @@ const hover = hoverTooltip((view, pos) => {
 
 const TYPE = { keyword: "keyword", function: "function", variable: "variable", module: "namespace", member: "property" } as const;
 
-function complete(ctx: CompletionContext): CompletionResult | null {
+type Offered = { label: string; kind: keyof typeof TYPE; detail: string; doc: string | null };
+
+async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
   const word = ctx.matchBefore(/[A-Za-z_][A-Za-z0-9_]*/);
   const afterDot = ctx.state.sliceDoc(ctx.pos - 1, ctx.pos) === ".";
   if (!word && !afterDot && !ctx.explicit) return null;
-  const offered = textCompletions(ctx.state.doc.toString(), ctx.pos);
-  if (offered.length === 0) return null;
+  const offered = await requestCompletions<Offered>(ctx.state.doc.toString(), ctx.pos).promise.catch(() => [] as Offered[]);
+  if (offered.length === 0 || ctx.aborted) return null;
   return {
     from: word ? word.from : ctx.pos,
     options: offered.map((o) => ({
@@ -259,17 +349,19 @@ export function askText(ask: TextAsk): boolean {
   return !window.dispatchEvent(new CustomEvent<TextAsk>("holon:text", { detail: ask, cancelable: true }));
 }
 
-/** Format the text as `holon fmt` writes it; false (and the text as it was) when it has a mistake. */
-function format(view: EditorView): boolean {
+/** Format the text as `holon fmt` writes it, off the page's thread; `said` hears false (and the
+ *  text stays as it was) when it has a mistake. A text typed on meanwhile is left as typed. */
+function format(view: EditorView, said: (ok: boolean) => void) {
   const text = view.state.doc.toString();
-  let formatted: string;
-  try {
-    formatted = textFormatted(text);
-  } catch {
-    return false;
-  }
-  if (formatted !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: formatted }, userEvent: "format" });
-  return true;
+  when(
+    requestFormatted(text),
+    (formatted) => {
+      if (view.state.doc.toString() !== text) return;
+      if (formatted !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: formatted }, userEvent: "format" });
+      said(true);
+    },
+    () => said(false),
+  );
 }
 
 export function TextPane({
@@ -315,6 +407,7 @@ export function TextPane({
   const handlers = useRef({ onEdit, onCursor, onInspect, onCaret });
   handlers.current = { onEdit, onCursor, onInspect, onCaret };
   const [formatError, setFormatError] = useState("");
+  const inspecting = useRef<Handle<unknown> | null>(null);
 
   useEffect(() => {
     const v = new EditorView({
@@ -336,7 +429,7 @@ export function TextPane({
           mistakes,
           hover,
           autocompletion({ override: [complete], icons: false }),
-          keymap.of([{ key: "Shift-Alt-f", run: (view) => (setFormatError(format(view) ? "" : "it has a mistake: fix it, then format"), true) }, indentWithTab, ...completionKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
+          keymap.of([{ key: "Shift-Alt-f", run: (view) => (format(view, (ok) => setFormatError(ok ? "" : "it has a mistake: fix it, then format")), true) }, indentWithTab, ...completionKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
           // Read only still takes a cursor: in view mode it picks the node under it.
           editable.current.of(EditorState.readOnly.of(readOnly)),
           EditorView.updateListener.of((u) => {
@@ -349,8 +442,15 @@ export function TextPane({
             // The name at the cursor, for the Inspector; the last one stays while it is elsewhere.
             if ((u.selectionSet || u.docChanged) && moved) {
               handlers.current.onCaret?.(u.state.selection.main.head);
-              const said = inspectAt(u.state.doc.toString(), u.state.selection.main.head);
-              if (said) handlers.current.onInspect?.(said);
+              // Asked off the page's thread; the cursor moved on, the answer is another place's.
+              inspecting.current?.release();
+              const h = requestInspected(u.state.doc.toString(), u.state.selection.main.head);
+              inspecting.current = h;
+              when(h, (said) => {
+                if (inspecting.current !== h) return;
+                inspecting.current = null;
+                if (said) handlers.current.onInspect?.(said as Inspected);
+              });
             }
           }),
           look.current.of(theme(dark)),
@@ -360,6 +460,8 @@ export function TextPane({
     });
     view.current = v;
     return () => {
+      inspecting.current?.release();
+      checking.get(v)?.release();
       v.destroy();
       view.current = null;
       handlers.current.onInspect?.(null);
@@ -386,7 +488,7 @@ export function TextPane({
       e.preventDefault();
       const ask = (e as CustomEvent<TextAsk>).detail;
       if (ask.do === "format") {
-        setFormatError(format(v) ? "" : "it has a mistake: fix it, then format");
+        format(v, (ok) => setFormatError(ok ? "" : "it has a mistake: fix it, then format"));
         return;
       }
       // A row picked: its mark selected and in view, the focus left where it is (on the row, so

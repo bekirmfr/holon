@@ -112,7 +112,10 @@ import { Shell, type Waiting } from "./ui/Shell";
 import { PolicyPage, ResourcesPage } from "./HostPages";
 import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
-import { compileHolon, documentText, printHolon, sourceLineOf } from "./holonText";
+import { compileHolon, documentText, printHolon, printLinesLater, sourceOf } from "./holonText";
+import { when } from "./compiler";
+import { Compiling } from "./Compiling";
+import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
 import type { Inspected } from "./holonText";
 import { useTextPane } from "./useTextPane";
@@ -1119,10 +1122,31 @@ function Canvas({
   const inspected = viewing ? (nodes.find((n) => n.id === flow.inspectNode) ?? null) : picked.length === 1 ? picked[0] : null;
   // The inspected node's line in the flow as text (docs/LANGUAGE.md): the canvas printed through
   // the language, so a node is read as the expression it is part of.
-  const inspectedSource = useMemo(
-    () => (inspected ? sourceLineOf(inspected.id, flowName, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev) : null),
-    [inspected, nodes, edges, flow.settings, flowName, ev],
-  );
+  // Printed off the page's thread (compiler.ts), once per canvas: every node's line is in it.
+  const linesKey = `${canvasKey}\u0000${JSON.stringify(flow.settings)}\u0000${flowName ?? ""}`;
+  const [printedLines, setPrintedLines] = useState<{ key: string; said: { text: string; lines: Record<string, number> } | null } | null>(null);
+  const inspecting = inspected !== null;
+  useEffect(() => {
+    if (!inspecting || printedLines?.key === linesKey) return;
+    const h = printLinesLater(flowName, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, { flow: flowName, label: flowName ? `write ${flowName} as text` : "write the text" });
+    let on = true;
+    when(
+      h,
+      (said) => on && setPrintedLines({ key: linesKey, said }),
+      // A canvas that can't be printed (unfinished, say) has no line to show.
+      () => on && setPrintedLines({ key: linesKey, said: null }),
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspecting, linesKey, ev]);
+  const inspectedSource = useMemo(() => {
+    const said = inspected && printedLines?.key === linesKey ? printedLines.said : null;
+    const line = said && inspected ? said.lines[inspected.id] : undefined;
+    return said && line ? { line, text: said.text.split("\n")[line - 1] ?? "" } : null;
+  }, [inspected, printedLines, linesKey]);
   // What the inspected node lets the flow do, in edit mode: its unit's capabilities as the
   // manifest says them, each marked when it is new against the deployed version (mayHere.ts).
   const inspectedMay = useMemo((): MayHere[] | null => {
@@ -1220,7 +1244,9 @@ function Canvas({
     },
     [flowStore, getInternalNode, fitView],
   );
-  const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
+  // In view mode, the text the version shown was kept as (its canvas is compiled from it).
+  const viewSource = viewing !== null && viewDoc.current ? sourceOf(flowName, viewDoc.current) : null;
+  const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, viewSource, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
   // The canvas's handlers, the same functions from one render to the next: a new one each render
   // went to each of its nodes, and every render of the editor drew all of them again (0.15 to
   // 0.8 s a time on a 2,000-node flow; in View runs, live, twice for each new run, 2026-11-20).
@@ -1274,6 +1300,7 @@ function Canvas({
     onOpened: frameNodes,
     onPicked: inspectRow,
     run: view.onCanvas,
+    viewSource,
     deployed: flowName && deployedEntry ? { slug: flowName, unit: deployedEntry.unit } : null,
   });
   const atStatements = canvasLevel.level === "statements";
@@ -1440,6 +1467,7 @@ function Canvas({
           nodeTypes={nodeTypes}
           connectionLineStyle={{ stroke: "var(--accent)", strokeWidth: 1.6 }}
           fitView={false}
+          onlyRenderVisibleElements={VISIBLE_ONLY}
           // The Grouped level fits a whole flow of many statements, to be zoomed into.
           minZoom={grouped ? 0.08 : 0.4}
           maxZoom={2}
@@ -1476,6 +1504,11 @@ function Canvas({
             </Panel>
           )}
         </ReactFlow>
+        {textPane.behind && (
+          <div className="hl-behind" role="status">
+            {WORDS.catchingUp}
+          </div>
+        )}
         {nodes.length === 0 && page === "canvas" && !atStatements && (
           <div className="hl-canvas__empty">drag a primitive here to place it</div>
         )}
@@ -1972,12 +2005,25 @@ function movePane(by: -1 | 1) {
   next.focus();
 }
 
+/** A trial's switch, off unless this browser sets it (`localStorage["holon.trial.visibleOnly"] =
+ *  "1"`): only the nodes and wires in view are drawn (React Flow's own option). Not the editor's
+ *  way yet: what reads a node's measured size (the Grouped level, fitting the view) has not been
+ *  checked against nodes never drawn. For measuring what drawing a large flow costs. */
+const VISIBLE_ONLY = (() => {
+  try {
+    return localStorage.getItem("holon.trial.visibleOnly") === "1";
+  } catch {
+    return false;
+  }
+})();
+
 export default function App() {
   return (
     <DialogProvider>
       <ToastProvider>
         <AuthGate>{(me) => <Editor me={me} />}</AuthGate>
       </ToastProvider>
+      <Compiling />
     </DialogProvider>
   );
 }

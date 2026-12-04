@@ -15,7 +15,10 @@ import type { Evaluator, WValue } from "./holon";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import type { TextLinked, TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
-import { compileHolon, printedName, printHolon, type TextRange } from "./holonText";
+import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
+import { andThen, BACKGROUND, doneWith, requestCompiled, Superseded, when, type Compiled, type CompiledOk, type Handle } from "./compiler";
+import { restoreUnits } from "./docUnits";
+import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
 import { carryOver, commentCount, syncedFromCanvas, type Graph, type Synced } from "./textSync";
 import { settingsSaid, syncKeyOf, type FlowMeta, type TextState } from "./tabs";
@@ -50,6 +53,7 @@ export function useTextPane({
   ev,
   idRef,
   viewing,
+  viewSource = null,
   run,
   onPick,
   onCursorNodes,
@@ -66,6 +70,9 @@ export function useTextPane({
   ev: Evaluator;
   idRef: MutableRefObject<number>;
   viewing: boolean;
+  /** In view mode, the text the version shown was kept as (its canvas is compiled from it);
+   *  null for a canvas that keeps none: it is printed. */
+  viewSource?: string | null;
   /** In view mode, the run shown; null without one. */
   run: TextRun | null;
   /** In view mode, the node the cursor picked (for the side pane). */
@@ -112,65 +119,77 @@ export function useTextPane({
     if (typedTexts.current.size > 100) typedTexts.current.delete(typedTexts.current.keys().next().value!);
   };
   // The compiled text that stands for the canvas, and which canvas node each of its nodes is.
-  const synced = useRef<{ key: string; synced: Synced; lines: Map<string, number>; spans: Map<string, TextRange> } | null>(null);
+  type Entry = { key: string; synced: Synced; lines: Map<string, number>; spans: Map<string, TextRange> };
+  const synced = useRef<Entry | null>(null);
 
   /** The canvas as a document to print or match. */
   const canvasDoc = () => ({ nodes: live.current.nodes as unknown[], edges: live.current.edges as unknown[], server: now.current.flow.settings });
+  /** What the compiler is told a request is for (the indicator names it). */
+  const asked = () => ({ flow: now.current.flow.name, label: now.current.flow.name ? `compile ${now.current.flow.name}` : "compile" });
 
-  /** The sync for the canvas as it is: from the text that stands for it, else the canvas printed. */
-  const syncedNow = useCallback(() => {
+  /** The sync for the canvas as it is: from the text that stands for it, else the canvas printed.
+   *  Compiled off the page's thread (compiler.ts); already had when its compile is kept. */
+  const syncedAsk = useCallback((): Handle<Entry> => {
     const { flow: f, key: k } = now.current;
-    if (synced.current?.key === k) return synced.current;
-    const base = f.text.key === k && f.text.synced !== null ? f.text.synced : printHolon(printedName(f.name, f.text.synced, ev), canvasDoc(), ev);
-    const c = compileHolon(base, ev);
-    const canvas: Graph = { nodes: live.current.nodes, edges: live.current.edges };
-    synced.current = { key: k, synced: syncedFromCanvas(canvas, { nodes: c.doc.nodes, edges: c.doc.edges } as Graph, c.names), lines: c.lines, spans: c.spans };
-    return synced.current;
+    if (synced.current?.key === k) return doneWith(synced.current);
+    const base: Handle<string> = f.text.key === k && f.text.synced !== null ? doneWith(f.text.synced) : printLater(printedNameKept(f.name, f.text.synced), canvasDoc(), ev, undefined, asked());
+    return andThen(base, (written) =>
+      andThen(requestCompiled(written, undefined, asked()), (c) => {
+        if (!c.ok) throw holonErrorOf(c);
+        // The canvas changed while its text compiled: this is no longer its sync.
+        if (now.current.key !== k) throw new Superseded();
+        restoreUnits(c.doc, ev);
+        const { names, lines, spans } = compiledParts(c);
+        const canvas: Graph = { nodes: live.current.nodes, edges: live.current.edges };
+        synced.current = { key: k, synced: syncedFromCanvas(canvas, { nodes: c.doc.nodes, edges: c.doc.edges } as Graph, names), lines, spans };
+        return doneWith(synced.current);
+      }),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ev]);
+
+  // What the pane waits on: the canvas written as text, or what was typed compiled. While it
+  // does, the text and the canvas are not yet one flow, and the pane says so.
+  const [writing, setWriting] = useState(false);
+  const [behind, setBehind] = useState(false);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
   useEffect(() => {
     if (!text.open || viewing || text.key === key) return;
     const remembered = typedTexts.current.get(key);
-    let value: string | null = remembered ?? null;
-    if (value === null) {
-      try {
-        value = printHolon(printedName(flow.name, text.synced, ev), canvasDoc(), ev);
-      } catch (e) {
-        setStatus(`the canvas can't be written as text yet: ${message(e)}`);
-      }
-    }
     const before = text.typed ? text.value : null;
-    const dropped = before !== null && value !== null && remembered === undefined ? commentCount(before) - commentCount(value) : 0;
-    if (value !== null) setStatus(dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "");
-    synced.current = null;
-    setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined }));
+    const written = (value: string | null) => {
+      const dropped = before !== null && value !== null && remembered === undefined ? commentCount(before) - commentCount(value) : 0;
+      if (value !== null) setStatus(dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "");
+      synced.current = null;
+      setWriting(false);
+      setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined }));
+    };
+    if (remembered !== undefined) return written(remembered);
+    const h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
+    if (!h.done) setWriting(true);
+    when(h, written, (e) => {
+      setStatus(`the canvas can't be written as text yet: ${message(e)}`);
+      written(null);
+    });
+    return () => h.release();
     // Only a new canvas (or opening) writes the text; the text's own fields follow from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text.open, viewing, key]);
 
-  // What was typed, compiled after a pause: the canvas it stands for, with what it didn't touch
-  // where it was.
+  // What was typed, compiled after a pause, off the page's thread: the canvas it stands for, with
+  // what it didn't touch where it was. The latest text wins: a compile of an earlier one still
+  // running is dropped (compiler.ts ends its worker), and one that answers after the text or the
+  // canvas moved on is not applied.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const apply = useCallback(
-    (typed: string) => {
+  const compiling = useRef<Handle<Compiled> | null>(null);
+  const applyCompiled = useCallback(
+    (typed: string, compiled: CompiledOk, prev: Synced) => {
       const { flow: f, key: k } = now.current;
-      let compiled: ReturnType<typeof compileHolon>;
-      try {
-        compiled = compileHolon(typed, ev);
-      } catch (e) {
-        setStatus(`${message(e)}. The canvas shows the last version that compiled.`);
-        return;
-      }
-      let prev: Synced;
-      try {
-        prev = syncedNow().synced;
-      } catch {
-        prev = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
-      }
-      const next = { graph: { nodes: compiled.doc.nodes, edges: compiled.doc.edges } as Graph, names: compiled.names };
+      restoreUnits(compiled.doc, ev);
+      const { names, lines, spans } = compiledParts(compiled);
+      const next = { graph: { nodes: compiled.doc.nodes, edges: compiled.doc.edges } as Graph, names };
       const out = carryOver(prev, next, live.current.nodes, (base) => `${base}-${idRef.current++}`);
       // A node kept is the canvas's own (its selection, its measured size), with the text's data.
       const old = new Map(live.current.nodes.map((n) => [n.id, n]));
@@ -181,7 +200,7 @@ export function useTextPane({
       // The settings the text says; the limits it doesn't say are the flow's as they were.
       const settings = settingsSaid(compiled.doc.server, f.settings);
       const k2 = syncKeyOf(ns, out.edges, settings, f.name);
-      synced.current = { key: k2, synced: { ...next, toCanvas: out.toCanvas }, lines: compiled.lines, spans: compiled.spans };
+      synced.current = { key: k2, synced: { ...next, toCanvas: out.toCanvas }, lines, spans };
       remember(k2, typed);
       setStatus("");
       if (k2 === k) {
@@ -194,7 +213,46 @@ export function useTextPane({
       setFlow((m) => ({ ...m, settings, text: { ...m.text, key: k2, synced: typed, typed: true } }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ev, syncedNow, setNodes, setEdges, setFlow, setText],
+    [ev, setNodes, setEdges, setFlow, setText],
+  );
+  const apply = useCallback(
+    (typed: string) => {
+      compiling.current?.release();
+      const h = requestCompiled(typed, undefined, asked());
+      compiling.current = h;
+      const mine = () => compiling.current === h;
+      if (!h.done) setBehind(true);
+      const over = () => {
+        if (!mine()) return false;
+        compiling.current = null;
+        setBehind(false);
+        return true;
+      };
+      when(
+        h,
+        (compiled) => {
+          if (!over()) return;
+          if (!compiled.ok) {
+            setStatus(`${holonErrorOf(compiled).message}. The canvas shows the last version that compiled.`);
+            return;
+          }
+          const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
+          // What the canvas stood for before: had already, but for a canvas changed by hand since.
+          const before = syncedAsk();
+          const go = (prev: Synced) => {
+            // Typed on, or the canvas written over it, while this waited: not this text's turn.
+            if (now.current.flow.text.value !== typed) return;
+            applyCompiled(typed, compiled, prev);
+          };
+          when(before, (s) => go(s.synced), () => go(nothing));
+        },
+        (e) => {
+          if (over()) setStatus(`${message(e)}. The canvas shows the last version that compiled.`);
+        },
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [syncedAsk, applyCompiled],
   );
 
   const onEdit = useCallback(
@@ -207,43 +265,88 @@ export function useTextPane({
     },
     [apply, setText],
   );
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      compiling.current?.release();
+    },
+    [],
+  );
 
-  // In view mode: the deployed version's text, read only.
-  const viewText = useMemo(() => {
-    if (!viewing || !text.open) return null;
-    try {
-      return printHolon(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev);
-    } catch (e) {
-      return `// the deployed version can't be written as text: ${message(e)}\n`;
-    }
+  // In view mode: the deployed version's text, read only: the text it was kept as, which its
+  // canvas is compiled from (so its compile is the one already had); a canvas that keeps none is
+  // printed, off the page's thread.
+  const viewKey = `${canvasKey}\u0000${flow.name ?? ""}`;
+  const [viewPrinted, setViewPrinted] = useState<{ key: string; text: string } | null>(null);
+  const printView = viewing && text.open && viewSource === null;
+  useEffect(() => {
+    if (!printView) return;
+    const h = printLater(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
+    let on = true;
+    when(
+      h,
+      (written) => on && setViewPrinted({ key: viewKey, text: written }),
+      (e) => on && setViewPrinted({ key: viewKey, text: `// the deployed version can't be written as text: ${message(e)}\n` }),
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewing, text.open, canvasKey, flow.name, ev]);
+  }, [printView, viewKey, ev]);
+  const viewText = !viewing || !text.open ? null : (viewSource ?? (viewPrinted?.key === viewKey ? viewPrinted.text : null));
 
   // The text shown, linked to the canvas: while editing, while it stands for the canvas (not
   // half typed, nor with a mistake); in view mode, the deployed version's text compiled and
   // matched to its canvas as an edit text is (a printed text compiles to the same graph).
+  const linking = text.open && !viewing && text.key === key && text.value === text.synced;
+  const [linkTick, setLinkTick] = useState(0);
+  useEffect(() => {
+    if (!linking || synced.current?.key === key) return;
+    const h = syncedAsk();
+    let on = true;
+    when(h, () => on && setLinkTick((n) => n + 1));
+    return () => {
+      on = false;
+      h.release();
+    };
+  }, [linking, key, text.synced, syncedAsk]);
   const editLink = useMemo((): Link | null => {
-    if (!text.open || viewing || text.key !== key || text.value !== text.synced) return null;
-    try {
-      const s = syncedNow();
-      return linkOf(s.spans, s.synced.names, s.synced.toCanvas);
-    } catch {
-      return null;
+    if (!linking) return null;
+    let s = synced.current?.key === key ? synced.current : null;
+    // Without workers it is compiled here and now, as it was.
+    if (!s && !BACKGROUND) {
+      const h = syncedAsk();
+      s = h.done && !h.failed ? (h.value ?? null) : null;
     }
-  }, [text.open, viewing, text.key, text.value, text.synced, key, syncedNow]);
-  const viewLink = useMemo((): Link | null => {
-    if (viewText === null) return null;
-    try {
-      const c = compileHolon(viewText, ev);
-      const s = syncedFromCanvas({ nodes, edges }, { nodes: c.doc.nodes, edges: c.doc.edges } as Graph, c.names);
-      return linkOf(c.spans, c.names, s.toCanvas);
-    } catch {
-      return null;
-    }
-    // The text is printed from this canvas: they change together.
+    return s ? linkOf(s.spans, s.synced.names, s.synced.toCanvas) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linking, text.synced, key, syncedAsk, linkTick]);
+  const [viewLinked, setViewLinked] = useState<{ text: string; link: Link } | null>(null);
+  useEffect(() => {
+    if (viewText === null) return;
+    const h = requestCompiled(viewText, undefined, asked());
+    let on = true;
+    when(
+      h,
+      (c) => {
+        if (!on) return;
+        if (!c.ok) return setViewLinked(null);
+        restoreUnits(c.doc, ev);
+        const { names, spans } = compiledParts(c);
+        const s = syncedFromCanvas({ nodes, edges }, { nodes: c.doc.nodes, edges: c.doc.edges } as Graph, names);
+        setViewLinked({ text: viewText, link: linkOf(spans, names, s.toCanvas) });
+      },
+      () => on && setViewLinked(null),
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
+    // The text is this canvas's: they change together.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewText, ev]);
+  const viewLink = viewText !== null && viewLinked?.text === viewText ? viewLinked.link : null;
   const link = viewing ? viewLink : editLink;
 
   // What is picked on the canvas (in view mode, the node in the side pane), and the run, as
@@ -310,6 +413,8 @@ export function useTextPane({
 
   return {
     open: text.open,
+    /** The canvas shows an earlier text while what was typed compiles. */
+    behind: !viewing && behind,
     toggle,
     revealNode,
     pane: {
@@ -318,7 +423,7 @@ export function useTextPane({
       onEdit,
       linked,
       onCursor,
-      status: viewing ? "" : status,
+      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : behind ? WORDS.behind : writing ? WORDS.writing : status,
       width,
       onWidth: setWidth,
       onClose: toggle,

@@ -5,7 +5,8 @@
 // through the wasm bridge: the same code the command line runs.
 
 import { compile_holon, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_mistakes, holon_usage } from "../wasm/holon_wasm.js";
-import { knownNames, restoreDocument } from "./docUnits";
+import { documentUnits, knownNames, restoreDocument } from "./docUnits";
+import { compiledNow, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
 import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
@@ -71,6 +72,29 @@ export function compileHolon(
   };
 }
 
+/** What {@link compileHolon} gives beside the document, from a text compiled in the background
+ *  (compiler.ts): each node's name, line and range by id. Made once per compile. */
+export type CompiledParts = { names: Map<string, string>; lines: Map<string, number>; spans: Map<string, TextRange> };
+const parts = new WeakMap<CompiledOk, CompiledParts>();
+export function compiledParts(c: CompiledOk): CompiledParts {
+  let p = parts.get(c);
+  if (!p) {
+    p = {
+      names: new Map(Object.entries(c.names)),
+      lines: new Map(Object.entries(c.lines ?? {})),
+      spans: new Map(Object.entries(c.spans ?? {}).map(([id, [from, to]]) => [id, { from, to }])),
+    };
+    parts.set(c, p);
+  }
+  return p;
+}
+
+/** The mistake a background compile stopped at, as {@link compileHolon} throws it. */
+export function holonErrorOf(c: CompiledBad): Error {
+  const m = /^(\d+):(\d+): ([\s\S]*)$/.exec(c.error);
+  return m ? new HolonTextError(Number(m[1]), Number(m[2]), m[3]) : new Error(c.error);
+}
+
 type Printable = Pick<FlowDocument, "nodes" | "edges"> & Partial<FlowDocument>;
 
 /** A kept flow's document as text, wherever one is shown (a review, a diff, a tab opened): the
@@ -96,6 +120,36 @@ export function printedName(name: string | null, text: string | null, ev: Evalua
   } catch {
     return null;
   }
+}
+
+/** {@link printedName} without compiling for it: the name the text's compile said, where that
+ *  compile is kept (it was compiled to become the tab's text), else none. */
+export function printedNameKept(name: string | null, text: string | null): string | null {
+  if (name !== null || text === null) return name;
+  const c = compiledNow(text);
+  return c?.ok ? c.name : null;
+}
+
+/** {@link printHolon}, written off the page's thread (compiler.ts). The worker has no units of
+ *  its own: the canvas's composites' go with it, as a save carries them. */
+export function printLater(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>, asked: Asked = {}): Handle<string> {
+  restoreDocument(doc, ev);
+  const named = bindings ? Object.fromEntries(bindings) : null;
+  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), named, () => ev.print_holon(name ?? undefined, doc, knownNames(), named ?? undefined), asked);
+}
+
+/** The canvas with its composites' units, for the worker to print it by. */
+function withUnits(doc: Printable, ev: Evaluator): unknown {
+  const roots = new Set<string>();
+  for (const n of doc.nodes as { data?: { body?: { hash?: unknown } } }[]) if (typeof n?.data?.body?.hash === "string") roots.add(n.data.body.hash);
+  const { units, modules } = documentUnits([...roots], ev);
+  return { ...doc, units: [...(doc.units ?? []), ...units], modules: [...(doc.modules ?? []), ...(modules ?? [])] };
+}
+
+/** {@link printHolonLines}, written off the page's thread. */
+export function printLinesLater(name: string | null, doc: Printable, ev: Evaluator, asked: Asked = {}): Handle<{ text: string; lines: Record<string, number> }> {
+  restoreDocument(doc, ev);
+  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), null, () => ev.print_holon_lines(name ?? undefined, doc, knownNames(), undefined) as { text: string; lines: Record<string, number> }, { ...asked, lines: true });
 }
 
 /** A flow document as its text: its settings, its holons (each with its boundary given, so it
