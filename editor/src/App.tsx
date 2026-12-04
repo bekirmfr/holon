@@ -112,8 +112,9 @@ import { Shell, type Waiting } from "./ui/Shell";
 import { PolicyPage, ResourcesPage } from "./HostPages";
 import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
-import { compileHolon, documentText, printHolon, printLinesLater, sourceOf } from "./holonText";
-import { when } from "./compiler";
+import { compileHolon, documentText, printHolon, printLinesLater, sourceOf, withUnits } from "./holonText";
+import { fitOf, sized, type FitOptions } from "./canvasSizes";
+import { BACKGROUND, requestFacts, when } from "./compiler";
 import { Compiling } from "./Compiling";
 import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
@@ -191,8 +192,22 @@ function Canvas({
   const dark = useDark();
   const [nodes, setNodes, onNodesChange] = useNodesState<PrimitiveNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const { screenToFlowPosition, getNode, getNodes, getEdges, getViewport, setViewport, fitView, getInternalNode } =
+  const { screenToFlowPosition, getNode, getNodes, getEdges, getViewport, setViewport, fitView: fitDrawn, getInternalNode } =
     useReactFlow<PrimitiveNodeType>();
+  // Fitting the view (a trial): the canvas library fits only nodes it has drawn, and only those
+  // in view are drawn, so the fit is worked out here from each node's size, measured or told
+  // (canvasSizes.ts). A flow too large to fit at the smallest zoom is shown from its start.
+  const fitStore = useStoreApi<PrimitiveNodeType>();
+  const fitView = useCallback(
+    (options: FitOptions = {}): Promise<boolean> => {
+      if (DRAW_ALL) return fitDrawn(options);
+      const { width, height, minZoom, maxZoom } = fitStore.getState();
+      const want = options.nodes ? new Set(options.nodes.map((n) => n.id)) : null;
+      const view = fitOf(want ? getNodes().filter((n) => want.has(n.id)) : getNodes(), width, height, options.minZoom ?? minZoom, options.maxZoom ?? maxZoom, options.padding ?? 0.1, want === null);
+      return view ? setViewport(view, { duration: options.duration }) : Promise.resolve(true);
+    },
+    [fitDrawn, fitStore, getNodes, setViewport],
+  );
   const idRef = useRef(0);
   // The one in-browser workspace every placed composite lives in (see Projection below).
   // Declared first because saving and opening a flow read and fill it too.
@@ -304,9 +319,13 @@ function Canvas({
   // nodes only, not the view; the move is one undoable step. Fit is its own button.
   const tidied = useCallback(() => {
     // The layout reads each node's drawn size: the page's own box for the node, which is what it occupies.
+    // One pass over the nodes drawn (those in view), not a search of the page for each node.
+    const drawnAt = new Map<string, HTMLElement>();
+    for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node[data-id]")) drawnAt.set(el.dataset.id!, el);
     const sized = live.current.nodes.map((n) => {
-      const el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(n.id)}"]`);
-      const measured = el ? { width: el.offsetWidth, height: el.offsetHeight } : (getInternalNode(n.id)?.measured ?? n.measured);
+      const el = drawnAt.get(n.id);
+      const m = el ? { width: el.offsetWidth, height: el.offsetHeight } : (getInternalNode(n.id)?.measured ?? n.measured);
+      const measured = m?.width !== undefined && m?.height !== undefined ? m : undefined;
       return measured ? { ...n, measured } : n;
     });
     const at = tidyPositions(sized, live.current.edges);
@@ -324,7 +343,10 @@ function Canvas({
   // typed into an empty one: canvasTidy.compilerLaid) opens tidied, once its nodes are drawn and
   // the tidy can read their sizes, and fitted. Not a step to undo, and not a change: a flow that
   // was saved stays so.
-  const drawn = useNodesInitialized();
+  // Each node drawn and measured, as it was; with only those in view drawn, a canvas is ready
+  // to be laid out as soon as it has nodes (their sizes told: canvasSizes.ts).
+  const allDrawn = useNodesInitialized();
+  const drawn = DRAW_ALL ? allDrawn : nodes.length > 0;
   useEffect(() => {
     if (!drawn || !compilerLaid(nodes)) return;
     const ns = tidied();
@@ -544,17 +566,51 @@ function Canvas({
 
   // The server this flow declares, derived from the canvas (canvasOps.deriveServer). Recomputed
   // when the canvas's structure changes, not on moves.
-  const derived = useMemo(() => {
+  // A large canvas (trial): what it declares takes seconds to work out, so it is worked out off
+  // the page's thread (compiler.ts `requestFacts`), all four facts in one request. Until the
+  // answer comes the last ones stay on screen, without a unit and saying why, so nothing deploys
+  // or compares against a canvas that is behind.
+  const big = BACKGROUND && live.current.nodes.length > BIG_CANVAS;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const factsOf = useMemo(() => ({}), [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const [later, setLater] = useState<{ of: object; facts: CanvasFacts } | null>(null);
+  useEffect(() => {
+    if (!big) return;
+    const { nodes: ns, edges: es } = live.current;
+    const h = requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
+      throw new Error("only asked where there is a worker");
+    }, { flow: flowName ?? undefined });
+    let on = true;
+    h.promise.then(
+      (facts) => on && setLater({ of: factsOf, facts }),
+      () => {},
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
+    // live.current and the settings are read as of `factsOf`, which changes when they do.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [big, factsOf]);
+  const laterNow = big && later !== null && later.of === factsOf ? later.facts : null;
+
+  const derivedHere = useMemo(() => {
+    if (big) return null;
     const { nodes: ns, edges: es } = live.current;
     return deriveServer(ns, es, ev, settings.port, settings);
     // live.current is read on purpose: canvasKey changes exactly when the structure does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const derived = useMemo(
+    (): DerivedServer => derivedHere ?? laterNow?.derived ?? { ...(later?.facts.derived ?? NOTHING_DERIVED), serverHash: null, errors: [WORDS.readingCanvas] },
+    [derivedHere, laterNow, later],
+  );
   derivedNow.current = derived;
 
   // What the canvas's flow would ask for, by consent name (null while it doesn't derive): the
   // deploy settings offer each one but its trigger as something it can run without.
-  const flowCaps = useMemo(() => {
+  const flowCapsHere = useMemo(() => {
+    if (big) return null;
     try {
       const { nodes: ns, edges: es } = live.current;
       if (ns.length === 0) return null;
@@ -565,11 +621,13 @@ function Canvas({
     }
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const flowCaps = big ? (laterNow?.caps ?? later?.facts.caps ?? null) : flowCapsHere;
   const flowCapabilities = useMemo(() => flowCaps ?? [], [flowCaps]);
   // Where the canvas's flow sends each secret it reads, and what is made with it (core's
   // `sent_secrets`): the It may strip says it beside the secret, as the approval will.
-  const flowSent = useMemo(() => {
+  const flowSentHere = useMemo(() => {
+    if (big) return undefined;
     try {
       const { nodes: ns, edges: es } = live.current;
       if (ns.length === 0) return undefined;
@@ -579,12 +637,14 @@ function Canvas({
     }
     // live.current is read on purpose, as `flowCaps` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const flowSent = big ? (laterNow?.sent ?? later?.facts.sent) : flowSentHere;
   // The queues it sends to, by name: Try a request says what their messages came to.
   const sendsTo = useMemo(() => flowCapabilities.flatMap((c) => /^QueueSend\("(.*)"\)$/.exec(c)?.[1] ?? []), [flowCapabilities]);
   // What each node does with a secret (a request it is sent in, a write the host refuses, the
   // route's answer), by node id: the canvas marks them.
-  const secretMarks = useMemo(() => {
+  const secretMarksHere = useMemo(() => {
+    if (big) return NO_MARKS;
     try {
       const { nodes: ns, edges: es } = live.current;
       return ns.length === 0 ? {} : ((ev.secret_marks(ns, es, settings.port, ...unitArgs(settings)) ?? {}) as Record<string, string[]>);
@@ -593,7 +653,8 @@ function Canvas({
     }
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const secretMarks = big ? (laterNow?.marks ?? later?.facts.marks ?? NO_MARKS) : secretMarksHere;
   // Nothing would start a run: no route, clock, file, mail, feed or queue handler or action (docs/L4s/triggers-L4.md
   // fork 14). Deploy is greyed, saying what to add. Not said of a canvas that doesn't derive: that
   // has its own error.
@@ -1309,7 +1370,11 @@ function Canvas({
   // so they aren't dragged there, and the flow's own positions stay as they are.
   const grouped = canvasLevel.level === "grouped" ? canvasLevel.grouped : null;
   const drawnNodes = useMemo(
-    () => (grouped ? decoratedNodes.map((n) => (grouped.positions.has(n.id) ? { ...n, position: grouped.positions.get(n.id)! } : n)) : decoratedNodes),
+    () => {
+      const placed = grouped ? decoratedNodes.map((n) => (grouped.positions.has(n.id) ? { ...n, position: grouped.positions.get(n.id)! } : n)) : decoratedNodes;
+      // Only the nodes in view are drawn: each is told a size, so none is drawn just to be measured.
+      return DRAW_ALL ? placed : placed.map(sized);
+    },
     [grouped, decoratedNodes],
   );
   // Shown grouped, the whole flow is fitted in the view; back at Nodes, it is fitted again.
@@ -1467,7 +1532,7 @@ function Canvas({
           nodeTypes={nodeTypes}
           connectionLineStyle={{ stroke: "var(--accent)", strokeWidth: 1.6 }}
           fitView={false}
-          onlyRenderVisibleElements={VISIBLE_ONLY}
+          onlyRenderVisibleElements={!DRAW_ALL}
           // The Grouped level fits a whole flow of many statements, to be zoomed into.
           minZoom={grouped ? 0.08 : 0.4}
           maxZoom={2}
@@ -1485,7 +1550,7 @@ function Canvas({
           nodesConnectable={!viewing}
         >
           <Background variant={BackgroundVariant.Lines} gap={26} color="var(--border)" />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} onFitView={() => void fitView({ padding: 0.1 })} />
           {grouped && <StatementFrames frames={grouped.frames} />}
           {!viewing && !grouped && (
             <Panel position="bottom-right">
@@ -2005,13 +2070,18 @@ function movePane(by: -1 | 1) {
   next.focus();
 }
 
-/** A trial's switch, off unless this browser sets it (`localStorage["holon.trial.visibleOnly"] =
- *  "1"`): only the nodes and wires in view are drawn (React Flow's own option). Not the editor's
- *  way yet: what reads a node's measured size (the Grouped level, fitting the view) has not been
- *  checked against nodes never drawn. For measuring what drawing a large flow costs. */
-const VISIBLE_ONLY = (() => {
+/** A canvas of more nodes than this has what it declares worked out off the page's thread. */
+const BIG_CANVAS = 2000;
+/** What a canvas declares, as the worker gives it (compileWorker.ts `facts`). */
+type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record<string, string[]> | undefined; marks: Record<string, string[]> };
+const NOTHING_DERIVED: DerivedServer = { endpoints: [], clocks: [], files: [], mails: [], feeds: [], queues: [], websockets: [], actions: [], errors: [], serverHash: null, trace: {} };
+const NO_MARKS: Record<string, string[]> = {};
+
+/** A trial's switch (`localStorage["holon.trial.drawAll"] = "1"`): every node and wire is drawn,
+ *  in view or not, as it was before the trial. For measuring one way against the other. */
+const DRAW_ALL = (() => {
   try {
-    return localStorage.getItem("holon.trial.visibleOnly") === "1";
+    return localStorage.getItem("holon.trial.drawAll") === "1";
   } catch {
     return false;
   }
