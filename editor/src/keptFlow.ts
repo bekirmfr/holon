@@ -6,6 +6,7 @@
 // sent to be kept is the text (as typed, or the canvas printed) and the layout of the canvas.
 
 import { kept_canvas, kept_layout_of } from "../wasm/holon_wasm.js";
+import { compiled, type Asked } from "./compiler";
 import type { FlowDocument } from "./server";
 
 /** Where a hand-drawn canvas's nodes are, handler by handler in its trace's order, and the code
@@ -34,6 +35,30 @@ export function keptDocument(text: string, layout?: Layout | null, unit?: string
 export function savedDocument(text: string, layout?: Layout | null): FlowDocument {
   try {
     return keptDocument(text, layout);
+  } catch {
+    return { nodes: [], edges: [], source: text } as unknown as FlowDocument;
+  }
+}
+
+/** {@link keptDocument}, compiled off the page's thread (compiler.ts) and once per text: who asks
+ *  for the same text and layout again (the status tab, then the editor) gets the one result.
+ *  `flow` names it for the indicator. The document is shared by all who ask: read, not changed. */
+export async function keptDocumentLater(text: string, layout?: Layout | null, unit?: string | null, asked: Asked = {}): Promise<FlowDocument> {
+  const c = await compiled(text, layout ?? null, asked);
+  if (!c.ok) throw new Error(c.error);
+  if (c.kept_error !== null || c.unit === null) throw new Error(c.kept_error ?? "the text has no unit");
+  if (unit && c.unit !== unit) {
+    throw new Error(
+      `its text compiles here to other code (${c.unit.slice(0, 12)}) than it runs (${unit.slice(0, 12)}): this editor is another release than the one that compiled it; update whichever is older`,
+    );
+  }
+  return c.doc;
+}
+
+/** {@link savedDocument}, compiled off the page's thread. */
+export async function savedDocumentLater(text: string, layout?: Layout | null, asked: Asked = {}): Promise<FlowDocument> {
+  try {
+    return await keptDocumentLater(text, layout, null, asked);
   } catch {
     return { nodes: [], edges: [], source: text } as unknown as FlowDocument;
   }
