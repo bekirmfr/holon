@@ -491,6 +491,9 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .hl-sg__swatch--new::before { background: none; border: 1.5px dashed var(--warn); width: 7px; height: 7px; }
 .hl-sg__count { margin-left: auto; color: var(--faint); }
 .hl-sg__bands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px 22px; }
+/* A band out of view keeps its place (its size is told: StatementGraph.tsx) and is neither laid out nor
+   painted: a flow of thousands of statements is drawn as far as it is looked at. */
+.hl-sg__band { content-visibility: auto; contain-intrinsic-size: auto var(--sg-w, 260px) auto var(--sg-h, 50px); }
 .hl-sg__rows { position: relative; display: flex; flex-direction: column; gap: 8px; }
 .hl-sg__wires { position: absolute; left: 0; top: 0; overflow: visible; }
 .hl-sg__wires path { fill: none; stroke: var(--faint); stroke-width: 1.25; }

@@ -11,7 +11,7 @@
 // a row is the caller's to act on (put the cursor on its mark), as is opening one (Enter, or a
 // double click: the editor shows its nodes).
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { FlowGraph, GraphRow, RowKind } from "./holonText";
 
 /** Each kind as a person reads it. */
@@ -71,6 +71,9 @@ export function newRows(graph: FlowGraph, against: FlowGraph): Set<string> {
 const ROW_H = 50;
 const GAP = 8;
 const LANE = 9;
+/** A row's box, and the side box of a fallback answer with its gap (styles.css). */
+const ROW_W = 250;
+const SIDE_W = 102;
 const mid = (i: number) => i * (ROW_H + GAP) + ROW_H / 2;
 
 /** A band's wires as lanes: a row that feeds later rows holds a lane down to the last of them, the
@@ -148,7 +151,8 @@ export function StatementGraph({
           const height = band.rows.length * (ROW_H + GAP) - GAP;
           const side = band.rows.some((r) => r.fallback !== null);
           return (
-            <section key={b} className="hl-sg__band" role="group" aria-label={band.title}>
+            // Its size is said up front (styles.css: a band out of view is not laid out or painted).
+            <section key={b} className="hl-sg__band" role="group" aria-label={band.title} style={{ "--sg-w": `${gutter + ROW_W + (side ? SIDE_W : 0)}px`, "--sg-h": `${height}px` } as CSSProperties}>
               <div className="hl-sg__rows" style={{ paddingLeft: gutter }}>
                 <svg className="hl-sg__wires" width={gutter} height={height} aria-hidden="true">
                   {[...lane].map(([s, l]) => (
