@@ -6,7 +6,7 @@
 // sent to be kept is the text (as typed, or the canvas printed) and the layout of the canvas.
 
 import { kept_canvas, kept_layout_of } from "../wasm/holon_wasm.js";
-import { compiled, type Asked } from "./compiler";
+import { compiled, requestKept, type Asked } from "./compiler";
 import type { FlowDocument } from "./server";
 
 /** Where a hand-drawn canvas's nodes are, handler by handler in its trace's order, and the code
@@ -69,7 +69,20 @@ export async function savedDocumentLater(text: string, layout?: Layout | null, a
  *  other code than `unit` (the canvas's, when it has one), the canvas can't be kept as text, and
  *  this throws saying so: nothing is sent that would come back as another flow. */
 export function flowToKeep(canvas: FlowDocument, text: string, unit: string | null): KeptFlow {
-  const kept = kept_layout_of(canvas, text) as { unit: string; layout: Layout | null };
+  return keptAs(kept_layout_of(canvas, text) as Kept, text, unit);
+}
+
+/** {@link flowToKeep}, worked out off the page's thread (compiler.ts): the text is compiled for
+ *  it, which for a very large flow froze the page for as long as a compile, at every save and
+ *  deploy. `asked.flow` names it for the indicator. */
+export async function flowToKeepLater(canvas: FlowDocument, text: string, unit: string | null, asked: Asked = {}): Promise<KeptFlow> {
+  const kept = await requestKept<Kept>(() => canvas, text, () => kept_layout_of(canvas, text) as Kept, asked).promise;
+  return keptAs(kept, text, unit);
+}
+
+type Kept = { unit: string; layout: Layout | null };
+
+function keptAs(kept: Kept, text: string, unit: string | null): KeptFlow {
   if (unit && kept.unit !== unit) {
     throw new Error(
       `this canvas can't be written as text that runs as drawn: its text compiles to other code (${kept.unit.slice(0, 12)}) than the canvas (${unit.slice(0, 12)}). Open the text pane to see what it writes, and change the canvas or the text so they agree.`,

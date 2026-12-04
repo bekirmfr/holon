@@ -7,8 +7,8 @@ import type { Edge, Viewport } from "@xyflow/react";
 import { documentUnits } from "./docUnits";
 import { listFlows, saveFlow, StaleSave, type FlowDocument } from "./server";
 import { savedKeyOf } from "./tabs";
-import { printHolon } from "./holonText";
-import { flowToKeep, type KeptFlow } from "./keptFlow";
+import { printLater } from "./holonText";
+import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import type { DerivedServer } from "./canvasOps";
 import type { Evaluator } from "./holon";
 import type { FlowSettings } from "./DeploySettings";
@@ -102,8 +102,9 @@ export function useSavedFlows({
     // its text doesn't spell isn't saved, as it isn't deployed (keptFlow.ts).
     let flow: KeptFlow & { document: FlowDocument };
     try {
-      const text = source ?? printHolon(name, doc, ev);
-      flow = { ...keptOrDraft(doc, text, derived()), document: doc };
+      // Off the page's thread (compiler.ts): both read the whole flow.
+      const text = source ?? (await printLater(name, doc, ev, undefined, { flow: name }).promise);
+      flow = { ...(await keptOrDraft(doc, text, derived(), name)), document: doc };
     } catch (e) {
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
       return null;
@@ -142,7 +143,7 @@ export function useSavedFlows({
 /** What a save keeps of `doc`: its text and layout (keptFlow.ts `flowToKeep`, which refuses a
  *  canvas its text doesn't spell); a canvas that doesn't derive a server yet (a draft) is kept as
  *  its text alone, laid out again when it is opened. */
-function keptOrDraft(doc: FlowDocument, text: string, derived: DerivedServer | null): KeptFlow {
+async function keptOrDraft(doc: FlowDocument, text: string, derived: DerivedServer | null, name: string): Promise<KeptFlow> {
   if (!derived || derived.errors.length > 0 || !derived.serverHash) return { text, layout: null };
-  return flowToKeep(doc, text, derived.serverHash);
+  return flowToKeepLater(doc, text, derived.serverHash, { flow: name });
 }

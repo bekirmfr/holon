@@ -10,14 +10,14 @@
 
 import { createElement, useCallback, useEffect, useMemo, useState, type MutableRefObject } from "react";
 import type { Edge, Viewport } from "@xyflow/react";
-import type { DerivedServer } from "./canvasOps";
+import { flowUnitHash, type DerivedServer } from "./canvasOps";
 import { documentUnits } from "./docUnits";
-import { bindingsOf, printHolon } from "./holonText";
+import { bindingsOfLater, printLater } from "./holonText";
 import { isWEncapError } from "./diagnostics";
 import { describeItemSending, type Evaluator } from "./holon";
 import { stageClosure } from "./canvasUnits";
 import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type FlowDocument } from "./server";
-import { flowToKeep, type KeptFlow } from "./keptFlow";
+import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import { browsersOf, type FlowSettings } from "./DeploySettings";
 import { canOn } from "./can";
 import { useToast } from "./ui/Toast";
@@ -146,7 +146,7 @@ export function useDeployFlow({
       const { nodes: ns, edges: es } = live.current;
       const carried = documentUnits(ns.flatMap((n) => (n.data.body.kind === "Composite" ? [n.data.body.hash] : [])), ev);
       // The text's names ride with it, as they do with a save: a run then explains as the text reads.
-      const bindings = source !== null ? bindingsOf(source, { nodes: ns, edges: es }, ev) : null;
+      const bindings = source !== null ? await bindingsOfLater(source, { nodes: ns, edges: es }, ev, { flow: name }) : null;
       const document: FlowDocument = {
         nodes: ns,
         edges: es,
@@ -157,8 +157,9 @@ export function useDeployFlow({
         ...(source !== null ? { source } : {}),
         ...(bindings ? { bindings } : {}),
       };
-      const text = source ?? printHolon(name, document, ev);
-      kept = { ...flowToKeep(document, text, hash), document };
+      // Off the page's thread (compiler.ts): both read the whole flow.
+      const text = source ?? (await printLater(name, document, ev, undefined, { flow: name }).promise);
+      kept = { ...(await flowToKeepLater(document, text, hash, { flow: name })), document };
     } catch (err) {
       setError(isWEncapError(err) ? err.message : err instanceof Error ? err.message : String(err));
       return;
@@ -171,6 +172,13 @@ export function useDeployFlow({
     let ask: string[];
     let proposes = false;
     try {
+      // A large canvas's facts are worked out off the page (App.tsx), so the page's workspace
+      // doesn't hold the flow's unit yet: it is built here, once, for the deploy to stage.
+      try {
+        ev.get_unit(hash);
+      } catch {
+        flowUnitHash(live.current.nodes, live.current.edges, ev, settings.port, settings);
+      }
       await stageClosure(ev, hash, new Set());
       const preview = await previewDeploy(name, hash, requirements, browsersOf(settings));
       if (preview.refused) {

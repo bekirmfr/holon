@@ -10,6 +10,7 @@ import init, {
   holon_complete,
   holon_format,
   holon_graph,
+  kept_layout_of,
   holon_highlight_classes,
   holon_highlight_flat,
   holon_hover,
@@ -20,6 +21,7 @@ export type WorkerAsk =
   | { op: "compile"; text: string; layout: unknown }
   | { op: "graph"; text: string; every: boolean }
   | { op: "print"; name: string | null; doc: string; names: Record<string, string>; bindings: Record<string, string> | null; lines?: boolean }
+  | { op: "keep"; canvas: string; text: string }
   | { op: "facts"; doc: string; port: string; args: [string[], string[], string[]] }
   | { op: "tidy"; heights: Float64Array; widths: Float64Array; wires: Int32Array }
   | { op: "format"; text: string }
@@ -99,6 +101,8 @@ function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
         ev.free();
       }
     }
+    case "keep":
+      return { value: kept_layout_of(JSON.parse(ask.canvas), ask.text) };
     case "facts": {
       // What App.tsx works out of a canvas when its structure changes, each as it does there.
       const doc = JSON.parse(ask.doc) as { nodes: unknown[]; edges: unknown[]; units?: string[]; modules?: { engine: string; params: unknown }[] };

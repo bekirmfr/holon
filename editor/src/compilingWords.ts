@@ -22,6 +22,7 @@ export const KINDS: Record<string, string> = {
   compile: "Compiling",
   print: "Writing the text of",
   facts: "Reading the canvas of",
+  keep: "Checking the text against the canvas of",
   tidy: "Laying out",
   format: "Formatting",
   graph: "Reading the statements of",

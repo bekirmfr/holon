@@ -148,8 +148,10 @@ let nextId = 1;
 const inflight = new Map<string, Job>();
 
 // ── results kept ────────────────────────────────────────────────────────────────────────────
-// By what was asked. Kept while the texts they are of stay under a size in all (a large flow's
-// document is tens of megabytes), the two used last always.
+// By what was asked. Kept while the texts they are of stay under a size in all, the two used
+// last always. A large flow's document is tens of megabytes, and each key typed in its text is
+// another one: the size is the workroom's text, so of a flow that large two are kept (what is
+// shown and what it was), and of small flows hundreds.
 const KEEP_CHARS = 4_000_000;
 const results = new Map<string, { value: unknown; size: number }>();
 function keep(key: string, value: unknown, size: number) {
@@ -466,6 +468,20 @@ export function requestPrinted<P = string>(name: string | null, docOf: () => unk
     return failedWith<P>(e);
   }
   return asked<P>("heavy", { op: "print", name, doc: json, names, bindings, lines: opts.lines }, null, json.length, direct, { label: "write the text", ...opts });
+}
+
+/** What keeping a canvas sends beside its text (keptFlow.ts's flowToKeep): the code its text
+ *  compiles to and where its nodes were moved. The text is compiled for it, so for a large flow
+ *  it is as long as a compile. `direct` works it out here, where there are no workers. */
+export function requestKept<K>(canvasOf: () => unknown, text: string, direct: () => K, opts: Asked = {}): Handle<K> {
+  if (!WORKERS) return asked<K>("heavy", { op: "keep", canvas: "", text }, null, 0, direct, opts);
+  let json: string;
+  try {
+    json = JSON.stringify(canvasOf());
+  } catch (e) {
+    return failedWith<K>(e);
+  }
+  return asked<K>("heavy", { op: "keep", canvas: json, text }, null, text.length, direct, { label: "keep the flow", ...opts });
 }
 
 /** What a canvas declares (its server, what it would ask for, where its secrets go), worked out

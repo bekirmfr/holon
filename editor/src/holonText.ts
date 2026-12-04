@@ -6,7 +6,7 @@
 
 import { compile_holon, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_mistakes, holon_usage } from "../wasm/holon_wasm.js";
 import { documentUnits, knownNames, restoreDocument } from "./docUnits";
-import { compiledNow, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
+import { compiledNow, requestCompiled, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
 import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
@@ -44,6 +44,27 @@ export function bindingsOf(source: string, canvas: Graph, ev: Evaluator): Record
   const toCanvas = sameGraph({ nodes: compiled.doc.nodes, edges: compiled.doc.edges } as Graph, canvas);
   const bindings: Record<string, string> = {};
   for (const [id, name] of compiled.names) {
+    const on = toCanvas.get(id);
+    if (on !== undefined) bindings[on] = name;
+  }
+  return Object.keys(bindings).length > 0 ? bindings : null;
+}
+
+/** {@link bindingsOf}, from the compile the page already keeps of `source` (it was compiled to
+ *  become the canvas), or one made off the page's thread: a deploy compiled a very large flow
+ *  again for its names, on the page. */
+export async function bindingsOfLater(source: string, canvas: Graph, ev: Evaluator, asked: Asked = {}): Promise<Record<string, string> | null> {
+  let c: CompiledOk | CompiledBad;
+  try {
+    c = compiledNow(source) ?? (await requestCompiled(source, null, asked).promise);
+  } catch {
+    return null;
+  }
+  if (!c.ok) return null;
+  restoreUnits(c.doc, ev);
+  const toCanvas = sameGraph({ nodes: c.doc.nodes, edges: c.doc.edges } as Graph, canvas);
+  const bindings: Record<string, string> = {};
+  for (const [id, name] of Object.entries(c.names)) {
     const on = toCanvas.get(id);
     if (on !== undefined) bindings[on] = name;
   }
