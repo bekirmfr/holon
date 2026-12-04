@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Checking a big flow takes seconds, not minutes.** Checking or deploying a flow, and opening it
+  in the editor, reads its text into steps and writes the steps back as text to make sure the two
+  agree. Both took time that grew with the square of the flow's size: writing each handler back
+  looked through every wire of the whole flow, step by step, and reading the text looked up each
+  step by searching all the steps so far. A flow of 23,000 steps and 32,000 wires took 105 seconds
+  to check, and the editor stood still for two minutes opening it. Now each handler is written from its own wires, looked
+  up through an index, and the steps are found by id; the flow's handlers are grouped once, not
+  once per kind of handler; the server's description is worked out once per check; each distinct
+  text is read into steps once while it is formatted; the engine every JavaScript step runs in is
+  made once per budget, not once per step; and the other lookups that searched everything per
+  question (route clashes, who reads a step, what the flow declares, the order a unit's steps are
+  hashed in) are gathered once. The same flow checks in 6 seconds and compiles in under 4; 1,600
+  one-line routes check in under a second instead of 37, 800 in half a second instead of 10. What
+  a flow reads and writes back is unchanged, byte for byte. Who notices: anyone with a large
+  flow; small flows were already quick.
+
 ## 0.1.0-rc.39
 
 - **The editor shows a run's large values in part.** A run's page put every value whole on the

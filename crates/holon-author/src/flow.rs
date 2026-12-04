@@ -11,8 +11,8 @@ use serde::Serialize;
 
 use crate::builder::UnitSettings;
 use crate::canvas::{Node, PlacedBody, Wire};
-use crate::routes::{with_log,
-    action_spec, action_unit, clock_spec, clock_unit, endpoint_unit, feed_spec, feed_unit, file_spec, file_unit, find_actions, find_clocks, find_feeds, find_files, find_mails, find_queues, find_routes, find_websockets, is_optional_input, mail_spec, mail_unit, queue_spec, queue_unit, route_spec, socket_spec, socket_unit,
+use crate::routes::{groups_of, with_log,
+    action_spec, action_unit, clock_spec, clock_unit, endpoint_unit, feed_spec, feed_unit, file_spec, file_unit, find_actions_in, find_clocks_in, find_feeds_in, find_files_in, find_mails_in, find_queues_in, find_routes_in, find_websockets_in, is_optional_input, mail_spec, mail_unit, queue_spec, queue_unit, route_spec, socket_spec, socket_unit,
     server_unit,
 };
 use crate::wire::WPort;
@@ -76,6 +76,30 @@ pub fn group_of(group: &[&Node], wires: &[Wire], store: &mut MapResolver) -> Res
         });
     }
     Ok((children, edges))
+}
+
+/// Each node's wires, in or out, by their place in `wires`: made once per derived server, so each
+/// handler is grouped from its own wires ([`own_wires`]), not by a look through every wire of the
+/// flow for each handler.
+fn touching(wires: &[Wire]) -> HashMap<&str, Vec<usize>> {
+    let mut at: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, w) in wires.iter().enumerate() {
+        at.entry(w.source.as_str()).or_default().push(i);
+        if w.target != w.source {
+            at.entry(w.target.as_str()).or_default().push(i);
+        }
+    }
+    at
+}
+
+/// The wires with an end at one of `group`'s nodes, in `wires`' order: all of `wires` that
+/// [`group_of`] reads for the group, which skips a wire with neither end in it and asks
+/// `reads_json` of the group's own nodes, so it groups these as it would every wire.
+fn own_wires(group: &[&Node], wires: &[Wire], touching: &HashMap<&str, Vec<usize>>) -> Vec<Wire> {
+    let mut at: Vec<usize> = group.iter().filter_map(|n| touching.get(n.id.as_str())).flatten().copied().collect();
+    at.sort_unstable();
+    at.dedup();
+    at.into_iter().map(|i| wires[i].clone()).collect()
 }
 
 /// Which node each child of a frozen composite is, in the order the unit is stored (and run, and
@@ -200,13 +224,15 @@ fn port_of(text: &str) -> Option<u16> {
 /// (routes.rs). Each group is grouped through core like a selection, narrowed to the request input
 /// and the response and effect outputs, and wrapped as an endpoint. Every unit made is stored.
 pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, port: &str, settings: UnitSettings) -> DerivedServer {
-    let (routes, mut errors) = find_routes(nodes, wires);
-    let (socket_groups, socket_errors) = find_websockets(nodes, wires, &routes);
+    let flow_groups = groups_of(nodes, wires);
+    let (routes, mut errors) = find_routes_in(nodes, &flow_groups);
+    let (socket_groups, socket_errors) = find_websockets_in(nodes, &flow_groups, &routes);
     let approval = |name: &str| nodes.iter().any(|n| n.data.name == "approval" && n.param("name") == name);
     for n in nodes.iter().filter(|n| n.data.name == "resume_token" && approval(n.param("await"))) {
         errors.push(format!("resume_token({:?}): {:?} is an approval, which people decide in Holon: it has no token", n.param("await"), n.param("await")));
     }
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let touching = touching(wires);
     let mut endpoints = Vec::new();
     let mut trace = BTreeMap::new();
     for r in routes {
@@ -219,7 +245,7 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
         }
         let group: Vec<&Node> = r.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let endpoint = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match route_spec(proposed, &group, &label, store) {
                 Ok(spec) => spec,
@@ -239,13 +265,13 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
             Err(e) => errors.push(format!("{label}: {e}")),
         }
     }
-    let (groups, clock_errors) = find_clocks(nodes, wires);
+    let (groups, clock_errors) = find_clocks_in(nodes, &flow_groups);
     errors.extend(clock_errors);
     let mut clocks = Vec::new();
     for c in groups {
         let group: Vec<&Node> = c.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let clock = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match clock_spec(proposed, &group, &c.label, store) {
                 Ok(spec) => spec,
@@ -264,13 +290,13 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
             Err(e) => errors.push(format!("{}: {e}", c.label)),
         }
     }
-    let (groups, file_errors) = find_files(nodes, wires);
+    let (groups, file_errors) = find_files_in(nodes, &flow_groups);
     errors.extend(file_errors);
     let mut files = Vec::new();
     for f in groups {
         let group: Vec<&Node> = f.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let file = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match file_spec(proposed, &group, &f.label, store) {
                 Ok(spec) => spec,
@@ -289,13 +315,13 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
             Err(e) => errors.push(format!("{}: {e}", f.label)),
         }
     }
-    let (groups, mail_errors) = find_mails(nodes, wires);
+    let (groups, mail_errors) = find_mails_in(nodes, &flow_groups);
     errors.extend(mail_errors);
     let mut mails = Vec::new();
     for m in groups {
         let group: Vec<&Node> = m.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let mail = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match mail_spec(proposed, &group, &m.label, store) {
                 Ok(spec) => spec,
@@ -314,13 +340,13 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
             Err(e) => errors.push(format!("{}: {e}", m.label)),
         }
     }
-    let (groups, feed_errors) = find_feeds(nodes, wires);
+    let (groups, feed_errors) = find_feeds_in(nodes, &flow_groups);
     errors.extend(feed_errors);
     let mut feeds = Vec::new();
     for g in groups {
         let group: Vec<&Node> = g.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let feed = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match feed_spec(proposed, &group, &g.label, store) {
                 Ok(spec) => spec,
@@ -339,13 +365,13 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
             Err(e) => errors.push(format!("{}: {e}", g.label)),
         }
     }
-    let (groups, queue_errors) = find_queues(nodes, wires);
+    let (groups, queue_errors) = find_queues_in(nodes, &flow_groups);
     errors.extend(queue_errors);
     let mut queues = Vec::new();
     for g in groups {
         let group: Vec<&Node> = g.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let queue = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match queue_spec(proposed, &group, &g.label, store) {
                 Ok(spec) => spec,
@@ -369,7 +395,7 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
     for g in socket_groups {
         let group: Vec<&Node> = g.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let socket = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match socket_spec(proposed, &group, &g.label, store) {
                 Ok(spec) => spec,
@@ -388,13 +414,13 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
             Err(e) => errors.push(format!("{}: {e}", g.label)),
         }
     }
-    let (groups, action_errors) = find_actions(nodes, wires);
+    let (groups, action_errors) = find_actions_in(nodes, &flow_groups);
     errors.extend(action_errors);
     let mut actions = Vec::new();
     for a in groups {
         let group: Vec<&Node> = a.node_ids.iter().map(|id| by_id[id.as_str()]).collect();
         let action = (|| -> Result<Result<Hash, String>, String> {
-            let (children, edges) = group_of(&group, wires, store)?;
+            let (children, edges) = group_of(&group, &own_wires(&group, wires, &touching), store)?;
             let proposed = default_spec(&children, &edges, store).map_err(|e| e.to_string())?;
             let spec = match action_spec(proposed, &group, &a.label, store) {
                 Ok(spec) => spec,
@@ -521,8 +547,14 @@ pub struct SecretLine {
 /// within one in the order core finds them: a request a secret is sent in, a write or a call the
 /// host refuses, a route's answer. None twice. Nothing for a canvas that doesn't derive.
 pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, port: &str, settings: UnitSettings) -> Vec<SecretLine> {
-    use holon_core::Resolver as _;
     let derived = derive_server(nodes, wires, store, port, settings);
+    secret_lines_of(&derived, nodes, wires, store, port, settings)
+}
+
+/// [`secret_lines`] of the server `derived` from these very nodes, wires, port and settings (by
+/// [`derive_server`], whose answer for them is always the same), for a caller that has it already.
+pub fn secret_lines_of(derived: &DerivedServer, nodes: &[Node], wires: &[Wire], store: &mut MapResolver, port: &str, settings: UnitSettings) -> Vec<SecretLine> {
+    use holon_core::Resolver as _;
     // Each handler (a route's, a clock's, a file's, a message's, a websocket block's, an action's: the
     // composite of its nodes, child 0 of what wraps it), the canvas node each of its children is,
     // and whether its first output answers a caller (a route's, a websocket's open and message
@@ -551,7 +583,7 @@ pub fn secret_lines(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, por
     }
     // A flow without handlers runs whole.
     if derived.endpoints.is_empty() && derived.clocks.is_empty() && derived.files.is_empty() && derived.mails.is_empty() && derived.feeds.is_empty() && derived.queues.is_empty() && derived.websockets.is_empty() && derived.actions.is_empty() && derived.errors.is_empty() && !nodes.is_empty() {
-        let whole = flow_unit(nodes, wires, store, port, settings).ok().and_then(|h| store.resolve(&h)).cloned();
+        let whole = flow_unit_of(derived, nodes, wires, store, port, settings).ok().and_then(|h| store.resolve(&h)).cloned();
         if let Some(whole) = whole {
             let all: Vec<&Node> = nodes.iter().collect();
             let trace = trace_of(&whole, &all);
@@ -683,11 +715,17 @@ fn nodes_of(unit: &Unit, trace: &[String]) -> Vec<String> {
 /// as one composite. Why it can't be, otherwise.
 pub fn flow_unit(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, port: &str, settings: UnitSettings) -> Result<Hash, String> {
     let derived = derive_server(nodes, wires, store, port, settings);
+    flow_unit_of(&derived, nodes, wires, store, port, settings)
+}
+
+/// [`flow_unit`] of the server `derived` from these very nodes, wires, port and settings (by
+/// [`derive_server`], whose answer for them is always the same), for a caller that has it already.
+pub fn flow_unit_of(derived: &DerivedServer, nodes: &[Node], wires: &[Wire], store: &mut MapResolver, port: &str, settings: UnitSettings) -> Result<Hash, String> {
     if !derived.errors.is_empty() {
         return Err(derived.errors.join("; "));
     }
     if !derived.endpoints.is_empty() || !derived.clocks.is_empty() || !derived.files.is_empty() || !derived.mails.is_empty() || !derived.feeds.is_empty() || !derived.queues.is_empty() || !derived.websockets.is_empty() || !derived.actions.is_empty() {
-        let hash = derived.server_hash.ok_or_else(|| format!("\"{port}\" is not a port (set it in Settings)"))?;
+        let hash = derived.server_hash.clone().ok_or_else(|| format!("\"{port}\" is not a port (set it in Settings)"))?;
         return Ok(parse_hash(&hash).expect("a hash made here"));
     }
     if nodes.is_empty() {

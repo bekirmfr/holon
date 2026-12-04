@@ -214,10 +214,54 @@ fn literal_type(ty: &str) -> Result<WType, String> {
     holon_core::literal_type(ty).map(|t| WType::from_core(&t)).ok_or_else(|| format!("\"{ty}\" is not a literal's type: Number, Boolean, Text or Json"))
 }
 
+/// A flow (or a holon's) being built. Its nodes and wires are only ever added to, by `push_node`
+/// and `push_wire`, which keep the maps beside them in step: a node by its id, and the wires into
+/// and out of each node, so a lookup is a map's, not a search of the lists (which grew a big
+/// flow's lowering with its nodes times its lookups).
 struct Frame {
     nodes: Vec<Node>,
     wires: Vec<Wire>,
     prefix: String,
+    /// Each node's place in `nodes`. Ids are made unique (`next_id`), so the first node with an
+    /// id, which a search found, is the only one; the first is kept all the same.
+    at: HashMap<String, usize>,
+    /// The wires into each node, by their place in `wires`, in order.
+    into: HashMap<String, Vec<usize>>,
+    /// The wires out of each node, by their place in `wires`, in order.
+    out: HashMap<String, Vec<usize>>,
+}
+
+impl Frame {
+    fn new(prefix: String) -> Frame {
+        Frame { nodes: vec![], wires: vec![], prefix, at: HashMap::new(), into: HashMap::new(), out: HashMap::new() }
+    }
+
+    fn push_node(&mut self, node: Node) {
+        self.at.entry(node.id.clone()).or_insert(self.nodes.len());
+        self.nodes.push(node);
+    }
+
+    fn push_wire(&mut self, wire: Wire) {
+        let i = self.wires.len();
+        self.into.entry(wire.target.clone()).or_default().push(i);
+        self.out.entry(wire.source.clone()).or_default().push(i);
+        self.wires.push(wire);
+    }
+
+    /// The node `id`, as `nodes.iter().find(|n| n.id == id)` found it.
+    fn node(&self, id: &str) -> Option<&Node> {
+        self.at.get(id).map(|&i| &self.nodes[i])
+    }
+
+    /// The wires into `id`, in order: `wires.iter().filter(|w| w.target == id)`.
+    fn wires_into<'f>(&'f self, id: &str) -> impl Iterator<Item = &'f Wire> + use<'f> {
+        self.into.get(id).map_or(&[][..], Vec::as_slice).iter().map(|&i| &self.wires[i])
+    }
+
+    /// The wires out of `id`, in order: `wires.iter().filter(|w| w.source == id)`.
+    fn wires_out<'f>(&'f self, id: &str) -> impl Iterator<Item = &'f Wire> + use<'f> {
+        self.out.get(id).map_or(&[][..], Vec::as_slice).iter().map(|&i| &self.wires[i])
+    }
 }
 
 /// Whether wire `w` takes in what its source may hold, an effect, as core's `default_spec` reads
@@ -225,7 +269,7 @@ struct Frame {
 /// on (`gives_on`).
 fn takes_in(f: &Frame, w: &Wire, gives: &mut HashMap<(String, String), bool>) -> bool {
     let plain = |t: &WType| matches!(t, WType::Number | WType::Boolean | WType::Text | WType::Bytes);
-    let Some(reader) = f.nodes.iter().find(|n| n.id == w.target) else { return false };
+    let Some(reader) = f.node(&w.target) else { return false };
     w.input() != holon_core::TRIGGER && reader.data.outputs.iter().any(|p| !plain(&p.ty) && gives_on(f, &reader.id, &p.name, gives))
 }
 
@@ -237,8 +281,8 @@ fn gives_on(f: &Frame, node: &str, output: &str, gives: &mut HashMap<(String, St
         return known;
     }
     gives.insert(key.clone(), false);
-    let effect = f.nodes.iter().find(|n| n.id == node).and_then(|n| n.data.outputs.iter().find(|p| p.name == output)).is_some_and(|p| p.ty == WType::Effect);
-    let readers: Vec<&Wire> = f.wires.iter().filter(|w| w.source == node && w.output() == output).collect();
+    let effect = f.node(node).and_then(|n| n.data.outputs.iter().find(|p| p.name == output)).is_some_and(|p| p.ty == WType::Effect);
+    let readers: Vec<&Wire> = f.wires_out(node).filter(|w| w.output() == output).collect();
     let on = effect || readers.is_empty() || readers.into_iter().any(|w| takes_in(f, w, gives));
     gives.insert(key, on);
     on
@@ -256,6 +300,19 @@ pub struct FlowBuilder {
     /// When kept (`Some`), each holon's unit, by hash, with the node each of its children is, in
     /// the unit's order: what a run's steps inside it were (`flow::trace_of`).
     pub holon_traces: Option<BTreeMap<String, Vec<String>>>,
+    /// The js engine's unit as placed under each budget (fuel, memory): its hash and interface.
+    /// The unit is the engine's 3.2 MB of bytes, so it is made, hashed and stored once, the first
+    /// time a budget is placed; `store` keeps it from then on.
+    engines: HashMap<(Option<u64>, Option<u64>), PlacedEngine>,
+}
+
+/// The js engine as [`FlowBuilder::place_js_engine`] places it: its hash, and its ports and params.
+#[derive(Clone)]
+struct PlacedEngine {
+    hex: String,
+    inputs: Vec<WPort>,
+    outputs: Vec<WPort>,
+    params: Vec<WParam>,
 }
 
 impl Default for FlowBuilder {
@@ -266,7 +323,7 @@ impl Default for FlowBuilder {
 
 impl FlowBuilder {
     pub fn new() -> FlowBuilder {
-        FlowBuilder { store: MapResolver::new(), counter: 0, holons: vec![], names: BTreeMap::new(), frames: vec![Frame { nodes: vec![], wires: vec![], prefix: String::new() }], holon_traces: None }
+        FlowBuilder { store: MapResolver::new(), counter: 0, holons: vec![], names: BTreeMap::new(), frames: vec![Frame::new(String::new())], holon_traces: None, engines: HashMap::new() }
     }
 
     fn frame(&mut self) -> &mut Frame {
@@ -327,18 +384,20 @@ impl FlowBuilder {
             data
         };
         let id = self.next_id(name);
-        self.frame().nodes.push(Node::placed(&id, position, data));
+        self.frame().push_node(Node::placed(&id, position, data));
         Ok(id)
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Node, String> {
-        self.frame().nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| format!("no node {id}"))
+        let f = self.frame();
+        let &i = f.at.get(id).ok_or_else(|| format!("no node {id}"))?;
+        Ok(&mut f.nodes[i])
     }
 
     /// A placed node of the flow being built (the holon's, while one is begun), by id: its ports
     /// and params, as the language's lowering reads them back.
     pub fn data(&self, id: &str) -> Option<&NodeData> {
-        self.frames.last().and_then(|f| f.nodes.iter().find(|n| n.id == id)).map(|n| &n.data)
+        self.frames.last().and_then(|f| f.node(id)).map(|n| &n.data)
     }
 
     /// The outputs of the function `hash` placed that answer a call (`call_outputs`).
@@ -364,19 +423,20 @@ impl FlowBuilder {
         }
         let mut wire = Wire { id: Some(format!("xy-edge__{from}{output}-{to}{input}")), ..Wire::new(from, output, to, input) };
         wire.extra.insert("style".into(), json!({ "stroke": "#8295b0", "strokeWidth": 1.6 }));
-        self.frame().wires.push(wire);
+        self.frame().push_wire(wire);
         Ok(())
     }
 
     /// What is wired to `to`'s `input` (in the flow being built, or the holon begun): the node and
     /// its output.
     pub fn source(&self, to: &str, input: &str) -> Option<(&str, &str)> {
-        self.frames.last()?.wires.iter().find(|w| w.target == to && w.input() == input).map(|w| (w.source.as_str(), w.output()))
+        // The FIRST such wire, as a search of the wires found it.
+        self.frames.last()?.wires_into(to).find(|w| w.input() == input).map(|w| (w.source.as_str(), w.output()))
     }
 
     /// Whether something is wired to `to`'s `input` (in the flow being built, or the holon begun).
     pub fn is_wired(&self, to: &str, input: &str) -> bool {
-        self.frames.last().is_some_and(|f| f.wires.iter().any(|w| w.target == to && w.input() == input))
+        self.frames.last().is_some_and(|f| f.wires_into(to).any(|w| w.input() == input))
     }
 
     /// The Effect outputs nothing takes in (in the flow being built, or the holon begun), as
@@ -389,7 +449,7 @@ impl FlowBuilder {
     pub fn reads_an_effect(&self) -> bool {
         let Some(f) = self.frames.last() else { return false };
         f.wires.iter().any(|w| {
-            w.input() != holon_core::TRIGGER && f.nodes.iter().any(|n| n.id == w.source && n.data.outputs.iter().any(|p| p.name == w.output() && p.ty == WType::Effect))
+            w.input() != holon_core::TRIGGER && f.node(&w.source).is_some_and(|n| n.data.outputs.iter().any(|p| p.name == w.output() && p.ty == WType::Effect))
         })
     }
 
@@ -399,7 +459,7 @@ impl FlowBuilder {
         let mut unread = Vec::new();
         for n in &f.nodes {
             for p in n.data.outputs.iter().filter(|p| p.ty == WType::Effect) {
-                if !f.wires.iter().any(|w| w.source == n.id && w.output() == p.name && takes_in(f, w, &mut gives)) {
+                if !f.wires_out(&n.id).any(|w| w.output() == p.name && takes_in(f, w, &mut gives)) {
                     unread.push((n.id.clone(), p.name.clone()));
                 }
             }
@@ -453,7 +513,7 @@ impl FlowBuilder {
 
     /// Start building the holon `name`'s own flow: nodes and wires go to it until it ends.
     pub fn begin_holon(&mut self, name: &str) {
-        self.frames.push(Frame { nodes: vec![], wires: vec![], prefix: format!("{name}.") });
+        self.frames.push(Frame::new(format!("{name}.")));
     }
 
     fn end_frame(&mut self) -> Frame {
@@ -497,10 +557,10 @@ impl FlowBuilder {
             list.iter().map(|p| BoundaryPort { name: p.name.clone(), ty: WType::Any, outside: vec![], unit: Some(p.unit.clone().unwrap_or_else(|| p.name.clone())), was: None }).collect()
         };
         for (port, node, input) in wiring_in {
-            inner.wires.push(Wire { id: Some(format!("in-{port}")), ..Wire::new(BOUNDARY_IN, port, node, input) });
+            inner.push_wire(Wire { id: Some(format!("in-{port}")), ..Wire::new(BOUNDARY_IN, port, node, input) });
         }
         for (node, output, port) in wiring_out {
-            inner.wires.push(Wire { id: Some(format!("out-{port}")), ..Wire::new(node, output, BOUNDARY_OUT, port) });
+            inner.push_wire(Wire { id: Some(format!("out-{port}")), ..Wire::new(node, output, BOUNDARY_OUT, port) });
         }
         let (hash, inputs, outputs) =
             freeze_inner(&boundary(inputs), &boundary(outputs), &inner.nodes, &inner.wires, &mut self.store).map_err(|e| format!("holon \"{name}\": {}", e.message))?;
@@ -518,18 +578,25 @@ impl FlowBuilder {
     /// (the defaults when not given): a module unit stored here, placed as a node with its
     /// interface, `engine(source: Text, args: List<Any>) -> (result: Record)`. Answers its id.
     pub fn place_js_engine(&mut self, fuel: Option<u64>, memory: Option<u64>) -> Result<String, String> {
-        let unit = crate::modules::js_engine_unit(fuel, memory);
-        let (inputs, outputs, params) = (
-            unit.inputs.iter().map(WPort::from_core).collect(),
-            unit.outputs.iter().map(WPort::from_core).collect(),
-            unit.params.iter().map(WParam::from_core).collect(),
-        );
-        let hash = self.store.insert(unit).map_err(|e| format!("the js engine doesn't store: {e:?}"))?;
-        let hex = crate::to_hex(&hash);
-        let data = NodeData::new("js", PlacedBody::Module { hash: hex }, inputs, outputs, params);
+        let engine = match self.engines.get(&(fuel, memory)) {
+            Some(engine) => engine.clone(),
+            None => {
+                let unit = crate::modules::js_engine_unit(fuel, memory);
+                let (inputs, outputs, params) = (
+                    unit.inputs.iter().map(WPort::from_core).collect(),
+                    unit.outputs.iter().map(WPort::from_core).collect(),
+                    unit.params.iter().map(WParam::from_core).collect(),
+                );
+                let hash = self.store.insert(unit).map_err(|e| format!("the js engine doesn't store: {e:?}"))?;
+                let engine = PlacedEngine { hex: crate::to_hex(&hash), inputs, outputs, params };
+                self.engines.insert((fuel, memory), engine.clone());
+                engine
+            }
+        };
+        let data = NodeData::new("js", PlacedBody::Module { hash: engine.hex }, engine.inputs, engine.outputs, engine.params);
         let id = self.next_id("js");
         let position = self.next_spot();
-        self.frame().nodes.push(Node::placed(&id, position, data));
+        self.frame().push_node(Node::placed(&id, position, data));
         Ok(id)
     }
 
@@ -538,7 +605,7 @@ impl FlowBuilder {
         let position = at.unwrap_or_else(|| self.next_spot());
         let id = self.next_id(&holon.name);
         let data = NodeData::new(&holon.name, PlacedBody::Composite { hash: holon.hash.clone() }, holon.inputs.clone(), holon.outputs.clone(), vec![]);
-        self.frame().nodes.push(Node::placed(&id, position, data));
+        self.frame().push_node(Node::placed(&id, position, data));
         id
     }
 

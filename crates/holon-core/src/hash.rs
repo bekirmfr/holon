@@ -393,6 +393,13 @@ fn path_labels(children: &[Hash], edges: &[Edge]) -> Vec<Hash> {
     for e in edges.iter().filter(|e| inside(e.from_child)) {
         leaving[e.from_child as usize].push(e);
     }
+    // And the children feeding each one, an entry per edge in the edges' order: looked for in
+    // every edge each time a child was labelled, the labelling took time that grew with the
+    // children times the edges. The same entries in the same order, so the same pushes.
+    let mut entering: Vec<Vec<usize>> = vec![Vec::new(); k];
+    for e in edges.iter().filter(|e| inside(e.from_child) && inside(e.to_child)) {
+        entering[e.to_child as usize].push(e.from_child as usize);
+    }
     let mut waiting: Vec<usize> = leaving.iter().map(|es| es.iter().filter(|e| inside(e.to_child)).count()).collect();
     let mut labels: Vec<Option<Hash>> = vec![None; k];
     let mut ready: Vec<usize> = (0..k).filter(|&i| waiting[i] == 0).collect();
@@ -421,8 +428,7 @@ fn path_labels(children: &[Hash], edges: &[Edge]) -> Vec<Hash> {
         }
         labels[i] = Some(*h.finalize().as_bytes());
         // Each child feeding this one is one step nearer to being labelled.
-        for e in edges.iter().filter(|e| inside(e.from_child) && e.to_child as usize == i) {
-            let from = e.from_child as usize;
+        for &from in &entering[i] {
             waiting[from] -= 1;
             if waiting[from] == 0 {
                 ready.push(from);

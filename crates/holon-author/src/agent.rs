@@ -54,7 +54,8 @@ pub fn plan(source: &str) -> Result<Plan, String> {
     if !server.errors.is_empty() {
         return Err(server.errors.join("\n"));
     }
-    let hash = flow_unit(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit())?;
+    // The server just derived, not derived again: `derive_server` answers the same for the same flow.
+    let hash = crate::flow::flow_unit_of(&server, &c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit())?;
     let root = store.resolve(&hash).ok_or("the flow's unit wasn't stored")?.clone();
     // A server's handlers each have their own (a route's, a clock's, an action's…); a flow with
     // none runs whole.
@@ -72,7 +73,7 @@ pub fn plan(source: &str) -> Result<Plan, String> {
     may.sort();
     let sent = holon_core::sent_secrets(&root, &store);
     let mut steered: Vec<String> = Vec::new();
-    for s in crate::flow::secret_lines(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit()).into_iter().filter(|s| s.steered) {
+    for s in crate::flow::secret_lines_of(&server, &c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit()).into_iter().filter(|s| s.steered) {
         let line = if s.handler.is_empty() { s.line } else { format!("{}: {}", s.handler, s.line) };
         if !steered.contains(&line) {
             steered.push(line);

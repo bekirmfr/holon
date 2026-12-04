@@ -34,12 +34,18 @@ pub struct RouteGroup {
 pub fn components(ids: &[&str], wires: &[Wire]) -> Vec<Vec<String>> {
     let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let mut parent: Vec<usize> = (0..ids.len()).collect();
+    // Every node on the way points at the root after: with only the first one repointed, a
+    // handler's chain of wires made paths as long as the handler, walked for each wire. Which
+    // node is a root doesn't show: the groups come out in the order of `ids`.
     fn find(parent: &mut [usize], x: usize) -> usize {
         let mut r = x;
         while parent[r] != r {
             r = parent[r];
         }
-        parent[x] = r;
+        let mut at = x;
+        while parent[at] != r {
+            at = std::mem::replace(&mut parent[at], r);
+        }
         r
     }
     for w in wires {
@@ -59,6 +65,44 @@ pub fn components(ids: &[&str], wires: &[Wire]) -> Vec<Vec<String>> {
         groups[g].push(id.to_string());
     }
     groups
+}
+
+/// The flow's groups ([`components`]) of its nodes, each found once for every kind of handler.
+pub fn groups_of(nodes: &[Node], wires: &[Wire]) -> Vec<Vec<String>> {
+    let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    components(&ids, wires)
+}
+
+/// Each node's place in `nodes`: the first, where an id is there twice.
+fn places(nodes: &[Node]) -> HashMap<&str, usize> {
+    let mut at = HashMap::new();
+    for (i, n) in nodes.iter().enumerate() {
+        at.entry(n.id.as_str()).or_insert(i);
+    }
+    at
+}
+
+/// A segment of a route path as [`same_requests`] tells them apart: a literal by its text, any
+/// param alike, any rest alike.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Shape {
+    Literal(String),
+    Param,
+    Rest,
+}
+
+/// A route path's shape: two paths match the same requests exactly when their shapes are equal.
+/// A path that doesn't parse has none; it is refused before it is looked for.
+fn shape(path: &str) -> Vec<Shape> {
+    parse_path(path)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|seg| match seg {
+            holon_core::Segment::Literal(l) => Shape::Literal(l),
+            holon_core::Segment::Param(_) => Shape::Param,
+            holon_core::Segment::Rest(_) => Shape::Rest,
+        })
+        .collect()
 }
 
 /// One clock handler of the server: its `every` node, its period, and every node wired to it.
@@ -203,10 +247,14 @@ pub(crate) fn trigger_label(n: &Node) -> Option<String> {
 /// The clock handlers the flow declares (each connected group holding an `every` node and no
 /// request), and why any can't be one. A group holding two triggers is `find_routes`'s to say.
 pub fn find_clocks(nodes: &[Node], wires: &[Wire]) -> (Vec<ClockGroup>, Vec<String>) {
+    find_clocks_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_clocks`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_clocks_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<ClockGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
     let (mut clocks, mut errors): (Vec<ClockGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [every] = triggers.as_slice() else { continue };
         if !every.is_template("every") {
@@ -224,7 +272,7 @@ pub fn find_clocks(nodes: &[Node], wires: &[Wire]) -> (Vec<ClockGroup>, Vec<Stri
             errors.push(format!("{label} is written twice: one clock per period"));
             continue;
         }
-        clocks.push(ClockGroup { seconds, label, every_id: every.id.clone(), log: every.param("log").into(), node_ids: ids });
+        clocks.push(ClockGroup { seconds, label, every_id: every.id.clone(), log: every.param("log").into(), node_ids: ids.clone() });
     }
     (clocks, errors)
 }
@@ -232,10 +280,15 @@ pub fn find_clocks(nodes: &[Node], wires: &[Wire]) -> (Vec<ClockGroup>, Vec<Stri
 /// The file handlers the flow declares (each connected group holding an `on_file` node and no
 /// other trigger), and why any can't be one.
 pub fn find_files(nodes: &[Node], wires: &[Wire]) -> (Vec<FileGroup>, Vec<String>) {
+    find_files_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_files`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_files_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<FileGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let places = places(nodes);
     let (mut files, mut errors): (Vec<FileGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [on_file] = triggers.as_slice() else { continue };
         if !on_file.is_template("on_file") {
@@ -253,20 +306,25 @@ pub fn find_files(nodes: &[Node], wires: &[Wire]) -> (Vec<FileGroup>, Vec<String
             errors.push(format!("{label} is written twice: one block per line"));
             continue;
         }
-        files.push(FileGroup { folder: t.folder, deleted: t.deleted, matching: t.matching, label, on_file_id: on_file.id.clone(), log: on_file.param("log").into(), node_ids: ids });
+        files.push(FileGroup { folder: t.folder, deleted: t.deleted, matching: t.matching, label, on_file_id: on_file.id.clone(), log: on_file.param("log").into(), node_ids: ids.clone() });
     }
     // In the order they are written.
-    files.sort_by_key(|f| node_ids.iter().position(|id| *id == f.on_file_id));
+    files.sort_by_key(|f| places.get(f.on_file_id.as_str()).copied());
     (files, errors)
 }
 
 /// The mail handlers the flow declares (each connected group holding an `on_mail` node and no
 /// other trigger), and why any can't be one.
 pub fn find_mails(nodes: &[Node], wires: &[Wire]) -> (Vec<MailGroup>, Vec<String>) {
+    find_mails_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_mails`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_mails_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<MailGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let places = places(nodes);
     let (mut mails, mut errors): (Vec<MailGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [on_mail] = triggers.as_slice() else { continue };
         if !on_mail.is_template("on_mail") {
@@ -284,20 +342,25 @@ pub fn find_mails(nodes: &[Node], wires: &[Wire]) -> (Vec<MailGroup>, Vec<String
             errors.push(format!("{label} is written twice: one handler per mail"));
             continue;
         }
-        mails.push(MailGroup { mail, label, on_mail_id: on_mail.id.clone(), log: on_mail.param("log").into(), node_ids: ids });
+        mails.push(MailGroup { mail, label, on_mail_id: on_mail.id.clone(), log: on_mail.param("log").into(), node_ids: ids.clone() });
     }
     // In the order they are written.
-    mails.sort_by_key(|m| node_ids.iter().position(|id| *id == m.on_mail_id));
+    mails.sort_by_key(|m| places.get(m.on_mail_id.as_str()).copied());
     (mails, errors)
 }
 
 /// The feed handlers the flow declares (each connected group holding an `on_feed` node and no
 /// other trigger), and why any can't be one.
 pub fn find_feeds(nodes: &[Node], wires: &[Wire]) -> (Vec<FeedGroup>, Vec<String>) {
+    find_feeds_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_feeds`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_feeds_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<FeedGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let places = places(nodes);
     let (mut feeds, mut errors): (Vec<FeedGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [on_feed] = triggers.as_slice() else { continue };
         if !on_feed.is_template("on_feed") {
@@ -315,20 +378,25 @@ pub fn find_feeds(nodes: &[Node], wires: &[Wire]) -> (Vec<FeedGroup>, Vec<String
             errors.push(format!("{label} is written twice: one handler per feed"));
             continue;
         }
-        feeds.push(FeedGroup { feed, label, on_feed_id: on_feed.id.clone(), log: on_feed.param("log").into(), node_ids: ids });
+        feeds.push(FeedGroup { feed, label, on_feed_id: on_feed.id.clone(), log: on_feed.param("log").into(), node_ids: ids.clone() });
     }
     // In the order they are written.
-    feeds.sort_by_key(|f| node_ids.iter().position(|id| *id == f.on_feed_id));
+    feeds.sort_by_key(|f| places.get(f.on_feed_id.as_str()).copied());
     (feeds, errors)
 }
 
 /// The queue handlers the flow declares (each connected group holding an `on_queue` node and no
 /// other trigger), and why any can't be one.
 pub fn find_queues(nodes: &[Node], wires: &[Wire]) -> (Vec<QueueGroup>, Vec<String>) {
+    find_queues_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_queues`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_queues_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<QueueGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let places = places(nodes);
     let (mut queues, mut errors): (Vec<QueueGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [on_queue] = triggers.as_slice() else { continue };
         if !on_queue.is_template("on_queue") {
@@ -346,10 +414,10 @@ pub fn find_queues(nodes: &[Node], wires: &[Wire]) -> (Vec<QueueGroup>, Vec<Stri
             errors.push(format!("{label} is written twice: one handler per queue"));
             continue;
         }
-        queues.push(QueueGroup { queue, label, on_queue_id: on_queue.id.clone(), log: on_queue.param("log").into(), node_ids: ids });
+        queues.push(QueueGroup { queue, label, on_queue_id: on_queue.id.clone(), log: on_queue.param("log").into(), node_ids: ids.clone() });
     }
     // In the order they are written.
-    queues.sort_by_key(|q| node_ids.iter().position(|id| *id == q.on_queue_id));
+    queues.sort_by_key(|q| places.get(q.on_queue_id.as_str()).copied());
     (queues, errors)
 }
 
@@ -357,11 +425,16 @@ pub fn find_queues(nodes: &[Node], wires: &[Wire]) -> (Vec<QueueGroup>, Vec<Stri
 /// other trigger), and why any can't be one: a block written twice, or a path that takes the
 /// requests another websocket's or one of `routes`' GET routes does.
 pub fn find_websockets(nodes: &[Node], wires: &[Wire], routes: &[RouteGroup]) -> (Vec<SocketGroup>, Vec<String>) {
+    find_websockets_in(nodes, &groups_of(nodes, wires), routes)
+}
+
+/// [`find_websockets`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_websockets_in(nodes: &[Node], groups: &[Vec<String>], routes: &[RouteGroup]) -> (Vec<SocketGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let places = places(nodes);
     let clash = |a: &str, b: &str| parse_path(a).zip(parse_path(b)).is_some_and(|(a, b)| same_requests(&a, &b));
     let (mut sockets, mut errors): (Vec<SocketGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [socket] = triggers.as_slice() else { continue };
         if !socket.is_template("websocket") {
@@ -387,20 +460,25 @@ pub fn find_websockets(nodes: &[Node], wires: &[Wire], routes: &[RouteGroup]) ->
             errors.push(format!("WebSocket {path} clashes with GET {}: a path is a page or a connection", r.path));
             continue;
         }
-        sockets.push(SocketGroup { path, on: on.into(), label, socket_id: socket.id.clone(), log: socket.param("log").into(), node_ids: ids });
+        sockets.push(SocketGroup { path, on: on.into(), label, socket_id: socket.id.clone(), log: socket.param("log").into(), node_ids: ids.clone() });
     }
     // In the order they are written.
-    sockets.sort_by_key(|s| node_ids.iter().position(|id| *id == s.socket_id));
+    sockets.sort_by_key(|s| places.get(s.socket_id.as_str()).copied());
     (sockets, errors)
 }
 
 /// The actions the flow declares (each connected group holding an `action` node and no other
 /// trigger), and why any can't be one.
 pub fn find_actions(nodes: &[Node], wires: &[Wire]) -> (Vec<ActionGroup>, Vec<String>) {
+    find_actions_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_actions`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_actions_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<ActionGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let places = places(nodes);
     let (mut actions, mut errors): (Vec<ActionGroup>, Vec<String>) = (Vec::new(), Vec::new());
-    for ids in components(&node_ids, wires) {
+    for ids in groups {
         let triggers: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| trigger_label(n).is_some()).collect();
         let [action] = triggers.as_slice() else { continue };
         if !action.is_template("action") {
@@ -418,24 +496,29 @@ pub fn find_actions(nodes: &[Node], wires: &[Wire]) -> (Vec<ActionGroup>, Vec<St
             errors.push(format!("{label} is written twice: one block per name"));
             continue;
         }
-        actions.push(ActionGroup { name, label, action_id: action.id.clone(), log: action.param("log").into(), node_ids: ids });
+        actions.push(ActionGroup { name, label, action_id: action.id.clone(), log: action.param("log").into(), node_ids: ids.clone() });
     }
     // In the order they are written.
-    actions.sort_by_key(|a| node_ids.iter().position(|id| *id == a.action_id));
+    actions.sort_by_key(|a| places.get(a.action_id.as_str()).copied());
     (actions, errors)
 }
 
 /// The routes the flow declares, and why any group can't be one. Groups without a request node
 /// are not part of the server (helpers, scratch work) and are skipped silently.
 pub fn find_routes(nodes: &[Node], wires: &[Wire]) -> (Vec<RouteGroup>, Vec<String>) {
+    find_routes_in(nodes, &groups_of(nodes, wires))
+}
+
+/// [`find_routes`] in the flow's groups as [`groups_of`] finds them, found once for every kind.
+pub fn find_routes_in(nodes: &[Node], groups: &[Vec<String>]) -> (Vec<RouteGroup>, Vec<String>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     let mut routes: Vec<RouteGroup> = Vec::new();
     let mut errors = Vec::new();
     let label = |n: &Node| format!("{} {}", n.param("method"), n.param("path"));
-    // Two routes clash when they'd match the same requests, the rule core's read_server enforces.
-    let clash = |a: &str, b: &str| parse_path(a).zip(parse_path(b)).is_some_and(|(a, b)| same_requests(&a, &b));
-    let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-    for ids in components(&node_ids, wires) {
+    // Two routes clash when they'd match the same requests, the rule core's read_server enforces:
+    // the same method and path shape ([`shape`]), the first route of each kept by its shape.
+    let mut shaped: HashMap<(String, Vec<Shape>), usize> = HashMap::new();
+    for ids in groups {
         let requests: Vec<&Node> = ids.iter().map(|id| by_id[id.as_str()]).filter(|n| n.is_template("request")).collect();
         // Two triggers in one group: a node can't belong to two handlers.
         let triggers: Vec<String> = ids.iter().filter_map(|id| trigger_label(by_id[id.as_str()])).collect();
@@ -463,15 +546,18 @@ pub fn find_routes(nodes: &[Node], wires: &[Wire]) -> (Vec<RouteGroup>, Vec<Stri
             errors.push(format!("\"{path}\" is not a route path (use /todos, /todos/:id or /files/*path)"));
             continue;
         }
-        if let Some(clash) = routes.iter().find(|r| r.method == method && clash(&r.path, path)) {
+        let key = (method.to_string(), shape(path));
+        if let Some(&at) = shaped.get(&key) {
+            let clash = &routes[at];
             errors.push(format!("{method} {path} clashes with {} {}", clash.method, clash.path));
             continue;
         }
+        shaped.insert(key, routes.len());
         routes.push(RouteGroup {
             method: method.into(),
             path: path.into(),
             request_id: req.id.clone(),
-            node_ids: ids,
+            node_ids: ids.clone(),
             resume: req.param("resume").into(),
             log: req.param("log").into(),
         });

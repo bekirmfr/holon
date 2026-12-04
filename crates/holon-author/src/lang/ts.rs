@@ -527,6 +527,8 @@ struct Reader<'s, 't> {
     src: &'s str,
     lines: Lines<'s>,
     imports: HashMap<String, Noun>,
+    /// [`Self::read_nouns`], gathered once the imports are read.
+    nouns_read: HashMap<String, &'static str>,
     headers: Vec<Header>,
     /// The state keys used, in order, each declared once.
     state_keys: BTreeSet<String>,
@@ -562,6 +564,7 @@ impl<'s, 't> Reader<'s, 't> {
             src,
             lines,
             imports: HashMap::new(),
+            nouns_read: HashMap::new(),
             headers: Vec::new(),
             state_keys: BTreeSet::new(),
             defs: HashMap::new(),
@@ -620,6 +623,7 @@ impl<'s, 't> Reader<'s, 't> {
                 self.import(i)?;
             }
         }
+        self.nouns_read = self.gather_read_nouns();
         for s in &p.body {
             self.declare(s)?;
         }
@@ -2765,7 +2769,9 @@ impl<'s, 't> Reader<'s, 't> {
             ExprKind::Call { callee, .. } if matches!(self.defs.get(&callee.text), Some(Def::Holon { .. })) => Some("enters"),
             ExprKind::Await { .. } => Some("waits"),
             ExprKind::State(_) => Some("reads state"),
-            _ if reads_here(e, &self.read_nouns()) => Some("reads"),
+            // Only an index or a method reads (`reads_here`): the nouns are gathered for those
+            // alone, not for every expression read.
+            ExprKind::Index { .. } | ExprKind::Method { .. } if reads_here(e, &self.read_nouns()) => Some("reads"),
             ExprKind::Index { .. } => None,
             ExprKind::Method { receiver, method, .. } => {
                 let m = method.text.as_str();
@@ -3330,8 +3336,14 @@ impl<'s, 't> Reader<'s, 't> {
     }
 
     /// The names the flow declares collections, folders and databases by, each with its kind:
-    /// what a read of the host's is made on ([`reads_here`]).
+    /// what a read of the host's is made on ([`reads_here`]). Gathered once, when the imports are
+    /// read (`program`), which nothing adds to after: gathered from every import each time it was
+    /// asked, it took a walk of the imports per expression read.
     fn read_nouns(&self) -> HashMap<String, &'static str> {
+        self.nouns_read.clone()
+    }
+
+    fn gather_read_nouns(&self) -> HashMap<String, &'static str> {
         self.imports
             .values()
             .filter_map(|n| match n {
