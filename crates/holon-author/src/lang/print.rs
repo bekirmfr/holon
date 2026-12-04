@@ -481,6 +481,9 @@ type Beside = Vec<(String, Option<String>)>;
 struct Group<'g> {
     nodes: Vec<&'g Node>,
     incoming: HashMap<(String, String), Src>,
+    /// Who reads each step, from `incoming`: `(to, input, output)` in the order of `to` and
+    /// `input` ([`Self::uses`]), gathered once rather than looked for in every wire per question.
+    read_by: HashMap<String, Vec<(String, String, String)>>,
     consumers: HashMap<(String, String), usize>,
     /// Boundary outputs: `(node, output, port)`.
     outs: Vec<(String, String, String)>,
@@ -604,7 +607,16 @@ impl<'g> Group<'g> {
             order if order.len() == nodes.len() => order,
             _ => kahn(&edges),
         };
-        Group { nodes, incoming, consumers, outs, order, block_tied, beside, in_arm, caught, chain, read_failure }
+        let mut read_by: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
+        for ((to, input), src) in &incoming {
+            if let Src::Node { id, output } = src {
+                read_by.entry(id.clone()).or_default().push((to.clone(), input.clone(), output.clone()));
+            }
+        }
+        for readers in read_by.values_mut() {
+            readers.sort();
+        }
+        Group { nodes, incoming, read_by, consumers, outs, order, block_tied, beside, in_arm, caught, chain, read_failure }
     }
 
     fn node(&self, id: &str) -> &'g Node {
@@ -633,9 +645,9 @@ impl<'g> Group<'g> {
     }
 
     fn reads(&self, id: &str, of: impl Fn(&str) -> bool) -> Vec<(&String, &String)> {
-        let mut out: Vec<(&String, &String)> = self.incoming.iter().filter(|(_, src)| matches!(src, Src::Node { id: s, output } if s == id && of(output))).map(|((to, input), _)| (to, input)).collect();
-        out.sort();
-        out
+        // Sorted by `to` then `input`, each pair once (`incoming`'s keys), so in the order a sort
+        // of the pairs gives.
+        self.read_by.get(id).map(|readers| readers.iter().filter(|(_, _, output)| of(output)).map(|(to, input, _)| (to, input)).collect()).unwrap_or_default()
     }
 }
 
