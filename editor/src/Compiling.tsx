@@ -17,6 +17,9 @@ export type Look = (typeof LOOKS)[number];
 const LOOK_KEY = "holon.compilingLook";
 /** A compile shorter than this is over before it could be read: nothing is shown for it. */
 const SHOW_AFTER_MS = 400;
+/** How often the bar moves on. Not more often: on a canvas of twenty thousand nodes each redraw of
+ *  the page, however small the part, took about half a second (measured in the trial). */
+const TICK_MS = 1000;
 
 function lookKept(): Look {
   try {
@@ -46,7 +49,7 @@ export function Compiling() {
   useEffect(() => {
     if (!running) return;
     setNow(performance.now());
-    const t = setInterval(() => setNow(performance.now()), 200);
+    const t = setInterval(() => setNow(performance.now()), TICK_MS);
     return () => clearInterval(t);
   }, [running?.id]);
   if (!running) return null;
@@ -71,7 +74,7 @@ export function Compiling() {
   );
   const bar = (
     <div className="hl-compiling__track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-label={titleOf(running)} title={WORDS.estimate}>
-      <div className={over ? "hl-compiling__fill hl-compiling__fill--over" : "hl-compiling__fill"} style={{ width: `${(fraction * 100).toFixed(1)}%` }} />
+      <div className={over ? "hl-compiling__fill hl-compiling__fill--over" : "hl-compiling__fill"} style={{ transform: `scaleX(${fraction.toFixed(3)})` }} />
     </div>
   );
   if (look === "bar") {
