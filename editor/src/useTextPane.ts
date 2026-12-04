@@ -5,6 +5,13 @@
 // with the tab (FlowMeta's `text`) and saved with the flow while it stands for the canvas, so its
 // comments survive; a canvas change that drops comments says so, and undoing it brings them back.
 //
+// From a key typed until its text is taken or refused, the canvas is locked (`locked`): what is
+// typed is ahead of it, and a canvas change then would write the text again from the canvas and
+// lose what was typed. The text's steps are drawn as soon as they are lowered (`onCandidate`), to
+// be looked at, not edited: they are not the flow's nodes until the text's check has passed, so a
+// text refused leaves nothing behind (the flow is as it was, its undo history too), and nothing
+// saved, deployed or carried to another tab is of a text not checked.
+//
 // The two are linked by the range each node is written over (docs/L4s/text-graph-link-L4.md): the
 // cursor picks the node under it, a node picked on the canvas marks its range, in view mode too,
 // where the text also shows the run: what didn't run dimmed, the step marked, values in notes.
@@ -16,7 +23,7 @@ import type { PrimitiveNodeType } from "./PrimitiveNode";
 import type { TextLinked, TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
 import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
-import { andThen, BACKGROUND, compiledNow, doneWith, requestChecked, requestCompiled, Superseded, when, type Compiled, type CompiledOk, type Handle } from "./compiler";
+import { andThen, BACKGROUND, doneWith, requestChecked, requestCompiled, requestVerdict, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
 import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
@@ -57,6 +64,8 @@ export function useTextPane({
   run,
   onPick,
   onCursorNodes,
+  tabId = 0,
+  onCandidate,
 }: {
   flow: FlowMeta;
   setFlow: (update: (m: FlowMeta) => FlowMeta) => void;
@@ -79,6 +88,11 @@ export function useTextPane({
   onPick: (id: string) => void;
   /** The nodes the cursor picked, to bring into the canvas's view. */
   onCursorNodes?: (ids: string[]) => void;
+  /** The tab shown: what is typed in one is not another's. */
+  tabId?: number | string;
+  /** The steps of the text typed, to draw while its check runs (not to edit: they are not the
+   *  flow's until it is taken); null when there are none to draw. */
+  onCandidate?: (drawn: { nodes: PrimitiveNodeType[]; edges: Edge[] } | null) => void;
 }) {
   const text = flow.text;
   const setText = useCallback((update: (t: TextState) => TextState) => setFlow((m) => ({ ...m, text: update(m.text) })), [setFlow]);
@@ -151,13 +165,19 @@ export function useTextPane({
   // What the pane waits on: the canvas written as text, or what was typed compiled. While it
   // does, the text and the canvas are not yet one flow, and the pane says so.
   const [writing, setWriting] = useState(false);
-  // `checking`: its steps are had, and it waits only for its text to be checked.
-  const [behind, setBehind] = useState<false | "compiling" | "checking">(false);
+  // What was typed is ahead of the canvas: `pause`, it waits for the typing to pause;
+  // `compiling`, for its steps; `checking`, its steps are drawn and its text is being checked.
+  const [ahead, setAhead] = useState<false | "pause" | "compiling" | "checking">(false);
+  const aheadNow = useRef(ahead);
+  aheadNow.current = ahead;
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
   useEffect(() => {
     if (!text.open || viewing || text.key === key) return;
+    // What is typed is ahead of the canvas, which is locked meanwhile: should the canvas change
+    // all the same, the text typed is not written over. It is applied when it is taken.
+    if (aheadNow.current !== false) return;
     const remembered = typedTexts.current.get(key);
     const before = text.typed ? text.value : null;
     const written = (value: string | null) => {
@@ -185,83 +205,124 @@ export function useTextPane({
   // canvas moved on is not applied.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const compiling = useRef<Handle<Compiled> | null>(null);
-  const applyCompiled = useCallback(
-    (typed: string, compiled: CompiledOk, prev: Synced) => {
-      const { flow: f, key: k } = now.current;
-      restoreUnits(compiled.doc, ev);
-      const { names, lines, spans } = compiledParts(compiled);
-      const next = { graph: { nodes: compiled.doc.nodes, edges: compiled.doc.edges } as Graph, names };
-      const out = carryOver(prev, next, live.current.nodes, (base) => `${base}-${idRef.current++}`);
-      // A node kept is the canvas's own (its selection, its measured size), with the text's data.
-      const old = new Map(live.current.nodes.map((n) => [n.id, n]));
-      const ns = out.nodes.map((n) => {
-        const o = old.get(n.id);
-        return o ? { ...o, data: n.data, position: n.position } : n;
-      });
-      // The settings the text says; the limits it doesn't say are the flow's as they were.
-      const settings = settingsSaid(compiled.doc.server, f.settings);
-      const k2 = syncKeyOf(ns, out.edges, settings, f.name);
-      synced.current = { key: k2, synced: { ...next, toCanvas: out.toCanvas }, lines, spans };
-      remember(k2, typed);
+  const verdict = useRef<Handle<Verdict> | null>(null);
+  /** A text's steps laid over the canvas as it was (`from`): what is drawn while the text is
+   *  checked, and what the flow becomes when it is taken. */
+  type Laid = { typed: string; from: string; to: string; nodes: PrimitiveNodeType[]; edges: Edge[]; settings: FlowMeta["settings"]; entry: Entry };
+  const laid = useRef<Laid | null>(null);
+  const layOver = (typed: string, compiled: CompiledOk, prev: Synced): Laid => {
+    const { flow: f, key: k } = now.current;
+    restoreUnits(compiled.doc, ev);
+    const { names, lines, spans } = compiledParts(compiled);
+    const next = { graph: { nodes: compiled.doc.nodes, edges: compiled.doc.edges } as Graph, names };
+    const out = carryOver(prev, next, live.current.nodes, (base) => `${base}-${idRef.current++}`);
+    // A node kept is the canvas's own (its selection, its measured size), with the text's data.
+    const old = new Map(live.current.nodes.map((n) => [n.id, n]));
+    const ns = out.nodes.map((n) => {
+      const o = old.get(n.id);
+      return o ? { ...o, data: n.data, position: n.position } : n;
+    });
+    // The settings the text says; the limits it doesn't say are the flow's as they were.
+    const settings = settingsSaid(compiled.doc.server, f.settings);
+    const to = syncKeyOf(ns, out.edges, settings, f.name);
+    return { typed, from: k, to, nodes: ns, edges: out.edges, settings, entry: { key: to, synced: { ...next, toCanvas: out.toCanvas }, lines, spans } };
+  };
+  /** The text is taken: its steps are the flow's (one undo step). */
+  const take = useCallback(
+    (l: Laid) => {
+      synced.current = l.entry;
+      remember(l.to, l.typed);
       setStatus("");
-      if (k2 === k) {
+      if (l.to === l.from) {
         // Only comments or spacing changed: the canvas is as it was.
-        setText((t) => ({ ...t, key: k2, synced: typed, typed: true }));
+        setText((t) => ({ ...t, key: l.to, synced: l.typed, typed: true }));
         return;
       }
-      setNodes(ns);
-      setEdges(out.edges);
-      setFlow((m) => ({ ...m, settings, text: { ...m.text, key: k2, synced: typed, typed: true } }));
+      setNodes(l.nodes);
+      setEdges(l.edges);
+      setFlow((m) => ({ ...m, settings: l.settings, text: { ...m.text, key: l.to, synced: l.typed, typed: true } }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ev, setNodes, setEdges, setFlow, setText],
+    [setNodes, setEdges, setFlow, setText],
   );
+  /** What was typed is no longer ahead: taken, refused, or not this tab's any more. */
+  const settle = useCallback(() => {
+    compiling.current?.release();
+    verdict.current?.release();
+    compiling.current = null;
+    verdict.current = null;
+    laid.current = null;
+    setAhead(false);
+    onCandidate?.(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const apply = useCallback(
     (typed: string) => {
       compiling.current?.release();
-      // The canvas can be edited: it takes the steps of a text that is taken, and until then
-      // shows the last one that was.
-      const lowered = compiledNow(typed)?.ok === true;
-      const h = requestChecked(typed, undefined, asked());
+      verdict.current?.release();
+      verdict.current = null;
+      // The steps first, to draw; then the check, which the canvas waits for to take them.
+      const h = requestCompiled(typed, undefined, asked());
       compiling.current = h;
       const mine = () => compiling.current === h;
-      if (!h.done) setBehind(lowered ? "checking" : "compiling");
-      const over = () => {
-        if (!mine()) return false;
-        compiling.current = null;
-        setBehind(false);
-        return true;
+      setAhead("compiling");
+      const refused = (why: string) => {
+        if (!mine()) return;
+        settle();
+        setStatus(`${why}. The canvas shows the last version that compiled.`);
+      };
+      const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
+      /** `compiled` laid over the canvas as it is now. */
+      const over = (compiled: CompiledOk, then: (l: Laid) => void) => {
+        // What the canvas stood for before: had already, but for a canvas changed by hand since.
+        const before = syncedAsk();
+        const go = (prev: Synced) => {
+          // Typed on, or another tab's, while this waited: not this text's turn.
+          if (!mine() || now.current.flow.text.value !== typed) return;
+          then(layOver(typed, compiled, prev));
+        };
+        when(before, (s) => go(s.synced), () => go(nothing));
       };
       when(
         h,
         (compiled) => {
-          if (!over()) return;
-          if (!compiled.ok) {
-            setStatus(`${holonErrorOf(compiled).message}. The canvas shows the last version that compiled.`);
-            return;
-          }
-          const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
-          // What the canvas stood for before: had already, but for a canvas changed by hand since.
-          const before = syncedAsk();
-          const go = (prev: Synced) => {
-            // Typed on, or the canvas written over it, while this waited: not this text's turn.
-            if (now.current.flow.text.value !== typed) return;
-            applyCompiled(typed, compiled, prev);
-          };
-          when(before, (s) => go(s.synced), () => go(nothing));
+          if (!mine()) return;
+          if (!compiled.ok) return refused(holonErrorOf(compiled).message);
+          over(compiled, (l) => {
+            laid.current = l;
+            setAhead("checking");
+            onCandidate?.(l.to === l.from ? null : { nodes: l.nodes, edges: l.edges });
+          });
+          const v = requestVerdict(typed, asked());
+          verdict.current = v;
+          when(
+            v,
+            (said) => {
+              if (!mine()) return;
+              if (!said.ok) return refused(holonErrorOf(said).message);
+              const done = (l: Laid) => {
+                settle();
+                take(l);
+              };
+              // As drawn, where the canvas is still the one it was laid over.
+              const l = laid.current;
+              if (l && l.typed === typed && l.from === now.current.key) done(l);
+              else over(compiled, done);
+            },
+            (e) => refused(message(e)),
+          );
         },
-        (e) => {
-          if (over()) setStatus(`${message(e)}. The canvas shows the last version that compiled.`);
-        },
+        (e) => refused(message(e)),
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [syncedAsk, applyCompiled],
+    [syncedAsk, take, settle],
   );
 
   const onEdit = useCallback(
     (typed: string, formatted: boolean) => {
       setText((t) => ({ ...t, value: typed, typed: true }));
+      setAhead((a) => a || "pause");
       if (timer.current) clearTimeout(timer.current);
       // Formatted, nothing is half typed: no pause to wait for.
       if (formatted) apply(typed);
@@ -269,12 +330,15 @@ export function useTextPane({
     },
     [apply, setText],
   );
+  // Another tab, or View: what was typed here and not yet taken is not carried there. It stays
+  // in its tab as typed, and the flow as it last compiled.
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
-      compiling.current?.release();
+      timer.current = null;
+      settle();
     },
-    [],
+    [tabId, viewing, settle],
   );
 
   // In view mode: the deployed version's text, read only: the text it was kept as, which its
@@ -417,8 +481,12 @@ export function useTextPane({
 
   return {
     open: text.open,
-    /** The canvas shows an earlier text while what was typed compiles. */
-    behind: !viewing && behind !== false,
+    /** The canvas waits for what was typed (its steps, then its check). */
+    behind: !viewing && (ahead === "compiling" || ahead === "checking"),
+    /** The text's steps are drawn on the canvas while its check runs. */
+    checking: !viewing && ahead === "checking",
+    /** What is typed is ahead of the canvas: the canvas can't be edited until it is taken or refused. */
+    locked: !viewing && ahead !== false,
     toggle,
     revealNode,
     pane: {
@@ -427,7 +495,7 @@ export function useTextPane({
       onEdit,
       linked,
       onCursor,
-      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : behind === "checking" ? WORDS.checking : behind ? WORDS.behind : writing ? WORDS.writing : status,
+      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : writing ? WORDS.writing : status,
       width,
       onWidth: setWidth,
       onClose: toggle,

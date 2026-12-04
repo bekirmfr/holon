@@ -1893,4 +1893,13 @@ td .hl-flow__button, .hl-flows__do .hl-flow__button, .hl-flow__section > h2 .hl-
 .hl-compiling__more { color: var(--faint); }
 @media (prefers-reduced-motion: reduce) { .hl-compiling__fill--over { animation: none; } }
 /* The canvas while it shows an earlier text than the pane holds. */
+/* What is typed in the text is ahead of the canvas (useTextPane.ts): until it is taken or refused
+   the canvas is looked at, panned and zoomed, not edited, and neither is the flow from its panels. */
+.hl-work--text-ahead .react-flow__node,
+.hl-work--text-ahead .react-flow__edge,
+.hl-work--text-ahead .react-flow__handle,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__panel.bottom.right,
+.hl-work--text-ahead .hl-palette,
+.hl-work--text-ahead .hl-inspector,
+.hl-work--text-ahead .hl-settings { pointer-events: none; }
 .hl-behind { position: absolute; z-index: 6; top: 10px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 11.5px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-line, var(--border)); border-radius: 999px; pointer-events: none; }

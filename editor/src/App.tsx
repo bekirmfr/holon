@@ -328,12 +328,17 @@ function Canvas({
   // Whether a composite is open over the canvas (useCompositeOverlay, below): its undo, not the
   // flow's, then answers.
   const overlayOpen = useRef(false);
+  // What is typed in the text is ahead of the canvas (useTextPane.ts's `locked`): until it is
+  // taken or refused the canvas is looked at, not edited. `candidate`: that text's steps, drawn
+  // meanwhile in place of the flow's nodes, which they become only when the text is taken.
+  const textAhead = useRef(false);
+  const [candidate, setCandidate] = useState<{ nodes: PrimitiveNodeType[]; edges: Edge[] } | null>(null);
   const { history, restoring, histVersion, bump, undo, redo } = useCanvasHistory(
     nodes,
     edges,
     setNodes,
     setEdges,
-    () => viewing !== null || overlayOpen.current,
+    () => viewing !== null || overlayOpen.current || textAhead.current,
   );
   // The canvas as of this render, for callbacks that read it without depending on it.
   const live = useRef({ nodes, edges });
@@ -355,6 +360,7 @@ function Canvas({
   // A large canvas is laid out off the page's thread (compiler.ts), and shown once it is.
   const [laying, setLaying] = useState(false);
   const tidyCanvas = useCallback(() => {
+    if (textAhead.current) return;
     const ns = live.current.nodes;
     if (!(BACKGROUND && ns.length > BIG_CANVAS)) {
       const at = tidyPositions(measuredNow(), live.current.edges);
@@ -559,7 +565,7 @@ function Canvas({
     (e: DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       const name = e.dataTransfer.getData(DND_MIME);
-      if (viewing) return;
+      if (viewing || textAhead.current) return;
       // A holon from the marketplace, once its manifest is seen (useMarketplace.ts).
       if (name.startsWith(MARKET_PREFIX)) {
         const id = name.slice(MARKET_PREFIX.length);
@@ -751,7 +757,7 @@ function Canvas({
   // Resolved from `sourceHandle`, the same as isValidConnection above — not always the first output.
   const onConnect = useCallback(
     (c: Connection) => {
-      if (viewing) return;
+      if (viewing || textAhead.current) return;
       const srcPort = getNode(c.source)?.data.outputs.find((p) => p.name === c.sourceHandle);
       const srcTy = srcPort?.ty ?? null;
       const edge = { ...c, style: { stroke: outputColor(srcTy), strokeWidth: 1.6 } };
@@ -1150,6 +1156,7 @@ function Canvas({
   };
 
   const onProject = useCallback(() => {
+    if (textAhead.current) return;
     const result = projectCanvas(nodes, edges, ev, canvasKey);
     if (result.ok) {
       setProjection(result.projection);
@@ -1165,6 +1172,7 @@ function Canvas({
   // Group the current selection into one placed composite node (P4.3.1). React Flow's own
   // selection (shift-click / drag-box) is already live and already used for delete.
   const onGroup = useCallback(() => {
+    if (textAhead.current) return;
     const selected = nodes.filter((n) => n.selected);
     if (selected.length < 2) return; // mirrors the button's own disabled guard, defensively
     const result = groupSelection(selected, edges, ev, () => idRef.current++);
@@ -1231,6 +1239,7 @@ function Canvas({
   const nodeActions = useMemo(() => ({ expandComposite: expandNode, ungroup, tie }), [expandNode, ungroup, tie]);
 
   const onExpand = useCallback(() => {
+    if (textAhead.current) return;
     const selected = nodes.filter((n) => n.selected);
     if (selected.length !== 1) return; // mirrors the button's own disabled guard, defensively
     const target = selected[0];
@@ -1322,14 +1331,17 @@ function Canvas({
   // that onProject/onDrop read and write, so flagging a node as errored has zero effect on
   // hashing or identity (the same "cosmetic vs. structural" line I5 already draws elsewhere).
   // In view mode the run decorates them instead (useViewMode).
+  // While the text typed is checked, its steps are what is drawn (not what is edited or kept).
+  const typedNodes = candidate && !viewing ? candidate.nodes : nodes;
+  const typedEdges = candidate && !viewing ? candidate.edges : edges;
   const decoratedNodes = useMemo(() => {
     if (viewing) return view.viewNodes;
     // A sink nothing triggers, on a canvas with a trigger: flagged, a fix for each trigger.
-    const untied = untiedSinks(nodes, edges);
-    const triggers = untied.size > 0 ? triggersOf(nodes) : [];
+    const untied = untiedSinks(typedNodes, typedEdges);
+    const triggers = untied.size > 0 ? triggersOf(typedNodes) : [];
     const marked = Object.keys(secretMarks).length > 0;
-    if (errorNodeIds.size === 0 && untied.size === 0 && !marked) return nodes;
-    return nodes.map((n) => {
+    if (errorNodeIds.size === 0 && untied.size === 0 && !marked) return typedNodes;
+    return typedNodes.map((n) => {
       const flags = {
         ...(errorNodeIds.has(n.id) ? { error: true } : {}),
         ...(untied.has(n.id) ? { untied: triggers } : {}),
@@ -1337,10 +1349,10 @@ function Canvas({
       };
       return Object.keys(flags).length > 0 ? { ...n, data: { ...n.data, ...flags } } : n;
     });
-  }, [nodes, edges, errorNodeIds, viewing, view.viewNodes, secretMarks]);
+  }, [typedNodes, typedEdges, errorNodeIds, viewing, view.viewNodes, secretMarks]);
 
   // Trigger wires are drawn lighter than data wires (canvasOps.lighterTriggers).
-  const decoratedEdges = useMemo(() => lighterTriggers(viewing ? view.viewEdges : edges, nodes), [viewing, view.viewEdges, edges, nodes]);
+  const decoratedEdges = useMemo(() => lighterTriggers(viewing ? view.viewEdges : typedEdges, typedNodes), [viewing, view.viewEdges, typedEdges, typedNodes]);
 
   // The flow's text beside the canvas (useTextPane.ts, TextPane.tsx), and in view mode the run
   // shown in it.
@@ -1369,7 +1381,8 @@ function Canvas({
   );
   // In view mode, the text the version shown was kept as (its canvas is compiled from it).
   const viewSource = viewing !== null && viewDoc.current ? sourceOf(flowName, viewDoc.current) : null;
-  const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, viewSource, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
+  const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, viewSource, tabId: activeId, onCandidate: setCandidate, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
+  textAhead.current = textPane.locked;
   // The canvas's handlers, the same functions from one render to the next: a new one each render
   // went to each of its nodes, and every render of the editor drew all of them again (0.15 to
   // 0.8 s a time on a 2,000-node flow; in View runs, live, twice for each new run, 2026-11-20).
@@ -1494,7 +1507,7 @@ function Canvas({
         onNew={start.onNew}
       />
     )}
-    <div className="hl-work">
+    <div className={textPane.locked ? "hl-work hl-work--text-ahead" : "hl-work"}>
     {/* The palette is the flow tab's, at the Nodes level: edit mode places nodes from it; view
         mode is read only. */}
     {!viewing && shown === "canvas" && canvasLevel.level === "nodes" && (
@@ -1605,12 +1618,12 @@ function Canvas({
           // here). The default is Backspace only; Delete is added because it's the key most people
           // reach for first, especially on Windows. React Flow itself skips this handling while a
           // text input/select inside a node has focus, so editing a const's value or type is safe.
-          deleteKeyCode={viewing ? null : ["Backspace", "Delete"]}
+          deleteKeyCode={viewing || textPane.locked ? null : ["Backspace", "Delete"]}
           // A node dragged moves, in View runs too: there the flow shown is the deployed version's,
           // set aside on going back to Edit, so a move is for looking and is never saved. At
           // Grouped the nodes stand where their statements put them.
-          nodesDraggable={!grouped}
-          nodesConnectable={!viewing}
+          nodesDraggable={!grouped && !textPane.locked}
+          nodesConnectable={!viewing && !textPane.locked}
         >
           <Background variant={BackgroundVariant.Lines} gap={26} color="var(--border)" />
           <Controls showInteractive={false} onFitView={() => void fitView({ padding: 0.1 })} />
@@ -1634,10 +1647,10 @@ function Canvas({
         </ReactFlow>
         {textPane.behind && (
           <div className="hl-behind" role="status">
-            {WORDS.catchingUp}
+            {textPane.checking ? WORDS.locked : WORDS.catchingUp}
           </div>
         )}
-        {nodes.length === 0 && page === "canvas" && !atStatements && (
+        {nodes.length === 0 && !candidate && page === "canvas" && !atStatements && (
           <div className="hl-canvas__empty">drag a primitive here to place it</div>
         )}
         {/* The Statements level: over the nodes, which stay laid out beneath it (hidden), so

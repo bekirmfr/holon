@@ -13,9 +13,11 @@ export const WORDS = {
   over: "taking longer than usual",
   estimate: "an estimate, from the last compiles",
   waiting: (n: number) => (n === 1 ? "1 more waiting" : `${n} more waiting`),
-  /** In the text pane, while what was typed is checked and its steps are already worked out
-   *  (the canvas takes them when the text is taken). */
-  checking: "Checking what you typed… the canvas shows the last version that compiled.",
+  /** In the text pane, while what was typed is checked: its steps are drawn on the canvas, which
+   *  takes them (and can be edited again) when the text is taken. */
+  checking: "Checking what you typed… the canvas shows it, and can be edited again when it is checked.",
+  /** On the canvas, while the steps of the text typed are drawn and its check runs. */
+  locked: "checking the text: the canvas can be edited again when it is checked",
   /** In Problems, while the text's mistakes are not known yet: never "no problems" before. */
   checkingProblems: "Checking the text…",
   /** Why a large canvas has no unit yet: what it declares is still being worked out. */
