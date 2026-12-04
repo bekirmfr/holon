@@ -34,12 +34,18 @@ pub struct RouteGroup {
 pub fn components(ids: &[&str], wires: &[Wire]) -> Vec<Vec<String>> {
     let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let mut parent: Vec<usize> = (0..ids.len()).collect();
+    // Every node on the way points at the root after: with only the first one repointed, a
+    // handler's chain of wires made paths as long as the handler, walked for each wire. Which
+    // node is a root doesn't show: the groups come out in the order of `ids`.
     fn find(parent: &mut [usize], x: usize) -> usize {
         let mut r = x;
         while parent[r] != r {
             r = parent[r];
         }
-        parent[x] = r;
+        let mut at = x;
+        while parent[at] != r {
+            at = std::mem::replace(&mut parent[at], r);
+        }
         r
     }
     for w in wires {

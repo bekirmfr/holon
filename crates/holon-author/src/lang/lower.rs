@@ -732,17 +732,21 @@ impl<'a> Lowerer<'a> {
         // A route is the connected group holding its request: a statement in its block that
         // doesn't reach the request isn't part of the route, and would be left out of the server.
         let ids: Vec<&str> = doc.nodes.iter().map(|n| n.id.as_str()).collect();
-        let groups = crate::routes::components(&ids, &doc.edges);
+        // Each node's group through an index, and each group as a set: a scan of every group for
+        // each handler, and of its group for each node it made, grew with the square of the flow.
+        let groups: Vec<HashSet<String>> = crate::routes::components(&ids, &doc.edges).into_iter().map(|g| g.into_iter().collect()).collect();
+        let group_at: HashMap<&str, usize> = groups.iter().enumerate().flat_map(|(i, g)| g.iter().map(move |id| (id.as_str(), i))).collect();
+        let group_of = |id: &str| group_at.get(id).map(|&i| &groups[i]);
         for (request, created, head) in &self.routes {
-            let Some(group) = groups.iter().find(|g| g.contains(request)) else { continue };
-            if let Some(stray) = created.iter().find(|id| !group.contains(id)) {
+            let Some(group) = group_of(request) else { continue };
+            if let Some(stray) = created.iter().find(|id| !group.contains(*id)) {
                 let span = self.spans.get(stray).copied().unwrap_or(*head);
                 return err(span, "this isn't wired to the route's request, so it isn't part of the route (a route is everything wired to its request): use the request in it, or move it to a flow of its own");
             }
         }
         for (tick, created, head, (what, use_)) in &self.ticks {
-            let Some(group) = groups.iter().find(|g| g.contains(tick)) else { continue };
-            if let Some(stray) = created.iter().find(|id| !group.contains(id)) {
+            let Some(group) = group_of(tick) else { continue };
+            if let Some(stray) = created.iter().find(|id| !group.contains(*id)) {
                 let span = self.spans.get(stray).copied().unwrap_or(*head);
                 return err(span, format!("this isn't wired to {what}, so it isn't part of the handler (a handler is everything wired to its trigger): write something with it, or use {use_} in it"));
             }

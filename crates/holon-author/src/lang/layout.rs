@@ -46,12 +46,21 @@ pub fn lay_out(doc: &mut FlowDocument) {
     }
     let mut col: Vec<usize> = (0..ids.len()).map(|i| depth_of(i, &feeds, &mut depth, 0)).collect();
     // A node nothing feeds (a constant, a secret, the clock) sits just before the first node it
-    // feeds, not in a first column of its own.
+    // feeds, not in a first column of its own. What each node feeds is gathered once: looked for
+    // among all the nodes fed, for each node, it took time that grew with the square of the flow.
+    // Only a node something feeds is read here, and only one nothing feeds is moved, so the order
+    // the nodes are placed in doesn't change where any goes.
+    let mut fed: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (&t, from) in &feeds {
+        for &f in from {
+            fed.entry(f).or_default().push(t);
+        }
+    }
     for i in 0..ids.len() {
         if feeds.contains_key(&i) {
             continue;
         }
-        if let Some(first) = feeds.iter().filter(|(_, from)| from.contains(&i)).map(|(&t, _)| col[t]).min() {
+        if let Some(first) = fed.get(&i).and_then(|to| to.iter().map(|&t| col[t]).min()) {
             col[i] = first.saturating_sub(1);
         }
     }
