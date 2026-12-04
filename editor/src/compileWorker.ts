@@ -18,6 +18,7 @@ import init, {
   holon_highlight_flat,
   holon_hover,
   holon_usage,
+  make_room,
 } from "../wasm/holon_wasm.js";
 
 export type WorkerAsk =
@@ -39,6 +40,21 @@ export type WorkerAsk =
 export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; memory?: number } | { id: number; ok: false; error: string; ms: number; fatal?: boolean };
 
 const ready = init();
+
+// Room for a large text's compile, made in one piece before it (the bridge's make_room says why:
+// memory grown a little at a time was most of a fresh worker's first compile). What a compile and
+// its check came to hold on the workroom copy: 580 MB for 901,431 characters, so about 650 bytes
+// a character; a text under LARGE_TEXT grows little and is left to. Nothing is held that the
+// compile would not have come to hold itself.
+const LARGE_TEXT = 100_000;
+const ROOM_PER_CHAR = 650;
+const MOST_ROOM = 1_500_000_000;
+async function roomFor(text: string): Promise<void> {
+  if (text.length < LARGE_TEXT) return;
+  const have = (await ready).memory.buffer.byteLength;
+  const more = Math.min(text.length * ROOM_PER_CHAR, MOST_ROOM) - have;
+  if (more > 0) make_room(more);
+}
 
 /** The last text compiled with no layout, and its steps: what a save or a deploy of that text
  *  reads its layout beside, without lowering the text again. One, so one flow's document. */
@@ -196,6 +212,8 @@ scope.onmessage = async (e) => {
     // Loading the wasm is not part of what the request took.
     const wasm = await ready;
     from = performance.now();
+    if (ask.op === "compile" || ask.op === "check" || ask.op === "whole" || ask.op === "keep") await roomFor(ask.input.text);
+    else if (ask.op === "graph") await roomFor(ask.text);
     const { value, transfer } = answer(ask);
     memory = wasm.memory.buffer.byteLength;
     scope.postMessage({ id, ok: true, value, ms: performance.now() - from, memory } satisfies WorkerSaid, transfer);

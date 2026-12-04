@@ -1318,6 +1318,18 @@ pub fn compiler_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// Room for `bytes` more, asked of the allocator in one piece and given straight back to it: the
+/// memory grows once, and what is allocated next is taken from it. Why: a compile of a very large
+/// text otherwise grows the memory a little at a time, and that growing was most of the time of
+/// the first compile of a fresh instance (the workroom copy, 900,000 characters: its steps 9 to
+/// 24 s the first time against 1.5 s after, its check 19 to 80 s against 3.5 s). False when the
+/// room can't be had: nothing is lost, the compile then grows the memory as it goes.
+#[wasm_bindgen]
+pub fn make_room(bytes: usize) -> bool {
+    let mut room: Vec<u8> = Vec::new();
+    room.try_reserve_exact(bytes).is_ok()
+}
+
 /// Everything [`compile_steps`] reads, as one value: the editor keeps a result under this whole
 /// value, so no input can be left out of what it is kept by. A field it doesn't know, or one
 /// missing, is refused: the value and what is read are the same thing.
@@ -2589,6 +2601,14 @@ mod wasm_tests {
 #[cfg(test)]
 mod compiled_once_tests {
     use super::*;
+
+    /// Room asked is given or refused, never a fall: more than can be had is refused.
+    #[test]
+    fn room_that_cannot_be_had_is_refused_not_a_fall() {
+        assert!(make_room(0));
+        assert!(make_room(1 << 20));
+        assert!(!make_room(usize::MAX / 2));
+    }
 
     /// The editor's one compile says what the three bridge functions it stands for say, for every
     /// sample: the kept canvas and its unit (`agent::canvas_of`), the names and ranges

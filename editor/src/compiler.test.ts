@@ -26,7 +26,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { check_text, compile_checked, compile_steps, compile_text, compiler_version, initSync, kept_layout_from } from "../wasm/holon_wasm.js";
+import { check_text, compile_checked, compile_steps, compile_text, compiler_version, initSync, kept_layout_from, make_room } from "../wasm/holon_wasm.js";
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import * as here from "./compiler";
 import type { CompileInput, Compiled, CompiledOk } from "./compiler";
@@ -81,6 +81,17 @@ describe("a result kept is the result compiled now", () => {
     },
     LONG,
   );
+
+  // Guards: room made for a large text's compile changes nothing of what the compile says.
+  // If it fails: the worker, which makes room first, answers differently from the page.
+  it("room made before a compile changes nothing of what it says, and room that can't be had is refused", () => {
+    const s = samples()[0];
+    const before = JSON.stringify(compile_checked(here.inputOf(s.text, null)));
+    expect(make_room(64 * 1048576)).toBe(true);
+    expect(JSON.stringify(compile_checked(here.inputOf(s.text, null)))).toBe(before);
+    expect(make_room(0xffff0000)).toBe(false);
+    expect(JSON.stringify(compile_steps(here.inputOf(s.text, null)))).toBe(before);
+  });
 
   it("a text nested near the bound and past it: the steps, the check and the one pass answer the same, and none traps", () => {
     const nested = (n: number) => `import { flow, route } from "holon"\n\nflow("deep", { port: 8999 })\n\nfunction f(x) {\n  return x + 1\n}\n\nroute.post("/", (req) => {\n  const a = req.json.a\n  return ${"f(".repeat(n)}a${")".repeat(n)}\n})\n`;
