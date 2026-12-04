@@ -152,7 +152,7 @@ const inflight = new Map<string, Job>();
 // last always. A large flow's document is tens of megabytes, and each key typed in its text is
 // another one: the size is the workroom's text, so of a flow that large two are kept (what is
 // shown and what it was), and of small flows hundreds.
-const KEEP_CHARS = 4_000_000;
+const KEEP_CHARS = 1_000_000;
 const results = new Map<string, { value: unknown; size: number }>();
 function keep(key: string, value: unknown, size: number) {
   results.delete(key);
