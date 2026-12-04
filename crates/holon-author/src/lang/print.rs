@@ -2044,10 +2044,18 @@ pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::l
 /// held to `doc`'s ([`same_actions`]), and the reading given to whoever compares the rest, once:
 /// [`print_lines`] with [`same_flow`], a text's round trip (agree.rs) in its author's words.
 pub(crate) fn read_back(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<ReadBack, String> {
-    let (text, lines, early) = written(name, doc, store, known, bindings)?;
+    // fmt read the text to check it ([`write_all`]): that reading is the text's, read back.
+    let ((text, lines, early), read) = written(name, doc, store, known, bindings)?;
     #[cfg(test)]
-    let text = MISWRITE.with(|m| m.borrow().as_ref().map(|f| f(&text))).unwrap_or(text);
-    let back = crate::lang::ts::compile(&text);
+    let (text, back) = match MISWRITE.with(|m| m.borrow().as_ref().map(|f| f(&text))) {
+        Some(miswritten) => {
+            let back = crate::lang::ts::compile(&miswritten);
+            (miswritten, back)
+        }
+        None => (text, Ok(read)),
+    };
+    #[cfg(not(test))]
+    let back = Ok(read);
     if let Ok(b) = &back {
         same_actions(doc, known, &b.doc, &early)?;
     }
@@ -2142,8 +2150,9 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
 pub type Written = (String, BTreeMap<String, u32>, Vec<(String, String)>);
 
 /// What [`print_lines`] writes, before the actions with a row of returns above their first wait
-/// (the third part) are read back ([`same_actions`]).
-fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<Written, String> {
+/// (the third part) are read back ([`same_actions`]), with the flow the text lowers to, which fmt
+/// read to check it.
+fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<(Written, crate::lang::lower::Lowered), String> {
     writing(name, doc, store, known, bindings, false).0
 }
 
@@ -2156,7 +2165,7 @@ pub(crate) fn refused_handlers(name: Option<&str>, doc: &FlowDocument, known: &N
 }
 
 /// [`written`], and, when `each` asks for them, the handlers it can't write ([`refused_handlers`]).
-fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>, each: bool) -> (Result<Written, String>, Vec<Refused>) {
+fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>, each: bool) -> (Result<(Written, crate::lang::lower::Lowered), String>, Vec<Refused>) {
     let names = restore(doc, store, known);
     let mut p = Printer {
         store,
@@ -2202,7 +2211,7 @@ fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, know
 }
 
 /// The flow `doc` written by `p`, from its imports to its last handler.
-fn write_all(p: &mut Printer, doc: &FlowDocument) -> Result<Written, String> {
+fn write_all(p: &mut Printer, doc: &FlowDocument) -> Result<(Written, crate::lang::lower::Lowered), String> {
     p.collect_collections(&doc.nodes)?;
     // A mail a handler reads is imported as one it sends through is.
     p.mails.extend(doc.nodes.iter().filter(|n| n.is_template("on_mail")).map(|n| n.param("mail").to_string()));
@@ -2252,9 +2261,9 @@ fn write_all(p: &mut Printer, doc: &FlowDocument) -> Result<Written, String> {
         raw.push(item.text.clone());
     }
     let raw = raw.join("\n") + "\n";
-    let text = crate::lang::format::format_keeping_bodies(&raw).map_err(|e| format!("the TypeScript written for this flow doesn't read back ({e}), which is the printer's mistake:\n{raw}"))?;
+    let (text, read) = crate::lang::format::format_keeping_bodies(&raw).map_err(|e| format!("the TypeScript written for this flow doesn't read back ({e}), which is the printer's mistake:\n{raw}"))?;
     let lines = lines_of(&text, &defs, &items);
-    Ok((text, lines, std::mem::take(&mut p.early)))
+    Ok(((text, lines, std::mem::take(&mut p.early)), read))
 }
 
 /// Each action written with a row of returns above its first wait (`early`, its label and name)
@@ -7817,7 +7826,7 @@ export const t = action((input) => {
             let l = compile(src).map_err(|e| format!("{case}: doesn't compile: {e}"))?;
             let resolve = |doc: &FlowDocument, names: &BTreeMap<String, String>| print(Some("f"), doc, &mut MapResolver::new(), &Names::new(), names);
             // Refused, with what it would have written: a text that reads back as another action.
-            let unchecked = |names: &BTreeMap<String, String>| written(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), names).map_or_else(|e| e, |(t, ..)| t);
+            let unchecked = |names: &BTreeMap<String, String>| written(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), names).map_or_else(|e| e, |((t, ..), _)| t);
             let printed = resolve(&l.doc, &l.names).map_err(|e| format!("{case}: doesn't print: {e}\n{}", unchecked(&l.names)))?;
             // `back`: the text it prints as (the source, or the printer's form of it), or none
             // where any text that reads back as this very flow will do.
@@ -8027,7 +8036,7 @@ export const t = action((input) => {
         for s in largest.iter().take(3) {
             let l = crate::lang::ts::compile(s.text).unwrap();
             let before = middle(&|| {
-                let (text, _, early) = written(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap();
+                let ((text, _, early), _) = written(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap();
                 if !early.is_empty() {
                     drop(crate::lang::ts::compile(&text));
                 }

@@ -24,7 +24,7 @@ use oxc_parser::{ParseOptions, Parser};
 use oxc_span::{ContentEq, GetSpan, SourceType};
 
 use super::ast::{Pos, Span};
-use super::lower::LowerError;
+use super::lower::{LowerError, Lowered};
 use super::{nesting, ts};
 
 /// The width a line is laid out to.
@@ -38,10 +38,22 @@ const WIDTH: u16 = 100;
 pub fn format(src: &str) -> Result<String, LowerError> {
     let src = src.replace("\r\n", "\n");
     nesting::check(&src)?;
-    nesting::on_deep_stack(|| formatted(&src))
+    nesting::on_deep_stack(|| formatted(&src).map(|f| f.out))
 }
 
-fn formatted(src: &str) -> Result<String, LowerError> {
+/// What fmt lays out: the text laid out, the same with each `js()` body as written, and the flow
+/// that one lowers to.
+struct Formatted {
+    out: String,
+    kept: String,
+    read: Lowered,
+}
+
+/// Each distinct text is lowered once: the laid-out text is often the text as given, and a text
+/// with no `js()` body is the same with its bodies as written. A lowering is a pure function of
+/// its text, so a reading reused is the reading made again, and every check below sees what it
+/// saw when each text was read on its own.
+fn formatted(src: &str) -> Result<Formatted, LowerError> {
     let before = ts::compile(src)?;
     laid_out_in_time(src)?;
     let rewritten = rewrite(src)?;
@@ -54,27 +66,36 @@ fn formatted(src: &str) -> Result<String, LowerError> {
         return Err(LowerError { span: Span { start: at, end: at }, message });
     }
     let wrong =|e: LowerError| mistake(format!("fmt wrote a text that doesn't compile ({e}), so it leaves this one as it is: a mistake in fmt"));
-    ts::compile(&out).map_err(wrong)?;
+    let laid = if out == src { None } else { Some(ts::compile(&out).map_err(wrong)?) };
     if !same_program(&rewritten, &out) {
         return Err(mistake("fmt's layout would change the code, so it leaves the text as it is: a mistake in fmt".into()));
     }
     // A `js()` body's text is its node's identity, so the flow is compared with each body as written.
-    let after = ts::compile(&with_bodies(&out, src)).map_err(wrong)?;
-    if before.name != after.name || unplaced(&before.doc) != unplaced(&after.doc) {
+    let kept = with_bodies(&out, src);
+    let after = if kept == src {
+        None
+    } else if kept == out {
+        laid
+    } else {
+        Some(ts::compile(&kept).map_err(wrong)?)
+    };
+    let after_read = after.as_ref().unwrap_or(&before);
+    if before.name != after_read.name || unplaced(&before.doc) != unplaced(&after_read.doc) {
         return Err(mistake("fmt's layout would change what this flow does, so it leaves the text as it is: a mistake in fmt".into()));
     }
     if comments(src) != comments(&out) {
         return Err(mistake("fmt's layout would lose a comment, so it leaves the text as it is: a mistake in fmt".into()));
     }
-    Ok(out)
+    Ok(Formatted { out, kept, read: after.unwrap_or(before) })
 }
 
 /// `src` laid out as fmt does, but each `js()` body as written: a canvas printed as text
 /// (lang/print.rs), whose bodies are its nodes' identity, so the text lowers to the same units.
-pub fn format_keeping_bodies(src: &str) -> Result<String, LowerError> {
+/// With it, the flow that text lowers to, which fmt read to check it: the printer's reading back.
+pub fn format_keeping_bodies(src: &str) -> Result<(String, Lowered), LowerError> {
     let src = src.replace("\r\n", "\n");
     nesting::check(&src)?;
-    nesting::on_deep_stack(|| formatted(&src).map(|out| with_bodies(&out, &src)))
+    nesting::on_deep_stack(|| formatted(&src).map(|f| (f.kept, f.read)))
 }
 
 /// How far fmt's layout may nest what it lays out more than once, each in the one before: a
@@ -589,8 +610,8 @@ mod tests {
         let body = |guard: &str| format!("{HEAD}\nconst g = js(function grouped(n) {{\n  const out = {{}}\n  if (n) {{\n    {guard}(out.a = out.a || []).push(n)\n  }}\n  return out\n}})\n\nroute.post(\"/c\", (req) => g(req.json.n))\n");
         becomes(&body(""), &body(";"));
         // A canvas printed as text keeps each body as written, guard or none.
-        assert_eq!(format_keeping_bodies(&body("")).unwrap(), body(""));
-        assert_eq!(format_keeping_bodies(&body(";")).unwrap(), body(";"));
+        assert_eq!(format_keeping_bodies(&body("")).unwrap().0, body(""));
+        assert_eq!(format_keeping_bodies(&body(";")).unwrap().0, body(";"));
         // A statement's own body still counts.
         assert!(same_program("function f() {\n  ;g()\n}", "function f() {\n  g()\n}"));
         assert!(!same_program("if (x);", "if (x) y()"));
