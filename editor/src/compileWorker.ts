@@ -19,6 +19,7 @@ export type WorkerAsk =
   | { op: "compile"; text: string; layout: unknown }
   | { op: "graph"; text: string; every: boolean }
   | { op: "print"; name: string | null; doc: string; names: Record<string, string>; bindings: Record<string, string> | null; lines?: boolean }
+  | { op: "facts"; doc: string; port: string; args: [string[], string[], string[]] }
   | { op: "format"; text: string }
   | { op: "colours"; text: string }
   | { op: "inspect"; text: string; offset: number }
@@ -32,6 +33,38 @@ const ready = init();
 let classes: string[] | null = null;
 
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/.{2}/g) ?? [], (b) => parseInt(b, 16));
+
+/** An evaluator of one request's own, holding the units and modules its canvas carries. */
+function withCarried<T>(doc: { units?: string[]; modules?: { engine: string; params: unknown }[] }, f: (ev: Evaluator) => T): T {
+  const ev = new Evaluator();
+  try {
+    for (const hex of doc.units ?? []) {
+      try {
+        ev.insert(fromHex(hex));
+      } catch {
+        // As on the page (docUnits.ts): the rest are restored regardless.
+      }
+    }
+    for (const m of doc.modules ?? []) {
+      try {
+        ev.insert_module(m.engine, m.params);
+      } catch {
+        // The same.
+      }
+    }
+    return f(ev);
+  } finally {
+    ev.free();
+  }
+}
+
+const tried = <T,>(f: () => T, otherwise: T): T => {
+  try {
+    return f();
+  } catch {
+    return otherwise;
+  }
+};
 
 function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
   switch (ask.op) {
@@ -63,6 +96,22 @@ function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
       } finally {
         ev.free();
       }
+    }
+    case "facts": {
+      // What App.tsx works out of a canvas when its structure changes, each as it does there.
+      const doc = JSON.parse(ask.doc) as { nodes: unknown[]; edges: unknown[]; units?: string[]; modules?: { engine: string; params: unknown }[] };
+      return {
+        value: withCarried(doc, (ev) => {
+          const derived = ev.derive_server(doc.nodes, doc.edges, ask.port, ...ask.args);
+          const hash = tried(() => ev.flow_unit(doc.nodes, doc.edges, ask.port, ...ask.args) as string, null);
+          return {
+            derived,
+            caps: doc.nodes.length === 0 || hash === null ? null : tried(() => (ev.deployed_capability_names(hash) as string[]).sort(), null),
+            sent: doc.nodes.length === 0 || hash === null ? undefined : tried(() => ev.sent_secrets(hash) as Record<string, string[]>, undefined),
+            marks: doc.nodes.length === 0 ? {} : tried(() => (ev.secret_marks(doc.nodes, doc.edges, ask.port, ...ask.args) ?? {}) as Record<string, string[]>, {}),
+          };
+        }),
+      };
     }
     case "format":
       return { value: holon_format(ask.text) };

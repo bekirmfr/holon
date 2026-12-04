@@ -139,7 +139,7 @@ export function printLater(name: string | null, doc: Printable, ev: Evaluator, b
 }
 
 /** The canvas with its composites' units, for the worker to print it by. */
-function withUnits(doc: Printable, ev: Evaluator): unknown {
+export function withUnits(doc: Printable, ev: Evaluator): unknown {
   const roots = new Set<string>();
   for (const n of doc.nodes as { data?: { body?: { hash?: unknown } } }[]) if (typeof n?.data?.body?.hash === "string") roots.add(n.data.body.hash);
   const { units, modules } = documentUnits([...roots], ev);

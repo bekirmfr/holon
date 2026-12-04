@@ -441,6 +441,19 @@ export function requestPrinted<P = string>(name: string | null, docOf: () => unk
   return asked<P>("heavy", { op: "print", name, doc: json, names, bindings, lines: opts.lines }, null, json.length, direct, { label: "write the text", ...opts });
 }
 
+/** What a canvas declares (its server, what it would ask for, where its secrets go), worked out
+ *  off the page's thread: App.tsx asks for a canvas too large to work out between two frames. */
+export function requestFacts<F>(docOf: () => unknown, port: string, args: [string[], string[], string[]], direct: () => F, opts: Asked = {}): Handle<F> {
+  if (!WORKERS) return asked<F>("heavy", { op: "facts", doc: "", port, args }, null, 0, direct, opts);
+  let json: string;
+  try {
+    json = JSON.stringify(docOf());
+  } catch (e) {
+    return failedWith<F>(e);
+  }
+  return asked<F>("heavy", { op: "facts", doc: json, port, args }, null, json.length, direct, { label: "read the canvas", ...opts });
+}
+
 /** The text as `holon fmt` writes it; rejects with why it can't be. */
 export function requestFormatted(text: string, opts: Asked = {}): Handle<string> {
   return asked<string>("heavy", { op: "format", text }, `format${SEP}${text}`, text.length, () => holon_format(text), { label: "format", ...opts });

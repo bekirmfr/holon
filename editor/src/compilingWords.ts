@@ -13,6 +13,8 @@ export const WORDS = {
   over: "taking longer than usual",
   estimate: "an estimate, from the last compiles",
   waiting: (n: number) => (n === 1 ? "1 more waiting" : `${n} more waiting`),
+  /** Why a large canvas has no unit yet: what it declares is still being worked out. */
+  readingCanvas: "still reading the canvas",
   step: (at: number, of: number) => `${at} of ${of}`,
 };
 
@@ -20,6 +22,7 @@ export const WORDS = {
 export const KINDS: Record<string, string> = {
   compile: "Compiling",
   print: "Writing the text of",
+  facts: "Reading the canvas of",
   format: "Formatting",
   graph: "Reading the statements of",
 };
