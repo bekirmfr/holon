@@ -198,16 +198,31 @@ function Canvas({
   // in view are drawn, so the fit is worked out here from each node's size, measured or told
   // (canvasSizes.ts). A flow too large to fit at the smallest zoom is shown from its start.
   const fitStore = useStoreApi<PrimitiveNodeType>();
+  const fitWaiting = useRef<FitOptions | null>(null);
   const fitView = useCallback(
     (options: FitOptions = {}): Promise<boolean> => {
       if (DRAW_ALL) return fitDrawn(options);
       const { width, height, minZoom, maxZoom } = fitStore.getState();
       const want = options.nodes ? new Set(options.nodes.map((n) => n.id)) : null;
+      // Asked before the flow's nodes are on the canvas (a flow opening): fitted when they are, as
+      // the canvas library's own fit waits for them. Else a flow kept with its layout, which
+      // nothing lays out again, stayed at the view its document says (zoom 0: nothing in sight).
+      if (want === null && getNodes().length === 0) {
+        fitWaiting.current = options;
+        return Promise.resolve(true);
+      }
+      fitWaiting.current = null;
       const view = fitOf(want ? getNodes().filter((n) => want.has(n.id)) : getNodes(), width, height, options.minZoom ?? minZoom, options.maxZoom ?? maxZoom, options.padding ?? 0.1, want === null);
       return view ? setViewport(view, { duration: options.duration }) : Promise.resolve(true);
     },
     [fitDrawn, fitStore, getNodes, setViewport],
   );
+  const hasNodes = nodes.length > 0;
+  useEffect(() => {
+    if (!hasNodes || !fitWaiting.current) return;
+    const r = requestAnimationFrame(() => fitWaiting.current && void fitView(fitWaiting.current));
+    return () => cancelAnimationFrame(r);
+  }, [hasNodes, fitView]);
   const idRef = useRef(0);
   // The one in-browser workspace every placed composite lives in (see Projection below).
   // Declared first because saving and opening a flow read and fill it too.
