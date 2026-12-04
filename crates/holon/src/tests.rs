@@ -78,6 +78,8 @@ mod list_grid;
 mod waits;
 /// A grid's rows alone (`HOLON_GRID_ONLY`), for a fix loop: a partial round, said so.
 mod only;
+/// A sweep at any age leaves every deployment able to start with its state.
+mod sweep_start;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.
 mod heavy;

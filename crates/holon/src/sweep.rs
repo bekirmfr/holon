@@ -9,7 +9,8 @@
 //! nothing may name that snapshot or those values any more; a sweep removes them. What stays is
 //! whatever something kept names, followed through the values themselves:
 //!
-//! - each deployment's live state, its sessions' states, its versions (their texts and the
+//! - each deployment's live state and the snapshot its state head names (what a start reads), its
+//!   sessions' states, its versions (their texts and the
 //!   states they were deployed with), its events, its waiting runs, and every line its log's file
 //!   holds (up to twice what it keeps until the file is cut back: a keep raised later reads them
 //!   back, so their states stay);
@@ -231,6 +232,11 @@ fn named(deployments: &Mutex<BTreeMap<String, Deployment>>) -> Result<Vec<Names>
                 hashes.extend(state.hash_of(key).copied());
                 named_in_value(value, &mut hashes);
             }
+            // What the next start reads first: the snapshot its head names, which may be named by
+            // nothing else (a state put in place outside a run, a run kept out of the log, or its
+            // line cut since). One that can't be read stops the sweep: what it names can't be told.
+            let head = cell.head_names().map_err(|e| format!("{slug:?}'s state head can't be read for what it names: {e}"))?;
+            hashes.extend(head.as_deref().and_then(parse_hash));
         }
         for text in &texts {
             named_in(text, &mut hashes);

@@ -788,6 +788,16 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         // again. One deployed as a unit alone has no text: it never shows another version's.
         version = versions.last().map_or(1, |v| v.number + 1);
         let carried = deployments.get(&body.slug).and_then(|old| old.state.clone());
+        // It carries no state: a head left under its name (a removal that couldn't delete it) isn't
+        // its state, and a restart would load it as that. Not deployed over one it can't clear.
+        if carried.is_none()
+            && let Some(head) = state_head_for(deployments_path, &body.slug)
+            && let Err(e) = std::fs::remove_file(&head)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("holon: {}: a state head left at {} can't be cleared: {e}", body.slug, head.display());
+            return err(500, format!("a state file left under the name {:?} couldn't be cleared, so it isn't deployed", body.slug));
+        }
         // And the state it carries, as a snapshot: the state the version before it left.
         let state_at_deploy = carried.as_ref().and_then(|arc| {
             crate::restore::save_snapshot(&arc.state.lock().unwrap(), None, store)
@@ -1814,8 +1824,14 @@ pub(crate) fn handle_delete_deployment(
                 log.delete_file();
             });
             dep.events.delete_file();
-            if let Some(head) = state_head_for(deployments_path, slug) {
-                let _ = std::fs::remove_file(head);
+            // Its head goes, and no run of it still going writes one again.
+            match &dep.state {
+                Some(cell) => cell.retire(),
+                None => {
+                    if let Some(head) = state_head_for(deployments_path, slug) {
+                        let _ = std::fs::remove_file(head);
+                    }
+                }
             }
             dep.arrivals.forget(deployments_path);
             inbox::forget(deployments_path, slug);
