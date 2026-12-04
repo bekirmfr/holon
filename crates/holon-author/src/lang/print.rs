@@ -347,12 +347,104 @@ enum Src {
 /// A wire within a block: its source, and the node and input it feeds.
 type BlockWire = (Src, String, String);
 
+/// A block's wires looked up by the steps they join, indexed once per list instead of scanned
+/// once per step: a scan per step made a block's printing grow with its steps times its wires.
+/// Each lookup gives exactly what the scan it stands for gave, in the list's order.
+struct Wired<'w> {
+    wires: &'w [BlockWire],
+    /// Each step's wires out (a step's output their source), by index, in the list's order.
+    from: HashMap<&'w str, Vec<usize>>,
+    /// Each step's wires in, by index, in the list's order.
+    to: HashMap<&'w str, Vec<usize>>,
+}
+
+impl<'w> Wired<'w> {
+    fn new(wires: &'w [BlockWire]) -> Wired<'w> {
+        let mut from: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut to: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, (src, t, _)) in wires.iter().enumerate() {
+            if let Src::Node { id, .. } = src {
+                from.entry(id.as_str()).or_default().push(i);
+            }
+            to.entry(t.as_str()).or_default().push(i);
+        }
+        #[cfg(test)]
+        WIRE_LOOKUPS.with(|c| c.set(c.get() + wires.len()));
+        Wired { wires, from, to }
+    }
+
+    /// The wires out of step `id`, in the list's order: `wires.iter().filter(|(s, _, _)|
+    /// matches!(s, Src::Node { id: f, .. } if f == id))`.
+    fn from<'s>(&'s self, id: &str) -> impl Iterator<Item = &'w BlockWire> + use<'s, 'w> {
+        let wires = self.wires;
+        self.from.get(id).map_or(&[][..], Vec::as_slice).iter().map(move |&i| &wires[i])
+    }
+
+    /// The wires into step `id`, in the list's order: `wires.iter().filter(|(_, t, _)| t == id)`.
+    fn to<'s>(&'s self, id: &str) -> impl Iterator<Item = &'w BlockWire> + use<'s, 'w> {
+        let wires = self.wires;
+        self.to.get(id).map_or(&[][..], Vec::as_slice).iter().map(move |&i| &wires[i])
+    }
+
+    /// What feeds `to`'s `input`: the LAST such wire, as `wires.iter().rev().find(..)` found it (a
+    /// holon's boundary is listed as its node first, then as the port, and the last one counts).
+    fn last_into(&self, to: &str, input: &str) -> Option<&'w Src> {
+        let wires = self.wires;
+        self.to.get(to)?.iter().rev().map(|&i| &wires[i]).find(|(_, _, i)| i == input).map(|(s, _, _)| s)
+    }
+}
+
+/// The flow's nodes by id, and its wires by the steps they join: made once per writing of the
+/// handlers (`items`), not once per handler, which looked through the whole flow each.
+struct FlowIndex<'d> {
+    by_id: HashMap<&'d str, &'d Node>,
+    /// Each step's wires, in or out, by their place in the flow's list.
+    touching: HashMap<&'d str, Vec<usize>>,
+}
+
+impl<'d> FlowIndex<'d> {
+    fn new(doc: &'d FlowDocument) -> FlowIndex<'d> {
+        let by_id = doc.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut touching: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, w) in doc.edges.iter().enumerate() {
+            touching.entry(w.source.as_str()).or_default().push(i);
+            if w.target != w.source {
+                touching.entry(w.target.as_str()).or_default().push(i);
+            }
+        }
+        FlowIndex { by_id, touching }
+    }
+
+    /// The wires of the block made of `node_ids`, in the flow's order: those with an end at one
+    /// of its steps. A wire with neither end there joins no step of the block: what the block's
+    /// writing looks up, it looks up by its own steps (each wire into or out of one is here, in
+    /// the same order), so leaving the others out changes nothing it finds.
+    fn wires(&self, doc: &FlowDocument, node_ids: &[String]) -> Vec<BlockWire> {
+        let mut at: Vec<usize> = node_ids.iter().filter_map(|id| self.touching.get(id.as_str())).flatten().copied().collect();
+        at.sort_unstable();
+        at.dedup();
+        at.into_iter()
+            .map(|i| {
+                let w = &doc.edges[i];
+                (Src::Node { id: w.source.clone(), output: w.output().to_string() }, w.target.clone(), w.input().to_string())
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many wires the printer's blocks indexed ([`Wired::new`]), summed: the measure of the
+    /// work a print does per wire, for `a_print_looks_at_each_wire_a_few_times`.
+    static WIRE_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether `src` is a block's reach, through the guards that hold it: its handler's trigger (a
 /// request, a tick, a file, a message, an event, an action's input) or a function's. What a link
 /// of the chain holds (lower.rs `link`, `guard(!has_value(failed), reach)`) is one; a value held
 /// to a read not failing in a `try` (ts.rs `go_on_if_arrived`, S2 step 4) is a value, not one.
-fn reaches(src: &Src, by_id: &HashMap<&str, &Node>, wires: &[BlockWire]) -> bool {
-    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s);
+fn reaches(src: &Src, by_id: &HashMap<&str, &Node>, wires: &Wired) -> bool {
+    let into = |to: &str, input: &str| wires.last_into(to, input);
     let mut at = src;
     for _ in 0..256 {
         match at {
@@ -419,10 +511,18 @@ impl<'g> Group<'g> {
     /// `keep`: steps placed in a branch that keep their tie, written in an `if` of their own
     /// (`without_block_ties`): those a first writing of the block put on a line of their own.
     fn new(nodes: Vec<&'g Node>, wires: Vec<BlockWire>, outs: Vec<(String, String, String)>, keep: &HashSet<String>) -> Group<'g> {
+        // The steps whose failure a wire reads, gathered once rather than looked for per step.
+        let failure_read: HashSet<&str> = wires
+            .iter()
+            .filter_map(|(s, _, _)| match s {
+                Src::Node { id, output } if output == holon_core::FAILED => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
         let caught: HashSet<String> = nodes
             .iter()
             .filter(|n| fails_on_reach(n))
-            .filter(|n| !wires.iter().any(|(s, _, _)| matches!(s, Src::Node { id, output } if *id == n.id && output == holon_core::FAILED)))
+            .filter(|n| !failure_read.contains(n.id.as_str()))
             .filter(|n| !outs.iter().any(|(id, output, _)| *id == n.id && output == holon_core::FAILED))
             .map(|n| n.id.clone())
             .collect();
@@ -430,17 +530,20 @@ impl<'g> Group<'g> {
         // What reads a failure once the chain, the respond's and the function's are gone: what
         // `catch (e)` binds (2e).
         // (The function's `failed` output is read past the block, not in it.)
+        // (As sets: whether any of the nodes has the id, and whether any with the id fails when
+        // reached, as the scans of the nodes asked it.)
+        let ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        let failing: HashSet<&str> = nodes.iter().filter(|n| fails_on_reach(n)).map(|n| n.id.as_str()).collect();
         let read_failure: HashSet<String> = wires
             .iter()
-            .filter(|(_, to, _)| nodes.iter().any(|n| n.id == *to))
+            .filter(|(_, to, _)| ids.contains(to.as_str()))
             .filter_map(|(s, _, _)| match s {
-                Src::Node { id, output } if output == holon_core::FAILED && nodes.iter().any(|n| n.id == *id && fails_on_reach(n)) => Some(id.clone()),
+                Src::Node { id, output } if output == holon_core::FAILED && failing.contains(id.as_str()) => Some(id.clone()),
                 _ => None,
             })
             .collect();
         let mut caught = caught;
         caught.extend(read_failure.iter().cloned());
-        let ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
         let mut incoming = HashMap::new();
         let mut consumers: HashMap<(String, String), usize> = HashMap::new();
         let mut edges: Vec<(String, String)> = Vec::new();
@@ -552,9 +655,11 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     let (nodes, wires) = without_entered_holds(nodes, wires);
     let (nodes, wires, chain_held, left) = without_chain_holds(nodes, wires);
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), *n)).collect();
+    // Up to the remap of the lists of waits below, these wires, looked up by step.
+    let wired = Wired::new(&wires);
     // The last wire into an input is the one that counts, as `Group` keeps it: a holon's
     // boundary is listed as its node first, then as the port.
-    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s);
+    let into = |to: &str, input: &str| wired.last_into(to, input);
     let own_trigger = |src: &Src| match src {
         Src::In(p) => p == TRIGGER,
         Src::Node { id, output } => id == crate::composites::BOUNDARY_IN && output == TRIGGER,
@@ -581,11 +686,11 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     };
     let mut gone: HashSet<String> = HashSet::new();
     for n in &nodes {
-        let feeds: Vec<&BlockWire> = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).collect();
+        let feeds: Vec<&BlockWire> = wired.from(&n.id).collect();
         if passes_trigger(&n.id) && !feeds.is_empty() && feeds.iter().all(|(_, to, input)| input == TRIGGER || (input == "value" && chain_link(to))) {
             gone.insert(n.id.clone());
             if let Some(Src::Node { id: c, .. }) = into(&n.id, "cond")
-                && wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if id == c)).count() == 1
+                && wired.from(c).count() == 1
             {
                 gone.insert(c.clone());
             }
@@ -595,14 +700,14 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     // `when(t, has_value(w))`, `t` the block's trigger and `w` what the wait gave, or past several
     // the list of what each gave. It keeps what follows each wait in the action; the text writes
     // that by order alone, so it goes, with its test.
-    let feeds = |id: &str| wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: from, .. } if from == id)).count();
+    let feeds = |id: &str| wired.from(id).count();
     let leaf = |id: &str, name: &str| by_id.get(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == name);
     let waits = |src: &Src| matches!(src, Src::Node { id, .. } if leaf(id, "await") || leaf(id, "approval"));
     // A list of what several waits gave, read by the hold's test alone: its id and its items in
     // the order of its inputs.
     let list_of_waits = |src: &Src| -> Option<(String, Vec<Src>)> {
         let Src::Node { id, .. } = src else { return None };
-        let mut items: Vec<(&String, &Src)> = wires.iter().filter(|(_, to, _)| to == id).map(|(s, _, input)| (input, s)).collect();
+        let mut items: Vec<(&String, &Src)> = wired.to(id).map(|(s, _, input)| (input, s)).collect();
         items.sort_by(|x, y| x.0.cmp(y.0));
         (leaf(id, "list") && feeds(id) == 1 && items.len() >= 2 && items.iter().all(|(_, s)| waits(s))).then(|| (id.clone(), items.into_iter().map(|(_, s)| s.clone()).collect()))
     };
@@ -663,13 +768,13 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         let leaf_call = n.data.body == PlacedBody::Primitive && (CALLS.contains(&n.data.name.as_str()) || holon_core::reach_tied(&n.data.name));
         let function = matches!(n.data.body, PlacedBody::Composite { .. })
             && value_outputs(&n.data) == 1
-            && wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, output } if *id == n.id && output != holon_core::FAILED)).count() == 1;
+            && wired.from(&n.id).filter(|(s, _, _)| matches!(s, Src::Node { output, .. } if output != holon_core::FAILED)).count() == 1;
         let call = leaf_call || function;
         // Past several waits, what they gave is their list (ts.rs `Reader::waited`), read off
         // the last wait below.
         let waits_listed = |v: &Src| {
             let Src::Node { id, .. } = v else { return false };
-            let items: Vec<&Src> = wires.iter().filter(|(_, to, _)| to == id).map(|(s, _, _)| s).collect();
+            let items: Vec<&Src> = wired.to(id).map(|(s, _, _)| s).collect();
             leaf(id, "list") && items.len() >= 2 && items.iter().all(|s| waits(s))
         };
         if !leaf(g, "guard") || feeds(g) != 1 || !into(g, "value").is_some_and(|v| own_trigger(v) || (call && (tie(v, TRIGGER) || waits(v) || waits_listed(v)))) {
@@ -682,10 +787,10 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         // it is made in: written inline in its branch, its failure was written as its value, the
         // read twice (S2 4, the grids' "in an if in a try").
         let tested_by_try = holon_core::is_read(&n.data.name)
-            && wires.iter().any(|(s, to, _)| {
-                matches!(s, Src::Node { id, output } if *id == n.id && output == holon_core::FAILED)
+            && wired.from(&n.id).any(|(s, to, _)| {
+                matches!(s, Src::Node { output, .. } if output == holon_core::FAILED)
                     && leaf(to, "has_value")
-                    && !wires.iter().any(|(s2, not, _)| matches!(s2, Src::Node { id, .. } if id == to) && leaf(not, "not") && wires.iter().any(|(s3, l, i)| matches!(s3, Src::Node { id, .. } if id == not) && i == "cond" && leaf(l, "guard")))
+                    && !wired.from(to).any(|(_, not, _)| leaf(not, "not") && wired.from(not).any(|(_, l, i)| i == "cond" && leaf(l, "guard")))
             });
         if tested_by_try {
             continue;
@@ -713,9 +818,9 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             // something (one with a trigger of its own) on each way.
             let (mut todo, mut seen, mut inline) = (vec![id.clone()], HashSet::new(), true);
             while let Some(at) = todo.pop() {
-                for (s, to, _) in &wires {
-                    let Src::Node { id: from, output } = s else { continue };
-                    if *from != at || output == holon_core::FAILED || !seen.insert(to.clone()) {
+                for (s, to, _) in wired.from(&at) {
+                    let Src::Node { output, .. } = s else { continue };
+                    if output == holon_core::FAILED || !seen.insert(to.clone()) {
                         continue;
                     }
                     let Some(next) = by_id.get(to.as_str()) else { continue };
@@ -755,7 +860,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             if gone.contains(&n.id) || arm_gone.contains_key(&n.id) || n.data.body != PlacedBody::Primitive || n.data.inputs.iter().any(|p| p.name == TRIGGER) || n.data.outputs.iter().any(|o| o.ty == WType::Effect) {
                 continue;
             }
-            let reads: Vec<&BlockWire> = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).collect();
+            let reads: Vec<&BlockWire> = wired.from(&n.id).collect();
             let only_ties = !reads.is_empty() && reads.iter().all(|(_, to, _)| arm_gone.contains_key(to));
             if only_ties && !outs.iter().any(|(id, _, _)| *id == n.id) {
                 let call = arm_gone[&reads[0].1].clone();
@@ -771,7 +876,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     // last wait, by order alone, as it writes what follows one wait: each read of such a list is
     // read off the last wait, and the list goes.
     let listed = |id: &str| -> Option<Vec<Src>> {
-        let mut items: Vec<(&String, &Src)> = wires.iter().filter(|(_, to, _)| to == id).map(|(s, _, input)| (input, s)).collect();
+        let mut items: Vec<(&String, &Src)> = wired.to(id).map(|(s, _, input)| (input, s)).collect();
         items.sort_by(|x, y| x.0.cmp(y.0));
         (leaf(id, "list") && !gone.contains(id) && items.len() >= 2 && items.iter().all(|(_, s)| waits(s))).then(|| items.into_iter().map(|(_, s)| s.clone()).collect())
     };
@@ -783,7 +888,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     let mut last_of: HashMap<String, Src> = HashMap::new();
     for n in &nodes {
         let Some(items) = listed(&n.id) else { continue };
-        let reads: Vec<&BlockWire> = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).collect();
+        let reads: Vec<&BlockWire> = wired.from(&n.id).collect();
         // A branch's tie read it too (`arm_gone`), gone with it.
         if !reads.is_empty() && reads.iter().all(|(_, to, input)| input == TRIGGER || tests_lists(to) || gone.contains(to)) && reads.iter().any(|(_, to, _)| !gone.contains(to)) {
             last_of.insert(n.id.clone(), items.last().expect("two or more").clone());
@@ -792,7 +897,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     gone.extend(last_of.keys().cloned());
     // Each such list is on the line of the step that read it (`place_beside`).
     // In the order of their names, not the map's (S2 2h).
-    let mut beside: Beside = last_of.keys().map(|l| (l.clone(), wires.iter().find(|(s, _, _)| matches!(s, Src::Node { id, .. } if id == l)).map(|(_, to, _)| to.clone()))).collect();
+    // (The FIRST wire out of each, as `wires.iter().find(..)` gave it.)
+    let mut beside: Beside = last_of.keys().map(|l| (l.clone(), wired.from(l).next().map(|(_, to, _)| to.clone()))).collect();
     beside.sort();
     let mut arm_ties: Vec<(String, String)> = arm_gone.into_iter().collect();
     arm_ties.sort();
@@ -804,6 +910,9 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             _ => (s.clone(), to.clone(), input.clone()),
         })
         .collect();
+    // The wires past the remap, looked up by step: what reads them below (`reaches`, `answered`,
+    // `lazy`, `answers`) read these, and what was defined above reads those before it.
+    let later = Wired::new(&wires);
     // S2: past a step that can fail outside a `try`, the lines below are tied to the chain
     // (lower.rs `chain_past`), `guard(!has_value(failed), reach)` for each such step in turn; and
     // the respond takes the first failure that arrived (`failed`, through `coalesce`s). The text
@@ -816,7 +925,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         }
         let Some(Src::Node { id: not, .. }) = into(id, "cond") else { return None };
         let Some(Src::Node { id: has, .. }) = into(not, "v") else { return None };
-        (leaf(not, "not") && feeds(not) == 1 && leaf(has, "has_value") && feeds(has) == 1 && into(has, "value").is_some_and(failed_out) && into(id, "value").is_some_and(|v| reaches(v, &by_id, &wires)))
+        (leaf(not, "not") && feeds(not) == 1 && leaf(has, "has_value") && feeds(has) == 1 && into(has, "value").is_some_and(failed_out) && into(id, "value").is_some_and(|v| reaches(v, &by_id, &later)))
             .then(|| [id.to_string(), not.clone(), has.clone()])
     };
     let links: HashSet<String> = nodes.iter().filter_map(|n| link(&n.id)).flatten().collect();
@@ -854,7 +963,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             if outs.iter().any(|(n, o, port)| *n == id && o == "out" && port == holon_core::FAILED) {
                 return true;
             }
-            for (_, to, input) in wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if *f == id)) {
+            for (_, to, input) in later.from(&id) {
                 if takes_failure(to, input) {
                     return true;
                 }
@@ -898,7 +1007,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     let own_or_passed = |s: &Src| own_trigger(s) || matches!(s, Src::Node { id, .. } if passes_trigger(id));
     let lazy = |id: &str| {
         by_id.get(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && CALLS.contains(&n.data.name.as_str()))
-            && wires.iter().any(|(s, t, i)| t == id && i == TRIGGER && own_or_passed(s))
+            && later.to(id).any(|(s, _, i)| i == TRIGGER && own_or_passed(s))
             && !outs.iter().any(|(n, _, _)| n == id)
     };
     let mut tied: HashSet<String> = wires.iter().filter(|w| tie(&w.0, &w.2) || (w.2 == TRIGGER && waits(&w.0))).map(|w| w.1.clone()).filter(|id| !lazy(id)).collect();
@@ -915,8 +1024,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             if outs.iter().any(|(n, o, port)| *n == id && *o == output && port == holon_core::FAILED) {
                 return true;
             }
-            for (s, to, input) in &wires {
-                if matches!(s, Src::Node { id: f, output: o } if *f == id && *o == output) {
+            for (s, to, input) in later.from(&id) {
+                if matches!(s, Src::Node { output: o, .. } if *o == output) {
                     if takes_failure(to, input) {
                         return true;
                     }
@@ -1069,7 +1178,9 @@ fn pieces_wait(what: &str, failing: &str) -> String {
 /// is fed `v`, and the hold goes, with its `same_value` once nothing else reads it.
 fn without_entered_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>, Vec<BlockWire>) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), *n)).collect();
-    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s);
+    let wired = Wired::new(&wires);
+    // The last wire into an input, as a scan from the end found it.
+    let into = |to: &str, input: &str| wired.last_into(to, input);
     let leaf = |id: &str, name: &str| by_id.get(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == name);
     let own_trigger = |src: &Src| match src {
         Src::In(p) => p == TRIGGER,
@@ -1080,7 +1191,7 @@ fn without_entered_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node
                     && matches!(into(id, "cond"), Some(Src::Node { id: c, .. }) if by_id.get(c.as_str()).is_some_and(|c| c.data.name == "const" && c.param("type") == "Boolean" && c.param("value") == "true")))
         }
     };
-    let feeds = |id: &str| -> Vec<&BlockWire> { wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: from, .. } if from == id)).collect() };
+    let feeds = |id: &str| -> Vec<&BlockWire> { wired.from(id).collect() };
     let entered: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).filter(|id| leaf(id, "same_value") && into(id, "a").is_some_and(own_trigger) && into(id, "b").is_some_and(own_trigger)).collect();
     let holds: HashMap<String, Src> = nodes
         .iter()
@@ -1124,14 +1235,16 @@ type Left = Vec<(Vec<String>, String)>;
 
 fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>, Vec<BlockWire>, ChainHeld, Left) {
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), *n)).collect();
-    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s);
+    let wired = Wired::new(&wires);
+    // The last wire into an input, as a scan from the end found it.
+    let into = |to: &str, input: &str| wired.last_into(to, input);
     let leaf = |id: &str, name: &str| by_id.get(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == name);
-    let feeds = |id: &str| wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: from, .. } if from == id)).count();
+    let feeds = |id: &str| wired.from(id).count();
     let failed = |src: &Src| matches!(src, Src::Node { id, output } if output == holon_core::FAILED && by_id.get(id.as_str()).is_some_and(|n| fails_on_reach(n)));
     let link = |id: &str| {
         leaf(id, "guard")
             && matches!(into(id, "cond"), Some(Src::Node { id: not, .. }) if leaf(not, "not") && matches!(into(not, "v"), Some(Src::Node { id: has, .. }) if leaf(has, "has_value") && into(has, "value").is_some_and(failed)))
-            && into(id, "value").is_some_and(|v| reaches(v, &by_id, &wires))
+            && into(id, "value").is_some_and(|v| reaches(v, &by_id, &wired))
     };
     // A link or a hold read by nothing that no text makes: a hold `when(has_value(link), v)` is
     // placed only for what it ties, and a link outside an HTTP route only where a line below ties
@@ -1168,7 +1281,7 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
         leaf(id, "guard")
             && !matches!(into(id, "cond"), Some(Src::Node { id: c, .. }) if leaf(c, "has_value"))
             && feeds(id) > 0
-            && wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if f == id)).all(|(_, _, i)| i == TRIGGER)
+            && wired.from(id).all(|(_, _, i)| i == TRIGGER)
     };
     let mut holds: HashMap<String, (Src, String, String)> = HashMap::new();
     for n in &nodes {
@@ -1181,7 +1294,7 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
         // triggers alone: a step in a branch below a step that can fail, past a wait (lower.rs
         // `taken_when` over the held reach). The text says both by place: the branch, and the
         // order.
-        let all_triggers = wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id, .. } if *id == n.id)).all(|(_, to, i)| i == TRIGGER || (i == "value" && arm_tie(to)));
+        let all_triggers = wired.from(&n.id).all(|(_, to, i)| i == TRIGGER || (i == "value" && arm_tie(to)));
         // One read by nothing isn't a hold the text made (`Chain::leftover`): it stays as it is.
         if leaf(has, "has_value") && feeds(has) == 1 && link(l) && all_triggers && feeds(&n.id) > 0
             && let Some(v) = into(&n.id, "value")
@@ -1194,7 +1307,7 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
     }
     let mut held: ChainHeld = Vec::new();
     // What a branch's tie triggers: the steps the held reach stands for, through it.
-    let tied_by = |g: &str| -> Vec<String> { wires.iter().filter(|(s, _, i)| i == TRIGGER && matches!(s, Src::Node { id, .. } if id == g)).map(|(_, to, _)| to.clone()).collect() };
+    let tied_by = |g: &str| -> Vec<String> { wired.from(g).filter(|(_, _, i)| i == TRIGGER).map(|(_, to, _)| to.clone()).collect() };
     let wires: Vec<BlockWire> = wires
         .iter()
         .filter(|(_, to, _)| !holds.contains_key(to) && !holds.values().any(|(_, has, _)| has == to))
@@ -1218,14 +1331,22 @@ fn without_chain_holds(nodes: Vec<&Node>, wires: Vec<BlockWire>) -> (Vec<&Node>,
 /// the hold, `when(<input>, has_value(w))`. The text says that with a row of `if (test) return
 /// value` right above the wait ([`early_answers`]).
 fn returns_before_a_wait(nodes: &[&Node], wires: &[BlockWire]) -> bool {
-    let leaf = |id: &str, name: &str| nodes.iter().any(|n| n.id == id && n.data.body == PlacedBody::Primitive && n.data.name == name);
+    // The leaves among the nodes, each id with every leaf's name it is given: whether any node
+    // with that id is that leaf, as a scan of the nodes asked it.
+    let mut leaves: HashMap<&str, Vec<&str>> = HashMap::new();
+    for n in nodes.iter().filter(|n| n.data.body == PlacedBody::Primitive) {
+        leaves.entry(n.id.as_str()).or_default().push(n.data.name.as_str());
+    }
+    let leaf = |id: &str, name: &str| leaves.get(id).is_some_and(|names| names.contains(&name));
+    let wired = Wired::new(wires);
+    // The last wire into an input, as a scan from the end found it.
     let into = |to: &str, input: &str| {
-        wires.iter().rev().find(|(_, t, i)| t == to && i == input).and_then(|(s, _, _)| match s {
+        wired.last_into(to, input).and_then(|s| match s {
             Src::Node { id, .. } => Some(id.as_str()),
             Src::In(_) => None,
         })
     };
-    let read = |id: &str| wires.iter().any(|(s, _, _)| matches!(s, Src::Node { id: from, .. } if from == id));
+    let read = |id: &str| wired.from(id).next().is_some();
     let hold = |h: &str| {
         leaf(h, "guard")
             && into(h, "cond").is_some_and(|d| leaf(d, "has_value") && into(d, "value").is_some_and(|a| leaf(a, "await") || leaf(a, "approval") || leaf(a, "list")))
@@ -2694,7 +2815,8 @@ impl<'s> Printer<'s> {
             return Err(format!("{}: TypeScript writes each handler with its own nodes", errors.join("; ")));
         }
         let ids: Vec<&str> = doc.nodes.iter().map(|n| n.id.as_str()).collect();
-        let by_id: HashMap<&str, &Node> = doc.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+        let flow = FlowIndex::new(doc);
+        let by_id = &flow.by_id;
         let position: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
         let first = |node_ids: &[String]| node_ids.iter().map(|id| position[id.as_str()]).min().unwrap_or(usize::MAX);
         enum Handler<'r> {
@@ -2762,7 +2884,7 @@ impl<'s> Printer<'s> {
                         let opts = [("resumes", r.resume.as_str()), ("log", log_option(&r.log))];
                         let head = format!("route.{}({}, ", r.method.to_ascii_lowercase(), quote(&r.path));
                         self.vocab.insert("route".into());
-                        self.handler(doc, &r.node_ids, request, Kind::Route, head, options(&opts), &format!("{} {}", r.method, r.path))
+                        self.handler(doc, &flow, &r.node_ids, request, Kind::Route, head, options(&opts), &format!("{} {}", r.method, r.path))
                     };
                     (&r.node_ids, item)
                 }
@@ -2770,40 +2892,40 @@ impl<'s> Printer<'s> {
                     let tick = by_id[c.every_id.as_str()];
                     self.vocab.insert("every".into());
                     let head = format!("every({}, ", quote(&holon_core::period_text(c.seconds)));
-                    (&c.node_ids, self.handler(doc, &c.node_ids, tick, Kind::Every, head, options(&[("log", log_option(&c.log))]), &c.label))
+                    (&c.node_ids, self.handler(doc, &flow, &c.node_ids, tick, Kind::Every, head, options(&[("log", log_option(&c.log))]), &c.label))
                 }
                 Handler::File(f) => {
                     let on = by_id[f.on_file_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.file.{}({}, ", if f.deleted { "deleted" } else { "created" }, f.folder);
-                    (&f.node_ids, self.handler(doc, &f.node_ids, on, Kind::File, head, options(&[("matching", f.matching.as_str()), ("log", log_option(&f.log))]), &f.label))
+                    (&f.node_ids, self.handler(doc, &flow, &f.node_ids, on, Kind::File, head, options(&[("matching", f.matching.as_str()), ("log", log_option(&f.log))]), &f.label))
                 }
                 Handler::Mail(m) => {
                     let on = by_id[m.on_mail_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.mail({}, ", m.mail);
-                    (&m.node_ids, self.handler(doc, &m.node_ids, on, Kind::Mail, head, options(&[("log", log_option(&m.log))]), &m.label))
+                    (&m.node_ids, self.handler(doc, &flow, &m.node_ids, on, Kind::Mail, head, options(&[("log", log_option(&m.log))]), &m.label))
                 }
                 Handler::Feed(f) => {
                     let on = by_id[f.on_feed_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.feed({}, ", f.feed);
-                    (&f.node_ids, self.handler(doc, &f.node_ids, on, Kind::Feed, head, options(&[("log", log_option(&f.log))]), &f.label))
+                    (&f.node_ids, self.handler(doc, &flow, &f.node_ids, on, Kind::Feed, head, options(&[("log", log_option(&f.log))]), &f.label))
                 }
                 Handler::Queue(q) => {
                     let on = by_id[q.on_queue_id.as_str()];
                     self.vocab.insert("on".into());
                     let head = format!("on.queue({}, ", q.queue);
-                    (&q.node_ids, self.handler(doc, &q.node_ids, on, Kind::Queue, head, options(&[("log", log_option(&q.log))]), &q.label))
+                    (&q.node_ids, self.handler(doc, &flow, &q.node_ids, on, Kind::Queue, head, options(&[("log", log_option(&q.log))]), &q.label))
                 }
                 Handler::Action(a) => {
                     let input = by_id[a.action_id.as_str()];
                     self.vocab.insert("action".into());
                     let head = format!("export const {} = action(", a.name);
-                    (&a.node_ids, self.handler(doc, &a.node_ids, input, Kind::Action, head, options(&[("log", log_option(&a.log))]), &a.label))
+                    (&a.node_ids, self.handler(doc, &flow, &a.node_ids, input, Kind::Action, head, options(&[("log", log_option(&a.log))]), &a.label))
                 }
                 // Each block's mistake is kept by the block (`websocket`).
-                Handler::Socket(path, blocks) => (&blocks[0].node_ids, self.websocket(doc, path, &blocks)),
+                Handler::Socket(path, blocks) => (&blocks[0].node_ids, self.websocket(doc, &flow, path, &blocks)),
             };
             match item {
                 Ok(item) => items.push(item),
@@ -2833,7 +2955,7 @@ impl<'s> Printer<'s> {
 
     /// A handler: `head`, its function, `options`, `)`; its trigger is `trigger`.
     #[allow(clippy::too_many_arguments)]
-    fn handler(&mut self, doc: &FlowDocument, node_ids: &[String], trigger: &Node, kind: Kind, head: String, options: String, label: &str) -> Result<Item, String> {
+    fn handler(&mut self, doc: &FlowDocument, flow: &FlowIndex, node_ids: &[String], trigger: &Node, kind: Kind, head: String, options: String, label: &str) -> Result<Item, String> {
         let fallback = match kind {
             Kind::Route => "req",
             Kind::Action => "input",
@@ -2843,15 +2965,15 @@ impl<'s> Printer<'s> {
             Kind::Queue => "m",
             _ => "",
         };
-        let (function, body) = self.handler_function(doc, node_ids, trigger, kind, fallback, label)?;
+        let (function, body) = self.handler_function(doc, flow, node_ids, trigger, kind, fallback, label)?;
         Ok(Item { text: format!("{head}{function}{options})"), nodes: vec![trigger.id.clone()], body, blocks: vec![] })
     }
 
     /// `route.websocket(path, { open: …, message: …, close: … }, { log })`: each block's function
     /// as a route's (`open`) or an action's (`message`, and `close`, whose only answer is the
     /// nothing of one that calls alone), in that order.
-    fn websocket(&mut self, doc: &FlowDocument, path: &str, blocks: &[&crate::routes::SocketGroup]) -> Result<Item, String> {
-        let by_id: HashMap<&str, &Node> = doc.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    fn websocket(&mut self, doc: &FlowDocument, flow: &FlowIndex, path: &str, blocks: &[&crate::routes::SocketGroup]) -> Result<Item, String> {
+        let by_id = &flow.by_id;
         self.vocab.insert("route".into());
         let (mut fields, mut written) = (Vec::new(), Vec::new());
         for g in blocks {
@@ -2867,7 +2989,7 @@ impl<'s> Printer<'s> {
             {
                 Err(format!("{}: a close block answers nobody", g.label))
             } else {
-                self.handler_function(doc, &g.node_ids, trigger, kind, fallback, &g.label)
+                self.handler_function(doc, flow, &g.node_ids, trigger, kind, fallback, &g.label)
             };
             match made {
                 Ok((function, body)) => {
@@ -2892,12 +3014,13 @@ impl<'s> Printer<'s> {
 
     /// A handler's function, `(req) => …`, and its statements; `fallback` names its parameter
     /// when the text gave it none it can keep.
-    fn handler_function(&mut self, doc: &FlowDocument, node_ids: &[String], trigger: &Node, kind: Kind, fallback: &str, label: &str) -> Result<(String, Vec<Stmt>), String> {
+    #[allow(clippy::too_many_arguments)]
+    fn handler_function(&mut self, doc: &FlowDocument, flow: &FlowIndex, node_ids: &[String], trigger: &Node, kind: Kind, fallback: &str, label: &str) -> Result<(String, Vec<Stmt>), String> {
         #[cfg(test)]
         Self::misprint(label)?;
-        let by_id: HashMap<&str, &Node> = doc.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
-        let nodes: Vec<&Node> = node_ids.iter().map(|id| by_id[id.as_str()]).collect();
-        let ws: Vec<BlockWire> = doc.edges.iter().map(|w| (Src::Node { id: w.source.clone(), output: w.output().to_string() }, w.target.clone(), w.input().to_string())).collect();
+        let nodes: Vec<&Node> = node_ids.iter().map(|id| flow.by_id[id.as_str()]).collect();
+        // Its own wires only, in the flow's order (`FlowIndex::wires`).
+        let ws: Vec<BlockWire> = flow.wires(doc, node_ids);
         let early = match kind == Kind::Action && returns_before_a_wait(&nodes, &ws) {
             true => Some(early_answers(&nodes, &ws).map_err(|why| format!("{label} answers before its first wait in a shape the text can't write ({why}): the text writes it as if (test) return value, right above the wait"))?),
             false => None,
@@ -6643,6 +6766,32 @@ mod tests {
         let text = round_trips(l.name.as_deref().unwrap_or_default(), &l.doc, &l.names);
         assert_eq!(text, src, "fmt keeps it as written");
         text
+    }
+
+    /// Printing a flow looks up each of its wires a few times, however many handlers share the
+    /// flow: each handler's block is given its own wires only, and looks them up through an index
+    /// built once per list ([`Wired`]). Counted, not timed: the wires the blocks index, over a
+    /// flow of `n` routes and one of `4n`. Given every wire of the flow (as each handler once
+    /// was), the count grows with the routes times the wires, sixteenfold; given its own, fourfold.
+    #[test]
+    fn a_print_looks_at_each_wire_a_few_times() {
+        let flow = |n: usize| {
+            let mut s = String::from("import { flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"many\", { port: 18940 })\n");
+            for i in 0..n {
+                s.push_str(&format!("\nroute.put(\"/n{i}/:id\", (req) => {{\n  notes[req.params.id] = req.json\n  return req.json ?? status(400)\n}})\n"));
+            }
+            s
+        };
+        let looked_up = |n: usize| {
+            let l = compile(&flow(n)).unwrap_or_else(|e| panic!("{e}"));
+            WIRE_LOOKUPS.with(|c| c.set(0));
+            printed(l.name.as_deref(), &l.doc, &l.names);
+            (WIRE_LOOKUPS.with(|c| c.get()), l.doc.edges.len())
+        };
+        let ((few, few_wires), (many, many_wires)) = (looked_up(10), looked_up(40));
+        assert_eq!(many_wires, 4 * few_wires, "each route has as many wires");
+        assert!(few > 0, "the blocks index their wires");
+        assert!(many <= 5 * few, "four times the routes, {few} wires looked up became {many}: more than four times as many, a handler looks through other handlers' wires");
     }
 
     /// A number index (`e[0]`, a list's item) prints back as written, and `get` by its name where
