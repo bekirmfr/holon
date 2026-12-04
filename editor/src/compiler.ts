@@ -285,6 +285,7 @@ function workerOf(lane: Lane): Worker {
       const waitedMs = performance.now() - job.startedAt!;
       note({ op: job.ask.op, label: job.label, size: job.size, ms: said.ms, waitedMs, memory: (said.ok ? said.memory : undefined) ?? null, ended: said.ok ? "answered" : "failed" });
       recordMs(job.ask.op, job.size, said.ms, job.flow);
+      answeredBy(said.build);
       if (said.ok) settle(job, said.value);
       else fail(job, new Error(said.error));
       // A trap leaves the wasm instance as it fell: the next request gets a new one.
@@ -310,6 +311,22 @@ function workerOf(lane: Lane): Worker {
 function end(lane: Lane) {
   lane.worker?.terminate();
   lane.worker = null;
+}
+
+/** The compiler build whose answers are kept (wasmBuild.ts). */
+let keptOf: string | null = null;
+/** An answer came from `build`. One from another build than what is kept is of: nothing kept is
+ *  this compiler's, so all of it is forgotten before the answer is kept. Why: a worker is started
+ *  again at every compile dropped, and loads the wasm served then; under one version number that
+ *  can be another compiler (a rebuild, a server upgraded under the open page), whose steps and
+ *  verdicts are not the ones kept. */
+function answeredBy(build: string | undefined) {
+  if (build === undefined || build === keptOf) return;
+  if (keptOf !== null) {
+    results.clear();
+    layoutsOf.clear();
+  }
+  keptOf = build;
 }
 
 function settle(job: Job, value: unknown) {

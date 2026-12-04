@@ -5,6 +5,7 @@
 
 import { tidyPositions } from "./canvasTidy";
 import type { CheckInput, Compiled, CompileInput } from "./compiler";
+import { buildOf } from "./wasmBuild";
 import init, {
   Evaluator,
   check_text,
@@ -36,10 +37,17 @@ export type WorkerAsk =
   | { op: "hover"; text: string; offset: number }
   | { op: "complete"; text: string; offset: number };
 
-/** `memory`: the worker's wasm memory after the request, in bytes. `fatal`: the wasm trapped. */
-export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; memory?: number } | { id: number; ok: false; error: string; ms: number; fatal?: boolean };
+/** `memory`: the worker's wasm memory after the request, in bytes. `fatal`: the wasm trapped.
+ *  `build`: which compiler answered (wasmBuild.ts, of the wasm this worker runs). */
+export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; memory?: number; build?: string } | { id: number; ok: false; error: string; ms: number; fatal?: boolean; build?: string };
 
-const ready = init();
+// The wasm is read here, not by the bridge's own loader, so that the bytes run are the bytes named.
+let build: string | undefined;
+const ready = (async () => {
+  const bytes = new Uint8Array(await (await fetch(new URL("../wasm/holon_wasm_bg.wasm", import.meta.url))).arrayBuffer());
+  build = buildOf(bytes);
+  return init({ module_or_path: bytes });
+})();
 
 // Room for a large text's compile, made in one piece before it (the bridge's make_room says why:
 // memory grown a little at a time was most of a fresh worker's first compile). What a compile and
@@ -216,10 +224,10 @@ scope.onmessage = async (e) => {
     else if (ask.op === "graph") await roomFor(ask.text);
     const { value, transfer } = answer(ask);
     memory = wasm.memory.buffer.byteLength;
-    scope.postMessage({ id, ok: true, value, ms: performance.now() - from, memory } satisfies WorkerSaid, transfer);
+    scope.postMessage({ id, ok: true, value, ms: performance.now() - from, memory, build } satisfies WorkerSaid, transfer);
   } catch (err) {
     // A trap (out of memory, a panic) leaves the instance as it fell: the page starts another.
     const fatal = err instanceof WebAssembly.RuntimeError;
-    scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err), ms: performance.now() - from, fatal } satisfies WorkerSaid);
+    scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err), ms: performance.now() - from, fatal, build } satisfies WorkerSaid);
   }
 };

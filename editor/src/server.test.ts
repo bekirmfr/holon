@@ -42,6 +42,9 @@ const ELSEWHERE: Record<string, number> = {
   "./marketplace.ts": 3,
   // The identity provider's token endpoint: the code traded for an ID token, a POST.
   "./signin.ts": 1,
+  // Not the server: the worker's own wasm file, read so that the bytes it runs are the bytes its
+  // build is named by (wasmBuild.ts).
+  "./compileWorker.ts": 1,
 };
 
 afterEach(() => {

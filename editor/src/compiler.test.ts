@@ -161,6 +161,8 @@ class FakeWorker {
   static asked: WorkerAsk[] = [];
   onmessage: ((e: { data: WorkerSaid }) => void) | null = null;
   onerror: ((e: unknown) => void) | null = null;
+  /** The compiler build the workers started now run (wasmBuild.ts). */
+  static build = "one";
   waiting: Sent[] = [];
   ended = false;
   constructor() {
@@ -179,9 +181,9 @@ class FakeWorker {
     const m = this.waiting.shift();
     if (!m) return false;
     try {
-      this.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1 } });
+      this.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: FakeWorker.build } });
     } catch (e) {
-      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1 } });
+      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: FakeWorker.build } });
     }
     return true;
   }
@@ -214,6 +216,7 @@ const settled = async (p: Promise<unknown>) => Promise.race([p.then(() => "kept"
 async function withWorker() {
   FakeWorker.all = [];
   FakeWorker.asked = [];
+  FakeWorker.build = "one";
   vi.resetModules();
   vi.stubGlobal("Worker", FakeWorker);
   // The modules are loaded anew, the bridge with them.
@@ -378,6 +381,49 @@ describe("with a worker: steps at once, one check per text, and nothing kept bef
     expect(await answer("check")).toBe(true);
     await expect(toEdit).rejects.toThrow((check_text({ text: REFUSED, version: compiler_version() }) as { error: string }).error);
     expect(await pass).toBeNull();
+  });
+
+  // Guards: what is kept is one compiler build's; an answer from another build empties it.
+  // If it fails: after a rebuild or a server upgrade under an open page, steps and verdicts of the
+  // compiler before are shown, saved and deployed as the new one's.
+  it("kept results are one build's: an answer from another build, and nothing the one before said is answered from", async () => {
+    const { compiler } = await withWorker();
+    const [first, second] = [samples()[0].text, samples()[1].text];
+    compiler.requestChecked(first, null, { flow: "f" });
+    expect(await answer("whole")).toBe(true);
+    expect(compiler.compiledNow(first)).toBeDefined();
+    expect(compiler.verdictNow(first)).toEqual({ ok: true });
+    // The same build goes on answering: what is kept stays.
+    compiler.requestChecked(second, null, { flow: "g" });
+    expect(await answer("whole")).toBe(true);
+    expect(compiler.compiledNow(first)).toBeDefined();
+    // The worker started again runs another wasm, under the same version.
+    FakeWorker.build = "two";
+    const other = `${second}\n// other\n`;
+    compiler.requestChecked(other, null, { flow: "g" });
+    expect(await answer("whole")).toBe(true);
+    expect(compiler.compiledNow(first)).toBeUndefined();
+    expect(compiler.verdictNow(first)).toBeUndefined();
+    expect(compiler.compiledNow(second)).toBeUndefined();
+    // What that build said is kept, and the first text is asked of it anew.
+    expect(compiler.verdictNow(other)).toEqual({ ok: true });
+    const before = count("whole");
+    const again = compiler.requestChecked(first, null, { flow: "f" });
+    expect(again.done).toBe(false);
+    expect(await answer("whole")).toBe(true);
+    expect(count("whole")).toBe(before + 1);
+    expect(JSON.stringify(await again.promise)).toBe(JSON.stringify(stepsOf(first)));
+  });
+
+  // Guards: two wasm files that differ are named differently, and one file always the same.
+  it("a build is named by its bytes: one byte changed is another build", async () => {
+    const { buildOf } = await import("./wasmBuild");
+    const a = new Uint8Array(WASM);
+    const b = a.slice();
+    b[b.length >> 1] ^= 1;
+    expect(buildOf(a)).toBe(buildOf(new Uint8Array(WASM)));
+    expect(buildOf(b)).not.toBe(buildOf(a));
+    expect(buildOf(a.slice(0, a.length - 1))).not.toBe(buildOf(a));
   });
 
   it("a text typed over is not checked for nobody; the newest is", async () => {
