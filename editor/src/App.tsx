@@ -114,7 +114,7 @@ import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
 import { compileHolon, documentText, printHolon, printLinesLater, sourceOf, withUnits } from "./holonText";
 import { fitOf, sized, type FitOptions } from "./canvasSizes";
-import { BACKGROUND, requestFacts, when } from "./compiler";
+import { BACKGROUND, nextTask, requestFacts, requestTidied, when, type Handle } from "./compiler";
 import { Compiling } from "./Compiling";
 import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
@@ -317,21 +317,32 @@ function Canvas({
   live.current = { nodes, edges };
   // Tidy: the shared layout (graphLayout.ts) lays the nodes out, as the VS Code graph does. It moves the
   // nodes only, not the view; the move is one undoable step. Fit is its own button.
-  const tidied = useCallback(() => {
+  const measuredNow = useCallback(() => {
     // The layout reads each node's drawn size: the page's own box for the node, which is what it occupies.
     // One pass over the nodes drawn (those in view), not a search of the page for each node.
     const drawnAt = new Map<string, HTMLElement>();
     for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node[data-id]")) drawnAt.set(el.dataset.id!, el);
-    const sized = live.current.nodes.map((n) => {
+    return live.current.nodes.map((n) => {
       const el = drawnAt.get(n.id);
       const m = el ? { width: el.offsetWidth, height: el.offsetHeight } : (getInternalNode(n.id)?.measured ?? n.measured);
       const measured = m?.width !== undefined && m?.height !== undefined ? m : undefined;
       return measured ? { ...n, measured } : n;
     });
-    const at = tidyPositions(sized, live.current.edges);
-    return live.current.nodes.map((n) => ({ ...n, position: at.get(n.id) ?? n.position }));
   }, [getInternalNode]);
-  const tidyCanvas = useCallback(() => setNodes(tidied()), [setNodes, tidied]);
+  // A large canvas is laid out off the page's thread (compiler.ts), and shown once it is.
+  const [laying, setLaying] = useState(false);
+  const tidyCanvas = useCallback(() => {
+    const ns = live.current.nodes;
+    if (!(BACKGROUND && ns.length > BIG_CANVAS)) {
+      const at = tidyPositions(measuredNow(), live.current.edges);
+      setNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+      return;
+    }
+    when(requestTidied(measuredNow(), live.current.edges), (at) => {
+      // Laid out for the canvas as it was: one changed meanwhile keeps its places.
+      if (live.current.nodes === ns) setNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+    });
+  }, [setNodes, measuredNow]);
   // The text a save keeps with the flow (the pane's, as typed, while it stands for the canvas).
   const source = useMemo(() => sourceToSave(flow.text, syncKeyOf(nodes, edges, settings, flowName)), [flow.text, nodes, edges, settings, flowName]);
   const dirty = useMemo(
@@ -349,12 +360,35 @@ function Canvas({
   const drawn = DRAW_ALL ? allDrawn : nodes.length > 0;
   useEffect(() => {
     if (!drawn || !compilerLaid(nodes)) return;
-    const ns = tidied();
-    const clean = !viewing && savedKey === savedKeyOf(nodes, edges, settings, source);
-    restoring.current = true;
-    setNodes(ns);
-    if (clean) setSavedKey(savedKeyOf(ns, edges, settings, source));
-    requestAnimationFrame(() => void fitView({ padding: 0.1 }));
+    const place = (at: Map<string, { x: number; y: number }>) => {
+      const ns = nodes.map((n) => ({ ...n, position: at.get(n.id) ?? n.position }));
+      const clean = !viewing && savedKey === savedKeyOf(nodes, edges, settings, source);
+      restoring.current = true;
+      setNodes(ns);
+      if (clean) setSavedKey(savedKeyOf(ns, edges, settings, source));
+      requestAnimationFrame(() => void fitView({ padding: 0.1 }));
+    };
+    if (!(BACKGROUND && nodes.length > BIG_CANVAS)) {
+      place(tidyPositions(measuredNow(), edges));
+      return;
+    }
+    let on = true;
+    setLaying(true);
+    const h = requestTidied(measuredNow(), edges, { flow: flowName ?? undefined });
+    when(
+      h,
+      (at) => {
+        if (!on) return;
+        place(at);
+        setLaying(false);
+      },
+      () => on && setLaying(false),
+    );
+    return () => {
+      on = false;
+      h.release();
+      setLaying(false);
+    };
     // Only a newly drawn canvas is looked at; the rest is read as of then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn, nodes]);
@@ -577,17 +611,22 @@ function Canvas({
   useEffect(() => {
     if (!big) return;
     const { nodes: ns, edges: es } = live.current;
-    const h = requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
-      throw new Error("only asked where there is a worker");
-    }, { flow: flowName ?? undefined });
     let on = true;
-    h.promise.then(
-      (facts) => on && setLater({ of: factsOf, facts }),
-      () => {},
-    );
+    let h: Handle<CanvasFacts> | null = null;
+    // Asked in a task of its own (the canvas is written out to be sent), after this drawing.
+    const off = nextTask(() => {
+      h = requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
+        throw new Error("only asked where there is a worker");
+      }, { flow: flowName ?? undefined });
+      h.promise.then(
+        (facts) => on && setLater({ of: factsOf, facts }),
+        () => {},
+      );
+    });
     return () => {
       on = false;
-      h.release();
+      off();
+      h?.release();
     };
     // live.current and the settings are read as of `factsOf`, which changes when they do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1521,6 +1560,7 @@ function Canvas({
           {...GESTURES}
           colorMode={dark ? "dark" : "light"}
           nodes={drawnNodes}
+          style={laying ? LAYING : undefined}
           onNodeClick={onNodeClick}
           onEdgeMouseEnter={viewing ? onWireIn : undefined}
           onEdgeMouseLeave={viewing ? onWireOut : undefined}
@@ -2079,6 +2119,8 @@ const NO_MARKS: Record<string, string[]> = {};
 
 /** A trial's switch (`localStorage["holon.trial.drawAll"] = "1"`): every node and wire is drawn,
  *  in view or not, as it was before the trial. For measuring one way against the other. */
+/** A canvas being laid out is not shown where the compiler put it (boxes over one another). */
+const LAYING = { opacity: 0 };
 const DRAW_ALL = (() => {
   try {
     return localStorage.getItem("holon.trial.drawAll") === "1";

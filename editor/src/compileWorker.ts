@@ -3,6 +3,7 @@
 // scrolling and taking keys meanwhile. One request at a time, answered in order; the page ends
 // the worker to drop a compile that is out of date (a wasm call can't be interrupted).
 
+import { tidyPositions } from "./canvasTidy";
 import init, {
   Evaluator,
   compile_text,
@@ -20,6 +21,7 @@ export type WorkerAsk =
   | { op: "graph"; text: string; every: boolean }
   | { op: "print"; name: string | null; doc: string; names: Record<string, string>; bindings: Record<string, string> | null; lines?: boolean }
   | { op: "facts"; doc: string; port: string; args: [string[], string[], string[]] }
+  | { op: "tidy"; heights: Float64Array; widths: Float64Array; wires: Int32Array }
   | { op: "format"; text: string }
   | { op: "colours"; text: string }
   | { op: "inspect"; text: string; offset: number }
@@ -112,6 +114,21 @@ function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
           };
         }),
       };
+    }
+    case "tidy": {
+      // The canvas's tidy (canvasTidy.ts), of sizes and wires alone: node i is `heights[i]` tall
+      // and `widths[i]` wide (NaN: the layout's width), wire k goes from `wires[2k]` to `wires[2k+1]`.
+      const nodes = Array.from(ask.heights, (height, i) => ({ id: String(i), position: { x: 0, y: 0 }, height, width: Number.isNaN(ask.widths[i]) ? undefined : ask.widths[i] }));
+      const edges: { source: string; target: string }[] = [];
+      for (let k = 0; k + 1 < ask.wires.length; k += 2) edges.push({ source: String(ask.wires[k]), target: String(ask.wires[k + 1]) });
+      const at = tidyPositions(nodes, edges);
+      const out = new Float64Array(nodes.length * 2);
+      nodes.forEach((n, i) => {
+        const p = at.get(n.id)!;
+        out[2 * i] = p.x;
+        out[2 * i + 1] = p.y;
+      });
+      return { value: out, transfer: [out.buffer] };
     }
     case "format":
       return { value: holon_format(ask.text) };

@@ -18,6 +18,7 @@
 // Without workers (the tests' jsdom) everything is answered at once on the caller's thread, as
 // before, and `done` handles let callers go on in the same tick.
 
+import { estimateHeight, tidyPositions, type TidyNode } from "./canvasTidy";
 import { compile_text, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_usage } from "../wasm/holon_wasm.js";
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import { predictMs, recordMs } from "./compileTimes";
@@ -206,6 +207,25 @@ const note = (r: Ran) => {
 };
 if (typeof window !== "undefined") (window as unknown as { __holonCompiler?: unknown }).__holonCompiler = { ran, lanes, results, ask: (text: string, flow: string) => requestCompiled(text, null, { flow, label: `compile ${flow}` }), colours: (text: string) => requestColours(text) };
 
+/** Runs `f` in a task of its own, after the page has had a chance to draw and take input. Not
+ *  a timer: those are held back in a page that is not in front. Returns how to call it off. */
+export function nextTask(f: () => void): () => void {
+  if (typeof MessageChannel === "undefined") {
+    const t = setTimeout(f, 0);
+    return () => clearTimeout(t);
+  }
+  let on = true;
+  const ch = new MessageChannel();
+  ch.port1.onmessage = () => {
+    ch.port1.close();
+    if (on) f();
+  };
+  ch.port2.postMessage(0);
+  return () => {
+    on = false;
+  };
+}
+
 // ── the workers ─────────────────────────────────────────────────────────────────────────────
 function workerOf(lane: Lane): Worker {
   if (lane.worker) return lane.worker;
@@ -213,18 +233,23 @@ function workerOf(lane: Lane): Worker {
   const w = new Worker(new URL("./compileWorker.ts", import.meta.url), { type: "module" });
   lane.starts++;
   w.onmessage = (e: MessageEvent<WorkerSaid>) => {
-    const job = lane.running;
-    if (!job || job.id !== e.data.id) return;
-    lane.running = null;
-    const waitedMs = performance.now() - job.startedAt!;
-    note({ op: job.ask.op, label: job.label, size: job.size, ms: e.data.ms, waitedMs, memory: (e.data.ok ? e.data.memory : undefined) ?? null, ended: e.data.ok ? "answered" : "failed" });
-    recordMs(job.ask.op, job.size, e.data.ms, job.flow);
-    if (lane.name === "heavy") doneInARow++;
-    if (e.data.ok) settle(job, e.data.value);
-    else fail(job, new Error(e.data.error));
-    // A trap leaves the wasm instance as it fell: the next request gets a new one.
-    if (!e.data.ok && e.data.fatal) end(lane);
-    pump(lane);
+    // Reading the answer copies it onto the page (a large flow's canvas: a few tenths of a
+    // second). Who waited for it goes on in a task of its own, so the two are not one block.
+    const said = e.data;
+    nextTask(() => {
+      const job = lane.running;
+      if (!job || job.id !== said.id || lane.worker !== w) return;
+      lane.running = null;
+      const waitedMs = performance.now() - job.startedAt!;
+      note({ op: job.ask.op, label: job.label, size: job.size, ms: said.ms, waitedMs, memory: (said.ok ? said.memory : undefined) ?? null, ended: said.ok ? "answered" : "failed" });
+      recordMs(job.ask.op, job.size, said.ms, job.flow);
+      if (lane.name === "heavy") doneInARow++;
+      if (said.ok) settle(job, said.value);
+      else fail(job, new Error(said.error));
+      // A trap leaves the wasm instance as it fell: the next request gets a new one.
+      if (!said.ok && said.fatal) end(lane);
+      pump(lane);
+    });
   };
   // The worker itself failed (its script, or the wasm, didn't load; it ran out of memory): what
   // it was doing fails saying so, and the next request starts a new one.
@@ -452,6 +477,24 @@ export function requestFacts<F>(docOf: () => unknown, port: string, args: [strin
     return failedWith<F>(e);
   }
   return asked<F>("heavy", { op: "facts", doc: json, port, args }, null, json.length, direct, { label: "read the canvas", ...opts });
+}
+
+/** Where the tidy layout puts each node (canvasTidy.ts's tidyPositions), worked out off the
+ *  page's thread: only sizes and wires are sent, and places come back. On the light lane, so it
+ *  does not wait behind a compile. */
+export function requestTidied(nodes: TidyNode[], edges: { source: string; target: string }[], opts: Asked = {}): Handle<Map<string, { x: number; y: number }>> {
+  if (!WORKERS) return doneWith(tidyPositions(nodes, edges));
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  const heights = Float64Array.from(nodes, (n) => n.measured?.height ?? n.height ?? estimateHeight(n));
+  const widths = Float64Array.from(nodes, (n) => n.measured?.width ?? n.width ?? NaN);
+  const pairs: number[] = [];
+  for (const e of edges) {
+    const from = index.get(e.source);
+    const to = index.get(e.target);
+    if (from !== undefined && to !== undefined) pairs.push(from, to);
+  }
+  const h = asked<Float64Array>("light", { op: "tidy", heights, widths, wires: Int32Array.from(pairs) }, null, nodes.length, () => new Float64Array(0), { label: "lay out", ...opts });
+  return andThen(h, (at) => doneWith(new Map(nodes.map((n, i) => [n.id, { x: at[2 * i], y: at[2 * i + 1] }]))));
 }
 
 /** The text as `holon fmt` writes it; rejects with why it can't be. */

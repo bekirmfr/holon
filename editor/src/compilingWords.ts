@@ -23,6 +23,7 @@ export const KINDS: Record<string, string> = {
   compile: "Compiling",
   print: "Writing the text of",
   facts: "Reading the canvas of",
+  tidy: "Laying out",
   format: "Formatting",
   graph: "Reading the statements of",
 };
