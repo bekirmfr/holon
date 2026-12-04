@@ -35,7 +35,7 @@ use crate::canvas::{Node, PlacedBody};
 use crate::composites::{inner_canvas, resolve, Names};
 use crate::lang::lower::{alias, call_noun, is_optional, RESERVED, UNUSED};
 use crate::lang::ts::{DATE_GETTERS, DATE_SETTERS};
-use crate::routes::{components, find_actions, find_clocks, find_feeds, find_files, find_mails, find_queues, find_routes, find_websockets};
+use crate::routes::{find_actions_in, find_clocks_in, find_feeds_in, find_files_in, find_mails_in, find_queues_in, find_routes_in, find_websockets_in, groups_of};
 use crate::templates;
 use crate::text::restore;
 use crate::wire::{WParam, WPort, WType};
@@ -2805,20 +2805,21 @@ impl<'s> Printer<'s> {
     /// The handlers (routes, clocks, file and mail handlers, actions) in the order of their nodes; the
     /// functions they place go to `defs` as they are met.
     fn items(&mut self, doc: &FlowDocument) -> Result<Vec<Item>, String> {
-        let (routes, mut errors) = find_routes(&doc.nodes, &doc.edges);
-        let (clocks, clock_errors) = find_clocks(&doc.nodes, &doc.edges);
+        let flow_groups = groups_of(&doc.nodes, &doc.edges);
+        let (routes, mut errors) = find_routes_in(&doc.nodes, &flow_groups);
+        let (clocks, clock_errors) = find_clocks_in(&doc.nodes, &flow_groups);
         errors.extend(clock_errors);
-        let (files, file_errors) = find_files(&doc.nodes, &doc.edges);
+        let (files, file_errors) = find_files_in(&doc.nodes, &flow_groups);
         errors.extend(file_errors);
-        let (mails, mail_errors) = find_mails(&doc.nodes, &doc.edges);
+        let (mails, mail_errors) = find_mails_in(&doc.nodes, &flow_groups);
         errors.extend(mail_errors);
-        let (feeds, feed_errors) = find_feeds(&doc.nodes, &doc.edges);
+        let (feeds, feed_errors) = find_feeds_in(&doc.nodes, &flow_groups);
         errors.extend(feed_errors);
-        let (queues, queue_errors) = find_queues(&doc.nodes, &doc.edges);
+        let (queues, queue_errors) = find_queues_in(&doc.nodes, &flow_groups);
         errors.extend(queue_errors);
-        let (actions, action_errors) = find_actions(&doc.nodes, &doc.edges);
+        let (actions, action_errors) = find_actions_in(&doc.nodes, &flow_groups);
         errors.extend(action_errors);
-        let (sockets, socket_errors) = find_websockets(&doc.nodes, &doc.edges, &routes);
+        let (sockets, socket_errors) = find_websockets_in(&doc.nodes, &flow_groups, &routes);
         errors.extend(socket_errors);
         if !errors.is_empty() {
             return Err(format!("{}: TypeScript writes each handler with its own nodes", errors.join("; ")));
@@ -2873,7 +2874,7 @@ impl<'s> Printer<'s> {
             .chain(actions.iter().flat_map(|a| &a.node_ids))
             .chain(sockets.iter().flat_map(|s| &s.node_ids))
             .collect();
-        let stray: Vec<Vec<String>> = components(&ids, &doc.edges).into_iter().filter(|g| !g.iter().any(|id| handled.contains(id))).collect();
+        let stray: Vec<Vec<String>> = flow_groups.into_iter().filter(|g| !g.iter().any(|id| handled.contains(id))).collect();
         if !stray.is_empty() {
             let what = if doc.nodes.iter().any(|n| n.data.name == "file_arrival") {
                 " (a file that arrives is a file handler's parameter now: on.file.created(folder, (f) => …))"
