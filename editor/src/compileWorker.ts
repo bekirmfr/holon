@@ -1,0 +1,108 @@
+// The compiler off the page's own thread (compiler.ts): a worker with its own copy of the wasm
+// bridge. A compile of a large flow takes seconds to minutes; run here, the page goes on drawing,
+// scrolling and taking keys meanwhile. One request at a time, answered in order; the page ends
+// the worker to drop a compile that is out of date (a wasm call can't be interrupted).
+
+import init, {
+  Evaluator,
+  compile_text,
+  holon_complete,
+  holon_format,
+  holon_graph,
+  holon_highlight_classes,
+  holon_highlight_flat,
+  holon_hover,
+  holon_usage,
+} from "../wasm/holon_wasm.js";
+
+export type WorkerAsk =
+  | { op: "compile"; text: string; layout: unknown }
+  | { op: "graph"; text: string; every: boolean }
+  | { op: "print"; name: string | null; doc: string; names: Record<string, string>; bindings: Record<string, string> | null; lines?: boolean }
+  | { op: "format"; text: string }
+  | { op: "colours"; text: string }
+  | { op: "inspect"; text: string; offset: number }
+  | { op: "hover"; text: string; offset: number }
+  | { op: "complete"; text: string; offset: number };
+
+/** `memory`: the worker's wasm memory after the request, in bytes. `fatal`: the wasm trapped. */
+export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; memory?: number } | { id: number; ok: false; error: string; ms: number; fatal?: boolean };
+
+const ready = init();
+let classes: string[] | null = null;
+
+const fromHex = (hex: string) => Uint8Array.from(hex.match(/.{2}/g) ?? [], (b) => parseInt(b, 16));
+
+function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
+  switch (ask.op) {
+    case "compile":
+      return { value: compile_text(ask.text, ask.layout ?? null) };
+    case "graph":
+      return { value: holon_graph(ask.text, ask.every) };
+    case "print": {
+      // A canvas printed needs its holons' units: put into an evaluator of this request's own.
+      const doc = JSON.parse(ask.doc) as { units?: string[]; modules?: { engine: string; params: unknown }[] };
+      const ev = new Evaluator();
+      try {
+        for (const hex of doc.units ?? []) {
+          try {
+            ev.insert(fromHex(hex));
+          } catch {
+            // As on the page (docUnits.ts): the rest are restored regardless.
+          }
+        }
+        for (const m of doc.modules ?? []) {
+          try {
+            ev.insert_module(m.engine, m.params);
+          } catch {
+            // The same.
+          }
+        }
+        if (ask.lines) return { value: ev.print_holon_lines(ask.name ?? undefined, doc, ask.names, ask.bindings ?? undefined) };
+        return { value: ev.print_holon(ask.name ?? undefined, doc, ask.names, ask.bindings ?? undefined) };
+      } finally {
+        ev.free();
+      }
+    }
+    case "format":
+      return { value: holon_format(ask.text) };
+    case "colours": {
+      classes ??= holon_highlight_classes();
+      const spans = holon_highlight_flat(ask.text);
+      return { value: { spans, classes }, transfer: [spans.buffer] };
+    }
+    case "inspect": {
+      // The name at the cursor, or just before it (holonText.ts's inspectAt).
+      for (const at of [ask.offset, ask.offset - 1]) {
+        if (at < 0) continue;
+        const h = holon_hover(ask.text, at) as { from: number; to: number; text: string } | undefined;
+        if (h) return { value: { word: ask.text.slice(h.from, h.to), hover: h.text, usage: holon_usage(ask.text, at) ?? null } };
+      }
+      return { value: null };
+    }
+    case "hover":
+      return { value: holon_hover(ask.text, ask.offset) ?? null };
+    case "complete":
+      return { value: holon_complete(ask.text, ask.offset) };
+  }
+}
+
+const scope = self as unknown as { postMessage: (m: unknown, transfer?: Transferable[]) => void; onmessage: ((e: MessageEvent<{ id: number; ask: WorkerAsk }>) => void) | null };
+
+scope.onmessage = async (e) => {
+  const { id, ask } = e.data;
+  let from = performance.now();
+  let memory: number | undefined;
+  try {
+    // Loading the wasm is not part of what the request took.
+    const wasm = await ready;
+    from = performance.now();
+    const { value, transfer } = answer(ask);
+    memory = wasm.memory.buffer.byteLength;
+    scope.postMessage({ id, ok: true, value, ms: performance.now() - from, memory } satisfies WorkerSaid, transfer);
+  } catch (err) {
+    // A trap (out of memory, a panic) leaves the instance as it fell: the page starts another.
+    const fatal = err instanceof WebAssembly.RuntimeError;
+    scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err), ms: performance.now() - from, fatal } satisfies WorkerSaid);
+  }
+};

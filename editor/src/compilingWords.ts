@@ -1,0 +1,25 @@
+// The words the editor says while a compile runs off the page's thread (a trial: the owner's to
+// choose; all of them are here, so one file changes them).
+
+export const WORDS = {
+  /** The indicator's verb, before what it compiles ("Compiling payments"). */
+  compiling: "Compiling",
+  writing: "Writing the text from the canvas…",
+  /** In the text pane, while what was typed compiles. */
+  behind: "Compiling what you typed… the canvas shows the last version that compiled.",
+  /** On the canvas, while it shows an earlier text. */
+  catchingUp: "catching up with the text",
+  left: (about: string) => `${about} left`,
+  over: "taking longer than usual",
+  estimate: "an estimate, from the last compiles",
+  waiting: (n: number) => (n === 1 ? "1 more waiting" : `${n} more waiting`),
+  step: (at: number, of: number) => `${at} of ${of}`,
+};
+
+/** What each kind of request is called beside its flow's name. */
+export const KINDS: Record<string, string> = {
+  compile: "Compiling",
+  print: "Writing the text of",
+  format: "Formatting",
+  graph: "Reading the statements of",
+};
