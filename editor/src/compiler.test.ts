@@ -426,6 +426,25 @@ describe("with a worker: steps at once, one check per text, and nothing kept bef
     expect(buildOf(a.slice(0, a.length - 1))).not.toBe(buildOf(a));
   });
 
+  // Guards: a text being typed is drawn from its steps before its check has ended.
+  // If it fails: the marks and Problems, which ask first, start one pass for steps and check, and
+  // the canvas waits for the whole of it with nothing new to show.
+  it("a text's mistakes asked for apart: its steps are had before, and without, its check", async () => {
+    const { compiler } = await withWorker();
+    const text = samples()[0].text;
+    const marks = compiler.requestChecked(text, undefined, { flow: "f", apart: true });
+    const drawn = compiler.requestCompiled(text, undefined, { flow: "f" });
+    expect(count("whole")).toBe(0);
+    expect(await answer("compile")).toBe(true);
+    expect(JSON.stringify(await drawn.promise)).toBe(JSON.stringify(stepsOf(text)));
+    expect(compiler.verdictNow(text)).toBeUndefined();
+    expect(await settled(marks.promise)).toBe("waiting");
+    expect(await answer("check")).toBe(true);
+    expect(await settled(marks.promise)).toBe("kept");
+    expect(count("compile")).toBe(1);
+    expect(count("check")).toBe(1);
+  });
+
   it("a text typed over is not checked for nobody; the newest is", async () => {
     const { compiler } = await withWorker();
     const [a, b, c] = ["1", "2", "3"].map((n) => `${samples()[0].text}\n// ${n}\n`);

@@ -72,7 +72,8 @@ export function useBottomPane({ text, shown, onShown }: {
     if (had) setProblems(had);
     let h: Handle<Compiled> | null = null;
     const wait = setTimeout(() => {
-      h = requestChecked(text);
+      // Its steps apart from its check, as the text pane's marks ask (TextPane.tsx).
+      h = requestChecked(text, undefined, { apart: true });
       const said = (found: Problem[]) => {
         setProblems(found);
         setPending(false);

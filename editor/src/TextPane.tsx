@@ -236,7 +236,8 @@ const mistakes = linter(
   async (view) => {
     checking.get(view)?.release();
     const text = view.state.doc.toString();
-    const h = requestChecked(text);
+    // Its steps apart from its check: what is typed is drawn before it is checked (useTextPane.ts).
+    const h = requestChecked(text, undefined, { apart: true });
     checking.set(view, h);
     let found: Compiled;
     try {

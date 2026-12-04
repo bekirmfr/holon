@@ -388,7 +388,10 @@ function drop(job: Job) {
 }
 
 /** `signal`: aborted, the asker no longer wants it (as `release`). */
-export type Asked = { label?: string; flow?: string | null; priority?: number; signal?: AbortSignal };
+/** `apart` (of {@link requestChecked}): the text's steps are worked out first and alone, then its
+ *  check, never the two in one pass. For a text being typed, whose steps are drawn as soon as they
+ *  are there (useTextPane.ts): one pass would hold the drawing until the check has ended. */
+export type Asked = { label?: string; flow?: string | null; priority?: number; signal?: AbortSignal; apart?: boolean };
 
 /** Ask a worker; `direct` answers on this thread where there are no workers. */
 function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: number, direct: () => T, opts: Asked = {}, keepAs?: (value: unknown) => void): Handle<T> {
@@ -576,7 +579,7 @@ export function requestChecked(text: string, layout?: unknown, opts: Asked = {})
   const said = verdictNow(text);
   if (said && !said.ok) return doneWith<Compiled>(said);
   const { key, input } = keyFor(text, layout);
-  if (!said && !results.has(key) && !inflight.has(key) && !inflight.has(keyOf("check", checkInputOf(text)))) return whole(key, input, opts);
+  if (!opts.apart && !said && !results.has(key) && !inflight.has(key) && !inflight.has(keyOf("check", checkInputOf(text)))) return whole(key, input, opts);
   return andThen(requestCompiled(text, layout, opts), (c) => (c.ok ? andThen(requestVerdict(text, opts), (v) => doneWith<Compiled>(v.ok ? c : v)) : doneWith(c)));
 }
 
