@@ -31,11 +31,55 @@ export function structuralKey(
   nodes: { id: string; data: unknown }[],
   edges: { source: string; sourceHandle?: string | null; target: string; targetHandle?: string | null }[],
 ): string {
+  // Asked several times for one canvas (what is unsaved, what the text stands for, what a
+  // projection read): the last answer is kept, for the same two lists.
+  // Kept too across a move, a selection or a measurement: the lists are new, their nodes' ids
+  // and data and their wires the same ones. The very same string is answered then, which a
+  // comparison (a hook's, of megabytes on a large canvas) settles without reading it.
+  if (lastKey && sameStructure(lastKey.nodes, nodes) && sameWires(lastKey.edges, edges)) {
+    lastKey.nodes = nodes;
+    lastKey.edges = edges;
+    return lastKey.key;
+  }
+  // The same string as JSON.stringify([ns, es]) of the sorted pairs, written piece by piece: a
+  // node's data is written once for as long as the node keeps it (a move or a selection makes a
+  // new node around the same data), and a wire once and not at each comparison of the sort.
   const ns = nodes.map((n) => [n.id, n.data] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const es = edges
-    .map((e) => [e.source, e.sourceHandle ?? null, e.target, e.targetHandle ?? null])
-    .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
-  return JSON.stringify([ns, es]);
+  const es = edges.map((e) => JSON.stringify([e.source, e.sourceHandle ?? null, e.target, e.targetHandle ?? null])).sort();
+  const key = `[[${ns.map(([id, data]) => `[${JSON.stringify(id)},${written(data)}]`).join(",")}],[${es.join(",")}]]`;
+  lastKey = { nodes, edges, key };
+  return key;
+}
+
+type KeyNodes = Parameters<typeof structuralKey>[0];
+type KeyEdges = Parameters<typeof structuralKey>[1];
+let lastKey: { nodes: KeyNodes; edges: KeyEdges; key: string } | null = null;
+function sameStructure(a: KeyNodes, b: KeyNodes): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && (a[i].id !== b[i].id || a[i].data !== b[i].data)) return false;
+  return true;
+}
+function sameWires(a: KeyEdges, b: KeyEdges): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x !== y && (x.source !== y.source || x.target !== y.target || (x.sourceHandle ?? null) !== (y.sourceHandle ?? null) || (x.targetHandle ?? null) !== (y.targetHandle ?? null))) return false;
+  }
+  return true;
+}
+const writtenOf = new WeakMap<object, string>();
+/** `data` as JSON.stringify writes it inside an array (what it leaves out is written `null`). */
+function written(data: unknown): string {
+  if (typeof data !== "object" || data === null) return JSON.stringify(data) ?? "null";
+  let s = writtenOf.get(data);
+  if (s === undefined) {
+    s = JSON.stringify(data) ?? "null";
+    writtenOf.set(data, s);
+  }
+  return s;
 }
 
 // What saving a flow would record: the structure plus each node's position. Selection, drag
