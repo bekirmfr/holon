@@ -1901,6 +1901,8 @@ td .hl-flow__button, .hl-flows__do .hl-flow__button, .hl-flow__section > h2 .hl-
 .hl-work--text-ahead .hl-canvas__flow .react-flow__panel.bottom.right,
 .hl-work--text-ahead .hl-palette,
 .hl-work--text-ahead .hl-inspector,
-.hl-work--text-ahead .hl-settings { pointer-events: none; }
+.hl-work--text-ahead .hl-settings { pointer-events: none !important; }
+/* !important: React Flow writes pointer-events on each node itself (inline), so without it a
+   node's own fields still took a click and what was typed there (seen live, 2026-12-05). */
 /* Under the canvas pane's head (32px), whose switches it must not cover. */
 .hl-behind { position: absolute; z-index: 6; top: 42px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 11.5px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-line, var(--border)); border-radius: 999px; pointer-events: none; }
