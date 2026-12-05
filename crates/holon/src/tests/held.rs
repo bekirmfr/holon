@@ -258,7 +258,28 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         for (method, url) in changes("broken") {
             held_refusal(route(&state, &req_as(&ada, method, &url, b"{}".to_vec())), &format!("{method} {url}"));
         }
+        // What names it in its body, or is the server's own: a preview of a deploy over it, its
+        // keys forgotten (refused: it is deployed) or rotated, the policy read again. Whatever
+        // each answers, its files and its record are compared below.
+        let preview = serde_json::json!({ "slug": "broken", "unit": kept["unit"] });
+        let _ = route(&state, &req_as(&ada, "POST", "/deploy/preview", serde_json::to_vec(&preview).unwrap()));
+        let forgotten = route(&state, &req_as(&ada, "POST", "/admin/keys/forget", br#"{"slug":"broken"}"#.to_vec()));
+        assert_eq!(forgotten.status_code, 409, "{what}: its keys were forgotten while it is deployed, held");
+        let rotate = serde_json::json!({ "scope": crate::at_rest::deployment("broken") });
+        let _ = route(&state, &req_as(&ada, "POST", "/admin/keys/rotate", serde_json::to_vec(&rotate).unwrap()));
+        let _ = route(&state, &req_as(&ada, "POST", "/permissions/reload", b"{}".to_vec()));
+        held(&state);
         state.access = open;
+        // Its removal under way (the deployments file being written without it): its name is
+        // still its own, so no deploy takes it before what was its own is cleared; and the file
+        // is written without it.
+        state.deployments.lock().unwrap().get_mut("broken").unwrap().held.as_mut().unwrap().removing = true;
+        held_refusal(deploy_answer(&state, &text, false), "a deploy as it is being removed");
+        assert_eq!(route(&state, &req("DELETE", "/deployments/broken", vec![])).status_code, 409, "{what}: removed twice at once");
+        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        assert!(records(&state).iter().all(|r| r["slug"] != "broken"), "{what}: being removed, and its record is written");
+        state.deployments.lock().unwrap().get_mut("broken").unwrap().held.as_mut().unwrap().removing = false;
+        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
         held_refusal(deploy_answer(&state, &text, false), "a deploy over it");
         // Its port is its own while its unit says which: no other deployment is given it.
         // (Another unit than its own: staging its very unit again would put it back in the store.)

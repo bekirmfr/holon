@@ -34,6 +34,8 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         .lock()
         .unwrap()
         .iter_mut()
+        // One being removed (`Held::removing`) is in the table still, and not in the file.
+        .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
         .map(|(slug, dep)| {
             // One held: its record as the file had it, whatever of it this server reads.
             if let Some(held) = &dep.held {
@@ -266,6 +268,11 @@ pub(crate) struct Held {
     /// The port its unit serves, where its unit can still be read from the store (not when the
     /// unit is what can't be loaded): no other deployment takes it meanwhile (deploy.rs).
     pub(crate) port: Option<u16>,
+    /// Its removal is under way (`deploy::remove_held`): its record is left out of what a save
+    /// writes, while it stays in the table, held, until the file is written without it and what
+    /// was its own is cleared. So its name is never another's meanwhile: a deploy under it is
+    /// refused as any change is, and the removal's clean-up can only be clearing its own.
+    pub(crate) removing: bool,
 }
 
 /// A record read from the file's JSON, with the room one holding a waiting run's values nested as
@@ -288,8 +295,9 @@ fn refused_as_held(error: String) -> Response {
 }
 
 /// The answer to a request that would change `slug` while it is held; none if it isn't held (or
-/// isn't there). Why and where are its `attention`, shown to whoever may see it, not said here:
-/// this answers before the request's own check of who asks.
+/// isn't there). Asked after the route's own rule let the caller in (`Access::admit`, by can.rs's
+/// `ROUTES`, before any request is routed): one who may not make the change is refused for that,
+/// and doesn't learn it is held. Why and where are its `attention`, shown to whoever may see it.
 pub(crate) fn refuse_change(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) -> Option<Response> {
     deployments
         .lock()
@@ -445,7 +453,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         deployed_at,
         agents_propose_off: record.as_ref().is_some_and(|r| r.agents_propose_off),
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
-        held: Some(Held { why, record: raw, port }),
+        held: Some(Held { why, record: raw, port, removing: false }),
     }
 }
 

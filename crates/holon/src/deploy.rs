@@ -1898,7 +1898,11 @@ pub(crate) fn handle_delete_deployment(
 /// starts on no file of the old one.
 ///
 /// All of it or none: a file that can't be moved, or a deployments file that can't be written
-/// without it, puts back what was moved and leaves it held, in the table and on disk. A removal
+/// without it, puts back what was moved and leaves it held, in the table and on disk. (Between
+/// the two, another request's save writes the file without it too; if this one's then fails, the
+/// file lacks it until the next save that goes through, which writes it again. One lock over the
+/// removal and its save would close that, and `persist_deployments` takes the table's lock
+/// itself, for the reasons it gives.) A removal
 /// half done would start, the next time, as a deployment with no log (run 0 again, on its old
 /// state) or no state. It needn't be stopped first: it runs nothing.
 fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_path: &Place, slug: &str, sees_data: bool) -> Response {
@@ -1935,10 +1939,13 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
         // Said in full to the admin (stderr, above); here, that a person must look.
         false => err(500, format!("{why}, so {slug:?} isn't removed, and {} of its files couldn't be put back from where they were being moved: an admin puts them back by hand before the server starts again (the server's output names them)", left.len())),
     };
-    let (removed, moved) = {
+    // It stays in the table, held, until the file is written without it and what was its own is
+    // cleared (`Held::removing`): its name can't be deployed meanwhile, so nothing cleared below
+    // is ever a new deployment's (the race `handle_delete_deployment` clears under its lock for).
+    let moved = {
         let mut table = deployments.lock().unwrap();
-        let Some(held) = table.get(slug).and_then(|dep| dep.held.as_ref()) else {
-            return err(409, format!("{slug:?} changed while it was being removed: ask again"));
+        let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()).filter(|held| !held.removing) else {
+            return err(409, format!("{slug:?} changed while it was being removed (or is being removed already): ask again"));
         };
         let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
         if let Some(aside) = &aside {
@@ -1960,21 +1967,22 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
                 return not_removed("its files couldn't be moved aside", put_back(&moved, aside));
             }
         }
-        let Some(dep) = table.remove(slug) else { return err(404, format!("no deployment {slug:?}")) };
-        (dep, moved)
+        held.removing = true;
+        moved
     };
-    // The file without it, before anything of it is forgotten: one that can't be written still
-    // names it, and the next start would find it there with none of its files.
-    if let Err(e) = persist_deployments(deployments_path, deployments) {
-        let mut table = deployments.lock().unwrap();
-        if table.contains_key(slug) {
-            // Its name was deployed again meanwhile: that one stays, and this one's files stay aside.
-            return err(500, format!("{slug:?} is removed and deployed again since, but {e}"));
+    // The file without it. One that can't be written still names it: it is held again, its files
+    // back, and the next save writes its record as before.
+    let saved = persist_deployments(deployments_path, deployments);
+    let mut table = deployments.lock().unwrap();
+    if let Err(e) = saved {
+        if let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()) {
+            held.removing = false;
         }
-        table.insert(slug.to_string(), removed);
         let left = aside.as_deref().map(|aside| put_back(&moved, aside)).unwrap_or_default();
         return not_removed(&e, left);
     }
+    let Some(removed) = table.remove(slug) else { return err(404, format!("no deployment {slug:?}")) };
+    // Under the table's lock, as any removal clears them: no deployment has its name yet.
     if let Some(arrivals) = deployments_path.beside("arrivals") {
         let _ = std::fs::remove_file(PathBuf::from(arrivals).join(format!("{slug}.json")));
     }
@@ -1986,6 +1994,7 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
     if let Some(log) = &log {
         crate::failing::note_file(deployments_path, recorder::RUNS_UNREAD_AT_START, &log.display().to_string(), Ok(()));
     }
+    drop(table);
     let mut answer = serde_json::to_value(deployment_entry(slug, &removed)).unwrap_or_default();
     let data_folder = deployments_path.at().and_then(HostPath::parent);
     let moved = aside.filter(|p| p.exists()).map(|p| match data_folder.as_deref().and_then(|d| p.strip_prefix(d).ok()).filter(|_| !sees_data) {
