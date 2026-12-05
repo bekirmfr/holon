@@ -65,6 +65,20 @@ fn unreadable(file: &Path) {
     std::fs::write(file.join("not-a-log"), b"x").unwrap();
 }
 
+/// A line added to `slug`'s events that is whole but sealed under a key the server's keys don't
+/// have: what a key rotated after `keys.json` was copied leaves. With `only`, in place of every
+/// line it held: what a `keys.json` copied before the deployment was made finds.
+fn events_under_a_key_missing(state: &AppState, slug: &str, only: bool) -> PathBuf {
+    use std::io::Write;
+    let events = log_file(state, slug).with_extension("events.jsonl");
+    let line = crate::at_rest::testing::line_of_missing_key(None) + "\n";
+    if only {
+        std::fs::write(&events, "").unwrap();
+    }
+    std::fs::OpenOptions::new().append(true).open(&events).unwrap().write_all(line.as_bytes()).unwrap();
+    events
+}
+
 /// Every file that is one deployment's own beside the deployments file, with its bytes: its run
 /// log, its sealed segments, its events, its state head.
 fn its_files(state: &AppState, slug: &str) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -183,6 +197,17 @@ const DAMAGES: &[Damage] = &[
         unreadable(&log_file(state, slug));
         log_file(state, slug).display().to_string()
     }, true, true),
+    ("a line of its events is under a key the key file doesn't have", |state, _, slug| events_under_a_key_missing(state, slug, false).display().to_string(), true, true),
+    ("a line of its run log is under a key the key file doesn't have", |state, _, slug| {
+        use std::io::Write;
+        let (seq, head) = {
+            let table = state.deployments.lock().unwrap();
+            table[slug].log.with(|log| (log.next_seq(), log.head().to_string()))
+        };
+        let line = crate::at_rest::testing::line_of_missing_key(Some((seq, &head))) + "\n";
+        std::fs::OpenOptions::new().append(true).open(log_file(state, slug)).unwrap().write_all(line.as_bytes()).unwrap();
+        log_file(state, slug).display().to_string()
+    }, true, true),
 ];
 
 /// **Guards:** `persist::load_deployments` loads each deployment on its own (`load_one`) and holds
@@ -239,6 +264,8 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             assert!(broken.held.is_some() && broken.life.status == Status::Paused && broken.server.is_none() && broken.state.is_none(), "{what}: not held: {:?} {why}", broken.life.status);
             assert!(why.contains(&names), "{what}: its message doesn't name {names}: {why}");
             assert!(why.contains("holon remove broken"), "{what}: its message doesn't say how to remove it: {why}");
+            // A key missing is mended by the key file: moving its file aside loses what it holds.
+            assert!(!what.contains("key") || (why.contains("key file") && !why.contains("move away")), "{what}: {why}");
         };
         held(&state);
         assert_eq!(data_call(&state, "other", "GET", "/hit", "").1, "hit 3", "{what}: the other serves, from its state");
@@ -481,27 +508,27 @@ fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_th
 /// A start, by what the store has of the units the deployments file names: what it is, how many
 /// are deployed, what is done before the start (the server, its store's folder, the deployments'
 /// names), giving the folder of the store the server is then started on, and how many are held
-/// once it has started: none if the start is refused.
-type Start = (&'static str, usize, fn(&AppState, &str, &[String]) -> String, Option<usize>);
+/// once it has started, or how its refusal begins.
+type Start = (&'static str, usize, fn(&AppState, &str, &[String]) -> String, Result<usize, &'static str>);
 
 fn elsewhere(dir: &str) -> String {
     format!("{dir}-elsewhere")
 }
 
 const STARTS: &[Start] = &[
-    ("no deployment, on an empty store", 0, |_, dir, _| elsewhere(dir), Some(0)),
-    ("every one deployed into another store", 3, |_, dir, _| elsewhere(dir), None),
-    ("the only one deployed into another store", 1, |_, dir, _| elsewhere(dir), None),
+    ("no deployment, on an empty store", 0, |_, dir, _| elsewhere(dir), Ok(0)),
+    ("every one deployed into another store", 3, |_, dir, _| elsewhere(dir), Err(persist::WRONG_STORE)),
+    ("the only one deployed into another store", 1, |_, dir, _| elsewhere(dir), Err(persist::WRONG_STORE)),
     // No record's unit was asked for but those the store lacks: the record that doesn't read says
     // nothing of the store.
     ("every one deployed into another store, one's record unread besides", 3, |state, dir, slugs| {
         change_record(state, &slugs[0], |r| r["sessions"] = "not a list".into());
         elsewhere(dir)
-    }, None),
+    }, Err(persist::WRONG_STORE)),
     ("one's unit gone from its store", 3, |state, dir, slugs| {
         std::fs::remove_file(unit_file(dir, state, &slugs[0])).unwrap();
         dir.to_string()
-    }, Some(1)),
+    }, Ok(1)),
     // The store has one of their units, damaged as it is: it is their store.
     ("every one's unit gone from its store but one's, damaged", 3, |state, dir, slugs| {
         std::fs::write(unit_file(dir, state, &slugs[0]), b"damaged").unwrap();
@@ -509,7 +536,7 @@ const STARTS: &[Start] = &[
             std::fs::remove_file(unit_file(dir, state, slug)).unwrap();
         }
         dir.to_string()
-    }, Some(3)),
+    }, Ok(3)),
     // Held for what is their own, each: nothing says the store is another, and a start refused
     // for them is the fault a hold is there to end.
     ("every one's own state file damaged", 3, |state, dir, slugs| {
@@ -517,7 +544,41 @@ const STARTS: &[Start] = &[
             std::fs::write(head_file(state, slug), b"damaged").unwrap();
         }
         dir.to_string()
-    }, Some(3)),
+    }, Ok(3)),
+    // The key file older than every one of them: no line of theirs opens.
+    ("every one's events under a key the key file doesn't have", 3, |state, dir, slugs| {
+        for slug in slugs {
+            events_under_a_key_missing(state, slug, true);
+        }
+        dir.to_string()
+    }, Err(persist::WRONG_KEYS)),
+    ("the only one's events under a key the key file doesn't have", 1, |state, dir, slugs| {
+        events_under_a_key_missing(state, &slugs[0], true);
+        dir.to_string()
+    }, Err(persist::WRONG_KEYS)),
+    // Their keys rotated since the key file was copied: their earlier lines open, the latest not.
+    ("every one's latest events under a key the key file doesn't have", 3, |state, dir, slugs| {
+        for slug in slugs {
+            events_under_a_key_missing(state, slug, false);
+        }
+        dir.to_string()
+    }, Err(persist::WRONG_KEYS)),
+    // The key file has one's keys: it is theirs, older than the other two.
+    ("two's events under a key the key file doesn't have, the third's as they were", 3, |state, dir, slugs| {
+        for slug in &slugs[1..] {
+            events_under_a_key_missing(state, slug, true);
+        }
+        dir.to_string()
+    }, Ok(2)),
+    // Each thing is counted among those that asked for it: the one whose unit is gone never asked
+    // for its keys, and the store has the others' units.
+    ("one's unit gone from its store, the others' events under a key the key file doesn't have", 3, |state, dir, slugs| {
+        std::fs::remove_file(unit_file(dir, state, &slugs[0])).unwrap();
+        for slug in &slugs[1..] {
+            events_under_a_key_missing(state, slug, true);
+        }
+        dir.to_string()
+    }, Err(persist::WRONG_KEYS)),
 ];
 
 /// **Guards:** `persist::load_deployments` refuses the start when the store has none of the units
@@ -531,11 +592,18 @@ const STARTS: &[Start] = &[
 /// answer wherever a deployment's own files are what is wrong, all of them included: refusing
 /// then is one flow's files stopping the rest again.
 ///
-/// **Break:** drop the check after `load_deployments`'s loop (`absent > 0 && there == 0`): the
-/// rows on another store start, every deployment held. Or count a held deployment in
+/// The same rule holds for the key file (`WRONG_KEYS`): one that has none of the keys the
+/// deployments' events are sealed under (older than they are, or another folder's) is no
+/// deployment's own damage either, and the owner chose the refusal there too (2026-12-05); with
+/// the keys of one of them, it is theirs, and the others are held.
+///
+/// **Break:** drop the check after `load_deployments`'s loop (`lacked[i] > 0 && had[i] == 0`): the
+/// rows on another store or under another key file start, every deployment held. Or have
+/// `Problem::new` take a missing key for the file's own damage (`lacked: None`): the key rows
+/// start, and their message says to move the file away. Or count a held deployment in
 /// `failing::health` as nothing: a start with one held answers a bare "ok".
 #[test]
-fn a_start_is_refused_only_when_the_store_has_none_of_the_deployments_units() {
+fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_deployments() {
     for (what, deployed, before, held) in STARTS {
         let dir = unique_temp_path("held-store");
         let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
@@ -553,17 +621,21 @@ fn a_start_is_refused_only_when_the_store_has_none_of_the_deployments_units() {
         let was = kept(&state);
 
         state.store = store_at(&on);
+        // The values in the folder of the store it is started on: none where it isn't made yet.
+        let put = |state: &AppState| std::fs::read_dir(state.store.2.dir().unwrap()).map_or(0, |values| values.count());
+        let values = put(&state);
         let started = load_deployments(&state.deployments_path, &state.store, &state.policy());
         match (started, held) {
-            (Err(refusal), None) => {
-                assert!(refusal.starts_with(persist::WRONG_STORE), "{what}: refused for something else: {refusal}");
-                assert!(refusal.contains(&on) && refusal.contains(&file.display().to_string()), "{what}: it doesn't name the store and the file: {refusal}");
+            (Err(refusal), Err(begins)) => {
+                assert!(refusal.starts_with(begins) && refusal.starts_with(persist::DID_NOT_START), "{what}: refused for something else: {refusal}");
+                assert!(refusal.contains(&file.display().to_string()), "{what}: it doesn't name the deployments file: {refusal}");
+                assert!(*begins != persist::WRONG_STORE || refusal.contains(&on), "{what}: it doesn't name the store: {refusal}");
+                // A key missing is mended by the key file, never by moving a file away.
+                assert!(*begins != persist::WRONG_KEYS || (refusal.contains("key file") && !refusal.contains("away")), "{what}: {refusal}");
                 assert!(was == kept(&state), "{what}: a refused start wrote to a deployment's files");
-                // Its folder of values not made, or made empty.
-                let put = std::fs::read_dir(state.store.2.dir().unwrap()).map_or(0, |values| values.count());
-                assert_eq!(put, 0, "{what}: a refused start wrote to the store it was started on");
+                assert_eq!(put(&state), values, "{what}: a refused start wrote to the store it was started on");
             }
-            (Ok(loaded), Some(held)) => {
+            (Ok(loaded), Ok(held)) => {
                 let now: Vec<bool> = slugs.iter().map(|slug| loaded[slug].held.is_some()).collect();
                 assert_eq!(now.iter().filter(|h| **h).count(), *held, "{what}: held: {now:?}");
                 *state.deployments.lock().unwrap() = loaded;
@@ -578,8 +650,8 @@ fn a_start_is_refused_only_when_the_store_has_none_of_the_deployments_units() {
                     assert_eq!(data_call(&state, slug, "GET", "/hit", "").1, "hit 2", "{what}: {slug}");
                 }
             }
-            (Err(refusal), Some(_)) => panic!("{what}: the server doesn't start: {refusal}"),
-            (Ok(loaded), None) => panic!("{what}: the server started, {} held", loaded.values().filter(|dep| dep.held.is_some()).count()),
+            (Err(refusal), Ok(_)) => panic!("{what}: the server doesn't start: {refusal}"),
+            (Ok(loaded), Err(_)) => panic!("{what}: the server started, {} held", loaded.values().filter(|dep| dep.held.is_some()).count()),
         }
         let at = state.deployments_path.at().unwrap();
         let _ = std::fs::remove_file(at);

@@ -316,26 +316,47 @@ struct Problem {
     /// deployment's alone (its record in the deployments file, its code in the store): moving
     /// that away would take every other deployment's with it.
     fix: String,
-    unit: Unit,
+    /// What of the server's own its load found there before it stopped, in the order a load asks
+    /// ([`Shared::ASKED`]).
+    had: &'static [Shared],
+    /// What of the server's own it stopped for want of, if that is why.
+    lacked: Option<Shared>,
 }
 
-/// What the store said of the unit a record names, as far as its load got: what tells one
-/// deployment's own damage from a server started on another store than its deployments' (none of
-/// their units there, [`load_deployments`]).
+/// What the server holds for every deployment, and each one's load asks of it in turn: what tells
+/// one deployment's own damage from a server started beside the wrong one (a storage folder, a
+/// key file, that aren't its deployments'). No deployment's own file mends that, so a start that
+/// finds one of these lacked by every deployment that asked, and had by none, is refused
+/// ([`load_deployments`]); lacked by some and had by others, those are held and the rest start.
 #[derive(Clone, Copy, PartialEq)]
-enum Unit {
-    /// Its record didn't say which unit to ask for.
-    NotAsked,
-    /// The store has no unit of that hash.
-    Absent,
-    /// The store has it, readable or not.
-    There,
+enum Shared {
+    /// The unit its record names, in the store.
+    Code,
+    /// The keys its events and its run log are sealed under, in `keys.json`.
+    Keys,
+}
+
+impl Shared {
+    /// Each, in the order a load asks: one that stops at the first never asks the second.
+    const ASKED: [Shared; 2] = [Shared::Code, Shared::Keys];
 }
 
 impl Problem {
-    /// A problem found once the store had the deployment's unit.
+    /// A problem found once the store had the deployment's unit. One whose reason is a key
+    /// `keys.json` doesn't have (whatever of its own was being opened: `RESTORE_KEYS`, said by
+    /// whoever found it) is the key file's, not that file's: moving the file aside would lose
+    /// what it holds, so it says to put the key file back, and never to move anything away.
     fn new(what: impl Into<String>, at: impl std::fmt::Display) -> Problem {
-        Problem { what: what.into(), fix: format!("repair or move away {at}"), unit: Unit::There }
+        let what = what.into();
+        match what.split_once(crate::at_rest::RESTORE_KEYS) {
+            Some((found, rest)) => Problem {
+                what: format!("{}{rest}", found.trim_end().trim_end_matches(':')),
+                fix: format!("put back the key file that goes with this data folder{}", keys_at()),
+                had: &[Shared::Code],
+                lacked: Some(Shared::Keys),
+            },
+            None => Problem { what, fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None },
+        }
     }
 
     /// The same, fixed another way than by repairing or moving away a file of its own.
@@ -343,9 +364,14 @@ impl Problem {
         Problem { fix, ..self }
     }
 
-    /// The same, found with the store having said `unit` of its unit.
-    fn with_unit(self, unit: Unit) -> Problem {
-        Problem { unit, ..self }
+    /// The same, found before the store was asked for its unit.
+    fn before_its_code(self) -> Problem {
+        Problem { had: &[], ..self }
+    }
+
+    /// The same, found by the store not having its unit.
+    fn for_want_of_its_code(self) -> Problem {
+        Problem { had: &[], lacked: Some(Shared::Code), ..self }
     }
 
     /// What its deployment says while it is held.
@@ -403,8 +429,15 @@ pub(crate) fn load_deployments(
     let records: Vec<serde_json::Value> = crate::wire::read_json(&bytes)
         .map_err(|e| format!("{file:?} is not valid deployment JSON: {e}"))?;
 
-    // How many of the units the records name the store has, and how many it doesn't.
-    let (mut there, mut absent) = (0usize, 0usize);
+    // Of each thing the server holds for them all: how many deployments' loads found it there,
+    // and how many stopped for want of it.
+    let (mut had, mut lacked) = ([0usize; Shared::ASKED.len()], [0usize; Shared::ASKED.len()]);
+    let mut count = |had_these: &[Shared], lacked_this: Option<Shared>| {
+        for (i, shared) in Shared::ASKED.iter().enumerate() {
+            had[i] += usize::from(had_these.contains(shared));
+            lacked[i] += usize::from(lacked_this == Some(*shared));
+        }
+    };
     let mut said = Vec::new();
     for raw in records {
         // A record is held by its name: one with none (or another's) can't be, and a start
@@ -417,16 +450,13 @@ pub(crate) fn load_deployments(
         }
         match load_one(path, file, store, policy, &slug, &raw) {
             Ok(Some(dep)) => {
-                there += 1;
+                count(&Shared::ASKED, None);
                 loaded.insert(slug, dep);
             }
-            Ok(None) => there += 1,
+            // Not loaded for having no handler: its unit read, its events and log not opened.
+            Ok(None) => count(&[Shared::Code], None),
             Err(problem) => {
-                match problem.unit {
-                    Unit::There => there += 1,
-                    Unit::Absent => absent += 1,
-                    Unit::NotAsked => {}
-                }
+                count(problem.had, problem.lacked);
                 let why = problem.said(&slug);
                 said.push(format!("holon: flow {slug:?}: {why}"));
                 let port = port_of(store, &raw);
@@ -434,12 +464,17 @@ pub(crate) fn load_deployments(
             }
         }
     }
-    // Not one of the units asked for is there: this isn't the store these were deployed into (a
-    // wrong --store, an emptied folder), which no deployment's own file mends. Holding them all
-    // would be a server that listens and runs nothing; refused, the mistake is plain where the
-    // server was started. Nothing of any was opened: each stopped at its unit.
-    if absent > 0 && there == 0 {
-        return Err(wrong_store(absent, store, file));
+    // Something the server holds for them all was there for none that asked: this isn't the
+    // store these were deployed into (a wrong --store, an emptied folder), or not the key file
+    // they were sealed under (one older than they are, another folder's), which no deployment's
+    // own file mends. Holding them all would be a server that listens and runs nothing; refused,
+    // the mistake is plain where the server was started. Nothing of any was opened to be written:
+    // each stopped at its unit, or at its events (a run log is opened only by a load that ends
+    // well, which counts its keys as there).
+    for (i, shared) in Shared::ASKED.iter().enumerate() {
+        if lacked[i] > 0 && had[i] == 0 {
+            return Err(not_started(*shared, lacked[i], store, file));
+        }
     }
     for line in said {
         eprintln!("{line}");
@@ -447,19 +482,42 @@ pub(crate) fn load_deployments(
     Ok(loaded)
 }
 
-/// What a start is refused with when the store has none of the `absent` units the deployments
-/// file names.
-fn wrong_store(absent: usize, store: &SharedStore, file: &HostPath) -> String {
-    let at = store.2.dir().and_then(|values| values.parent()).map_or("this server's storage, which is kept in memory only".to_string(), |dir| dir.display().to_string());
-    let (flows, are) = if absent == 1 { ("The flow listed in".to_string(), "is not") } else { (format!("None of the {absent} flows listed in"), "are") };
-    format!(
-        "{WRONG_STORE}. {flows} {file} {are} in {at}. Nothing was started and nothing was changed. Start it again with the right storage folder (--store). If that folder is lost, move {file} away to start with no flows.",
-        file = file.display()
-    )
+/// What a start is refused with when `lacked` deployments stopped for want of `shared` and none
+/// had it.
+fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPath) -> String {
+    let file = file.display();
+    let flows = |one: &str, none: &str| if lacked == 1 { format!("The flow listed in {file} {one}") } else { format!("None of the {lacked} flows listed in {file} {none}") };
+    match shared {
+        Shared::Code => {
+            let at = store.2.dir().and_then(|values| values.parent()).map_or("this server's storage, which is kept in memory only".to_string(), |dir| dir.display().to_string());
+            format!(
+                "{WRONG_STORE}. {} {at}. Nothing was started and nothing was changed. Start it again with the right storage folder (--store). If that folder is lost, move {file} away to start with no flows.",
+                flows("is not in", "are in")
+            )
+        }
+        Shared::Keys => format!(
+            "{WRONG_KEYS}. {} with {}. Nothing was started and nothing was changed. Put back the key file that goes with this data folder and start it again. If a backup folder was chosen, it keeps a copy named {}.",
+            flows("can't be opened", "can be opened"),
+            crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| format!("the key file {}", path.display())),
+            crate::at_rest::BACKUP_KEYS
+        ),
+    }
 }
+
+/// Where the server's key file is, as words after what names it: nothing for keys kept in memory.
+fn keys_at() -> String {
+    crate::at_rest::keys().file().map_or_else(String::new, |path| format!(" ({})", path.display()))
+}
+
+/// How every refusal of a start for what the server holds for all its deployments begins: what
+/// to do is in the refusal itself, there being no file of a deployment's to fix (main.rs).
+pub(crate) const DID_NOT_START: &str = "The server did not start: ";
 
 /// How the refusal of a start on a store with none of the deployments' units begins.
 pub(crate) const WRONG_STORE: &str = "The server did not start: it was started in the wrong storage folder";
+
+/// How the refusal of a start with a key file that has none of the deployments' keys begins.
+pub(crate) const WRONG_KEYS: &str = "The server did not start: its key file is not the one its flows were saved with";
 
 /// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
 /// and a log and events that open no file. What its record says that this server can read is
@@ -531,9 +589,9 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
     let in_record = || format!("repair its record in {}", file.display());
     {
         let record: DeploymentRecord =
-            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})"), "").fixed_by(in_record()).with_unit(Unit::NotAsked))?;
+            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})"), "").fixed_by(in_record()).before_its_code())?;
         let Some(unit_hash) = parse_hash(&record.unit) else {
-            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit), "").fixed_by(in_record()).with_unit(Unit::NotAsked));
+            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit), "").fixed_by(in_record()).before_its_code());
         };
         // A unit this server doesn't run (core's `validate` refuses it: deployed before a rule it
         // breaks) isn't served: it is loaded paused, saying why, with no handler, its record, runs
@@ -543,7 +601,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
-                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit), "").fixed_by(code_back()).with_unit(Unit::Absent));
+                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit), "").fixed_by(code_back()).for_want_of_its_code());
                 };
                 // A deployment from before every flow was a server (one run by an interval or by
                 // hand, with no handler) isn't loaded: nothing would start it now (Holon is in
