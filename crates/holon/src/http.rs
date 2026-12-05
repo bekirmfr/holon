@@ -259,7 +259,8 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
 
     // "ok", or 503 "not ok: " and what fails, without an error's text, to anyone (failing.rs).
     if method == "GET" && url == "/health" {
-        let (status, says) = crate::failing::health(&state.deployments_path);
+        let held = state.deployments.lock().unwrap().values().filter(|dep| dep.held.is_some()).count();
+        let (status, says) = crate::failing::health(&state.deployments_path, held);
         return Response::text(says).with_status_code(status);
     }
 
@@ -349,6 +350,14 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
     }
 
     if let Some(rest) = url.strip_prefix("/deployments/") {
+        // One held as the server started (persist.rs, `Held`) takes no change, whatever is asked:
+        // only reads of it, and its removal (`DELETE /deployments/<slug>`, below).
+        if method != "GET"
+            && let Some((slug, _)) = rest.split_once('/')
+            && let Some(refused) = crate::persist::refuse_change(&state.deployments, slug)
+        {
+            return refused;
+        }
         if let Some(slug) = rest.strip_suffix("/secrets") {
             return handle_secrets(&state.secrets, &state.deployments, slug, None, method, request, by);
         }
@@ -533,6 +542,9 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
     if let Some(rest) = url.strip_prefix("/trigger/")
         && method == "POST"
     {
+        if let Some(refused) = crate::persist::refuse_change(&state.deployments, rest.split('/').next().unwrap_or_default()) {
+            return refused;
+        }
         return match rest.split_once('/') {
             Some((slug, name)) => handle_post_action(&state.store, &state.deployments, &state.deployments_path, slug, name, request, by, &caller),
             None => unnamed_action(&state.deployments, rest),

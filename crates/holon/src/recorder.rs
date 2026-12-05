@@ -2436,6 +2436,11 @@ impl LogCell {
     /// landed (spools.rs).
     pub fn kept_runs(&self) -> KeptRuns {
         let mut kept = KeptRuns::default();
+        // A log refused holds runs this can't read: none is taken as not there.
+        if let Some(why) = self.with(|log| log.refused().map(String::from)) {
+            kept.unread = Some(why);
+            return kept;
+        }
         let read = self.with(|log| log.its_lines()).each_kept(|e| {
             kept.runs.insert(e.run_id, e.error.is_none() && e.parked.is_empty());
         });
@@ -2732,6 +2737,12 @@ impl Log {
         let mut log = Log::open_retaining(None, self.keep, self.max_age_ms);
         log.refused = Some(why);
         log
+    }
+
+    /// The log of a deployment held as the server started (persist.rs, `Held`): refused for `why`
+    /// with no file opened, so nothing of its file is read, numbered over, cut or written.
+    pub fn held(why: String) -> Log {
+        Log::open(None).refuse(why)
     }
 
     /// Why its file isn't read or written, if it isn't: a line or segment whose key `keys.json`

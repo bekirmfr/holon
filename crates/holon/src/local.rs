@@ -180,15 +180,21 @@ fn run_files(dir: &Path) -> Vec<(PathBuf, RunFile)> {
 }
 
 /// Whether a holon answers at `server`: `Some(true)` it does (a 503 "not ok" is one that can't
-/// write something, failing.rs), `Some(false)` nothing listens there (the run file is stale),
+/// write something, failing.rs; either may go on to say how many deployments are held), `Some(false)` nothing listens there (the run file is stale),
 /// `None` something else is in the way (it may be busy).
 fn answers(server: &str) -> Option<bool> {
     match ureq::get(&format!("{server}/health")).timeout(Duration::from_secs(3)).call() {
-        Ok(r) => Some(r.into_string().is_ok_and(|b| b.trim() == "ok")),
+        Ok(r) => Some(r.into_string().is_ok_and(|b| is_ok(&b))),
         Err(ureq::Error::Status(503, r)) => r.into_string().is_ok_and(|b| b.starts_with(crate::failing::NOT_OK)).then_some(true),
         Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ConnectionFailed => Some(false),
         Err(_) => None,
     }
+}
+
+/// Whether `/health`'s 200 `body` is a holon's: "ok", alone or with what it says after.
+pub(crate) fn is_ok(body: &str) -> bool {
+    let body = body.trim();
+    body.strip_prefix(crate::failing::OK).is_some_and(|rest| rest.is_empty() || rest.starts_with(','))
 }
 
 /// `--server` as given: a port alone (`7401`, on this machine), `host:port`, or a URL. A host
