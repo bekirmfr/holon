@@ -6,7 +6,7 @@
 //! from each row down to the last row it feeds. The editor draws the same graph (`holon_graph`, in
 //! holon-wasm), so the terminal and the web can't draw a flow differently.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -175,9 +175,23 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
 
     // Each node to its block and statement (none: the block's trigger).
     let doc = &lowered.doc;
+    // The nodes by id, and the wires into and out of each node in the wires' order, gathered
+    // once: looked for in every node and wire per row and per part, a large flow's graph took time
+    // that grew with its nodes times its wires. A node's id is its own (the builder's `next_id`),
+    // so the first node of an id, which `find` gave, is also the one `any` tested.
+    let mut node_of: HashMap<&str, &crate::canvas::Node> = HashMap::new();
+    for n in &doc.nodes {
+        node_of.entry(n.id.as_str()).or_insert(n);
+    }
+    let mut wires_into: HashMap<&str, Vec<&crate::canvas::Wire>> = HashMap::new();
+    let mut wires_from: HashMap<&str, Vec<&crate::canvas::Wire>> = HashMap::new();
+    for w in &doc.edges {
+        wires_into.entry(w.target.as_str()).or_default().push(w);
+        wires_from.entry(w.source.as_str()).or_default().push(w);
+    }
     let mut place: HashMap<&str, (usize, Option<usize>)> = HashMap::new();
-    let into = |id: &str, input: Option<&str>| doc.edges.iter().find(|w| w.target == id && input.is_none_or(|i| w.input() == i)).map(|w| w.source.as_str());
-    let is_coalesce = |id: &str| doc.nodes.iter().any(|m| m.id == id && m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce");
+    let into = |id: &str, input: Option<&str>| wires_into.get(id).and_then(|ws| ws.iter().find(|w| input.is_none_or(|i| w.input() == i))).map(|w| w.source.as_str());
+    let is_coalesce = |id: &str| node_of.get(id).is_some_and(|m| m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce");
     // Each `uncaught` end, with the `coalesce`s that join the failures it takes, the first first.
     let ends: Vec<(&str, Vec<&str>, Option<&str>)> = doc
         .nodes
@@ -202,11 +216,17 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             (n.id.as_str(), joins, from)
         })
         .collect();
+    // Every join of every end, and those with the ends themselves, as sets: asked of each node.
+    let joined: HashSet<&str> = ends.iter().flat_map(|(_, joins, _)| joins.iter().copied()).collect();
+    let moved_ids: HashSet<&str> = ends.iter().map(|(end, _, _)| *end).chain(joined.iter().copied()).collect();
+    // Whether each block's statements start in the text's order, so that a position lies in at
+    // most one statement's stretch: the last that starts at or before it.
+    let ordered: Vec<bool> = all.iter().map(|block| block.body.windows(2).all(|w| (w[0].span.start.line, w[0].span.start.col) <= (w[1].span.start.line, w[1].span.start.col))).collect();
     for n in &doc.nodes {
         // The end a handler gives its failure outside a `try` (S2 2f) is no statement's, and not
         // what starts its runs: it is placed below, with the failing line, and so are the joins
         // of its failures where several steps can fail (their span is the handler's).
-        if n.is_template("uncaught") || ends.iter().any(|(_, joins, _)| joins.contains(&n.id.as_str())) {
+        if n.is_template("uncaught") || joined.contains(n.id.as_str()) {
             continue;
         }
         let Some(span) = lowered.spans.get(&n.id) else { continue };
@@ -215,7 +235,17 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             // A statement is its stretch of the text, up to the next one: a `const`'s span is
             // its name alone.
             let stretch = |s: usize| Span { start: block.body[s].span.start, end: block.body.get(s + 1).map_or(block.span.end, |n| n.span.start) };
-            if let Some(s) = (0..block.body.len()).find(|&s| inside(p, stretch(s))) {
+            // The first stretch holding `p`. Where the statements start in order, the stretches
+            // before the last one starting at or before `p` end at or before it, and those after
+            // start past it, so that one is the only one that can: found by halving, not by
+            // trying each statement of each block for each node. Out of order, each is tried.
+            let s = if ordered[b] {
+                let k = block.body.partition_point(|st| (st.span.start.line, st.span.start.col) <= (p.line, p.col));
+                k.checked_sub(1).filter(|&s| inside(p, stretch(s)))
+            } else {
+                (0..block.body.len()).find(|&s| inside(p, stretch(s)))
+            };
+            if let Some(s) = s {
                 return Some((b, Some(s)));
             }
             inside(p, block.span).then_some((b, None))
@@ -234,14 +264,22 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             }
         }
     }
+    // The nodes of each place (a block's trigger, or one of its statements), in the nodes' order:
+    // gathered once, not by a walk of every node per block and per statement.
+    let mut at_place: HashMap<(usize, Option<usize>), Vec<&str>> = HashMap::new();
+    for n in &doc.nodes {
+        if let Some(&at) = place.get(n.id.as_str()) {
+            at_place.entry(at).or_default().push(n.id.as_str());
+        }
+    }
     let name_of = |id: &str| lowered.names.get(id).cloned().unwrap_or_else(|| id.to_string());
     let part_of = |id: &str| -> Option<Part> {
-        let n = doc.nodes.iter().find(|n| n.id == id)?;
+        let n = *node_of.get(id)?;
         let params = n.data.params.iter().filter_map(|p| match p {
             WParam::Frozen { name, value } if !value.is_empty() => Some((name.clone(), value.clone())),
             _ => None,
         });
-        let inputs = doc.edges.iter().filter(|w| w.target == id).map(|w| (w.input().to_string(), format!("{}.{}", name_of(&w.source), w.output())));
+        let inputs = wires_into.get(id).into_iter().flatten().map(|w| (w.input().to_string(), format!("{}.{}", name_of(&w.source), w.output())));
         Some(Part { name: name_of(id), leaf: n.data.name.clone(), params: params.collect(), inputs: inputs.collect() })
     };
     let effectful = |leaf: &str| leaf.starts_with("http") || leaf.starts_with("db_") || leaf == "await" || leaf == "approval" || leaf == "respond";
@@ -253,14 +291,14 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
         // The rows' keys: the trigger, then each statement (or each node of it).
         let mut rows: Vec<Row> = vec![];
         let mut row_of: HashMap<&str, usize> = HashMap::new();
-        let trigger: Vec<&str> = doc.nodes.iter().map(|n| n.id.as_str()).filter(|id| place.get(id) == Some(&(b, None))).collect();
+        let trigger: Vec<&str> = at_place.get(&(b, None)).cloned().unwrap_or_default();
         let head_line = block.span.start.line;
         let parts: Vec<Part> = trigger.iter().filter_map(|id| part_of(id)).collect();
         rows.push(Row {
             line: head_line,
             last: head_line,
             name: block.title.clone(),
-            does: trigger.iter().filter_map(|id| doc.nodes.iter().find(|n| n.id == *id)).map(|n| n.data.name.clone()).collect::<Vec<_>>().join(", "),
+            does: trigger.iter().filter_map(|id| node_of.get(id)).map(|n| n.data.name.clone()).collect::<Vec<_>>().join(", "),
             text: block.title.clone(),
             mark: whole(head_line),
             head: true,
@@ -275,7 +313,7 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             row_of.insert(id, 0);
         }
         for (s, stmt) in block.body.iter().enumerate() {
-            let ids: Vec<&str> = doc.nodes.iter().map(|n| n.id.as_str()).filter(|id| place.get(id) == Some(&(b, Some(s)))).collect();
+            let ids: Vec<&str> = at_place.get(&(b, Some(s))).cloned().unwrap_or_default();
             if ids.is_empty() {
                 continue;
             }
@@ -283,7 +321,7 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             // The failure's end and its joins, placed on the row from elsewhere, are written at
             // the handler's span: they don't stretch the row to the handler's end (where the
             // cursor on a line below would select this row).
-            let moved = |id: &&str| ends.iter().any(|(end, joins, _)| end == id || joins.contains(id));
+            let moved = |id: &&str| moved_ids.contains(*id);
             let end = ids.iter().filter(|id| !moved(id)).filter_map(|id| lowered.spans.get(*id)).map(|s| s.end).chain([stmt.span.end]).max_by_key(|p| (p.line, p.col)).unwrap_or(stmt.span.end);
             let last = if end.col == 1 && end.line > stmt.span.start.line { end.line - 1 } else { end.line };
             let name = match &stmt.kind {
@@ -309,7 +347,7 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
                 },
             };
             let bind = matches!(stmt.kind, StmtKind::Bind { .. });
-            let leaves = |of: &[&str]| -> Vec<String> { of.iter().filter_map(|id| doc.nodes.iter().find(|n| n.id == *id)).map(|n| n.data.name.clone()).collect() };
+            let leaves = |of: &[&str]| -> Vec<String> { of.iter().filter_map(|id| node_of.get(id)).map(|n| n.data.name.clone()).collect() };
             let effect = !bind || leaves(&ids).iter().any(|l| effectful(l));
             // A route's answer when its value is absent, where the statement says one: unsaid, it
             // is the 404 every answer has.
@@ -345,7 +383,8 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             // left out (`wait_holds`: it is what follows the wait, not what the wait does), and a
             // route's chain past a step that can fail (`chain_steps`: what follows the step).
             let shown: Vec<&str> = ids.iter().copied().filter(|id| !holds.contains(id) && !chain.contains(id)).collect();
-            let roots: Vec<&str> = shown.iter().copied().filter(|id| !doc.edges.iter().any(|w| w.source == *id && shown.contains(&w.target.as_str()))).collect();
+            let shown_set: HashSet<&str> = shown.iter().copied().collect();
+            let roots: Vec<&str> = shown.iter().copied().filter(|id| !wires_from.get(id).is_some_and(|ws| ws.iter().any(|w| shown_set.contains(w.target.as_str())))).collect();
             for id in &ids {
                 row_of.insert(id, rows.len());
             }
@@ -369,9 +408,11 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
         // The wires between rows, each once, in the order the rows come.
         let mut from: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut outside: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        // A wait's hold reads the action's input, or the hold before: its wires are no row's.
-        for w in doc.edges.iter().filter(|w| !holds.contains(w.source.as_str()) && !holds.contains(w.target.as_str())) {
-            let Some(&t) = row_of.get(w.target.as_str()) else { continue };
+        // A wait's hold reads the action's input, or the hold before: its wires are no row's. Only
+        // the wires into this band's nodes are looked at (`wires_into`), not every wire of the flow
+        // per band; the order they come in doesn't matter, each row's lists are sorted below.
+        let into_band = row_of.iter().flat_map(|(&id, &t)| wires_into.get(id).into_iter().flatten().map(move |w| (w, t)));
+        for (w, t) in into_band.filter(|(w, _)| !holds.contains(w.source.as_str()) && !holds.contains(w.target.as_str())) {
             match row_of.get(w.source.as_str()) {
                 Some(&s) if s != t => from.entry(t).or_default().push(s),
                 Some(_) => {}

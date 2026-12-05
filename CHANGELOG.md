@@ -18,6 +18,12 @@
   a flow reads and writes back is unchanged, byte for byte. Who notices: anyone with a large
   flow; small flows were already quick.
 
+  The flow's graph (the statements view of the web canvas and the review page, and the Graph
+  section and editor tab of `holon editor`) was worked out the same way, searching every step
+  and wire for each question: the same 23,000-step flow took about a minute to draw. Now its
+  steps and wires are looked up through indexes made once, and each handler reads only its own
+  wires; it draws in about half a second. What the graph shows is unchanged.
+
 ## 0.1.0-rc.39
 
 - **The editor shows a run's large values in part.** A run's page put every value whole on the

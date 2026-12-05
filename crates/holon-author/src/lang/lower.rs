@@ -95,10 +95,27 @@ pub(crate) fn wait_holds<'d>(doc: &'d FlowDocument, names: &BTreeMap<String, Str
 /// what a line gave is never one of them: on a step's line a link would stand for what the step
 /// gave (explain), and it isn't what the statement does (the graph's row).
 pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
-    let into = |id: &str, input: &str| doc.edges.iter().find(|w| w.target == id && w.input() == input);
-    let node = |id: &str| doc.nodes.iter().find(|n| n.id == id && n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str());
-    let feeds = |id: &str| doc.edges.iter().filter(|w| w.source == id).count();
-    let composite = |id: &str| doc.nodes.iter().any(|n| n.id == id && matches!(n.data.body, PlacedBody::Composite { .. }));
+    // The nodes by id, the wires into each node in the wires' order, and how many wires leave each
+    // node, gathered once: looked for in every node and wire per question, as they were, a large
+    // flow's chain took time that grew with its nodes times its nodes. A node's id is its own
+    // (the builder's `next_id`), so the one node of an id is the first and any of them.
+    let mut by_id: HashMap<&str, &crate::canvas::Node> = HashMap::new();
+    for n in &doc.nodes {
+        by_id.entry(n.id.as_str()).or_insert(n);
+    }
+    let mut wires_into: HashMap<&str, Vec<&crate::canvas::Wire>> = HashMap::new();
+    let mut leaving: HashMap<&str, usize> = HashMap::new();
+    for w in &doc.edges {
+        wires_into.entry(w.target.as_str()).or_default().push(w);
+        *leaving.entry(w.source.as_str()).or_default() += 1;
+    }
+    let into = |id: &str, input: &str| wires_into.get(id).and_then(|ws| ws.iter().copied().find(|w| w.input() == input));
+    let node = |id: &str| by_id.get(id).filter(|n| n.data.body == PlacedBody::Primitive).map(|n| n.data.name.as_str());
+    // How many wires leave a node. The `feeds(n) == 1` checks below are defensive: every `not` and
+    // `has_value` lowering makes over a failure or a link is made fresh, one wire in and one out
+    // (`link`, `tie`, `stmt_tied`), so no text reaches them with a count other than one.
+    let feeds = |id: &str| leaving.get(id).copied().unwrap_or(0);
+    let composite = |id: &str| by_id.get(id).is_some_and(|n| matches!(n.data.body, PlacedBody::Composite { .. }));
     let failed_out = |w: Option<&crate::canvas::Wire>| w.is_some_and(|w| w.output() == FAILED && (node(&w.source).is_some_and(|n| holon_core::fails_with(n, true)) || composite(&w.source)));
     let mut steps = HashSet::new();
     for g in doc.nodes.iter().filter(|n| node(&n.id) == Some("guard")) {
@@ -109,7 +126,7 @@ pub(crate) fn chain_steps(doc: &FlowDocument) -> HashSet<&str> {
         }
     }
     // A tie held to the chain, `when(has_value(link), v)` (`stmt_tied`).
-    let links: Vec<&str> = steps.iter().copied().filter(|id| node(id) == Some("guard")).collect();
+    let links: HashSet<&str> = steps.iter().copied().filter(|id| node(id) == Some("guard")).collect();
     for g in doc.nodes.iter().filter(|n| node(&n.id) == Some("guard")) {
         if let Some(has) = into(&g.id, "cond").map(|w| w.source.as_str()).filter(|n| node(n) == Some("has_value") && feeds(n) == 1)
             && into(has, "value").is_some_and(|w| links.contains(&w.source.as_str()))
