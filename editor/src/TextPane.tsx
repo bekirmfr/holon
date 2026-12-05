@@ -297,6 +297,8 @@ const TYPE = { keyword: "keyword", function: "function", variable: "variable", m
 type Offered = { label: string; kind: keyof typeof TYPE; detail: string; doc: string | null };
 
 async function complete(ctx: CompletionContext): Promise<CompletionResult | null> {
+  // A text that takes no edit offers nothing to put in it.
+  if (ctx.state.readOnly) return null;
   const word = ctx.matchBefore(/[A-Za-z_][A-Za-z0-9_]*/);
   const afterDot = ctx.state.sliceDoc(ctx.pos - 1, ctx.pos) === ".";
   if (!word && !afterDot && !ctx.explicit) return null;

@@ -186,8 +186,9 @@ type Lane = { name: LaneName; worker: Worker | null; queue: Job[]; running: Job 
  *  `hangMinMs`, `hangTimes`: a request with no answer after the longer of `hangMinMs` and
  *  `hangTimes` times what it was expected to take is given up (its worker ended), so nothing
  *  waits on it for ever. Long on purpose: the slowest honest request seen (a very large flow's
- *  statement graph) took minutes, and is expected to. */
-export const LIMITS = { idleEndMs: 60_000, hangMinMs: 180_000, hangTimes: 10 };
+ *  statement graph) took minutes, and is expected to. `hangMaxMs`: the most a first try is
+ *  given, whatever it was expected to take. Given up, the same request is given twice as long. */
+export const LIMITS = { idleEndMs: 60_000, hangMinMs: 180_000, hangTimes: 10, hangMaxMs: 1_800_000 };
 const later = (f: () => void, ms: number) => {
   const t = setTimeout(f, ms);
   // Not what keeps a process (a test's) alive.
@@ -412,7 +413,9 @@ function pump(lane: Lane) {
     job.predictedMs = predictMs(job.ask.op, job.size, job.flow);
     workerOf(lane).postMessage({ id: job.id, ask: job.ask });
     unwatch(lane);
-    lane.watch = later(() => gaveUp(lane, job), Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * job.predictedMs) * (patience.get(patienceKey(job)) ?? 1));
+    // Never past `hangMaxMs` at the first try: an estimate out by far (700 minutes was shown for a
+    // large canvas's writing, 2026-12-06) must not turn the limit off.
+    lane.watch = later(() => gaveUp(lane, job), Math.min(LIMITS.hangMaxMs, Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * job.predictedMs)) * (patience.get(patienceKey(job)) ?? 1));
   }
   // The long lane's worker is not kept for nobody.
   if (lane.idle) clearTimeout(lane.idle);
