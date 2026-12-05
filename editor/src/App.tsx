@@ -16,7 +16,6 @@ import {
   useEdgesState,
   useReactFlow,
   useStoreApi,
-  useNodesInitialized,
   addEdge,
   type NodeTypes,
   type Connection,
@@ -192,16 +191,15 @@ function Canvas({
   const dark = useDark();
   const [nodes, setNodes, onNodesChange] = useNodesState<PrimitiveNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const { screenToFlowPosition, getNode, getNodes, getEdges, getViewport, setViewport, fitView: fitDrawn, getInternalNode } =
+  const { screenToFlowPosition, getNode, getNodes, getEdges, getViewport, setViewport, getInternalNode } =
     useReactFlow<PrimitiveNodeType>();
-  // Fitting the view (a trial): the canvas library fits only nodes it has drawn, and only those
+  // Fitting the view: the canvas library fits only nodes it has drawn, and only those
   // in view are drawn, so the fit is worked out here from each node's size, measured or told
   // (canvasSizes.ts). A flow too large to fit at the smallest zoom is shown from its start.
   const fitStore = useStoreApi<PrimitiveNodeType>();
   const fitWaiting = useRef<FitOptions | null>(null);
   const fitView = useCallback(
     (options: FitOptions = {}): Promise<boolean> => {
-      if (DRAW_ALL) return fitDrawn(options);
       const { width, height, minZoom, maxZoom } = fitStore.getState();
       const want = options.nodes ? new Set(options.nodes.map((n) => n.id)) : null;
       // Asked before the flow's nodes are on the canvas (a flow opening): fitted when they are, as
@@ -215,7 +213,7 @@ function Canvas({
       const view = fitOf(want ? getNodes().filter((n) => want.has(n.id)) : getNodes(), width, height, options.minZoom ?? minZoom, options.maxZoom ?? maxZoom, options.padding ?? 0.1, want === null);
       return view ? setViewport(view, { duration: options.duration }) : Promise.resolve(true);
     },
-    [fitDrawn, fitStore, getNodes, setViewport],
+    [fitStore, getNodes, setViewport],
   );
   const hasNodes = nodes.length > 0;
   useEffect(() => {
@@ -227,7 +225,7 @@ function Canvas({
   // with its layout): nothing lays it out, so nothing fitted it, and it stayed at the view its
   // document says (zoom 0: nothing in sight). Fitted whenever nodes are shown at no zoom at all.
   useEffect(() => {
-    if (DRAW_ALL || nodes.length === 0) return;
+    if (nodes.length === 0) return;
     const r = requestAnimationFrame(() => getViewport().zoom === 0 && void fitView({ padding: 0.1 }));
     return () => cancelAnimationFrame(r);
   }, [nodes, getViewport, fitView]);
@@ -383,10 +381,9 @@ function Canvas({
   // typed into an empty one: canvasTidy.compilerLaid) opens tidied, once its nodes are drawn and
   // the tidy can read their sizes, and fitted. Not a step to undo, and not a change: a flow that
   // was saved stays so.
-  // Each node drawn and measured, as it was; with only those in view drawn, a canvas is ready
-  // to be laid out as soon as it has nodes (their sizes told: canvasSizes.ts).
-  const allDrawn = useNodesInitialized();
-  const drawn = DRAW_ALL ? allDrawn : nodes.length > 0;
+  // Only the nodes in view are drawn, so a canvas is ready to be laid out as soon as it has
+  // nodes (their sizes told: canvasSizes.ts).
+  const drawn = nodes.length > 0;
   useEffect(() => {
     if (!drawn || !compilerLaid(nodes)) return;
     const place = (at: Map<string, { x: number; y: number }>) => {
@@ -629,7 +626,7 @@ function Canvas({
 
   // The server this flow declares, derived from the canvas (canvasOps.deriveServer). Recomputed
   // when the canvas's structure changes, not on moves.
-  // A large canvas (trial): what it declares takes seconds to work out, so it is worked out off
+  // A large canvas: what it declares takes seconds to work out, so it is worked out off
   // the page's thread (compiler.ts `requestFacts`), all four facts in one request. Until the
   // answer comes the last ones stay on screen, without a unit and saying why, so nothing deploys
   // or compares against a canvas that is behind.
@@ -1448,7 +1445,7 @@ function Canvas({
     () => {
       const placed = grouped ? decoratedNodes.map((n) => (grouped.positions.has(n.id) ? { ...n, position: grouped.positions.get(n.id)! } : n)) : decoratedNodes;
       // Only the nodes in view are drawn: each is told a size, so none is drawn just to be measured.
-      return DRAW_ALL ? placed : placed.map(sized);
+      return placed.map(sized);
     },
     [grouped, decoratedNodes],
   );
@@ -1608,7 +1605,7 @@ function Canvas({
           nodeTypes={nodeTypes}
           connectionLineStyle={{ stroke: "var(--accent)", strokeWidth: 1.6 }}
           fitView={false}
-          onlyRenderVisibleElements={!DRAW_ALL}
+          onlyRenderVisibleElements
           // The Grouped level fits a whole flow of many statements, to be zoomed into.
           minZoom={grouped ? 0.08 : 0.4}
           maxZoom={2}
@@ -2154,17 +2151,8 @@ type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record
 const NOTHING_DERIVED: DerivedServer = { endpoints: [], clocks: [], files: [], mails: [], feeds: [], queues: [], websockets: [], actions: [], errors: [], serverHash: null, trace: {} };
 const NO_MARKS: Record<string, string[]> = {};
 
-/** A trial's switch (`localStorage["holon.trial.drawAll"] = "1"`): every node and wire is drawn,
- *  in view or not, as it was before the trial. For measuring one way against the other. */
 /** A canvas being laid out is not shown where the compiler put it (boxes over one another). */
 const LAYING = { opacity: 0 };
-const DRAW_ALL = (() => {
-  try {
-    return localStorage.getItem("holon.trial.drawAll") === "1";
-  } catch {
-    return false;
-  }
-})();
 
 export default function App() {
   return (

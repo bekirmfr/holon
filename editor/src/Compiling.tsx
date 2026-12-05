@@ -13,7 +13,7 @@ import { KINDS, WORDS } from "./compilingWords";
 /** A compile shorter than this is over before it could be read: nothing is shown for it. */
 const SHOW_AFTER_MS = 400;
 /** How often the bar moves on. Not more often: on a canvas of twenty thousand nodes each redraw of
- *  the page, however small the part, took about half a second (measured in the trial). */
+ *  the page, however small the part, took about half a second (measured). */
 const TICK_MS = 1000;
 
 /** "Compiling payments", "Reading the statements of payments": what is done, and the flow it is

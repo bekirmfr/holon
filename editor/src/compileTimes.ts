@@ -70,7 +70,7 @@ export function predictMs(op: string, size: number, flow: string | null): number
   const mine = flow === null ? undefined : last.get(`${op} ${flow}`);
   if (mine) return Math.max(50, mine.ms * (Math.max(size, 1) / mine.size) ** power);
   // What was seen says something only near its own sizes: a 400-character flow's 80 ms, carried
-  // to 900,000 characters by any curve, was out by thousands (seen in the trial).
+  // to 900,000 characters by any curve, was out by thousands (seen on a very large flow).
   const near = load().filter((s) => s.op === op && size <= s.size * REACH && size >= s.size / REACH);
   if (fit && near.length > 0) return Math.max(50, fit.a * Math.max(size, 1) ** fit.b);
   const any = near.sort((a, b) => Math.abs(Math.log(a.size / size)) - Math.abs(Math.log(b.size / size)))[0] ?? DEFAULT;

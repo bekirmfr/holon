@@ -45,7 +45,7 @@ const wireOf = (e: Edge) => `${e.source}\u0000${e.sourceHandle ?? ""}\u0000${e.t
 /** The two documents are one canvas (the canvas was made from this compile, and nothing in it
  *  changed since): each node of `a` is in `b` under its own id with the very same data, and the
  *  wires are the same ones. Then each node is itself, and nothing has to be told apart: for a
- *  large flow the telling apart was seconds (measured in the trial). Null when they differ. */
+ *  large flow the telling apart was seconds (measured). Null when they differ. */
 function sameAsIs(a: Graph, b: Graph): Map<string, string> | null {
   if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return null;
   const inB = new Map(b.nodes.map((n) => [n.id, n]));

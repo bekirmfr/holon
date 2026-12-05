@@ -1,4 +1,4 @@
-// The compiler, asked from the page and run off its thread (a trial; compileWorker.ts).
+// The compiler, asked from the page and run off its thread (compileWorker.ts).
 //
 // - One result per text. Every pane that needs a text compiled (the status tab, the canvas, the
 //   text pane, Problems, a save, a deploy) asks here; the same text (with the same layout) is
@@ -615,7 +615,7 @@ export function compiledNow(text: string): Compiled | undefined {
 const BEHIND = 1;
 
 /** The text's statement graph (holonText.ts's holonGraph), once per text. It reads the whole
- *  flow again (minutes for a very large one, measured in the trial), and only a level of the
+ *  flow again (minutes for a very large one, measured), and only a level of the
  *  canvas waits for it: what a deploy or a save needs goes before it. */
 export function requestGraph<G>(text: string, every = false, opts: Asked = {}): Handle<G> {
   return asked<G>("heavy", { op: "graph", text, every }, `graph${SEP}${every ? 1 : 0}${SEP}${text}`, text.length, () => holon_graph(text, every) as G, { label: "statements", priority: BEHIND, ...opts });

@@ -1303,7 +1303,7 @@ pub fn kept_layout_of(canvas: JsValue, text: &str) -> Result<JsValue, JsError> {
 /// [`kept_canvas`] would throw. A text that doesn't compile: `{ok: false, error, mistakes}`,
 /// `error` as [`compile_holon`] throws it (`line:col: message`).
 ///
-/// A trial: the kept part repeats holon-author's `agent::plan` from the compiled text, since
+/// The kept part repeats holon-author's `agent::plan` from the compiled text, since
 /// `plan` takes only the text; a test holds the two to the same answer for every sample.
 #[wasm_bindgen]
 pub fn compile_text(text: &str, layout: JsValue) -> Result<JsValue, JsError> {

@@ -1,4 +1,4 @@
-// A size and handles for each node the canvas has not drawn yet (a trial). The canvas library
+// A size and handles for each node the canvas has not drawn yet. The canvas library
 // draws only the nodes in view (`onlyRenderVisibleElements`) once it knows where each node's
 // handles are; a node it has not measured it draws regardless, to measure it: every node of a
 // flow once, 23,469 of them for the workroom, which is what froze the page. Told a size and
