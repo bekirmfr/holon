@@ -30,12 +30,16 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     let Some(path) = path.at() else { return Ok(()) };
     let _persist = PERSIST.lock().unwrap();
     let mut left_out: Vec<String> = Vec::new();
-    let records: Vec<DeploymentRecord> = deployments
+    let records: Vec<Kept> = deployments
         .lock()
         .unwrap()
         .iter_mut()
         .map(|(slug, dep)| {
-            DeploymentRecord {
+            // One held: its record as the file had it, whatever of it this server reads.
+            if let Some(held) = &dep.held {
+                return Kept::AsRead(held.record.clone());
+            }
+            Kept::Record(Box::new(DeploymentRecord {
                 slug: slug.clone(),
                 unit: to_hex(&dep.unit),
                 deployed_at_epoch_seconds: dep
@@ -94,7 +98,7 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
                         })
                         .collect()
                 },
-            }
+            }))
         })
         .collect();
     let written = match serde_json::to_vec_pretty(&records) {
@@ -115,6 +119,15 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     // Where and why go to the admin (that warning, and stderr), never to whoever asked for the
     // write: a route's or an action's caller, a flow's caller among them (audit R71).
     written.map_err(|why| crate::failing::Failed::new(UNWRITTEN, why).said())
+}
+
+/// A deployment's record as a save writes it: made from what the server holds of it, or, for one
+/// held ([`Held`]), as the file had it.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Kept {
+    Record(Box<DeploymentRecord>),
+    AsRead(serde_json::Value),
 }
 
 /// What whoever asked for a write of the deployments file is told when it fails: that, and no
@@ -226,16 +239,76 @@ pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, 
     opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()))).transpose()
 }
 
+/// A deployment the server holds, not started: something of its own on disk can't be loaded (its
+/// record, its unit, its state head or what that names, its run log, its events). It is in the
+/// table, paused, saying why (`attention`), so everything that asks what is deployed still finds
+/// it; and nothing of it is read or written until a person fixes or moves the file aside and
+/// starts the server again, or removes it:
+///
+/// - its record is written back by every save as the file had it (`persist_deployments`);
+/// - its state, its log and its events aren't opened: it has no state cell, and a log and events
+///   refused, in memory (`Log::held`, `Events::held`);
+/// - it takes no deploy, restore, run, pause or stop ([`Deployment::held_refusal`]), and a change
+///   of the policy or its grant doesn't resume it (`grants::recheck`);
+/// - no sweep removes anything while one is held: what it names can't be told ([`none_held`]).
+///
+/// Before, any of these ended the start of every deployment: one scratch deployment's missing
+/// snapshot took a server's other deployments down with it (2026-12-04).
+pub(crate) struct Held {
+    /// What is wrong, where, and what a person does about it: its `attention`.
+    pub(crate) why: String,
+    /// Its record as the deployments file had it.
+    pub(crate) record: serde_json::Value,
+}
+
+/// What of a deployment's own couldn't be loaded, and the file or folder to fix or move aside.
+struct Problem {
+    what: String,
+    at: String,
+}
+
+impl Problem {
+    fn new(what: impl Into<String>, at: impl std::fmt::Display) -> Problem {
+        Problem { what: what.into(), at: at.to_string() }
+    }
+
+    /// What its deployment says while it is held.
+    fn said(&self, slug: &str) -> String {
+        format!(
+            "held, not started: {}. Nothing of it is read or written until this is fixed: fix or move aside {} and start the server again, or remove it (holon remove {slug})",
+            self.what, self.at
+        )
+    }
+}
+
+/// That no deployment is held, for a sweep: one that is names what nothing here can read (its
+/// state, its log), so nothing is removed until it is fixed or removed.
+pub(crate) fn none_held(deployments: &BTreeMap<String, Deployment>) -> Result<(), String> {
+    match deployments.iter().find(|(_, dep)| dep.held.is_some()) {
+        Some((slug, _)) => Err(format!("{slug:?} is held, not started, so what it keeps can't be told: nothing is swept until it is fixed or removed")),
+        None => Ok(()),
+    }
+}
+
+impl Deployment {
+    /// The answer to whoever asks to `act` on it while it is held: none if it isn't.
+    pub(crate) fn held_refusal(&self, slug: &str, act: &str) -> Option<Response> {
+        self.held.as_ref().map(|held| err(409, format!("can't {act} {slug:?}: it is {}", held.why)))
+    }
+}
+
 /// Load deployments from `path` at startup — the inverse of `persist_deployments`. Returns an
 /// empty table for one kept nowhere or a missing file (first run). A file that exists
 /// but can't be read or parsed is an `Err`, and the server refuses to start: starting empty
 /// would let the first deploy overwrite the file — every deployment and all its state — with
-/// the empty table. Each record is re-materialized against the
-/// **current** store and re-derives its `triggers`/`state`-eligibility fresh via
+/// the empty table. So is a record with no name to hold it by, or a name twice. Each record is
+/// then loaded on its own (`load_one`), re-materialized against the
+/// **current** store and re-deriving its `triggers`/`state`-eligibility fresh via
 /// `capabilities()` — exactly what a live `/deploy` call would compute, not a cached copy that
-/// could go stale. A record that can't be loaded (a bad hash, a store error, or a unit no
-/// longer in the store, e.g. `--store :memory:` against a persisted file) is also an `Err`:
-/// skipping it would let the next save drop it and its state for good. Persisted state is
+/// could go stale. A record that can't be loaded (one this server can't read, a bad hash, a store
+/// error, a unit no longer in the store, a state head or a state that doesn't load, a run log or
+/// events that don't open) is held ([`Held`]): skipping it would let the next save drop it and its
+/// state for good, and refusing to start for it stopped every other deployment. Persisted state is
 /// restored whenever the record has some, even for a unit that no longer derives a state
 /// capability, matching `/deploy`, which keeps a slug's state across a stateless version; a
 /// state-capable unit with no persisted state (an old file predating this feature) starts from
@@ -249,26 +322,117 @@ pub(crate) fn load_deployments(
     let Some(file) = path.at() else { return Ok(loaded) };
 
     let Some(bytes) = crate::at_rest::read_sealed(file, crate::at_rest::role::DEPLOYMENTS)? else { return Ok(loaded) };
-    let records: Vec<DeploymentRecord> = crate::wire::read_json(&bytes)
+    // Each record as the file has it: one this server can't read is held with the rest of what
+    // is its own, not the end of them all.
+    let records: Vec<serde_json::Value> = crate::wire::read_json(&bytes)
         .map_err(|e| format!("{file:?} is not valid deployment JSON: {e}"))?;
 
-    for record in records {
-        let slug = &record.slug;
+    for raw in records {
+        // A record is held by its name: one with none (or another's) can't be, and a start
+        // without it would let the next save drop it.
+        let Some(slug) = raw.get("slug").and_then(|s| s.as_str()).filter(|s| is_valid_slug(s)).map(str::to_string) else {
+            return Err(format!("{file:?} holds a deployment's record with no name to hold it by"));
+        };
+        if loaded.contains_key(&slug) {
+            return Err(format!("{file:?} holds two records of deployment {slug:?}"));
+        }
+        match load_one(path, file, store, policy, &slug, &raw) {
+            Ok(Some(dep)) => {
+                loaded.insert(slug, dep);
+            }
+            Ok(None) => {}
+            Err(problem) => {
+                let why = problem.said(&slug);
+                eprintln!("holon: deployment {slug:?} is {why}");
+                loaded.insert(slug.clone(), held(&slug, raw, why, policy));
+            }
+        }
+    }
+    Ok(loaded)
+}
+
+/// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
+/// and a log and events that open no file. What its record says that this server can read is
+/// shown (who deployed it and when, its versions, its counts); the rest is empty.
+fn held(slug: &str, raw: serde_json::Value, why: String, policy: &Policy) -> Deployment {
+    let record: Option<DeploymentRecord> = serde_json::from_value(raw.clone()).ok();
+    let unit = record.as_ref().and_then(|r| parse_hash(&r.unit)).unwrap_or([0; 32]);
+    let caps = holon_core::Capabilities::default();
+    let grant = record
+        .as_ref()
+        .and_then(|r| r.grant.clone())
+        .unwrap_or_else(|| Grant::for_manifest(&Manifest::new(caps.iter(), Requirements::default()), epoch_now(), "held"));
+    let permit = Arc::new(Permit::new(unit, &grant, policy));
+    let deployed_at = record
+        .as_ref()
+        .and_then(|r| r.deployed_at_epoch_seconds)
+        .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+        .unwrap_or_else(SystemTime::now);
+    let mut life = Lifecycle { status: Status::Paused, sessions: record.as_ref().map(|r| r.sessions.clone()).unwrap_or_default() };
+    if life.sessions.is_empty() {
+        life.sessions = Lifecycle::deployed(deployed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()).sessions;
+    }
+    let versions = record.as_ref().map(|r| if r.versions_kept.is_empty() { r.versions.clone() } else { r.versions_kept.clone() }).unwrap_or_default();
+    let log = Log::held(why.clone());
+    Deployment {
+        events: crate::events::Events::held(why.clone()),
+        channels: Arc::new(channels::Channels::from_log(&log, &permit.channels)),
+        sockets: Default::default(),
+        unit,
+        triggers: Vec::new(),
+        deployed_by: record.as_ref().and_then(|r| r.deployed_by.clone()),
+        uses: record.as_ref().and_then(|r| r.uses.clone()),
+        browsers: record.as_ref().map(|r| r.browsers.clone()).unwrap_or_default(),
+        clock_due: Vec::new(),
+        history: Vec::new(),
+        state: None,
+        server: None,
+        life,
+        grant,
+        permit,
+        attention: Some(why.clone()),
+        listen_error: None,
+        secrets: Vault::default(),
+        folders: Arc::new(folders::Scoped::memory()),
+        arrivals: Arc::new(arrivals::Watch::open(&Place::Nowhere, slug, &caps, Vec::new())),
+        parked: BTreeMap::new(),
+        log: Arc::new(LogCell::new(log)),
+        versions,
+        trigger_count: record.as_ref().map_or(0, |r| r.trigger_count),
+        error_count: record.as_ref().map_or(0, |r| r.error_count),
+        tallies: record.as_ref().map(|r| r.tallies.clone()).unwrap_or_default(),
+        counts_changed: false,
+        kinds_of_steps: Vec::new(),
+        deployed_at,
+        agents_propose_off: record.as_ref().is_some_and(|r| r.agents_propose_off),
+        agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
+        held: Some(Held { why, record: raw }),
+    }
+}
+
+/// One deployment loaded from its record `raw`: none for one this server doesn't load (it has no
+/// handler), or what of its own couldn't be loaded, and where. What can't be loaded is found
+/// before anything of it is opened to be written: its unit, then its state, then its events, and
+/// its run log last (opening a log that reads cuts back what it no longer keeps).
+fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value) -> Result<Option<Deployment>, Problem> {
+    let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the store it was deployed into".to_string(), |dir| dir.display().to_string());
+    {
+        let record: DeploymentRecord =
+            serde_json::from_value(raw.clone()).map_err(|e| Problem::new(format!("its record isn't one this server reads ({e})"), file.display()))?;
         let Some(unit_hash) = parse_hash(&record.unit) else {
-            return Err(format!("deployment {slug:?} in {file:?}: {:?} is not a valid hash", record.unit));
+            return Err(Problem::new(format!("its record names its unit by {:?}, which is not a valid hash", record.unit), file.display()));
         };
         // A unit this server doesn't run (core's `validate` refuses it: deployed before a rule it
         // breaks) isn't served: it is loaded paused, saying why, with no handler, its record, runs
         // and state kept as they are, until a person deploys it again (`unrunnable`).
         let (server, caps, file_triggers, unrunnable) = match closure(store, unit_hash) {
             Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why)),
-            Err(e) => return Err(format!("deployment {slug:?} in {file:?}: store error: {e:?}")),
+            Err(e) => return Err(Problem::new(format!("its unit can't be read from the store ({e:?})"), in_store())),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
-                    return Err(format!(
-                        "deployment {slug:?} in {file:?}: unit {} is not in the store. Start with the --store it \
-                         was deployed into, run with --deployments :memory:, or move {file:?} aside",
-                        record.unit
+                    return Err(Problem::new(
+                        format!("its unit {} is not in the store (a server started with another --store than the one it was deployed into finds none of them)", record.unit),
+                        in_store(),
                     ));
                 };
                 // A deployment from before every flow was a server (one run by an interval or by
@@ -278,9 +442,9 @@ pub(crate) fn load_deployments(
                     Ok(s) => s,
                     Err(holon_core::DeclError::NotAServer | holon_core::DeclError::NoHandlers) => {
                         eprintln!("holon: deployment {slug:?} isn't loaded: it has no route, clock, file handler or action, so nothing would start a run. Deploy it again with one.");
-                        continue;
+                        return Ok(None);
                     }
-                    Err(e) => return Err(format!("deployment {slug:?} in {file:?}: not a valid server declaration: {e:?}")),
+                    Err(e) => return Err(Problem::new(format!("its unit is not a valid server declaration ({e:?})"), in_store())),
                 };
                 (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None)
             }
@@ -318,16 +482,17 @@ pub(crate) fn load_deployments(
         // Its state as its head names it (C3 b): no head, none kept yet. No older form is read
         // forward (Holon is in development: a data folder from before heads loads empty).
         let head = state_head_for(path, slug);
+        // Moved aside, it starts with an empty state: what a person does when the state is lost.
+        let head_at = || head.as_deref().map_or_else(String::new, |h| h.display().to_string());
         let named = match head.as_deref() {
-            Some(h) => read_state_head(h).map_err(|e| format!("deployment {slug:?} in {file:?}: its state head: {e}"))?,
+            Some(h) => read_state_head(h).map_err(|e| Problem::new(format!("its state head doesn't open ({e})"), head_at()))?,
             None => None,
         };
         let state = match named {
             Some(hex) => {
                 let refs = crate::restore::snapshot_refs(&hex, store)
-                    .map_err(|e| format!("deployment {slug:?} in {file:?}: its state head names no snapshot the store has: {e}"))?;
-                let state = State::load(&refs, store)
-                    .map_err(|e| format!("deployment {slug:?} in {file:?}: its state can't be loaded from the store: {e:?}"))?;
+                    .map_err(|e| Problem::new(format!("its state head names a state the store doesn't have ({e})"), head_at()))?;
+                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its state can't be loaded from the store ({e:?})"), head_at()))?;
                 Some(Arc::new(claims::StateCell::kept_at(state, head)))
             }
             None if derives_state(caps.iter()) => Some(Arc::new(claims::StateCell::kept_at(State::new(), head))),
@@ -354,13 +519,20 @@ pub(crate) fn load_deployments(
         };
         let versions = crate::deploy::complete_versions(kept, current);
 
-        println!("loaded deployment {:?} from {file:?} (triggers: {triggers:?})", record.slug);
-        let mut log = Log::for_deployment(path, &record.slug);
         // Not started on a log or events it can't read: it would number its runs again from 0,
-        // and cut what it holds (recorder.rs, `Log::refused`).
-        if let Some(why) = log.refused() {
-            return Err(format!("deployment {slug:?}'s run log can't be opened: {why}"));
+        // and cut what it holds (recorder.rs, `Log::refused`). Its events first: opening them
+        // writes nothing, and a log is opened only once everything else of it has loaded.
+        let events = crate::events::Events::for_deployment(path, &record.slug);
+        if let Some(why) = events.refused() {
+            let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
+            return Err(Problem::new(format!("its events can't be opened ({why})"), at));
         }
+        let mut log = Log::for_deployment(path, &record.slug);
+        if let Some(why) = log.refused() {
+            let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| format!("{} (with its folder of sealed segments, {})", f.display(), f.with_extension("sealed").display()));
+            return Err(Problem::new(format!("its run log can't be opened ({why})"), at));
+        }
+        println!("loaded deployment {:?} from {file:?} (triggers: {triggers:?})", record.slug);
         // Writing what it lets go of to the backup from its first run, as a new deployment's does
         // (deploy.rs), not only from the housekeeping's first look; and before its retention,
         // which cuts back a file past its age at once: set after, the aged runs a restart found
@@ -379,15 +551,10 @@ pub(crate) fn load_deployments(
         for p in &record.parked {
             channels.keep_waiting_sent(&p.run_id, p.sent.clone());
         }
-        let events = crate::events::Events::for_deployment(path, &record.slug);
-        if let Some(why) = events.refused() {
-            return Err(format!("deployment {slug:?}'s events can't be opened: {why}"));
-        }
         if !events.breaks().is_empty() {
             eprintln!("holon: {:?}'s events were changed outside holon: event {:?} doesn't follow the one before it", record.slug, events.breaks());
         }
-        loaded.insert(
-            record.slug,
+        Ok(Some(
             Deployment {
                 events,
                 channels,
@@ -436,10 +603,10 @@ pub(crate) fn load_deployments(
                 deployed_at,
                 agents_propose_off: record.agents_propose_off,
                 agents_deploy_at_once: record.agents_deploy_at_once,
+                held: None,
             },
-        );
+        ))
     }
-    Ok(loaded)
 }
 
 /// After a stop that wasn't one (a crash, a power loss: `stopping::stopped_cleanly`), each

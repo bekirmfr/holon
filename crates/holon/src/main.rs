@@ -493,6 +493,9 @@ struct Deployment {
     /// What was done to it, by whom (events.rs): deploys, restores, grant changes, secrets,
     /// bindings, pausing and running. Kept for good beside the log.
     events: events::Events,
+    /// Why it is held, not started, if it is: something of its own on disk couldn't be loaded as
+    /// the server started (persist.rs, `Held`).
+    held: Option<persist::Held>,
 }
 
 const USAGE: &str = "usage: holon <command>

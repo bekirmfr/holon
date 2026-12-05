@@ -2028,7 +2028,12 @@ pub(crate) fn sweep(folders: &Folders, deployments: &Mutex<BTreeMap<String, Depl
     if !folders.blobs.any_put_before(before_ms) {
         return Ok(blobs::Swept::default());
     }
-    let cells: Vec<(String, Arc<crate::recorder::LogCell>)> = deployments.lock().unwrap().iter().map(|(slug, d)| (slug.clone(), Arc::clone(&d.log))).collect();
+    let cells: Vec<(String, Arc<crate::recorder::LogCell>)> = {
+        let table = deployments.lock().unwrap();
+        // One held has a log nothing here reads: the texts it names can't be told.
+        crate::persist::none_held(&table)?;
+        table.iter().map(|(slug, d)| (slug.clone(), Arc::clone(&d.log))).collect()
+    };
     let mut live = BTreeSet::new();
     for (slug, log) in &cells {
         // A line naming a kept text holds its key, as written: one that doesn't names none.

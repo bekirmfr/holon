@@ -197,6 +197,7 @@ fn named(deployments: &Mutex<BTreeMap<String, Deployment>>) -> Result<Vec<Names>
     let mut each = Vec::new();
     {
         let table = deployments.lock().unwrap();
+        crate::persist::none_held(&table)?;
         for (slug, dep) in table.iter() {
             let mut texts = dep.events.try_lines().map_err(|e| format!("{slug:?}'s events can't be read for what they name: {e}"))?;
             texts.push(json("sessions", serde_json::to_string(&dep.life.sessions))?);

@@ -129,6 +129,12 @@ impl Events {
         events
     }
 
+    /// The events of a deployment held as the server started (persist.rs, `Held`): refused for
+    /// `why` with no file opened, so nothing of its file is read or written.
+    pub(crate) fn held(why: String) -> Events {
+        Events { refused: Some(why), ..Events::default() }
+    }
+
     fn open(file: Option<PathBuf>) -> Events {
         // `<slug>.events.jsonl`: a slug has no dot.
         let slug = |f: &std::path::Path| f.file_name().map(|n| n.to_string_lossy().split('.').next().unwrap_or_default().to_string()).unwrap_or_default();

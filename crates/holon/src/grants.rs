@@ -24,6 +24,10 @@ pub(crate) fn derived_capabilities(store: &SharedStore, unit: Hash) -> Result<Ca
 /// Re-check `dep` against its grant and `policy`: its attention, its status where the grant
 /// decides it, and its permit.
 pub(crate) fn recheck(dep: &mut Deployment, caps: &Capabilities, policy: &Policy, now: u64) {
+    // One held is paused for what is on its disk, not for its grant: nothing here resumes it.
+    if dep.held.is_some() {
+        return;
+    }
     let manifest = dep.grant.manifest_of(caps.iter());
     dep.attention = dep.grant.attention(&manifest, policy);
     match (&dep.attention, dep.life.status) {
