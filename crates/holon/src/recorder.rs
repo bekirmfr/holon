@@ -1095,6 +1095,9 @@ pub struct Log {
     /// Why its file isn't read or written: a line or segment whose key `keys.json` doesn't have,
     /// or a file that couldn't be read ([`Log::refused`]).
     refused: Option<String>,
+    /// Whether that is for a line or segment whose key the keys don't have: the kind, for who
+    /// decides what to do by it (persist.rs), never read back out of the words.
+    refused_for_a_key: bool,
     /// What it holds that couldn't be read as it opened: its sealed segments' folder that
     /// couldn't be listed, a segment that didn't open. Their runs are missing from what it keeps,
     /// so what reads every line it holds (`Lines::each`, the sweeps' names) fails while this is
@@ -1987,7 +1990,7 @@ impl Lines {
                 match &self.seal {
                     Some(seal) => match seal.read(text) {
                         Ok(plain) => f(&plain),
-                        Err(e) if e.key_missing() => drop(failed.get_or_insert(Error::other(format!("a line of its file is {e}")))),
+                        Err(e) if e.key_missing() => drop(failed.get_or_insert(Error::other(format!("a line of its file is {e}: {}", crate::at_rest::RESTORE_KEYS)))),
                         Err(_) => {}
                     },
                     None => f(text),
@@ -2216,7 +2219,7 @@ impl Wanted {
                 let line = match &self.line_seal {
                     Some(seal) => match seal.read(line) {
                         Ok(plain) => Cow::Owned(plain),
-                        Err(e) if e.key_missing() => return Err(Error::other(format!("a line of its file is {e}"))),
+                        Err(e) if e.key_missing() => return Err(Error::other(format!("a line of its file is {e}: {}", crate::at_rest::RESTORE_KEYS))),
                         Err(_) => continue,
                     },
                     None => Cow::Borrowed(line),
@@ -2606,6 +2609,7 @@ impl Log {
             sealed: Vec::new(),
             hot: HOT,
             refused: None,
+            refused_for_a_key: false,
             unread: None,
             unread_segments: Vec::new(),
             unread_unknown: false,
@@ -2639,7 +2643,7 @@ impl Log {
             let text = match read_segment(&p) {
                 Ok(t) => t,
                 Err(e) if crate::at_rest::key_missing_in(&e) => {
-                    return log.refuse(format!("its sealed segment {} is {e}", p.display()));
+                    return log.refuse_for_a_key(format!("its sealed segment {} is {e}: {}", p.display(), crate::at_rest::RESTORE_KEYS));
                 }
                 Err(e) => {
                     eprintln!("holon: the sealed segment {} can't be read, its runs are missing from the log: {e}", p.display());
@@ -2686,8 +2690,8 @@ impl Log {
         for (len, read, offset, missing) in lines_of(&text, seal.as_ref()) {
             log.written += 1;
             if let Some(why) = missing {
-                let why = format!("line {} of {} is {why}", log.written, path.display());
-                return log.refuse(why);
+                let why = format!("line {} of {} is {why}: {}", log.written, path.display(), crate::at_rest::RESTORE_KEYS);
+                return log.refuse_for_a_key(why);
             }
             // A line a crash cut short is skipped, not fatal: the others still replay, and the
             // chain goes on from the line before it. So is one that doesn't open (changed
@@ -2739,6 +2743,13 @@ impl Log {
         log
     }
 
+    /// [`Log::refuse`], for a line or segment whose key the keys don't have.
+    fn refuse_for_a_key(self, why: String) -> Log {
+        let mut log = self.refuse(why);
+        log.refused_for_a_key = true;
+        log
+    }
+
     /// The log of a deployment held as the server started (persist.rs, `Held`): refused for `why`
     /// with no file opened, so nothing of its file is read, numbered over, cut or written.
     pub fn held(why: String) -> Log {
@@ -2751,6 +2762,11 @@ impl Log {
     /// new key minted at a version already used, and the next cut-back would drop what it holds.
     pub fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
+    }
+
+    /// Whether it is refused for a line or segment whose key `keys.json` doesn't have.
+    pub fn is_refused_for_a_key(&self) -> bool {
+        self.refused_for_a_key
     }
 
     /// The last of opening it: what it keeps pruned, the file cut back when it is past its age; and
@@ -3254,7 +3270,7 @@ impl Log {
             for (len, read, offset, missing) in lines_of(&text, seal.as_ref()) {
                 // A line whose key is missing is whole, and only the file holds it: never cut.
                 if let Some(why) = missing {
-                    return Err(std::io::Error::other(format!("{} is not cut back: it holds a line {why}", path.display())));
+                    return Err(std::io::Error::other(format!("{} holds a line {why}: not cut back. {}", path.display(), crate::at_rest::RESTORE_KEYS)));
                 }
                 if let Some((_, e)) = read {
                     lines.push_back(LineAt { offset, len, at_ms: e.at_ms, seq: e.seq, prev: e.prev });

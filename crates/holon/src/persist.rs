@@ -235,10 +235,10 @@ pub(crate) fn write_state_head(head: &std::path::Path, hex: &str) -> std::io::Re
 
 /// The snapshot hash the state head at `head` names: `Ok(None)` if there is none; an error if it
 /// doesn't open (a plain one, another deployment's, or damaged).
-pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, String> {
+pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, crate::at_rest::Unread> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let opened = crate::at_rest::read_sealed(head, &crate::at_rest::role::state_head(&slug))?;
-    opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()))).transpose()
+    let opened = crate::at_rest::read_sealed_or_why(head, &crate::at_rest::role::state_head(&slug))?;
+    opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()).into())).transpose()
 }
 
 /// A deployment the server holds, not started: something of its own on disk can't be loaded (its
@@ -346,25 +346,32 @@ impl Shared {
 }
 
 impl Problem {
-    /// A problem found once the store had the deployment's unit. One whose reason is a key
-    /// `keys.json` doesn't have (whatever of its own was being opened: `RESTORE_KEYS`, said by
-    /// whoever found it) is the key file's, not that file's: moving the file aside would lose
-    /// what it holds, so it says to put the key file back, and never to move anything away.
+    /// A problem found once the store had the deployment's unit, in a file or folder of its own.
     fn new(what: impl Into<String>, at: impl std::fmt::Display) -> Problem {
-        let what = what.into();
-        match what.split_once(crate::at_rest::RESTORE_KEYS) {
-            Some((found, rest)) => Problem {
-                what: match crate::at_rest::keys().file() {
-                    Some(keys) => format!("it was saved with a key that is not in the key file ({})", keys.display()),
-                    None => "it was saved with a key this server does not have (its keys are kept in memory only)".to_string(),
-                },
-                fix: "put back the right key file".to_string(),
-                had: &[Shared::Code],
-                lacked: Some(Shared::Keys),
-                detail: Some(format!("{}{rest}", found.trim_end().trim_end_matches(':'))),
+        Problem { what: what.into(), fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None, detail: None }
+    }
+
+    /// What was `found` when something of its own, whole, is sealed under a key `keys.json`
+    /// doesn't have: the key file's fault, not that file's. Moving the file aside would lose
+    /// what it holds, so it says to put the key file back, and never to move anything away.
+    /// Whoever found it says so as a kind (`key_missing`); nothing is read out of its words.
+    fn for_a_key(found: String) -> Problem {
+        Problem {
+            what: match crate::at_rest::keys().file() {
+                Some(keys) => format!("it was saved with a key that is not in the key file ({})", keys.display()),
+                None => "it was saved with a key this server does not have (its keys are kept in memory only)".to_string(),
             },
-            None => Problem { what, fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None, detail: None },
+            fix: "put back the right key file".to_string(),
+            had: &[Shared::Code],
+            lacked: Some(Shared::Keys),
+            detail: Some(found),
         }
+    }
+
+    /// [`Problem::for_a_key`] if `key_missing`, else [`Problem::new`]: the one rule every reader
+    /// of something of a deployment's own goes by.
+    fn found(what: String, at: impl std::fmt::Display, key_missing: bool) -> Problem {
+        if key_missing { Problem::for_a_key(what) } else { Problem::new(what, at) }
     }
 
     /// The same, fixed another way than by repairing or moving away a file of its own.
@@ -431,7 +438,13 @@ pub(crate) fn load_deployments(
     let mut loaded = BTreeMap::new();
     let Some(file) = path.at() else { return Ok(loaded) };
 
-    let Some(bytes) = crate::at_rest::read_sealed(file, crate::at_rest::role::DEPLOYMENTS)? else { return Ok(loaded) };
+    let bytes = match crate::at_rest::read_sealed_or_why(file, crate::at_rest::role::DEPLOYMENTS) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(loaded),
+        // The same key file's fault as when it opens none of the flows, found one file sooner.
+        Err(e) if e.key_missing => return Err(list_not_opened(file)),
+        Err(e) => return Err(e.said),
+    };
     // Each record as the file has it: one this server can't read is held with the rest of what
     // is its own, not the end of them all.
     let records: Vec<serde_json::Value> = crate::wire::read_json(&bytes)
@@ -511,6 +524,17 @@ fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPa
             crate::at_rest::BACKUP_KEYS
         ),
     }
+}
+
+/// What a start is refused with when the list of flows itself is whole under a key the key file
+/// doesn't have: the wrong key file's refusal ([`not_started`]), said of the list.
+fn list_not_opened(file: &HostPath) -> String {
+    format!(
+        "{WRONG_KEYS}. The list of flows ({}) can't be opened with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
+        file.display(),
+        crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string()),
+        crate::at_rest::BACKUP_KEYS
+    )
 }
 
 /// How every refusal of a start for what the server holds for all its deployments begins: what
@@ -602,6 +626,9 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // and state kept as they are, until a person deploys it again (`unrunnable`).
         let (server, caps, file_triggers, unrunnable) = match closure(store, unit_hash) {
             Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why)),
+            Err(crate::units::Closure::Store(e)) if crate::at_rest::key_missing_in_store(&e) => {
+                return Err(Problem::for_a_key(format!("its code can't be read from the storage folder ({e:?})")));
+            }
             Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
@@ -657,14 +684,17 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Moved aside, it starts with an empty state: what a person does when the state is lost.
         let head_at = || head.as_deref().map_or_else(String::new, |h| h.display().to_string());
         let named = match head.as_deref() {
-            Some(h) => read_state_head(h).map_err(|e| Problem::new(format!("its saved state can't be read ({e})"), head_at()))?,
+            Some(h) => read_state_head(h).map_err(|e| Problem::found(format!("its saved state can't be read ({e})"), head_at(), e.key_missing))?,
             None => None,
         };
         let state = match named {
             Some(hex) => {
                 let refs = crate::restore::snapshot_refs(&hex, store)
-                    .map_err(|e| Problem::new(format!("its saved state is missing from the storage folder ({e})"), head_at()))?;
-                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its saved state can't be read from the storage folder ({e:?})"), head_at()))?;
+                    .map_err(|e| Problem::found(format!("its saved state is missing from the storage folder ({e})"), head_at(), e.key_missing))?;
+                let state = State::load(&refs, store).map_err(|e| {
+                    let key_missing = matches!(&e, holon_host::LoadError::Store(e) if crate::at_rest::key_missing_in_store(e));
+                    Problem::found(format!("its saved state can't be read from the storage folder ({e:?})"), head_at(), key_missing)
+                })?;
                 Some(Arc::new(claims::StateCell::kept_at(state, head)))
             }
             None if derives_state(caps.iter()) => Some(Arc::new(claims::StateCell::kept_at(State::new(), head))),
@@ -697,12 +727,12 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         let events = crate::events::Events::for_deployment(path, &record.slug);
         if let Some(why) = events.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
-            return Err(Problem::new(format!("its events can't be read ({why})"), at));
+            return Err(Problem::found(format!("its events can't be read ({why})"), at, events.refused_for_a_key()));
         }
         let mut log = Log::for_deployment(path, &record.slug);
         if let Some(why) = log.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| format!("{} (with its folder of sealed segments, {})", f.display(), f.with_extension("sealed").display()));
-            return Err(Problem::new(format!("its run log can't be read ({why})"), at));
+            return Err(Problem::found(format!("its run log can't be read ({why})"), at, log.is_refused_for_a_key()));
         }
         println!("loaded deployment {:?} from {file:?} (triggers: {triggers:?})", record.slug);
         // Writing what it lets go of to the backup from its first run, as a new deployment's does

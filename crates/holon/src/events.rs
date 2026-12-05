@@ -109,6 +109,9 @@ pub(crate) struct Events {
     dirty: bool,
     /// Why its file isn't read or written ([`Events::refused`]).
     refused: Option<String>,
+    /// Whether that is for a line whose key the keys don't have: the kind, for who decides what
+    /// to do by it (persist.rs), never read back out of the words.
+    key_missing: bool,
     /// The first event whose line couldn't be written since the last that was: the next line
     /// written says so (`Event::lost_since`).
     lost_since: Option<u64>,
@@ -143,11 +146,11 @@ impl Events {
         let (Some(path), Some(seal)) = (&events.file, &events.line_seal) else { return events };
         // Refused, as a run log is (recorder.rs, `Log::refused`): in memory only, so nothing of
         // its file is numbered over or written, and who opens it doesn't run the deployment.
-        let refuse = |why: String| Events { refused: Some(why), ..Events::default() };
+        let refuse = |why: String, key_missing: bool| Events { refused: Some(why), key_missing, ..Events::default() };
         let bytes = match crate::at_rest::disk::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return events,
-            Err(e) => return refuse(format!("its file {} can't be read: {e}", path.display())),
+            Err(e) => return refuse(format!("its file {} can't be read: {e}", path.display()), false),
         };
         let text = String::from_utf8_lossy(&bytes);
         events.cut = !text.is_empty() && !text.ends_with('\n');
@@ -159,7 +162,7 @@ impl Events {
             match seal.read(line) {
                 Ok(plain) => lines.push(plain),
                 Err(e) if e.key_missing() => {
-                    return refuse(format!("line {} of {} is {e}", n + 1, path.display()));
+                    return refuse(format!("line {} of {} is {e}: {}", n + 1, path.display(), crate::at_rest::RESTORE_KEYS), true);
                 }
                 Err(_) => {}
             }
@@ -180,6 +183,11 @@ impl Events {
     /// or a file that couldn't be read.
     pub(crate) fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
+    }
+
+    /// Whether it is refused for a line whose key `keys.json` doesn't have.
+    pub(crate) fn refused_for_a_key(&self) -> bool {
+        self.key_missing
     }
 
     /// Append an event, numbered and chained to the one before; keep it in the file.

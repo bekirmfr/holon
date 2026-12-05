@@ -292,8 +292,7 @@ impl std::fmt::Display for Unreadable {
         match self {
             Unreadable::NotSealed => f.write_str("not sealed: a plain file where a sealed one belongs is never read"),
             Unreadable::Damaged(why) => write!(f, "damaged: {why}"),
-            // What to do is part of what it is: every reader that says why says it, the same way.
-            Unreadable::NoVersion { scope, version } => write!(f, "sealed under version {version} of {scope:?}, which this server's keys don't have: {RESTORE_KEYS}"),
+            Unreadable::NoVersion { scope, version } => write!(f, "sealed under version {version} of {scope:?}, which this server's keys don't have"),
             Unreadable::Forgotten { scope, at_ms } => write!(f, "sealed under {scope:?}, whose keys were forgotten (at {at_ms} ms): it can't be read"),
         }
     }
@@ -324,10 +323,7 @@ pub(crate) const KEYS_UNWRITTEN: &str = "the server couldn't write its keys";
 /// read or made.
 pub(crate) const KEY_UNREAD: &str = "the server couldn't read or make one of its keys";
 
-/// What to do about a record whose key is missing, said once wherever one is found: by the error
-/// itself ([`Unreadable`]'s words for a key missing end with it), so no reader adds it and none
-/// leaves it out. What reads it (persist.rs's hold, the start's refusal) knows a key file's fault
-/// by it.
+/// What to do about a record whose key is missing, said once wherever one is found.
 pub(crate) const RESTORE_KEYS: &str = "keys.json is older than the data, or isn't the one that goes with this data folder: \
      restore the one that does (a backup folder keeps a copy, holon-archive-keys.json); nothing of it is read or written until then";
 
@@ -1672,12 +1668,59 @@ fn unreadable_of(e: std::io::Error) -> Unreadable {
 /// doesn't open says why in holon's own words ([`Unreadable`]: not sealed, sealed for another
 /// role, its key gone), never where: the path goes to stderr (audit R87).
 pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    read_or_why(keys, path, role).map_err(|e| e.said)
+}
+
+/// Why a file or a value of the server's wasn't read: what whoever asked is told, and whether it
+/// is whole under a key the keys don't have. That is a kind, for what decides what a person does
+/// about it (put back the key file, never move the file away): never read back out of the words.
+#[derive(Debug)]
+pub(crate) struct Unread {
+    pub(crate) said: String,
+    pub(crate) key_missing: bool,
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl From<Unread> for String {
+    fn from(e: Unread) -> String {
+        e.said
+    }
+}
+
+impl From<String> for Unread {
+    fn from(said: String) -> Unread {
+        Unread { said, key_missing: false }
+    }
+}
+
+impl From<&str> for Unread {
+    fn from(said: &str) -> Unread {
+        said.to_string().into()
+    }
+}
+
+/// [`read`], saying which kind of failure it was.
+pub(crate) fn read_or_why(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
     match disk::read(path) {
-        Ok(bytes) => keys.open_file(role, &bytes).map(Some).map_err(|e| crate::failing::Failed::reason(format!("{}: {e}", crate::failing::FILE_UNREAD), format!("{}: {e}", path.display())).said()),
+        Ok(bytes) => keys.open_file(role, &bytes).map(Some).map_err(|e| Unread {
+            said: crate::failing::Failed::reason(format!("{}: {e}", crate::failing::FILE_UNREAD), format!("{}: {e}", path.display())).said(),
+            key_missing: e.key_missing(),
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         // disk's error, where and why on stderr already.
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.to_string().into()),
     }
+}
+
+/// Whether a store's error is for a value or a unit whole under a key the keys don't have (the
+/// kind [`StoreKeys`]'s `failed` kept: what whoever asked is told says nothing of it).
+pub(crate) fn key_missing_in_store(e: &holon_host::StoreError) -> bool {
+    matches!(e, holon_host::StoreError::Io(io) if crate::failing::Failed::in_io(io).is_some_and(crate::failing::Failed::for_a_key_missing))
 }
 
 /// The server's keyring, for what every store writes: set once, at startup, by `install`, before
@@ -1755,12 +1798,9 @@ impl holon_host::AtRest for StoreKeys {
     }
     fn open(&self, role: &'static str, sealed: &[u8]) -> std::io::Result<Vec<u8>> {
         // The store hands its bytes on (a unit decoded, a value to a run): not kept zeroized.
-        // A key missing is told as it is, what to do with it: the store's `failed` leaves a
-        // Failed as it finds it, where any other reason is the admin's alone (the disk's words).
-        self.0.open_file(role, sealed).map(|mut plain| std::mem::take(&mut *plain)).map_err(|e| match e.key_missing() {
-            true => std::io::Error::other(crate::failing::Failed::reason(e.to_string(), e.to_string())),
-            false => std::io::Error::other(e.to_string()),
-        })
+        // The reason is kept inside, the same words: the store's `failed` tells whoever asked only
+        // that the store failed, and keeps whether a key is missing as a kind ([`key_missing_in`]).
+        self.0.open_file(role, sealed).map(|mut plain| std::mem::take(&mut *plain)).map_err(std::io::Error::other)
     }
     fn name(&self, hash: &holon_core::Hash) -> String {
         self.0.name(hash)
@@ -2002,7 +2042,7 @@ impl LineSeal {
         for line in text.lines() {
             match self.read(line) {
                 Ok(plain) => lines.push(plain),
-                Err(e) if e.key_missing() => return Err(std::io::Error::other(format!("a line of its file is {e}"))),
+                Err(e) if e.key_missing() => return Err(std::io::Error::other(format!("a line of its file is {e}: {RESTORE_KEYS}"))),
                 Err(_) => {}
             }
         }
@@ -2051,6 +2091,11 @@ pub(crate) fn write_sealed_with(path: &Path, scope: &str, role: &str, fill: impl
 /// is none; an error if it doesn't open (a plain one where a sealed one belongs included).
 pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     read(keys(), path, role)
+}
+
+/// [`read_sealed`], saying which kind of failure it was ([`Unread`]).
+pub(crate) fn read_sealed_or_why(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
+    read_or_why(keys(), path, role)
 }
 
 /// [`read_sealed`], refused unless it was sealed under `scope` ([`Keyring::open_file_in`]): for a

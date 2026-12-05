@@ -242,6 +242,17 @@ const DAMAGES: &[Damage] = &[
         under_a_key_missing(state, &hash);
         "saved with a key".to_string()
     }, false, true),
+    ("its unit's file is under a server key the key file doesn't have", |state, dir, slug| {
+        std::fs::write(unit_file(dir, state, slug), crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
+        "saved with a key".to_string()
+    }, false, false),
+    // Its older runs, sealed as one file: whole, under a version of its own key that is missing.
+    ("a sealed segment of its run log is under a key the key file doesn't have", |state, _, slug| {
+        let sealed = log_file(state, slug).with_extension("sealed");
+        std::fs::create_dir_all(&sealed).unwrap();
+        std::fs::write(sealed.join("0-0.jsonl.gz"), crate::at_rest::testing::file_of_missing_key(&crate::at_rest::deployment(slug))).unwrap();
+        "saved with a key".to_string()
+    }, true, true),
 ];
 
 /// **Guards:** `persist::load_deployments` loads each deployment on its own (`load_one`) and holds
@@ -705,19 +716,19 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
     }
 }
 
-/// **Guards:** a key missing is said the same way by whatever reads the file (`Unreadable`'s own
-/// words end with `at_rest::RESTORE_KEYS`), the deployments file's reader included: the start is
-/// refused in the words `main` takes for the key file's fault ("restore the key file"), and the
-/// file is left as it was.
+/// **Guards:** a start whose list of flows is whole under a key the key file doesn't have is
+/// refused as the wrong key file is (`persist::WRONG_KEYS`, by the kind `at_rest::Unread` carries),
+/// naming the list and the key file; what it says to do is put the key file back, never to fix or
+/// move anything; and the list is left as it was.
 ///
-/// **Why:** the deployments file is under the server's own key, as each state head and the store
-/// are. With that key rotated and an older key file put in place, the start said to "fix the file
-/// or move it aside": moved aside, every deployment is gone from the server.
+/// **Why:** the list is under the server's own key, as each state head and the store are. With
+/// that key rotated and an older key file put in place, the start said to "fix the file or move
+/// it aside": moved aside, every flow is gone from the server.
 ///
-/// **Break:** take `RESTORE_KEYS` out of `Unreadable::NoVersion`'s words (this fails, and the
-/// table's rows of a key missing with it).
+/// **Break:** have `load_deployments` pass a key missing on as any other failure of the file
+/// (`Err(e.said)`): the refusal isn't the wrong key file's.
 #[test]
-fn the_deployments_file_under_a_key_missing_refuses_the_start_for_the_key_file() {
+fn a_list_of_flows_the_key_file_cant_open_refuses_the_start_as_the_wrong_key_file() {
     let dir = unique_temp_path("held-list");
     let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
     deploy_plain_text(&state, &flow("first"));
@@ -725,8 +736,50 @@ fn the_deployments_file_under_a_key_missing_refuses_the_start_for_the_key_file()
     let under = crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER);
     std::fs::write(deployments_file(&state), &under).unwrap();
     let said = load_deployments(&state.deployments_path, &store_at(&dir), &state.policy()).err().expect("it started");
-    assert!(said.contains(crate::at_rest::RESTORE_KEYS) && !said.contains("away"), "{said}");
+    assert!(said.starts_with(persist::WRONG_KEYS), "refused for something else: {said}");
+    assert!(said.contains(&deployments_file(&state)) && said.contains("key file"), "{said}");
+    assert!(!said.contains("away") && !said.contains("aside") && !said.contains("version"), "{said}");
     assert!(std::fs::read(deployments_file(&state)).unwrap() == under, "the file was written");
+    let at = state.deployments_path.at().unwrap();
+    let _ = std::fs::remove_file(at);
+    for folder in ["logs", "state", "arrivals"] {
+        let _ = std::fs::remove_dir_all(at.with_extension(folder));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** what the store tells whoever asked for a value it can't open is the same fixed
+/// sentence whatever the reason (`failing::STORE_FAILED`), a key missing included: nothing of the
+/// key, its version, the key file's name or what to do about it. The reason is the admin's
+/// (`Failed::for_the_admin`), and that a key is missing is a kind beside it
+/// (`at_rest::key_missing_in_store`), which is all the pause and the start's refusal go by.
+///
+/// **Why:** a store's error is formatted into answers (a restore's 500, a run's failure): the
+/// words of a missing key in it would tell a flow's caller the server's key versions and files.
+///
+/// **Break:** have `StoreKeys::open` wrap a key missing as a `Failed` told in the reason's words:
+/// the answer holds them. Or drop the kind from `Failed::of_file`: the table's rows of a stored
+/// value under a key missing say to move the state away.
+#[test]
+fn a_stored_value_under_a_key_missing_tells_whoever_asked_nothing_of_the_key() {
+    let dir = unique_temp_path("held-told");
+    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow("first"));
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+    let hash = {
+        let table = state.deployments.lock().unwrap();
+        let live = table[&slug].state.as_ref().unwrap().state.lock().unwrap();
+        *live.hash_of("hits").unwrap()
+    };
+    under_a_key_missing(&state, &hash);
+    let failed = store_at(&dir).get_value(&hash).expect_err("it opened");
+    for told in [format!("{failed:?}"), match &failed { holon_host::StoreError::Io(e) => e.to_string(), _ => String::new() }] {
+        assert_eq!(told, crate::failing::STORE_FAILED, "what whoever asked is told");
+    }
+    assert!(crate::at_rest::key_missing_in_store(&failed), "the kind is lost");
+    let holon_host::StoreError::Io(io) = &failed else { panic!("{failed:?}") };
+    let why = crate::failing::Failed::in_io(io).unwrap().for_the_admin();
+    assert!(why.contains("sealed under version") && why.contains("keys don't have"), "the admin's reason: {why}");
     let at = state.deployments_path.at().unwrap();
     let _ = std::fs::remove_file(at);
     for folder in ["logs", "state", "arrivals"] {
