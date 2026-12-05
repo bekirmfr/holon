@@ -156,7 +156,7 @@ export function problemsFrom(text: string, found: { from: number; message: strin
 /** Problems: the text's mistakes, a row each; a row's click goes to its line. `checked` is what
  *  the last Check said. `pending`: the text is still compiled or checked, so none found yet is
  *  not none. */
-export function ProblemsTab({ problems, pending = false, checked, onGo }: { problems: Problem[]; pending?: boolean; checked: string; onGo: (p: Problem) => void }) {
+export function ProblemsTab({ problems, pending = false, checked, failed = "", onGo }: { problems: Problem[]; pending?: boolean; checked: string; /** Why they could not be worked out: said in their place. */ failed?: string; onGo: (p: Problem) => void }) {
   return (
     <div className="hl-problems">
       {checked && (
@@ -167,6 +167,10 @@ export function ProblemsTab({ problems, pending = false, checked, onGo }: { prob
       {problems.length === 0 && pending ? (
         <p className="hl-bottom__none" role="status">
           {WORDS.checkingProblems}
+        </p>
+      ) : problems.length === 0 && failed ? (
+        <p className="hl-bottom__none" role="alert">
+          {failed}
         </p>
       ) : problems.length === 0 ? (
         <p className="hl-bottom__none">No problems: the text reads as `holon check` would have it.</p>

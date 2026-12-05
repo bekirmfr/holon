@@ -2,9 +2,10 @@
 // the text's mistakes, worked out as it is typed (once typing pauses, as the text's own lint
 // does); and Check, which says how many there are now and shows them.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EDIT_TABS, problemsFrom, type EditTab, type Problem } from "./BottomPane";
 import { checkedNow, requestChecked, when, type Compiled, type Handle } from "./compiler";
+import { WORDS } from "./compilingWords";
 
 const TAB_KEY = "holon.bottomTab";
 /** How long typing pauses before the mistakes are worked out again, as the lint waits. */
@@ -60,8 +61,17 @@ export function useBottomPane({ text, shown, onShown }: {
   const [pending, setPending] = useState(() => Boolean(text) && problemsNow(text) === null);
   // What the last Check said, until the text changes.
   const [checked, setChecked] = useState("");
+  // Why the mistakes could not be worked out (the compiler itself failed), until the text changes:
+  // said in their place, never "none".
+  const [failed, setFailed] = useState("");
+  // What Check asked and still waits for: let go when the text changes, so an answer for an
+  // earlier text says nothing of this one.
+  const checking = useRef<Handle<Compiled> | null>(null);
   useEffect(() => {
     setChecked("");
+    setFailed("");
+    checking.current?.release();
+    checking.current = null;
     if (!text) {
       setProblems([]);
       setPending(false);
@@ -78,7 +88,10 @@ export function useBottomPane({ text, shown, onShown }: {
         setProblems(found);
         setPending(false);
       };
-      when(h, (c) => said(problemsFrom(text, c.mistakes)), () => said([]));
+      when(h, (c) => said(problemsFrom(text, c.mistakes)), (e) => {
+        said([]);
+        setFailed(WORDS.failedProblems(e instanceof Error ? e.message : String(e)));
+      });
     }, PAUSE_MS);
     return () => {
       clearTimeout(wait);
@@ -111,9 +124,24 @@ export function useBottomPane({ text, shown, onShown }: {
     }
     // Still compiling: said when it answers (the first mistake is then a click away in Problems).
     setChecked("Checking…");
-    if (text) when(requestChecked(text), (c) => said(problemsFrom(text, c.mistakes)), () => setChecked(""));
+    if (text) {
+      checking.current?.release();
+      const h = requestChecked(text);
+      checking.current = h;
+      // Only while it is still what Check waits for (the text has not changed since).
+      const mine = () => checking.current === h;
+      when(
+        h,
+        (c) => mine() && said(problemsFrom(text, c.mistakes)),
+        (e) => {
+          if (!mine()) return;
+          setChecked("");
+          setFailed(WORDS.failedProblems(e instanceof Error ? e.message : String(e)));
+        },
+      );
+    }
     return null;
   }, [text, open]);
 
-  return { tab, setTab, open, problems, pending, checked, check };
+  return { tab, setTab, open, problems, pending, checked, failed, check };
 }

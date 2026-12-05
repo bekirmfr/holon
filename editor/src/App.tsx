@@ -58,7 +58,7 @@ import { DeploySettings, DEFAULT_SETTINGS } from "./DeploySettings";
 import { EditBottomPane, ProblemsTab, ReplayDraft, type Problem } from "./BottomPane";
 import { useBottomPane } from "./useBottomPane";
 import { templateNames } from "./templates";
-import { primitiveName, stageClosure, unitFor } from "./canvasUnits";
+import { primitiveName, stageClosure, unitFor, unitHeld } from "./canvasUnits";
 import {
   deriveServer,
   type DerivedServer,
@@ -113,7 +113,7 @@ import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
 import { compileHolon, documentText, printHolon, printLinesLater, sourceOf, withUnits } from "./holonText";
 import { fitOf, sized, type FitOptions } from "./canvasSizes";
-import { BACKGROUND, nextTask, requestFacts, requestTidied, when, type Handle } from "./compiler";
+import { BACKGROUND, nextTask, requestFacts, requestTidied, Superseded, when, type Handle } from "./compiler";
 import { Compiling } from "./Compiling";
 import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
@@ -646,7 +646,8 @@ function Canvas({
       }, { flow: flowName ?? undefined });
       h.promise.then(
         (facts) => on && setLater({ of: factsOf, facts }),
-        () => {},
+        // Not left at "still loading" for ever: what failed is said where the canvas's errors are.
+        (e) => on && !(e instanceof Superseded) && setLater({ of: factsOf, facts: { derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(e instanceof Error ? e.message : String(e))] }, caps: null, sent: undefined, marks: {} } }),
       );
     });
     return () => {
@@ -865,10 +866,14 @@ function Canvas({
   // 20 runs, as the Review replays a version.
   const replayDraft = useCallback(
     async (slug: string, unit: string) => {
+      // A large canvas's unit was worked out off the page: built here before it is staged.
+      unitHeld(ev, unit, () => flowUnitHash(live.current.nodes, live.current.edges, ev, settings.port, settings));
       await stageClosure(ev, unit, new Set());
       return replayVersion(slug, unit, 20);
     },
-    [ev],
+    // live.current and the settings are read as of the call.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ev, settings],
   );
 
 
@@ -1731,7 +1736,7 @@ function Canvas({
           pending={bottom.pending}
           onClose={() => onBottomShown(false)}
           panels={{
-            problems: <ProblemsTab problems={bottom.problems} pending={bottom.pending} checked={bottom.checked} onGo={goToProblem} />,
+            problems: <ProblemsTab problems={bottom.problems} pending={bottom.pending} checked={bottom.checked} failed={bottom.failed} onGo={goToProblem} />,
             try: (
               <TryRequest
                 key={flowName ?? ""}

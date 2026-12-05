@@ -36,6 +36,7 @@ import { WORDS } from "./compilingWords";
 import { buildSample, samples } from "./samples";
 import { tabFromDocument, type FlowMeta, type TabState } from "./tabs";
 import type { useTextPane as UseTextPane } from "./useTextPane";
+import type { useBottomPane as UseBottomPane } from "./useBottomPane";
 
 const WASM = readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"));
 initSync({ module: WASM });
@@ -103,14 +104,20 @@ type Pane = ReturnType<typeof UseTextPane>;
 type Seen = { pane: Pane | null; flow: FlowMeta | null; nodes: PrimitiveNodeType[]; edges: Edge[]; drawn: ({ nodes: PrimitiveNodeType[]; edges: Edge[] } | null)[]; setNodes: ((ns: PrimitiveNodeType[]) => void) | null; setEdges: ((es: Edge[]) => void) | null };
 
 function probeOf(useTextPane: typeof UseTextPane) {
-  return function Probe({ tab, ev, seen, tabId }: { tab: TabState; ev: Evaluator; seen: Seen; tabId: number }) {
-    const [flow, setFlowState] = useState<FlowMeta>(tab.meta);
-    const setFlow = useCallback((u: (m: FlowMeta) => FlowMeta) => setFlowState(u), []);
-    const [nodes, setNodesState] = useState<PrimitiveNodeType[]>(tab.nodes);
-    const [edges, setEdges] = useState<Edge[]>(tab.edges);
+  // One hook for every tab, as in the editor: each tab has its own flow, nodes and wires, and
+  // the tab shown picks which the hook is given.
+  type Held = { flow: FlowMeta; nodes: PrimitiveNodeType[]; edges: Edge[] };
+  return function Probe({ tab, other, ev, seen, tabId }: { tab: TabState; other: TabState; ev: Evaluator; seen: Seen; tabId: number }) {
+    const [held, setHeld] = useState<Record<number, Held>>({ 1: { flow: tab.meta, nodes: tab.nodes, edges: tab.edges }, 2: { flow: other.meta, nodes: other.nodes, edges: other.edges } });
+    const shown = useRef(tabId);
+    shown.current = tabId;
+    const { flow, nodes, edges } = held[tabId];
+    const change = useCallback((u: (h: Held) => Held) => setHeld((all) => ({ ...all, [shown.current]: u(all[shown.current]) })), []);
+    const setFlow = useCallback((u: (m: FlowMeta) => FlowMeta) => change((h) => ({ ...h, flow: u(h.flow) })), [change]);
+    const setEdges = useCallback((es: Edge[]) => change((h) => ({ ...h, edges: es })), [change]);
     const live = useRef<{ nodes: PrimitiveNodeType[]; edges: Edge[] }>({ nodes, edges });
     live.current = { nodes, edges };
-    const setNodes = useCallback((u: PrimitiveNodeType[] | ((ns: PrimitiveNodeType[]) => PrimitiveNodeType[])) => setNodesState((ns) => (typeof u === "function" ? u(ns) : u)), []);
+    const setNodes = useCallback((u: PrimitiveNodeType[] | ((ns: PrimitiveNodeType[]) => PrimitiveNodeType[])) => change((h) => ({ ...h, nodes: typeof u === "function" ? u(h.nodes) : u })), [change]);
     const idRef = useRef(tab.idCounter);
     const onCandidate = useCallback((d: { nodes: PrimitiveNodeType[]; edges: Edge[] } | null) => void seen.drawn.push(d), [seen]);
     seen.pane = useTextPane({ flow, setFlow, nodes, edges, canvasKey: structuralKey(nodes, edges), live, setNodes, setEdges, ev, idRef, viewing: false, run: null, onPick: () => undefined, tabId, onCandidate });
@@ -131,9 +138,15 @@ const REFUSED = 'import { action, flow } from "holon"\nimport { go } from "flow:
 const MISTAKE = 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n';
 
 let root: Root | null = null;
+let below: Root | null = null;
+/** The compiler and the bottom pane's hook of the editor `opened` made (its modules are its own). */
+let compiler: typeof import("./compiler");
+let useBottomPane: typeof UseBottomPane;
 afterEach(() => {
   act(() => root?.unmount());
+  act(() => below?.unmount());
   root = null;
+  below = null;
   vi.unstubAllGlobals();
 });
 
@@ -143,17 +156,22 @@ async function opened() {
   const ev = new Evaluator();
   const tab = tabFromDocument(HELLO.name, buildSample(HELLO, ev), false, ev);
   tab.meta.text = { ...tab.meta.text, open: true };
+  // Another tab: the same sample, opened apart.
+  const other = tabFromDocument(HELLO.name, buildSample(HELLO, ev), false, ev);
+  other.meta.text = { ...other.meta.text, open: true };
   expect(tab.meta.text.synced).toBe(tab.meta.text.value);
   FakeWorker.all = [];
   vi.resetModules();
   vi.stubGlobal("Worker", FakeWorker);
   (await import("../wasm/holon_wasm.js")).initSync({ module: WASM });
   const { useTextPane } = await import("./useTextPane");
-  expect((await import("./compiler")).BACKGROUND).toBe(true);
+  compiler = await import("./compiler");
+  useBottomPane = (await import("./useBottomPane")).useBottomPane;
+  expect(compiler.BACKGROUND).toBe(true);
   const Probe = probeOf(useTextPane);
   const seen: Seen = { pane: null, flow: null, nodes: [], edges: [], drawn: [], setNodes: null, setEdges: null };
   root = createRoot(document.createElement("div"));
-  const show = (tabId: number) => act(() => root!.render(<Probe tab={tab} ev={ev} seen={seen} tabId={tabId} />));
+  const show = (tabId: number) => act(() => root!.render(<Probe tab={tab} other={other} ev={ev} seen={seen} tabId={tabId} />));
   show(1);
   // What the canvas stands for is asked once, to link the text to it.
   while (await answer("whole")) {
@@ -289,15 +307,258 @@ describe("what is typed, until it is taken or refused", () => {
 
   it("another tab shown while it is checked: nothing of it is drawn or taken there", async () => {
     const { seen, show } = await opened();
-    const before = seen.nodes;
     await typed(seen, LOUDER);
     expect(await answer("compile")).toBe(true);
     expect(seen.drawn[seen.drawn.length - 1]).not.toBeNull();
     show(2);
+    const there = seen.nodes;
     expect(seen.pane!.locked).toBe(false);
     expect(seen.drawn[seen.drawn.length - 1]).toBeNull();
-    await answer("check");
-    expect(seen.nodes).toBe(before);
+    await drain();
+    expect(seen.nodes).toBe(there);
+    expect(names(seen.nodes)).not.toContain("uppercase");
     expect(seen.pane!.locked).toBe(false);
+  });
+});
+
+/** Every answer waited for is given, until nothing waits. */
+async function drain() {
+  while ((await answer("compile")) || (await answer("check")) || (await answer("print")) || (await answer("whole"))) {
+    // each answered
+  }
+}
+/** The sample's canvas with one value changed by hand: a canvas whose text is written again. */
+const greetingChanged = (ns: PrimitiveNodeType[]) =>
+  ns.map((n) => (n.data.name === "const" ? { ...n, data: { ...n.data, params: n.data.params.map((p) => (p.kind === "Frozen" && p.name === "value" ? { ...p, value: "Hi, " } : p)) } } : n));
+/** The louder text, typed on. */
+const LOUDEST = LOUDER.replace("Hello,", "HELLO,");
+
+// What is typed is the newest truth: an answer that comes late, for a text or a canvas that is no
+// longer the one shown, changes nothing, whatever it answers. Each row: what the person does
+// while something is worked out, and the answer that then arrives.
+//
+// Why: a review of this change (2026-12-05) found three ways typed code was lost to a late
+// answer: the canvas written as text over what was typed meanwhile; an earlier text's verdict
+// lifting the lock with a newer one waiting; a tab left and come back to with its typed text
+// never asked again. If it fails: what a person typed is replaced or dropped without a word.
+describe("an answer that arrives late never replaces or unlocks what was typed since", () => {
+  it("the canvas written as text, after the text was typed in meanwhile", async () => {
+    const { seen } = await opened();
+    act(() => seen.setNodes!(greetingChanged(seen.nodes)));
+    await act(async () => {
+      await tick(20);
+    });
+    expect(waitingOps()).toContain("print");
+    act(() => seen.pane!.pane.onEdit(LOUDER, false));
+    // Its writing is let go at once (nothing waits behind it for an answer nobody takes).
+    expect(waitingOps()).not.toContain("print");
+    expect(seen.flow!.text.value).toBe(LOUDER);
+    expect(seen.pane!.locked).toBe(true);
+    await act(async () => {
+      await tick(350);
+    });
+    await drain();
+    expect(seen.pane!.locked).toBe(false);
+    expect(seen.flow!.text.value).toBe(LOUDER);
+    expect(seen.flow!.text.synced).toBe(LOUDER);
+    expect(names(seen.nodes)).toContain("uppercase");
+  });
+
+  for (const late of ["its steps", "its verdict"] as const) {
+    it(`an earlier text's ${late.slice(4)}, after the text was typed on (before the pause is over)`, async () => {
+      const { seen } = await opened();
+      const before = seen.nodes;
+      await typed(seen, LOUDER);
+      if (late === "its verdict") expect(await answer("compile")).toBe(true);
+      // Typed on; the earlier text's answer comes inside the pause.
+      act(() => seen.pane!.pane.onEdit(LOUDEST, false));
+      expect(await answer(late === "its verdict" ? "check" : "compile")).toBe(true);
+      expect(seen.pane!.locked).toBe(true);
+      expect(seen.flow!.text.value).toBe(LOUDEST);
+      expect(seen.nodes).toBe(before);
+      // A canvas change that gets through then writes nothing over it.
+      expect(waitingOps()).not.toContain("print");
+      await act(async () => {
+        await tick(350);
+      });
+      await drain();
+      expect(seen.pane!.locked).toBe(false);
+      expect(seen.flow!.text.value).toBe(LOUDEST);
+      expect(seen.flow!.text.synced).toBe(LOUDEST);
+    });
+  }
+
+  for (const when of ["before its steps are drawn", "while it is checked"] as const) {
+    it(`a tab left ${when} and come back to: its text is asked again, and taken`, async () => {
+      const { seen, show } = await opened();
+      await typed(seen, LOUDER);
+      if (when === "while it is checked") expect(await answer("compile")).toBe(true);
+      show(2);
+      await drain();
+      show(1);
+      // Back: what was typed is asked again (answered at once where its answers were kept: a
+      // compile about to end is left to end, compiler.ts), and the canvas takes it.
+      expect(seen.flow!.text.value).toBe(LOUDER);
+      await drain();
+      expect(seen.pane!.locked).toBe(false);
+      expect(seen.flow!.text.synced).toBe(LOUDER);
+      expect(names(seen.nodes)).toContain("uppercase");
+    });
+  }
+
+  it("a tab left with a text that is refused, and come back to: it is said again", async () => {
+    const { seen, show } = await opened();
+    await typed(seen, MISTAKE);
+    show(2);
+    await drain();
+    show(1);
+    await drain();
+    expect(seen.pane!.locked).toBe(false);
+    expect(seen.flow!.text.value).toBe(MISTAKE);
+    expect(seen.pane!.pane.status).toContain('unknown name "nope"');
+    expect(seen.pane!.pane.status).toContain(WORDS.refused);
+  });
+});
+
+// The bottom pane's Problems and Check, for a text given by the test.
+type Bottom = ReturnType<typeof UseBottomPane>;
+function showBelow(seen: { bottom: Bottom | null }) {
+  const hook = useBottomPane;
+  function Probe({ text }: { text: string }) {
+    seen.bottom = hook({ text, shown: true, onShown: () => undefined });
+    return null;
+  }
+  below = createRoot(document.createElement("div"));
+  return (text: string) => act(() => below!.render(<Probe text={text} />));
+}
+
+describe("an answer that arrives late says nothing of a text typed since: Problems and Check", () => {
+  it("Check pressed, then the text typed on: the earlier text's count is not said of the new one", async () => {
+    await opened();
+    const seen: { bottom: Bottom | null } = { bottom: null };
+    const show = showBelow(seen);
+    show(LOUDER);
+    act(() => void seen.bottom!.check());
+    expect(seen.bottom!.checked).toBe("Checking…");
+    show(MISTAKE);
+    expect(seen.bottom!.checked).toBe("");
+    // Whatever was asked for the earlier text answers now, if it still waits.
+    await drain();
+    expect(seen.bottom!.checked).toBe("");
+    await act(async () => {
+      await tick(300);
+    });
+    await drain();
+    expect(seen.bottom!.checked).toBe("");
+    expect(seen.bottom!.problems.map((p) => p.message).join(" ")).toContain('unknown name "nope"');
+  });
+});
+
+// The compiler itself fails: each row is one way it does. Whoever waited lets go and says that,
+// never that the text is at fault, never that it has no mistakes.
+//
+// Why: before, a worker that did not load answered every request with an error the text pane
+// showed as the text refused; Problems said "No problems"; a request never answered held the
+// canvas locked until the next key (review of 2026-12-05). If it fails: a person is told their
+// code is wrong, or fine, when the editor broke; or the canvas stays locked.
+const WAYS: [string, (w: FakeWorker, m: Sent) => void, () => string][] = [
+  ["its wasm did not load", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "Failed to fetch", ms: 0, fatal: true, load: true } }), () => WORDS.notLoaded("Failed to fetch")],
+  ["its worker failed", (w) => w.onerror?.({ message: "out of memory" }), () => WORDS.workerFailed("out of memory")],
+  ["the wasm trapped", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "unreachable", ms: 1, fatal: true } }), () => "unreachable"],
+  ["it refuses to answer as this compiler", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "asked as compiler 1, this is 2", ms: 1 } }), () => "asked as compiler 1, this is 2"],
+  ["it gives no answer", () => undefined, () => WORDS.tookTooLong],
+];
+const NO_ANSWER = WAYS[4][1];
+/** For the row with no answer: a request is given under half a second, not minutes (long enough
+ *  for the ones the test does answer). */
+const patience = (way: (typeof WAYS)[number][1]) => {
+  if (way !== NO_ANSWER) return;
+  compiler.LIMITS.hangMinMs = 450;
+  compiler.LIMITS.hangTimes = 0;
+};
+/** The next request of `op` meets `way`. */
+async function meets(op: WorkerAsk["op"], way: (typeof WAYS)[number][1]) {
+  await act(async () => {
+    await tick();
+    const w = FakeWorker.all.find((x) => !x.ended && x.waiting[0]?.ask.op === op)!;
+    expect(w, `a ${op} waits`).toBeTruthy();
+    const m = w.waiting.shift()!;
+    // No answer: longer than a request is given (`patience`).
+    if (way === NO_ANSWER) await tick(700);
+    else way(w, m);
+    await tick(20);
+  });
+  compiler.LIMITS.hangMinMs = 180_000;
+}
+describe("the compiler itself fails: who waited lets go and says so", () => {
+  for (const [how, way, why] of WAYS) {
+    for (const at of ["compile", "check"] as const) {
+      it(`${how}, at the text's ${at === "compile" ? "steps" : "check"}: the canvas is unlocked and the pane says the compiler stopped`, async () => {
+        const { seen } = await opened();
+        const before = seen.nodes;
+        patience(way);
+        await typed(seen, LOUDER);
+        if (at === "check") expect(await answer("compile")).toBe(true);
+        await meets(at, way);
+        expect(seen.pane!.locked).toBe(false);
+        expect(seen.pane!.pane.status).toBe(WORDS.failed(why()));
+        expect(seen.pane!.pane.status).toContain("not a mistake in your code");
+        expect(seen.drawn[seen.drawn.length - 1]).toBeNull();
+        expect(seen.nodes).toBe(before);
+        expect(seen.flow!.text.value).toBe(LOUDER);
+        // Typed again, it is asked again, of a worker that answers.
+        await typed(seen, LOUDEST);
+        await drain();
+        expect(seen.pane!.locked).toBe(false);
+        expect(seen.flow!.text.synced).toBe(LOUDEST);
+      });
+    }
+    it(`${how}: Problems says the code could not be checked, not that it has no problems`, async () => {
+      await opened();
+      const seen: { bottom: Bottom | null } = { bottom: null };
+      patience(way);
+      showBelow(seen)(LOUDER);
+      await act(async () => {
+        await tick(300);
+      });
+      expect(seen.bottom!.pending).toBe(true);
+      await meets("compile", way);
+      expect(seen.bottom!.pending).toBe(false);
+      expect(seen.bottom!.problems).toEqual([]);
+      expect(seen.bottom!.failed).toBe(WORDS.failedProblems(why()));
+    });
+  }
+
+  it("the canvas written as text: the compiler failing leaves the text there was, and says so", async () => {
+    const { seen } = await opened();
+    const text = seen.flow!.text.value;
+    act(() => seen.setNodes!(greetingChanged(seen.nodes)));
+    await act(async () => {
+      await tick(20);
+    });
+    await meets("print", WAYS[1][1]);
+    expect(seen.flow!.text.value).toBe(text);
+    expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.workerFailed("out of memory")));
+  });
+});
+
+describe("nothing is held when idle", () => {
+  it("the long lane's worker is ended once nothing was asked of it for a while, and the next request starts one", async () => {
+    const { seen } = await opened();
+    await typed(seen, LOUDER);
+    expect(await answer("compile")).toBe(true);
+    // From here on the worker is kept a moment, not a minute.
+    compiler.LIMITS.idleEndMs = 150;
+    expect(await answer("check")).toBe(true);
+    expect(seen.pane!.locked).toBe(false);
+    expect(FakeWorker.all.filter((w) => !w.ended)).toHaveLength(1);
+    await act(async () => {
+      await tick(300);
+    });
+    expect(FakeWorker.all.filter((w) => !w.ended)).toHaveLength(0);
+    await typed(seen, LOUDEST);
+    await drain();
+    expect(seen.pane!.locked).toBe(false);
+    expect(seen.flow!.text.synced).toBe(LOUDEST);
   });
 });

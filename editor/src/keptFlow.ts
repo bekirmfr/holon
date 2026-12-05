@@ -6,7 +6,7 @@
 // sent to be kept is the text (as typed, or the canvas printed) and the layout of the canvas.
 
 import { kept_canvas, kept_layout_from, kept_layout_of } from "../wasm/holon_wasm.js";
-import { compiled, requestCompiled, requestKept, requestVerdict, type Asked, type Held } from "./compiler";
+import { compiled, CompilerFailed, requestCompiled, requestKept, requestVerdict, type Asked, type Held } from "./compiler";
 import type { FlowDocument } from "./server";
 
 /** Where a hand-drawn canvas's nodes are, handler by handler in its trace's order, and the code
@@ -75,7 +75,9 @@ export async function takenDocument(doc: FlowDocument | null, asked: Asked = {})
 export async function savedDocumentLater(text: string, layout?: Layout | null, asked: Asked = {}): Promise<FlowDocument> {
   try {
     return await keptDocumentLater(text, layout, null, asked);
-  } catch {
+  } catch (e) {
+    // The compiler failing is not a flow without a canvas: said, where the flow is opened.
+    if (e instanceof CompilerFailed) throw e;
     return { nodes: [], edges: [], source: text } as unknown as FlowDocument;
   }
 }

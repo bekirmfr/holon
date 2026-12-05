@@ -37,9 +37,9 @@ export type WorkerAsk =
   | { op: "hover"; text: string; offset: number }
   | { op: "complete"; text: string; offset: number };
 
-/** `memory`: the worker's wasm memory after the request, in bytes. `fatal`: the wasm trapped.
+/** `fatal`: the wasm trapped, or (`load`) never loaded: this worker answers nothing more.
  *  `build`: which compiler answered (wasmBuild.ts, of the wasm this worker runs). */
-export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; memory?: number; build?: string } | { id: number; ok: false; error: string; ms: number; fatal?: boolean; build?: string };
+export type WorkerSaid = { id: number; ok: true; value: unknown; ms: number; build?: string } | { id: number; ok: false; error: string; ms: number; fatal?: boolean; load?: boolean; build?: string };
 
 // The wasm is read here, not by the bridge's own loader, so that the bytes run are the bytes named.
 let build: string | undefined;
@@ -215,16 +215,21 @@ const scope = self as unknown as { postMessage: (m: unknown, transfer?: Transfer
 scope.onmessage = async (e) => {
   const { id, ask } = e.data;
   let from = performance.now();
-  let memory: number | undefined;
   try {
     // Loading the wasm is not part of what the request took.
-    const wasm = await ready;
+    await ready;
+  } catch (err) {
+    // The wasm did not load (its file is gone after an upgrade, the network): said as that, so
+    // the page does not take it for an answer about the text.
+    scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err), ms: 0, fatal: true, load: true } satisfies WorkerSaid);
+    return;
+  }
+  try {
     from = performance.now();
     if (ask.op === "compile" || ask.op === "check" || ask.op === "whole" || ask.op === "keep") await roomFor(ask.input.text);
     else if (ask.op === "graph") await roomFor(ask.text);
     const { value, transfer } = answer(ask);
-    memory = wasm.memory.buffer.byteLength;
-    scope.postMessage({ id, ok: true, value, ms: performance.now() - from, memory, build } satisfies WorkerSaid, transfer);
+    scope.postMessage({ id, ok: true, value, ms: performance.now() - from, build } satisfies WorkerSaid, transfer);
   } catch (err) {
     // A trap (out of memory, a panic) leaves the instance as it fell: the page starts another.
     const fatal = err instanceof WebAssembly.RuntimeError;

@@ -25,6 +25,20 @@ export const WORDS = {
   refused: "The graph still shows the last working version.",
   /** Why a large canvas has no unit yet: what it declares is still being worked out. */
   readingCanvas: "Still loading the graph…",
+  // The six below: drafts, awaiting the owner's approval (2026-12-05).
+  /** The compiler itself failed (it did not load, stopped, or took too long: `why`), while a
+   *  text was worked on: said in the text pane in place of a refusal. */
+  failed: (why: string) => `The editor's compiler stopped: ${why}. This is not a mistake in your code. The graph still shows the last working version.`,
+  /** The same, where the text's mistakes would be listed. */
+  failedProblems: (why: string) => `Your code could not be checked, because the editor's compiler stopped: ${why}. This is not a mistake in your code.`,
+  /** The same, where what the graph declares would be read (it can't be deployed meanwhile). */
+  failedGraph: (why: string) => `The graph could not be loaded, because the editor's compiler stopped: ${why}.`,
+  /** Why it stopped, when it gave no answer in time. */
+  tookTooLong: "it gave no answer in time. Change the code to try again, or reload the page",
+  /** Why it stopped, when its worker failed while it worked. */
+  workerFailed: (why: string) => `its background worker failed (${why}). Reload the page if it happens again`,
+  /** Why it stopped, when it could not be started. */
+  notLoaded: (why: string) => `it could not be started (${why}). Reload the page`,
 };
 
 /** What each kind of request is called beside its flow's name. */

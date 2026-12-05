@@ -28,6 +28,18 @@ export function unitFor(n: PrimitiveNodeType, ev: Evaluator): string {
 // `POST /unit` stores whatever bytes it's given with no closure-completeness check of its own
 // (that's `/deploy`'s job, downstream) — only "every hash gets there before `/deploy` is called"
 // matters, not the order they arrive in.
+/** `hash`'s unit is in `ev`: `build` makes it when it is not. A large canvas's facts (its unit's
+ *  hash among them) are worked out off the page (compiler.ts's requestFacts), so the page's own
+ *  workspace holds no such unit until something builds it; whatever stages or reads the unit by
+ *  that hash (a deploy, a replay of the draft) asks here first. */
+export function unitHeld(ev: Evaluator, hash: string, build: () => unknown): void {
+  try {
+    ev.get_unit(hash);
+  } catch {
+    build();
+  }
+}
+
 export async function stageClosure(ev: Evaluator, hash: string, staged: Set<string>): Promise<void> {
   if (staged.has(hash)) return;
   staged.add(hash); // mark before awaiting anything, so a re-entrant call can't double-queue it

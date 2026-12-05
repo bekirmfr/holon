@@ -25,6 +25,13 @@
 // - The person is told. What runs, since when, and how long it is expected to take (compileTimes.ts)
 //   is published for the indicator (Compiling.tsx).
 //
+// - What fails in the compiler is told apart from what it says of a text. A text refused is an
+//   answer (`ok: false`). A worker that did not load, stopped, or gave no answer in time fails
+//   the request with `CompilerFailed`: whoever waited lets go (a lock, a "still working") and
+//   says so, never that the text is at fault or that it has no mistakes.
+// - Nothing is held when idle. The long lane's worker (hundreds of megabytes after a large
+//   flow) is ended once nothing was asked of it for a while; the next request starts one.
+//
 // Two workers: one for what is long (a compile, a canvas printed, a format, the statement graph),
 // one for what a keystroke or the cursor asks (colours, hover, completion), so those never wait
 // behind a compile.
@@ -36,6 +43,7 @@ import { estimateHeight, tidyPositions, type TidyNode } from "./canvasTidy";
 import { check_text, compile_checked, compile_steps, compiler_version, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_usage } from "../wasm/holon_wasm.js";
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import { predictMs, recordMs } from "./compileTimes";
+import { WORDS } from "./compilingWords";
 import type { FlowDocument } from "./server";
 
 /** What one compile of a text says (the bridge's `compile_text`). */
@@ -64,6 +72,10 @@ export type CompileInput = { text: string; layout: unknown; version: string };
 export type CheckInput = { text: string; version: string };
 /** Whether a text is taken (the bridge's `check_text`): refused, it says what a compile said. */
 export type Verdict = { ok: true } | CompiledBad;
+
+/** The compiler itself failed, whatever was asked of it: its worker did not load, stopped, or
+ *  gave no answer in time. Nothing is said by it of the text or the canvas asked about. */
+export class CompilerFailed extends Error {}
 
 /** A request dropped because a newer one took its place. */
 export class Superseded extends Error {
@@ -162,12 +174,28 @@ type Job = {
   /** Where its answer is kept, when not under its own key. */
   keepAs?: (value: unknown) => void;
 };
-type Lane = { name: LaneName; worker: Worker | null; queue: Job[]; running: Job | null; starts: number };
+type Lane = { name: LaneName; worker: Worker | null; queue: Job[]; running: Job | null; starts: number; watch: ReturnType<typeof setTimeout> | null; idle: ReturnType<typeof setTimeout> | null };
+
+/** How long things are left: changed by the tests only.
+ *  `idleEndMs`: the long lane's worker is ended when nothing was asked of it for this long. It
+ *  holds what its largest compile grew it to (580 MB after the workroom copy, measured) and wasm
+ *  memory is never given back; starting one again is loading the wasm, well under a second.
+ *  `hangMinMs`, `hangTimes`: a request with no answer after the longer of `hangMinMs` and
+ *  `hangTimes` times what it was expected to take is given up (its worker ended), so nothing
+ *  waits on it for ever. Long on purpose: the slowest honest request seen (a very large flow's
+ *  statement graph) took minutes, and is expected to. */
+export const LIMITS = { idleEndMs: 60_000, hangMinMs: 180_000, hangTimes: 10 };
+const later = (f: () => void, ms: number) => {
+  const t = setTimeout(f, ms);
+  // Not what keeps a process (a test's) alive.
+  (t as { unref?: () => void }).unref?.();
+  return t;
+};
 
 const WORKERS = typeof Worker !== "undefined";
 /** Whether what is asked is answered later, by a worker; else at once, on the caller's thread. */
 export const BACKGROUND = WORKERS;
-const lanes: Record<LaneName, Lane> = { heavy: { name: "heavy", worker: null, queue: [], running: null, starts: 0 }, light: { name: "light", worker: null, queue: [], running: null, starts: 0 } };
+const lanes: Record<LaneName, Lane> = { heavy: { name: "heavy", worker: null, queue: [], running: null, starts: 0, watch: null, idle: null }, light: { name: "light", worker: null, queue: [], running: null, starts: 0, watch: null, idle: null } };
 let nextId = 1;
 const inflight = new Map<string, Job>();
 
@@ -240,15 +268,6 @@ export function onCompilerState(l: () => void): () => void {
   return () => listeners.delete(l);
 }
 
-/** Every request a worker answered, for measuring (and the tests of "once per text"). */
-export type Ran = { op: WorkerAsk["op"]; label: string; size: number; ms: number; waitedMs: number; memory: number | null; ended: "answered" | "failed" | "dropped" };
-export const ran: Ran[] = [];
-const note = (r: Ran) => {
-  ran.push(r);
-  if (ran.length > 500) ran.splice(0, ran.length - 500);
-};
-if (typeof window !== "undefined") (window as unknown as { __holonCompiler?: unknown }).__holonCompiler = { ran, lanes, results, forget: () => forgetCompiled(), verdict: (text: string) => requestVerdict(text), ask: (text: string, flow: string) => requestCompiled(text, null, { flow, label: `compile ${flow}` }), colours: (text: string) => requestColours(text) };
-
 /** Runs `f` in a task of its own, after the page has had a chance to draw and take input. Not
  *  a timer: those are held back in a page that is not in front. Returns how to call it off. */
 export function nextTask(f: () => void): () => void {
@@ -282,11 +301,15 @@ function workerOf(lane: Lane): Worker {
       const job = lane.running;
       if (!job || job.id !== said.id || lane.worker !== w) return;
       lane.running = null;
-      const waitedMs = performance.now() - job.startedAt!;
-      note({ op: job.ask.op, label: job.label, size: job.size, ms: said.ms, waitedMs, memory: (said.ok ? said.memory : undefined) ?? null, ended: said.ok ? "answered" : "failed" });
-      recordMs(job.ask.op, job.size, said.ms, job.flow);
+      unwatch(lane);
+      if (said.ok) recordMs(job.ask.op, job.size, said.ms, job.flow);
       answeredBy(said.build);
       if (said.ok) settle(job, said.value);
+      // A text refused is an answer. What throws from a compile or a check, a trap, a wasm that
+      // did not load: the compiler failed. What throws elsewhere (a canvas that can't be written
+      // as text, a text that can't be formatted) is said of what was asked.
+      else if (said.load) fail(job, new CompilerFailed(WORDS.notLoaded(said.error)));
+      else if (said.fatal || job.ask.op === "compile" || job.ask.op === "check" || job.ask.op === "whole") fail(job, new CompilerFailed(said.error));
       else fail(job, new Error(said.error));
       // A trap leaves the wasm instance as it fell: the next request gets a new one.
       if (!said.ok && said.fatal) end(lane);
@@ -298,10 +321,10 @@ function workerOf(lane: Lane): Worker {
   w.onerror = (e) => {
     const job = lane.running;
     lane.running = null;
+    unwatch(lane);
     end(lane);
     if (job) {
-      note({ op: job.ask.op, label: job.label, size: job.size, ms: performance.now() - job.startedAt!, waitedMs: 0, memory: null, ended: "failed" });
-      fail(job, new Error(`the compiler stopped: ${e.message || "its worker failed"}`));
+      fail(job, new CompilerFailed(WORDS.workerFailed((e as { message?: string } | null)?.message || "no reason given")));
     }
     pump(lane);
   };
@@ -311,6 +334,19 @@ function workerOf(lane: Lane): Worker {
 function end(lane: Lane) {
   lane.worker?.terminate();
   lane.worker = null;
+}
+function unwatch(lane: Lane) {
+  if (lane.watch) clearTimeout(lane.watch);
+  lane.watch = null;
+}
+/** `job` got no answer in time: its worker is ended and it fails, saying so. */
+function gaveUp(lane: Lane, job: Job) {
+  lane.watch = null;
+  if (lane.running !== job) return;
+  lane.running = null;
+  end(lane);
+  fail(job, new CompilerFailed(WORDS.tookTooLong));
+  pump(lane);
 }
 
 /** The compiler build whose answers are kept (wasmBuild.ts). */
@@ -357,6 +393,17 @@ function pump(lane: Lane) {
     job.startedAt = performance.now();
     job.predictedMs = predictMs(job.ask.op, job.size, job.flow);
     workerOf(lane).postMessage({ id: job.id, ask: job.ask });
+    unwatch(lane);
+    lane.watch = later(() => gaveUp(lane, job), Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * job.predictedMs));
+  }
+  // The long lane's worker is not kept for nobody.
+  if (lane.idle) clearTimeout(lane.idle);
+  lane.idle = null;
+  if (lane.name === "heavy" && lane.worker && !lane.running && lane.queue.length === 0) {
+    lane.idle = later(() => {
+      lane.idle = null;
+      if (!lane.running && lane.queue.length === 0) end(lane);
+    }, LIMITS.idleEndMs);
   }
   publish();
 }
@@ -377,7 +424,7 @@ function drop(job: Job) {
     const left = job.predictedMs - (performance.now() - job.startedAt!);
     if (job.key !== null && left > 0 && left < LET_END_MS) return; // about to end: its result is kept
     lane.running = null;
-    note({ op: job.ask.op, label: job.label, size: job.size, ms: performance.now() - job.startedAt!, waitedMs: 0, memory: null, ended: "dropped" });
+    unwatch(lane);
     end(lane);
   } else {
     const at = lane.queue.indexOf(job);
@@ -387,8 +434,8 @@ function drop(job: Job) {
   pump(lane);
 }
 
-/** `signal`: aborted, the asker no longer wants it (as `release`). */
-/** `apart` (of {@link requestChecked}): the text's steps are worked out first and alone, then its
+/** `signal`: aborted, the asker no longer wants it (as `release`).
+ *  `apart` (of {@link requestChecked}): the text's steps are worked out first and alone, then its
  *  check, never the two in one pass. For a text being typed, whose steps are drawn as soon as they
  *  are there (useTextPane.ts): one pass would hold the drawing until the check has ended. */
 export type Asked = { label?: string; flow?: string | null; priority?: number; signal?: AbortSignal; apart?: boolean };
@@ -433,7 +480,7 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     const behind = l.running;
     if (behind && job.priority < behind.priority && (behind.ask.op !== "check" || ask.op === "compile" || ask.op === "whole")) {
       l.running = null;
-      note({ op: behind.ask.op, label: behind.label, size: behind.size, ms: performance.now() - behind.startedAt!, waitedMs: 0, memory: null, ended: "dropped" });
+      unwatch(l);
       end(l);
       behind.startedAt = null;
       l.queue.push(behind);
@@ -475,7 +522,23 @@ const written = (value: unknown): string => JSON.stringify(value, (_k, v: unknow
 /** What a result is kept under: the whole of what was read to make it, written out. Not a
  *  digest of it: two inputs can't share a key, and the cost is the text held once more. */
 export const keyOf = (op: "compile" | "check", input: CompileInput | CheckInput): string => `${op}${SEP}${written(input)}`;
-const compileKey = (text: string, layout: unknown) => keyOf("compile", inputOf(text, layout));
+// A request asks for its text's keys several times over (the compile's, the check's, the one
+// pass's): each is the whole text written out, so the last few are held by their text, for the
+// common case (no layout). Why: 4 to 5 writings of a 900,000-character text per request.
+const KEYS_HELD = 4;
+const keysHeld = { compile: new Map<string, string>(), check: new Map<string, string>() };
+function heldKey(op: "compile" | "check", text: string, make: () => string): string {
+  const held = keysHeld[op];
+  let key = held.get(text);
+  if (key === undefined) {
+    key = make();
+    held.set(text, key);
+    if (held.size > KEYS_HELD) held.delete(held.keys().next().value!);
+  }
+  return key;
+}
+const compileKey = (text: string, layout: unknown) => (layout === null || layout === undefined ? heldKey("compile", text, () => keyOf("compile", inputOf(text, null))) : keyOf("compile", inputOf(text, layout)));
+const checkKey = (text: string) => heldKey("check", text, () => keyOf("check", checkInputOf(text)));
 const textOf = (ask: WorkerAsk): string | null => (ask.op === "compile" || ask.op === "check" || ask.op === "whole" ? ask.input.text : null);
 /** The one value a check of `text` reads. */
 const checkInputOf = (text: string): CheckInput => ({ text, version: inputOf(text, null).version });
@@ -488,7 +551,7 @@ export function requestCompiled(text: string, layout?: unknown, opts: Asked = {}
   const { key, input } = keyFor(text, layout);
   const lowered = () => asked<Compiled>("heavy", { op: "compile", input }, key, text.length, () => compile_steps(input) as Compiled, { label: "compile", ...opts });
   // Being compiled and checked in one pass: its steps are that pass's, when it takes the text.
-  if (!results.has(key) && !inflight.has(key) && inflight.has(wholeKey(key))) return andThen(whole(key, input, opts), (c) => (c.ok ? doneWith(c) : lowered()));
+  if (!results.has(key) && !inflight.has(key) && inflight.has(wholeKey(key))) return andThen(whole(key, input, opts), (c) => (c.ok ? doneWith(c) : layout === undefined ? requestCompiled(text, null, opts) : lowered()));
   return lowered();
 }
 
@@ -528,7 +591,7 @@ function whole(key: string, input: CompileInput, opts: Asked): Handle<Compiled> 
   return asked<Compiled>("heavy", { op: "whole", input }, wholeKey(key), size, () => compile_checked(input) as Compiled, { label: "compile", ...opts }, (value) => {
     const c = value as Compiled;
     if (c.ok) keep(key, c, size, { op: "compile", ...of });
-    keep(keyOf("check", checkInputOf(input.text)), c.ok ? ({ ok: true } satisfies Verdict) : c, size, { op: "check", ...of });
+    keep(checkKey(input.text), c.ok ? ({ ok: true } satisfies Verdict) : c, size, { op: "check", ...of });
   });
 }
 
@@ -553,12 +616,12 @@ function checkAfter(text: string, flow: string | null) {
  *  now (a save, a deploy, a pane's mistakes), it goes before what is read ahead. */
 export function requestVerdict(text: string, opts: Asked = {}): Handle<Verdict> {
   const input = checkInputOf(text);
-  return asked<Verdict>("heavy", { op: "check", input }, keyOf("check", input), text.length, () => check_text(input) as Verdict, { label: "check", ...opts });
+  return asked<Verdict>("heavy", { op: "check", input }, checkKey(text), text.length, () => check_text(input) as Verdict, { label: "check", ...opts });
 }
 
 /** The verdict on `text` if it is had already. */
 export function verdictNow(text: string): Verdict | undefined {
-  return results.get(keyOf("check", checkInputOf(text)))?.value as Verdict | undefined;
+  return results.get(checkKey(text))?.value as Verdict | undefined;
 }
 
 /** `text`'s compile held to the check, if both are had already (without workers: worked out
@@ -579,7 +642,7 @@ export function requestChecked(text: string, layout?: unknown, opts: Asked = {})
   const said = verdictNow(text);
   if (said && !said.ok) return doneWith<Compiled>(said);
   const { key, input } = keyFor(text, layout);
-  if (!opts.apart && !said && !results.has(key) && !inflight.has(key) && !inflight.has(keyOf("check", checkInputOf(text)))) return whole(key, input, opts);
+  if (!opts.apart && !said && !results.has(key) && !inflight.has(key) && !inflight.has(checkKey(text))) return whole(key, input, opts);
   return andThen(requestCompiled(text, layout, opts), (c) => (c.ok ? andThen(requestVerdict(text, opts), (v) => doneWith<Compiled>(v.ok ? c : v)) : doneWith(c)));
 }
 
@@ -729,4 +792,6 @@ export function forgetCompiled() {
   checking.clear();
   results.clear();
   layoutsOf.clear();
+  keysHeld.compile.clear();
+  keysHeld.check.clear();
 }

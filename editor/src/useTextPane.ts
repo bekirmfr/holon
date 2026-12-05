@@ -12,6 +12,13 @@
 // text refused leaves nothing behind (the flow is as it was, its undo history too), and nothing
 // saved, deployed or carried to another tab is of a text not checked.
 //
+// One rule for every answer that comes later (the canvas written as text, a text's steps, its
+// verdict): what is typed is the newest truth. An answer is used only if nothing was typed since
+// it was asked for (`newest`, `edits`); otherwise it is dropped, and the text typed since is
+// asked in its turn. A tab come back to with a text typed and not yet taken asks for it again.
+// What fails in the compiler itself (its worker did not load, stopped, or took too long:
+// compiler.ts's CompilerFailed) is said as that, not as a mistake in the text.
+//
 // The two are linked by the range each node is written over (docs/L4s/text-graph-link-L4.md): the
 // cursor picks the node under it, a node picked on the canvas marks its range, in view mode too,
 // where the text also shows the run: what didn't run dimmed, the step marked, values in notes.
@@ -23,7 +30,7 @@ import type { PrimitiveNodeType } from "./PrimitiveNode";
 import type { TextLinked, TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
 import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
-import { andThen, BACKGROUND, doneWith, requestChecked, requestCompiled, requestVerdict, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
+import { andThen, BACKGROUND, CompilerFailed, doneWith, requestChecked, requestCompiled, requestVerdict, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
 import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
@@ -170,6 +177,13 @@ export function useTextPane({
   const [ahead, setAhead] = useState<false | "pause" | "compiling" | "checking">(false);
   const aheadNow = useRef(ahead);
   aheadNow.current = ahead;
+  // The text as last typed, and how many times it was typed in: set as the key is taken, before
+  // any drawing, so an answer that arrives in between is held to it.
+  const newest = useRef<string | null>(null);
+  const edits = useRef(0);
+  // The canvas being written as text for the pane: let go when the text is typed in, as its
+  // answer would be dropped (and a large canvas's writing held the typed text's turn for as long).
+  const printing = useRef<Handle<string> | null>(null);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
@@ -180,7 +194,10 @@ export function useTextPane({
     if (aheadNow.current !== false) return;
     const remembered = typedTexts.current.get(key);
     const before = text.typed ? text.value : null;
+    const asked_at = edits.current;
     const written = (value: string | null) => {
+      // Typed in while the canvas was written: what was typed stays, and is asked in its turn.
+      if (edits.current !== asked_at) return setWriting(false);
       const dropped = before !== null && value !== null && remembered === undefined ? commentCount(before) - commentCount(value) : 0;
       if (value !== null) setStatus(dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "");
       synced.current = null;
@@ -190,11 +207,18 @@ export function useTextPane({
     if (remembered !== undefined) return written(remembered);
     const h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
     if (!h.done) setWriting(true);
+    printing.current = h;
     when(h, written, (e) => {
-      setStatus(`the canvas can't be written as text yet: ${message(e)}`);
+      if (edits.current !== asked_at) return setWriting(false);
+      setStatus(e instanceof CompilerFailed ? WORDS.failed(message(e)) : `the canvas can't be written as text yet: ${message(e)}`);
+      // The compiler failing says nothing of the canvas: the text it had stays.
+      if (e instanceof CompilerFailed) return setWriting(false);
       written(null);
     });
-    return () => h.release();
+    return () => {
+      if (printing.current === h) printing.current = null;
+      h.release();
+    };
     // Only a new canvas (or opening) writes the text; the text's own fields follow from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text.open, viewing, key]);
@@ -261,15 +285,25 @@ export function useTextPane({
       compiling.current?.release();
       verdict.current?.release();
       verdict.current = null;
+      newest.current = typed;
       // The steps first, to draw; then the check, which the canvas waits for to take them.
       const h = requestCompiled(typed, undefined, asked());
       compiling.current = h;
-      const mine = () => compiling.current === h;
+      // Still the text asked last, and nothing typed since (a key typed makes an answer to an
+      // earlier text late at once, before its own compile is asked after the pause).
+      const mine = () => compiling.current === h && newest.current === typed;
       setAhead("compiling");
       const refused = (why: string) => {
         if (!mine()) return;
         settle();
         setStatus(`${why}. ${WORDS.refused}`);
+      };
+      /** The compiler itself failed: the text is neither taken nor refused, and the canvas is
+       *  the flow's own again. */
+      const failed = (e: unknown) => {
+        if (!mine()) return;
+        settle();
+        setStatus(WORDS.failed(message(e)));
       };
       const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
       /** `compiled` laid over the canvas as it is now. */
@@ -309,10 +343,10 @@ export function useTextPane({
               if (l && l.typed === typed && l.from === now.current.key) done(l);
               else over(compiled, done);
             },
-            (e) => refused(message(e)),
+            failed,
           );
         },
-        (e) => refused(message(e)),
+        failed,
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -321,6 +355,13 @@ export function useTextPane({
 
   const onEdit = useCallback(
     (typed: string, formatted: boolean) => {
+      newest.current = typed;
+      edits.current++;
+      if (printing.current) {
+        printing.current.release();
+        printing.current = null;
+        setWriting(false);
+      }
       setText((t) => ({ ...t, value: typed, typed: true }));
       setAhead((a) => a || "pause");
       if (timer.current) clearTimeout(timer.current);
@@ -331,15 +372,20 @@ export function useTextPane({
     [apply, setText],
   );
   // Another tab, or View: what was typed here and not yet taken is not carried there. It stays
-  // in its tab as typed, and the flow as it last compiled.
-  useEffect(
-    () => () => {
+  // in its tab as typed, and the flow as it last compiled. Back on its tab it is asked again: it
+  // is still ahead of the canvas (locked until it is taken, or refused, said again).
+  useEffect(() => {
+    setStatus("");
+    const t = now.current.flow.text;
+    if (!viewing && t.open && t.typed && t.value !== null && t.value !== t.synced) apply(t.value);
+    return () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       settle();
-    },
-    [tabId, viewing, settle],
-  );
+    };
+    // `apply` is the same for a tab's whole stay.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabId, viewing, settle]);
 
   // In view mode: the deployed version's text, read only: the text it was kept as, which its
   // canvas is compiled from (so its compile is the one already had); a canvas that keeps none is
