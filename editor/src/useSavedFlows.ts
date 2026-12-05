@@ -89,6 +89,9 @@ export function useSavedFlows({
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
       return null;
     }
+    // Read now, with the canvas it is of: an edit while the text is written must not be compared
+    // with this document.
+    const facts = derived();
     const doc: FlowDocument = {
       nodes: nodes as unknown[],
       edges: edges as unknown[],
@@ -104,7 +107,7 @@ export function useSavedFlows({
     try {
       // Off the page's thread (compiler.ts): both read the whole flow.
       const text = source ?? (await printLater(name, doc, ev, undefined, { flow: name }).promise);
-      flow = { ...(await keptOrDraft(doc, text, derived(), name)), document: doc };
+      flow = { ...(await keptOrDraft(doc, text, facts, name)), document: doc };
     } catch (e) {
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
       return null;
