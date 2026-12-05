@@ -16,8 +16,15 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 /// Each on a port of its own: two deployments never share one.
+fn port(name: &str) -> u16 {
+    8100 + name.bytes().map(u16::from).sum::<u16>() % 90
+}
+
 fn flow(name: &str) -> String {
-    let port = 8100 + name.bytes().map(u16::from).sum::<u16>() % 90;
+    flow_on(name, port(name))
+}
+
+fn flow_on(name: &str, port: u16) -> String {
     format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"{name}\", {{ port: {port} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n")
 }
 
@@ -80,10 +87,40 @@ fn its_files(state: &AppState, slug: &str) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// A kind of damage to what is one deployment's own: what it is, how it is done (the server's
-/// folder, the deployment's name), the file or folder its message must name, and whether its name
+/// folder, the deployment's name), the file or folder its message must name, whether its name
 /// deploys again once it is removed (not while the store's own file of its unit is damaged: that
-/// file is the store's to repair, whoever is deployed).
-type Damage = (&'static str, fn(&AppState, &str, &str) -> String, bool);
+/// file is the store's to repair, whoever is deployed), and whether its unit still reads (its port
+/// is then kept for it).
+type Damage = (&'static str, fn(&AppState, &str, &str) -> String, bool, bool);
+
+/// A deploy of `text`, as it is answered: its units put in the store first if `staged` (not for a
+/// deploy over a held deployment: putting its very unit back would mend the store under it).
+fn deploy_answer(state: &AppState, text: &str, staged: bool) -> Response {
+    let plan = holon_author::agent::plan(text).unwrap();
+    for u in plan.units.iter().filter(|_| staged) {
+        assert_eq!(route(state, &req("POST", "/unit", u.clone())).status_code, 200);
+    }
+    deploy_json(state, &plan.name, parse_hash(&plan.unit).unwrap(), serde_json::json!({ "acknowledge": ["NetworkIngress", "StateRead(\"hits\")", "StateWrite(\"hits\")"], "text": text }))
+}
+
+/// How many values the store's folder holds.
+fn values(state: &AppState) -> usize {
+    std::fs::read_dir(state.store.2.dir().unwrap()).unwrap().count()
+}
+
+/// Every request that would change deployment `slug`, but its removal: each route of the server's
+/// own list (can.rs, `ROUTES`: a route not on it is never reached) that names a deployment and
+/// isn't a read. One added later is here without being written here.
+fn changes(slug: &str) -> Vec<(&'static str, String)> {
+    let changes: Vec<(&'static str, String)> = crate::can::ROUTES
+        .iter()
+        .filter(|r| r.method != "GET" && (r.path.starts_with("/deployments/{slug}") || r.path.starts_with("/trigger/{slug}")))
+        .filter(|r| (r.method, r.path) != ("DELETE", "/deployments/{slug}"))
+        .map(|r| (r.method, r.path.replace("{slug}", slug).replace("{name}", "KEY").replace("{id}", "r1")))
+        .collect();
+    assert!(changes.len() >= 13 && changes.iter().all(|(_, url)| !url.contains('{')), "{changes:?}");
+    changes
+}
 
 fn deployments_file(state: &AppState) -> String {
     state.deployments_path.at().unwrap().display().to_string()
@@ -102,32 +139,32 @@ const DAMAGES: &[Damage] = &[
     ("its record isn't one the server reads", |state, _, slug| {
         change_record(state, slug, |r| r["sessions"] = "not a list".into());
         deployments_file(state)
-    }, true),
+    }, true, true),
     ("its record names its unit by no hash", |state, _, slug| {
         change_record(state, slug, |r| r["unit"] = "not-hex".into());
         deployments_file(state)
-    }, true),
+    }, true, false),
     ("its record names a unit the store doesn't have", |state, _, slug| {
         change_record(state, slug, |r| r["unit"] = "ab".repeat(32).into());
         store_folder(state)
-    }, true),
+    }, true, false),
     ("its unit's file is gone from the store", |state, dir, slug| {
         std::fs::remove_file(unit_file(dir, state, slug)).unwrap();
         store_folder(state)
-    }, true),
+    }, true, false),
     ("its unit's file is damaged", |state, dir, slug| {
         std::fs::write(unit_file(dir, state, slug), b"damaged").unwrap();
         store_folder(state)
-    }, false),
+    }, false, false),
     ("its state head doesn't open", |state, _, slug| {
         std::fs::write(head_file(state, slug), b"damaged").unwrap();
         head_file(state, slug).display().to_string()
-    }, true),
+    }, true, true),
     // The one found: the snapshot swept, the head left naming it.
     ("its state head names a state the store doesn't have", |state, _, slug| {
         persist::write_state_head(&head_file(state, slug), &"cd".repeat(32)).unwrap();
         head_file(state, slug).display().to_string()
-    }, true),
+    }, true, true),
     ("a value of its state is gone from the store", |state, _, slug| {
         let hash = {
             let table = state.deployments.lock().unwrap();
@@ -136,22 +173,24 @@ const DAMAGES: &[Damage] = &[
         };
         std::fs::remove_file(state.store.2.dir().unwrap().join(crate::at_rest::keys().name(&hash))).unwrap();
         head_file(state, slug).display().to_string()
-    }, true),
+    }, true, true),
     ("its events can't be read", |state, _, slug| {
         let events = log_file(state, slug).with_extension("events.jsonl");
         unreadable(&events);
         events.display().to_string()
-    }, true),
+    }, true, true),
     ("its run log can't be read", |state, _, slug| {
         unreadable(&log_file(state, slug));
         log_file(state, slug).display().to_string()
-    }, true),
+    }, true, true),
 ];
 
 /// **Guards:** `persist::load_deployments` loads each deployment on its own (`load_one`) and holds
-/// the one whose own files don't load (`Held`); `persist_deployments` writes a held one's record
-/// back as read; `Deployment::held_refusal`, `grants::recheck` and `persist::none_held` keep
-/// everything else off it; `deploy::remove_held` is the way out.
+/// the one whose own files don't load (`Held`), through the start's own steps
+/// (`persist::made_ready`); `persist_deployments` writes a held one's record back as read;
+/// `persist::refuse_change` (the router), `Deployment::held_refusal`, `grants::recheck`, the
+/// housekeeping's look (storage.rs) and `persist::none_held` keep everything else off it, its port
+/// with it; `deploy::remove_held` is the way out, all of it or none.
 ///
 /// **Why:** each of these ended the start of every deployment ("refusing to start rather than
 /// overwrite it"). What the refusal was for is kept another way: the damaged one is never
@@ -159,14 +198,16 @@ const DAMAGES: &[Damage] = &[
 ///
 /// **Break:** have `load_deployments` return a `load_one` error as it used to (every row fails:
 /// the server doesn't start); or let `grants::recheck` run on a held deployment (a policy reload
-/// resumes it); or leave `none_held` out of the sweep (it removes what the held one's log names).
+/// resumes it); or leave `none_held` out of the sweep (it removes what the held one's log names);
+/// or drop the router's `refuse_change` (a secret set or a grant changed is answered 200); or the
+/// `continue` in storage.rs's room-again step (it shows running); or `put_back` in `remove_held`
+/// (a move failing partway leaves its log aside and its record in place).
 #[test]
 fn one_deployments_damaged_files_hold_it_and_no_other() {
-    for (what, damage, deploys_again) in DAMAGES {
+    for (what, damage, deploys_again, unit_reads) in DAMAGES {
         let dir = unique_temp_path("held");
         let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
         let text = flow("broken");
-        let unit = parse_hash(&holon_author::agent::plan(&text).unwrap().unit).unwrap();
         for name in ["other", "broken"] {
             let slug = deploy_plain_text(&state, &flow(name));
             assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1", "{what}");
@@ -184,7 +225,9 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         // The server starts: the healthy one as it was, the damaged one held, saying why and where.
         let start = |state: &mut AppState| {
             state.store = store_at(&dir);
-            let loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
+            let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
+            // As after a crash: every step a start takes with what it loaded.
+            persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false);
             *state.deployments.lock().unwrap() = loaded;
         };
         start(&mut state);
@@ -199,28 +242,62 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         };
         held(&state);
         assert_eq!(data_call(&state, "other", "GET", "/hit", "").1, "hit 3", "{what}: the other serves, from its state");
-        assert_ne!(data_call(&state, "broken", "GET", "/hit", "").0, 200, "{what}: the held one runs nothing");
+        let asked = data_call(&state, "broken", "GET", "/hit", "");
+        assert!(asked.0 >= 400, "{what}: the held one answered a request: {asked:?}");
 
-        // Whatever is asked of it is refused, saying why; a reload of the policy doesn't resume it;
-        // no sweep removes anything while what it names can't be told.
-        let refused = |r: Response, asked: &str| {
-            let (status, body) = (r.status_code, String::from_utf8_lossy(&body_bytes(r)).into_owned());
-            assert!(status == 409 && body.contains("held, not started"), "{what}: {asked} answered {status} {body}");
+        // Whatever would change it is refused, and so not answered as done: what the server holds
+        // of it is never written. Asked by an admin, signed in, whom nothing else refuses: the
+        // refusal is the hold's own (a conflict saying it is held), on every route. A deploy over
+        // it too.
+        let open = std::mem::take(&mut state.access);
+        let ada = with_people(&mut state).ada;
+        let held_refusal = |r: Response, asked: &str| {
+            let (status, body) = (r.status_code, body_json(r));
+            assert!(status == 409 && body["held"] == true, "{what}: {asked} answered {status} {body}");
         };
-        for action in ["run", "pause", "stop"] {
-            refused(route(&state, &req("POST", &format!("/deployments/broken/{action}"), vec![])), action);
+        for (method, url) in changes("broken") {
+            held_refusal(route(&state, &req_as(&ada, method, &url, b"{}".to_vec())), &format!("{method} {url}"));
         }
-        refused(deploy_json(&state, "broken", unit, serde_json::json!({ "acknowledge": ["NetworkIngress", "StateRead(\"hits\")", "StateWrite(\"hits\")"], "text": text })), "a deploy over it");
-        refused(route(&state, &req("POST", "/deployments/broken/restore", br#"{"run":0,"state":true}"#.to_vec())), "a restore");
+        state.access = open;
+        held_refusal(deploy_answer(&state, &text, false), "a deploy over it");
+        // Its port is its own while its unit says which: no other deployment is given it.
+        // (Another unit than its own: staging its very unit again would put it back in the store.)
+        let taken = deploy_answer(&state, &flow_on("taker", port("broken")).replace("/hit", "/taken"), true).status_code;
+        assert_eq!(state.deployments.lock().unwrap()["broken"].held.as_ref().unwrap().port, unit_reads.then(|| port("broken")), "{what}");
+        assert_eq!(taken, if *unit_reads { 409 } else { 200 }, "{what}: another deployment on its port");
+        if taken == 200 {
+            assert_eq!(route(&state, &req("POST", "/deployments/taker/stop", b"{}".to_vec())).status_code, 200, "{what}");
+            assert_eq!(route(&state, &req("DELETE", "/deployments/taker", vec![])).status_code, 200, "{what}");
+        }
+        // Another deployed and removed beside it: saves of the file, each writing its record.
+        assert_eq!(deploy_plain_text(&state, &flow("third")), "third", "{what}");
+        assert_eq!(route(&state, &req("POST", "/deployments/third/stop", b"{}".to_vec())).status_code, 200, "{what}");
+        assert_eq!(route(&state, &req("DELETE", "/deployments/third", vec![])).status_code, 200, "{what}");
+        // Neither a reload of the policy nor the housekeeping's look (a disk with room again, its
+        // grant saying the host paused it for a full one) resumes it.
         {
             let policy = state.policy();
             let mut table = state.deployments.lock().unwrap();
             let caps = holon_core::Capabilities::default();
-            crate::grants::recheck(table.get_mut("broken").unwrap(), &caps, &policy, crate::deploy::epoch_now());
+            let broken = table.get_mut("broken").unwrap();
+            crate::grants::recheck(broken, &caps, &policy, crate::deploy::epoch_now());
+            broken.grant.paused_full = true;
         }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
-        let swept = sweep::sweep(&state.store, &state.deployments, now + 2 * sweep::SPARES_MS, 0, false, false);
-        assert!(swept.as_ref().is_err_and(|e| e.contains("held")), "{what}: a sweep went on beside it: {swept:?}");
+        // And no sweep removes anything while what it names can't be told: the store's, by an
+        // admin's word and on its own schedule, with every value past its hour.
+        let had = values(&state);
+        // Room on its disk, whatever disk the test runs on: floors of free space none is under.
+        {
+            let mut roomy = (*state.policy()).clone();
+            roomy.storage.warn_at = crate::permissions::Threshold::Free(2048);
+            roomy.storage.full_at = crate::permissions::Threshold::Free(1024);
+            *state.policy.write().unwrap() = Arc::new(roomy);
+        }
+        state.sweeps.act(&state, 1);
+        let later = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 + 2 * sweep::SPARES_MS;
+        assert!(sweep::sweep(&state.store, &state.deployments, later, 0, false, false).is_err(), "{what}: a sweep went on beside it");
+        assert!(sweep::Scheduled::default().sweep(&state.store, &state.deployments, later).is_err(), "{what}: the server's own sweep went on beside it");
+        assert_eq!(values(&state), had, "{what}: a sweep removed a value beside it");
         persist_deployments(&state.deployments_path, &state.deployments).unwrap();
         crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
         held(&state);
@@ -233,17 +310,45 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         held(&state);
         assert_eq!(its_files(&state, "broken"), files, "{what}: a file of the held one changed at the second start");
 
-        // The way out that needs no repair: removed, its files moved aside as they are, its name
-        // free for a deployment that starts on none of them.
+        // A removal that can't be whole removes nothing: a file that doesn't move (the first, or
+        // one after others moved), or a deployments file that can't be written without it. It is
+        // held as it was, on disk and at the next start.
+        let own = {
+            let log = log_file(&state, "broken");
+            [log.clone(), log.with_extension("sealed"), log.with_extension("events.jsonl"), head_file(&state, "broken")].iter().filter(|p| p.exists()).count()
+        };
+        let aside_folder = state.deployments_path.at().unwrap().with_extension("logs").join("held");
+        for (fails, partway) in [("a held deployment's move", false), ("a held deployment's move", true), ("the deployments file", false)] {
+            if own == 0 && fails != "the deployments file" || own < 2 && partway {
+                continue;
+            }
+            crate::faults::fail(fails, partway);
+            let r = route(&state, &req("DELETE", "/deployments/broken", vec![]));
+            crate::faults::heal();
+            assert_eq!(r.status_code, 500, "{what}: removed though {fails} failed (partway: {partway})");
+            assert_eq!(its_files(&state, "broken"), files, "{what}: {fails} failed (partway: {partway}), and its files aren't as they were");
+            assert!(std::fs::read_dir(&aside_folder).map_or(true, |mut d| d.next().is_none()), "{what}: {fails} failed, and something is left aside");
+            persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+            assert_eq!(record(&state, "broken"), kept, "{what}: {fails} failed, and its record isn't as it was");
+            start(&mut state);
+            held(&state);
+        }
+
+        // The way out that needs no repair: removed, everything of it moved aside as it is (its
+        // record with it), its name free for a deployment that starts on none of them.
+        let plain: Vec<PathBuf> = files.keys().filter(|p| p.is_file()).cloned().collect();
+        let (log_folder, head) = (log_file(&state, "broken").parent().unwrap().to_path_buf(), head_file(&state, "broken"));
         let removed = route(&state, &req("DELETE", "/deployments/broken", vec![]));
         assert_eq!(removed.status_code, 200, "{what}: it can't be removed");
-        let aside = body_json(removed)["moved_aside"].as_str().map(PathBuf::from);
+        let aside = body_json(removed)["moved_aside"].as_str().map(PathBuf::from).unwrap_or_else(|| panic!("{what}: nothing says where it went"));
+        let aside = if aside.is_absolute() { aside } else { PathBuf::from(state.deployments_path.at().unwrap().parent().unwrap().join(aside)) };
         assert!(its_files(&state, "broken").is_empty(), "{what}: files of it are left under its name: {:?}", its_files(&state, "broken").keys());
-        if !files.is_empty() {
-            let aside = aside.unwrap_or_else(|| panic!("{what}: nothing says where its files went"));
-            let aside = if aside.is_absolute() { aside } else { PathBuf::from(state.deployments_path.at().unwrap().parent().unwrap().join(aside)) };
-            let moved = std::fs::read_dir(&aside).unwrap_or_else(|e| panic!("{what}: {}: {e}", aside.display())).count();
-            assert!(moved > 0, "{what}: nothing was moved aside");
+        let record_aside: Vec<serde_json::Value> = serde_json::from_str(&crate::at_rest::opened(aside.join("record.json"), crate::at_rest::role::DEPLOYMENTS)).unwrap();
+        assert_eq!(record_aside, vec![kept.clone()], "{what}: its record isn't kept aside as the file had it");
+        for (was, bytes) in files.iter().filter(|(was, _)| plain.contains(was)) {
+            // Its head under the name of what it is; a file of a folder, within that folder.
+            let name = if *was == head { PathBuf::from("state-head") } else { was.strip_prefix(&log_folder).unwrap().to_path_buf() };
+            assert_eq!(std::fs::read(aside.join(&name)).ok().as_ref(), Some(bytes), "{what}: {} isn't aside as it was", name.display());
         }
         assert!(records(&state).iter().all(|r| r["slug"] != "broken"), "{what}: its record stayed");
         if *deploys_again {
@@ -295,6 +400,98 @@ fn a_held_deployment_runs_again_once_its_file_is_moved_aside_and_the_server_star
         assert!(table[&slug].held.is_none() && table[&slug].life.status == Status::Running, "{:?}", table[&slug].attention);
     }
     assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1", "from an empty state");
+    let at = state.deployments_path.at().unwrap();
+    let _ = std::fs::remove_file(at);
+    for folder in ["logs", "state", "arrivals"] {
+        let _ = std::fs::remove_dir_all(at.with_extension(folder));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** the way out of a hold for a unit gone from the store: the unit put back, and the
+/// server started again. A unit is put by what it is, not by which deployment has it (`POST
+/// /unit`, which `holon deploy` and the editor's Deploy send before the deploy itself), so
+/// deploying the held deployment's text again puts it back though the deploy is refused; it stays
+/// held until the start after, which finds nothing wrong and runs it from its own state.
+///
+/// **Why:** this happened by accident in this file's table (a deploy attempt mended the store
+/// under the held one) before it was a stated way out.
+///
+/// **Break:** refuse to store a unit a held deployment names: it stays held after the restart.
+#[test]
+fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_the_server_started() {
+    let dir = unique_temp_path("held-unit");
+    let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    let text = flow("gone");
+    let slug = deploy_plain_text(&state, &text);
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    state.deployments.lock().unwrap()[&slug].log.sync().unwrap();
+    std::fs::remove_file(unit_file(&dir, &state, &slug)).unwrap();
+    let start = |state: &mut AppState| {
+        state.store = store_at(&dir);
+        *state.deployments.lock().unwrap() = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    };
+    start(&mut state);
+    assert!(state.deployments.lock().unwrap()[&slug].held.is_some());
+
+    // Its text deployed again, as the command line does: its units put, then the deploy, refused.
+    let again = deploy_answer(&state, &text, true);
+    assert_eq!((again.status_code, body_json(again)["held"].clone()), (409, serde_json::json!(true)));
+    assert!(state.deployments.lock().unwrap()[&slug].held.is_some(), "held until the server starts again");
+    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+
+    start(&mut state);
+    {
+        let table = state.deployments.lock().unwrap();
+        assert!(table[&slug].held.is_none() && table[&slug].life.status == Status::Running, "{:?}", table[&slug].attention);
+    }
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 2", "from its own state");
+    let at = state.deployments_path.at().unwrap();
+    let _ = std::fs::remove_file(at);
+    for folder in ["logs", "state", "arrivals"] {
+        let _ = std::fs::remove_dir_all(at.with_extension(folder));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** a record is read with room for values nested as deep as one may be
+/// (`persist::read_record`, on `wire::with_room`), whatever thread starts the server.
+///
+/// **Why:** the records are read from the file as generic JSON, each then made a record on its
+/// own. Made on the start's own thread (1 MB on Windows), a waiting run holding a value 256
+/// records deep would end the server past its stack: a crash where a hold belongs.
+///
+/// **Break:** make the record on the calling thread (`serde_json::from_value` in `read_record`
+/// without `with_room`): this test's start, on a thread the main thread's size, overflows.
+#[test]
+fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_of_the_main_one() {
+    let dir = unique_temp_path("held-deep");
+    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    for name in ["other", "deep"] {
+        deploy_plain_text(&state, &flow(name));
+    }
+    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    // A waiting run whose input is a record 256 deep, and nothing else a waiting run has: read
+    // all the way down before what it lacks is found.
+    let mut value = serde_json::json!({ "type": "Number", "value": 1.0 });
+    for _ in 0..holon_core::MAX_VALUE_DEPTH {
+        value = serde_json::json!({ "type": "Record", "value": [["a", value]] });
+    }
+    change_record(&state, "deep", |r| r["parked"] = serde_json::json!([{ "inputs": [value.clone()] }]));
+    let (path, store, policy) = (state.deployments_path.clone(), store_at(&dir), state.policy());
+    let held: Vec<(String, bool)> = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let loaded = load_deployments(&path, &store, &policy).unwrap();
+            let shared = Mutex::new(loaded);
+            persist_deployments(&path, &shared).unwrap();
+            shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect::<Vec<_>>()
+        })
+        .unwrap()
+        .join()
+        .expect("the start's thread ended");
+    assert_eq!(held, [("deep".to_string(), true), ("other".to_string(), false)]);
     let at = state.deployments_path.at().unwrap();
     let _ = std::fs::remove_file(at);
     for folder in ["logs", "state", "arrivals"] {

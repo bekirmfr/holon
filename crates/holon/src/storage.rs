@@ -655,6 +655,10 @@ impl Sweeps {
             let rolled = std::mem::take(&mut self.watch.lock().unwrap().rolled);
             let mut table = state.deployments.lock().unwrap();
             for (slug, dep) in table.iter_mut() {
+                // One held as the server started stays as it is, whatever its record's grant says.
+                if dep.held.is_some() {
+                    continue;
+                }
                 if dep.grant.paused_full && dep.life.status == crate::lifecycle::Status::Paused {
                     let _ = dep.life.run(crate::lifecycle::RunFrom::Latest, crate::deploy::epoch_now());
                     dep.arm_clocks(SystemTime::now());

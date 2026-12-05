@@ -302,7 +302,7 @@ pub(crate) fn lifecycle(action: &str, args: &[String]) -> i32 {
             // One held as the server started: what it kept couldn't be read, so it was moved.
             if let Some(at) = d["moved_aside"].as_str() {
                 let within = if std::path::Path::new(at).is_absolute() || at.starts_with('/') { "" } else { ", in the server's data folder" };
-                println!("it was held, not started: its run log, its events and its state file are moved, as they were, to {at}{within}");
+                println!("it was held, not started: its record, its run log, its events and its state file are moved, as they were, to {at}{within}; what they name in the store goes with the next clean-ups, as after any removal");
             }
             if !args.flag("--forget") {
                 // In full to whoever views the host; within the data folder to anyone else.

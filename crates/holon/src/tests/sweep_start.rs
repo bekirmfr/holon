@@ -147,7 +147,8 @@ fn a_sweep_at_any_age_leaves_every_deployment_able_to_start_with_its_state() {
 /// start as the state of whatever was deployed under that name since.
 ///
 /// **Break:** deploy without clearing a head left there: the new deployment starts with the old
-/// one's hits.
+/// one's hits. Or clear it after the deployment it replaces gave up its versions and events (as
+/// first written): the refused deploy leaves it with none.
 #[test]
 fn a_state_head_left_after_a_removal_is_never_the_next_deployments_state() {
     let (state, dir) = on_disk("head-left");
@@ -173,5 +174,23 @@ fn a_state_head_left_after_a_removal_is_never_the_next_deployments_state() {
     let hits = started[&slug].state.as_ref().unwrap().state.lock().unwrap().get("hits").cloned();
     assert_eq!(hits, None, "it started from the state left under its name");
     assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+
+    // One it can't clear, under a deployment that keeps no state: the deploy over it is refused
+    // with the deployment it would replace whole, its versions and its timeline still its own.
+    let plain = "import { flow, route } from \"holon\"
+
+flow(\"plain\", { port: 8231 })
+
+route.get(\"/hi\", () => \"hi\")
+";
+    assert_eq!(deploy_plain_text(&state, plain), "plain");
+    let of = |what: &str| body_json(route(&state, &req("GET", &format!("/deployments/plain/{what}"), vec![]))).to_string();
+    let (versions, events) = (of("versions"), of("events"));
+    let left = state_head_for(&state.deployments_path, "plain").unwrap();
+    std::fs::create_dir_all(left.join("not-a-head")).unwrap();
+    let plan = holon_author::agent::plan(plain).unwrap();
+    let again = deploy_json(&state, "plain", parse_hash(&plan.unit).unwrap(), serde_json::json!({ "acknowledge": ["NetworkIngress"], "text": plain }));
+    assert_eq!(again.status_code, 500, "deployed over a state file it couldn't clear");
+    assert_eq!((of("versions"), of("events")), (versions, events), "the refused deploy took from the one deployed");
     clean_up(&state, &dir);
 }

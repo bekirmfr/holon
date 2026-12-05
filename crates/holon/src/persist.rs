@@ -248,8 +248,12 @@ pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, 
 /// - its record is written back by every save as the file had it (`persist_deployments`);
 /// - its state, its log and its events aren't opened: it has no state cell, and a log and events
 ///   refused, in memory (`Log::held`, `Events::held`);
-/// - it takes no deploy, restore, run, pause or stop ([`Deployment::held_refusal`]), and a change
-///   of the policy or its grant doesn't resume it (`grants::recheck`);
+/// - it takes no change at all: every request that isn't a read of it or its removal is refused
+///   where requests are routed ([`refuse_change`], http.rs), a deploy over it too
+///   ([`Deployment::held_refusal`]); what a change made of it in memory would be answered as done
+///   and gone at the next save, its record being written as read. A change of the policy or its
+///   grant doesn't resume it (`grants::recheck`), nor does a disk with room again (storage.rs);
+/// - the port its unit serves, where that can still be read, is kept for it (`port`);
 /// - no sweep removes anything while one is held: what it names can't be told ([`none_held`]).
 ///
 /// Before, any of these ended the start of every deployment: one scratch deployment's missing
@@ -259,6 +263,40 @@ pub(crate) struct Held {
     pub(crate) why: String,
     /// Its record as the deployments file had it.
     pub(crate) record: serde_json::Value,
+    /// The port its unit serves, where its unit can still be read from the store (not when the
+    /// unit is what can't be loaded): no other deployment takes it meanwhile (deploy.rs).
+    pub(crate) port: Option<u16>,
+}
+
+/// A record read from the file's JSON, with the room one holding a waiting run's values nested as
+/// deep as they may be takes (`wire::with_room`): the start's own thread has less.
+fn read_record(raw: &serde_json::Value) -> serde_json::Result<DeploymentRecord> {
+    crate::wire::with_room(|| serde_json::from_value(raw.clone()))
+}
+
+/// The port the unit `raw` names serves, read as far as it can be.
+fn port_of(store: &SharedStore, raw: &serde_json::Value) -> Option<u16> {
+    let unit = raw.get("unit").and_then(|u| u.as_str()).and_then(parse_hash)?;
+    let resolver = closure(store, unit).ok()?;
+    read_server(resolver.resolve(&unit)?, &resolver).ok()?.port
+}
+
+/// A refusal for being held: a conflict (409) whose body says so beside its words (`"held": true`),
+/// so what reads it tells this refusal from another without reading the words.
+fn refused_as_held(error: String) -> Response {
+    Response::json(&serde_json::json!({ "error": error, "held": true })).with_status_code(409)
+}
+
+/// The answer to a request that would change `slug` while it is held; none if it isn't held (or
+/// isn't there). Why and where are its `attention`, shown to whoever may see it, not said here:
+/// this answers before the request's own check of who asks.
+pub(crate) fn refuse_change(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) -> Option<Response> {
+    deployments
+        .lock()
+        .unwrap()
+        .get(slug)
+        .filter(|dep| dep.held.is_some())
+        .map(|_| refused_as_held(format!("{slug:?} is held, not started, and takes no change until it is fixed or removed (holon deployments {slug} says what is wrong and where)")))
 }
 
 /// What of a deployment's own couldn't be loaded, and the file or folder to fix or move aside.
@@ -293,7 +331,7 @@ pub(crate) fn none_held(deployments: &BTreeMap<String, Deployment>) -> Result<()
 impl Deployment {
     /// The answer to whoever asks to `act` on it while it is held: none if it isn't.
     pub(crate) fn held_refusal(&self, slug: &str, act: &str) -> Option<Response> {
-        self.held.as_ref().map(|held| err(409, format!("can't {act} {slug:?}: it is {}", held.why)))
+        self.held.as_ref().map(|held| refused_as_held(format!("can't {act} {slug:?}: it is {}", held.why)))
     }
 }
 
@@ -344,7 +382,8 @@ pub(crate) fn load_deployments(
             Err(problem) => {
                 let why = problem.said(&slug);
                 eprintln!("holon: deployment {slug:?} is {why}");
-                loaded.insert(slug.clone(), held(&slug, raw, why, policy));
+                let port = port_of(store, &raw);
+                loaded.insert(slug.clone(), held(&slug, raw, why, port, policy));
             }
         }
     }
@@ -354,8 +393,8 @@ pub(crate) fn load_deployments(
 /// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
 /// and a log and events that open no file. What its record says that this server can read is
 /// shown (who deployed it and when, its versions, its counts); the rest is empty.
-fn held(slug: &str, raw: serde_json::Value, why: String, policy: &Policy) -> Deployment {
-    let record: Option<DeploymentRecord> = serde_json::from_value(raw.clone()).ok();
+fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, policy: &Policy) -> Deployment {
+    let record: Option<DeploymentRecord> = read_record(&raw).ok();
     let unit = record.as_ref().and_then(|r| parse_hash(&r.unit)).unwrap_or([0; 32]);
     let caps = holon_core::Capabilities::default();
     let grant = record
@@ -406,7 +445,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, policy: &Policy) -> Dep
         deployed_at,
         agents_propose_off: record.as_ref().is_some_and(|r| r.agents_propose_off),
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
-        held: Some(Held { why, record: raw }),
+        held: Some(Held { why, record: raw, port }),
     }
 }
 
@@ -418,7 +457,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
     let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the store it was deployed into".to_string(), |dir| dir.display().to_string());
     {
         let record: DeploymentRecord =
-            serde_json::from_value(raw.clone()).map_err(|e| Problem::new(format!("its record isn't one this server reads ({e})"), file.display()))?;
+            read_record(raw).map_err(|e| Problem::new(format!("its record isn't one this server reads ({e})"), file.display()))?;
         let Some(unit_hash) = parse_hash(&record.unit) else {
             return Err(Problem::new(format!("its record names its unit by {:?}, which is not a valid hash", record.unit), file.display()));
         };
@@ -607,6 +646,40 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             },
         ))
     }
+}
+
+/// What a start does with the deployments it loaded, before any of them runs (main.rs): a state a
+/// crash left is said, a waiting run it cut off is ended, each deployment is given its secrets and
+/// its folders, and the mail and messages its runs left unsent are sent, removed or kept. Whether a
+/// waiting run was ended, for the caller to save. One held ([`Held`]) passes through as it is: it
+/// has no log to compare, no waiting run in memory, and what its runs spooled without landing is
+/// kept (its log tells nothing: `LogCell::kept_runs`).
+pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Place, secrets: &SecretStore, folders: &Arc<folders::Folders>, stopped_cleanly: bool) -> bool {
+    if !stopped_cleanly {
+        note_cut_off_runs(at, deployments);
+    }
+    // A waiting run a crash cut off as it went on is ended, not run again (durable.rs).
+    let ended_cut_off = durable::end_cut_off_parts(deployments);
+    for (slug, dep) in deployments.iter_mut() {
+        dep.secrets = secrets.vault(slug);
+        // Its waiting runs' sealed parts open under its keys.
+        let keys = dep.secrets.lock().unwrap().keys.clone();
+        for run in dep.parked.values_mut() {
+            if let Err(e) = run.open(slug, keys.as_deref()) {
+                eprintln!("holon: waiting run {} of {slug:?} can't be opened: {e}", run.run_id);
+            }
+        }
+        seal_opened(slug, dep);
+        dep.folders = Arc::new(folders::Scoped::new(Arc::clone(folders), slug));
+    }
+    // The mail its runs sent that wasn't delivered when the server stopped, sent now if its run
+    // landed, and the messages to its queues (spools.rs): marked landed, or as its deployment's
+    // log tells, or kept until a start whose log reads.
+    let deployed = |slug: &str| deployments.contains_key(slug);
+    let runs = |slug: &str| deployments.get(slug).map(|dep| dep.log.kept_runs()).unwrap_or_default();
+    folders.mails.recover(deployed, runs);
+    folders.queues.recover(deployed, runs);
+    ended_cut_off
 }
 
 /// After a stop that wasn't one (a crash, a power loss: `stopping::stopped_cleanly`), each

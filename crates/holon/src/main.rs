@@ -1247,30 +1247,7 @@ fn serve(args: Vec<String>) {
     // been cut off between its commit and its line, and each deployment it left a state says so.
     let stopped_cleanly = stopping::stopped_cleanly(&deployments_at);
     let mut initial_deployments = load_deployments(&deployments_at, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
-    if !stopped_cleanly {
-        persist::note_cut_off_runs(&deployments_at, &mut initial_deployments);
-    }
-    // A waiting run a crash cut off as it went on is ended, not run again (durable.rs).
-    let ended_cut_off = durable::end_cut_off_parts(&mut initial_deployments);
-    for (slug, dep) in initial_deployments.iter_mut() {
-        dep.secrets = secrets.vault(slug);
-        // Its waiting runs' sealed parts open under its keys.
-        let keys = dep.secrets.lock().unwrap().keys.clone();
-        for run in dep.parked.values_mut() {
-            if let Err(e) = run.open(slug, keys.as_deref()) {
-                eprintln!("holon: waiting run {} of {slug:?} can't be opened: {e}", run.run_id);
-            }
-        }
-        persist::seal_opened(slug, dep);
-        dep.folders = Arc::new(folders::Scoped::new(Arc::clone(&folders), slug));
-    }
-    // The mail its runs sent that wasn't delivered when the server stopped, sent now if its run
-    // landed, and the messages to its queues (spools.rs): marked landed, or as its deployment's
-    // log tells, or kept until a start whose log reads.
-    let deployed = |slug: &str| initial_deployments.contains_key(slug);
-    let runs = |slug: &str| initial_deployments.get(slug).map(|dep| dep.log.kept_runs()).unwrap_or_default();
-    folders.mails.recover(deployed, runs);
-    folders.queues.recover(deployed, runs);
+    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stopped_cleanly);
     let flows = Mutex::new(load_flows(&flows_at).unwrap_or_else(|e| refuse_to_start(e)));
     let proposals = proposals::Proposals::beside(&flows_at).unwrap_or_else(|e| refuse_to_start(e));
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));
