@@ -163,7 +163,12 @@ export function printLater(name: string | null, doc: Printable, ev: Evaluator, b
 /** The canvas with its composites' units, for the worker to print it by. */
 export function withUnits(doc: Printable, ev: Evaluator): unknown {
   const roots = new Set<string>();
-  for (const n of doc.nodes as { data?: { body?: { hash?: unknown } } }[]) if (typeof n?.data?.body?.hash === "string") roots.add(n.data.body.hash);
+  for (const n of doc.nodes as { data?: { body?: { hash?: unknown }; params?: { kind?: string; name?: string; value?: unknown }[] } }[]) {
+    if (typeof n?.data?.body?.hash === "string") roots.add(n.data.body.hash);
+    // A list method's function is named by its hash in the node's `fn` (flowDoc.ts's closureOf
+    // follows the same inside a unit); a family's `fn` (`math`'s "sin") is a name.
+    for (const p of n?.data?.params ?? []) if (p.kind === "Frozen" && p.name === "fn" && typeof p.value === "string" && /^[0-9a-f]{64}$/.test(p.value)) roots.add(p.value);
+  }
   const { units, modules } = documentUnits([...roots], ev);
   return { ...doc, units: [...(doc.units ?? []), ...units], modules: [...(doc.modules ?? []), ...(modules ?? [])] };
 }
