@@ -1,38 +1,41 @@
-// The words the editor says while a compile runs off the page's thread. Not decided yet (the
-// owner's to choose): all of them are here, so one file changes them.
+// The words the editor says while a compile runs off the page's thread: all of them are here, so
+// one file changes them. The owner's, in plain words; here the text is "code" and the canvas
+// "graph" (these messages only, for now: the rest of the editor says text and canvas).
 
 export const WORDS = {
-  /** The indicator's verb, before what it compiles ("Compiling payments"). */
-  compiling: "Compiling",
-  writing: "Writing the text from the canvas…",
+  /** The indicator's verb, before what it compiles ("Working on payments"). */
+  compiling: "Working on",
+  writing: "Updating the code…",
   /** In the text pane, while what was typed compiles. */
-  behind: "Compiling what you typed… the canvas shows the last version that compiled.",
+  behind: "Working on your code. The graph still shows the last working version.",
   /** On the canvas, while it shows an earlier text. */
-  catchingUp: "catching up with the text",
+  catchingUp: "Updating the graph…",
   left: (about: string) => `${about} left`,
-  over: "taking longer than usual",
-  estimate: "an estimate, from the last compiles",
+  over: "This is taking longer than usual",
+  estimate: "Estimated from recent runs",
   waiting: (n: number) => (n === 1 ? "1 more waiting" : `${n} more waiting`),
   /** In the text pane, while what was typed is checked: its steps are drawn on the canvas, which
    *  takes them (and can be edited again) when the text is taken. */
-  checking: "Checking what you typed… the canvas shows it, and can be edited again when it is checked.",
+  checking: "Checking your code. The graph already shows it. You can edit the graph again in a moment.",
   /** On the canvas, while the steps of the text typed are drawn and its check runs. */
-  locked: "checking the text: the canvas can be edited again when it is checked",
+  locked: "Checking your code. You can edit the graph again in a moment.",
   /** In Problems, while the text's mistakes are not known yet: never "no problems" before. */
-  checkingProblems: "Checking the text…",
+  checkingProblems: "Checking your code…",
+  /** After the compiler's own message, when what was typed is not taken. */
+  refused: "The graph still shows the last working version.",
   /** Why a large canvas has no unit yet: what it declares is still being worked out. */
-  readingCanvas: "still reading the canvas",
+  readingCanvas: "Still loading the graph…",
 };
 
 /** What each kind of request is called beside its flow's name. */
 export const KINDS: Record<string, string> = {
-  compile: "Compiling",
+  compile: "Working on",
   check: "Checking",
-  whole: "Compiling",
-  print: "Writing the text of",
-  facts: "Reading the canvas of",
-  keep: "Checking the text against the canvas of",
-  tidy: "Laying out",
-  format: "Formatting",
-  graph: "Reading the statements of",
+  whole: "Working on",
+  print: "Updating the code of",
+  facts: "Loading the graph of",
+  keep: "Comparing the code and graph of",
+  tidy: "Arranging",
+  format: "Tidying",
+  graph: "Loading the steps of",
 };

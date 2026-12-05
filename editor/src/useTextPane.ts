@@ -269,7 +269,7 @@ export function useTextPane({
       const refused = (why: string) => {
         if (!mine()) return;
         settle();
-        setStatus(`${why}. The canvas shows the last version that compiled.`);
+        setStatus(`${why}. ${WORDS.refused}`);
       };
       const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
       /** `compiled` laid over the canvas as it is now. */

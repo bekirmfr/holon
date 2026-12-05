@@ -32,6 +32,7 @@ import { Evaluator, check_text, compile_checked, compile_steps, compiler_version
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { structuralKey } from "./flowDoc";
+import { WORDS } from "./compilingWords";
 import { buildSample, samples } from "./samples";
 import { tabFromDocument, type FlowMeta, type TabState } from "./tabs";
 import type { useTextPane as UseTextPane } from "./useTextPane";
@@ -186,7 +187,7 @@ describe("what is typed, until it is taken or refused", () => {
     expect(names(drawn.nodes)).toContain("uppercase");
     expect(seen.pane!.locked).toBe(true);
     expect(seen.pane!.checking).toBe(true);
-    expect(seen.pane!.pane.status).toContain("Checking what you typed");
+    expect(seen.pane!.pane.status).toBe(WORDS.checking);
     // The flow is as it was: its nodes, the text it stands for.
     expect(seen.nodes).toBe(before.nodes);
     expect(names(seen.nodes)).not.toContain("uppercase");
@@ -229,7 +230,7 @@ describe("what is typed, until it is taken or refused", () => {
     const said = check_text({ text: REFUSED, version: compiler_version() }) as { ok: boolean; error: string };
     expect(said.ok).toBe(false);
     expect(seen.pane!.pane.status).toContain(said.error.replace(/^\d+:\d+: /, ""));
-    expect(seen.pane!.pane.status).toContain("the last version that compiled");
+    expect(seen.pane!.pane.status).toContain(WORDS.refused);
   });
 
   it("a text with a mistake: nothing drawn, the mistake said, the canvas its own again", async () => {
