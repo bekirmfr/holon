@@ -118,6 +118,9 @@ A **deployment** is a flow running on a server, under the flow's name (its **slu
 
 A deployment is **running**, **paused** (requests get 503, and nothing is lost) or **stopped**.
 Starting a stopped deployment begins a new **session**, from its latest state or fresh.
+The server also pauses a flow at start when one of its own files can't be read. It stays paused
+and takes no change until the file is fixed or the flow is removed. The other flows start as
+usual.
 
 ## Runs
 

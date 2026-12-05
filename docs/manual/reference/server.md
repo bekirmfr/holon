@@ -162,7 +162,10 @@ by more.
 
 `GET /health`, which anyone who reaches the server may ask, answers `ok`; while the deployments
 file can't be written or the logs can't be synced, 503 `not ok: ` and which (`not ok: the run logs
-can't be synced to disk`), never a path or an error's text; and 503 while the server stops. A
+can't be synced to disk`), never a path or an error's text; and 503 while the server stops.
+While a flow is paused because its files can't be read, the answer still starts with `ok` and
+adds how many are paused, never which. A monitor should read how the answer starts, not compare
+it with `ok`. A
 witness that doesn't take heads is a warning only: one witness down would take every server it
 witnesses out of a load balancer at once. It is a readiness check, not one to restart the server
 on ([running it as a service](../guides/running-as-a-service.md)).
@@ -607,11 +610,11 @@ as they are sealed: an export (`holon export`) is plain, and `holon verify` chec
 
 `<id>` is the one `keys.json` records. The first start makes the root and says where it is kept.
 Without the right root the server doesn't start; nor does it when `keys.json` is missing beside
-data it sealed, or is older than that data (a copy taken before a deployment was made or a key
-rotated): a deployment's run log or events holding a line whose key `keys.json` doesn't have
-stop the start, naming the deployment and the line, and a deploy onto them is refused. Nothing
-of such a log is read past, numbered over or cut; restore the `keys.json` that goes with the
-folder (a backup folder keeps a copy). A mailbox, queue, feed or folder watch whose record of what
+data it sealed. A key file that can open none of the flows (a copy taken before they were
+deployed, or another folder's) stops the start too, and nothing is changed. One that can open
+some of them lets the server start, with the others paused; a deploy onto a paused one is
+refused. Nothing of a paused flow's log is read past, numbered over or cut; restore the
+`keys.json` that goes with the folder (a backup folder keeps a copy). A mailbox, queue, feed or folder watch whose record of what
 it has seen doesn't open holds the same way: it runs nothing and marks nothing seen, and says so.
 A root key file in the data folder is refused: a copy of the folder would open itself.
 

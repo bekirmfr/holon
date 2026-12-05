@@ -130,6 +130,16 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> s
     })
 }
 
+/// `f` on a thread with the room a value nested as deep as one may be takes ([`MAX_NESTING`]):
+/// for what walks one already read (a record made from generic JSON), whatever thread asks. The
+/// main thread has 1 MB on Windows, less than a debug build takes for that depth.
+pub(crate) fn with_room<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| match std::thread::Builder::new().stack_size(DEEP_READ_STACK).spawn_scoped(s, f) {
+        Ok(doing) => doing.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        Err(e) => panic!("no thread to read it on: {e}"),
+    })
+}
+
 /// A Holon server's answer, as a client reads it: the terminal's, the command line's and the agents'
 /// tools' every reading goes through here. Read as deep as the values it holds may nest
 /// ([`read_json`]): serde_json's own reader stops at 128 levels, which a value about 40 records deep

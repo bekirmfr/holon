@@ -875,6 +875,11 @@ impl Keyring {
         self.made
     }
 
+    /// Where `keys.json` is kept: none for keys kept in memory.
+    pub(crate) fn file(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     /// `keys.json` copied into `dir`, a backup folder (storage.rs), as [`BACKUP_KEYS`], when the
     /// copy there isn't the same: what the archives there are sealed under, so the backup folder
     /// and the root alone open them once the data folder is lost. It is safe there as it is in

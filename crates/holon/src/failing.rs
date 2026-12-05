@@ -60,16 +60,31 @@ pub(crate) fn now(at: &Place) -> Vec<(Writer, String)> {
     FAILING.lock().unwrap().iter().filter(|((p, _), _)| *p == path).map(|((_, w), e)| (*w, e.clone())).collect()
 }
 
-/// `GET /health`'s answer for the server whose deployments file is `at`: 200 "ok", or 503
-/// "not ok: " and what fails.
-pub(crate) fn health(at: &Place) -> (u16, String) {
+/// `GET /health`'s answer for the server whose deployments file is `at`, `held` of whose
+/// deployments are held, not started (persist.rs, `Held`): 200 "ok", or 503 "not ok: " and what
+/// fails; then, while any is held, how many. A held deployment is said and never a 503: the server
+/// keeps what its others do, and a 503 for one would take them all out of a load balancer, which
+/// is what holding one alone is there to prevent. How many, never which: anyone may ask.
+pub(crate) fn health(at: &Place, held: usize) -> (u16, String) {
     let failing = now(at);
-    if failing.is_empty() {
-        return (200, "ok".into());
+    let (status, mut says) = if failing.is_empty() {
+        (200, OK.to_string())
+    } else {
+        let what: Vec<&str> = failing.iter().map(|(w, _)| w.health()).collect();
+        (503, format!("{NOT_OK}: {}", what.join("; ")))
+    };
+    // "ok, but": the server is well and a flow isn't. After what fails, it is one more thing.
+    let and = if status == 200 { "but" } else { "and" };
+    match held {
+        0 => {}
+        1 => says.push_str(&format!(", {and} 1 flow is paused. Run \"holon deployments\" to see which one and why.")),
+        n => says.push_str(&format!(", {and} {n} flows are paused. Run \"holon deployments\" to see which ones and why.")),
     }
-    let what: Vec<&str> = failing.iter().map(|(w, _)| w.health()).collect();
-    (503, format!("{NOT_OK}: {}", what.join("; ")))
+    (status, says)
 }
+
+/// What `/health` answers while nothing fails: this, and no more unless a deployment is held.
+pub(crate) const OK: &str = "ok";
 
 /// A write or read of the server's own files that failed, as two texts kept apart: what whoever
 /// asked is told, and why, which only an admin reads (the warnings, stderr). Why holds where on

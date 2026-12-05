@@ -299,6 +299,11 @@ pub(crate) fn lifecycle(action: &str, args: &[String]) -> i32 {
             } else if args.value("--give-up").is_some() {
                 println!("nothing given up: every run could be read");
             }
+            // One held as the server started: what it kept couldn't be read, so it was moved.
+            if let Some(at) = d["moved_aside"].as_str() {
+                let within = if std::path::Path::new(at).is_absolute() || at.starts_with('/') { "" } else { ", in the server's data folder" };
+                println!("\"{slug}\" was paused and is now removed. Its record, run log, events and state file were moved, unchanged, to {at}{within}. Its stored data will be cleaned up later, as for any removed flow.");
+            }
             if !args.flag("--forget") {
                 // In full to whoever views the host; within the data folder to anyone else.
                 if let Some(at) = d["records"].as_str() {

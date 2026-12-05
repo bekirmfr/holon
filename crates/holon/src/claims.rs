@@ -40,13 +40,15 @@ pub(crate) struct StateCell {
     /// snapshot puts only the values that differ from it. Empty until one is, so the first puts
     /// every value. Taken with the state's lock held.
     kept: Mutex<State>,
+    /// Its deployment was removed ([`StateCell::retire`]): no head is written for it again.
+    retired: std::sync::atomic::AtomicBool,
 }
 
 impl StateCell {
     /// A state kept at `head` too.
     pub(crate) fn kept_at(state: State, head: Option<std::path::PathBuf>) -> StateCell {
         let id = format!("{:016x}", rand::random::<u64>());
-        StateCell { state: Mutex::new(state), claims: Claims::default(), head, id, commits: AtomicU64::new(0), kept: Mutex::new(State::new()) }
+        StateCell { state: Mutex::new(state), claims: Claims::default(), head, id, commits: AtomicU64::new(0), kept: Mutex::new(State::new()), retired: Default::default() }
     }
 
     /// Keep `live` (the state's lock held) as a snapshot in the store: its hash. The values put
@@ -78,8 +80,35 @@ impl StateCell {
     /// error's own text, go to the admin (stderr), not into the run's record (audit R72).
     pub(crate) fn write_head(&self, hex: &str) -> Result<(), String> {
         let Some(head) = &self.head else { return Ok(()) };
+        // A run that outlived its deployment's removal: its head would be left for a deployment of
+        // the same name to start from (`retire`).
+        if self.retired.load(Ordering::Relaxed) {
+            return Err("its deployment was removed as it ran".into());
+        }
         let written = head.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::persist::write_state_head(head, hex));
         written.map_err(|e| crate::failing::Failed::new("it wasn't kept on the server's disk", format!("the state's head {}: {e}", head.display())).said())
+    }
+
+    /// The snapshot its head on disk names now, read as a start reads it (persist.rs,
+    /// `load_deployments`): what the store's sweep keeps for it, whatever else names it or
+    /// doesn't (sweep.rs). None for a state kept in memory only, or with no head yet. Called with
+    /// the state's lock held, so no head is being written as it is read.
+    pub(crate) fn head_names(&self) -> Result<Option<String>, String> {
+        self.head.as_deref().map_or(Ok(None), crate::persist::read_state_head)
+    }
+
+    /// Its deployment is removed: its head goes, and no run of it still going writes one again
+    /// (it takes the state's lock, as a commit does, so none is half-way). A head left behind
+    /// would be the state a deployment of the same name starts from after a restart.
+    pub(crate) fn retire(&self) {
+        let _live = self.state.lock().unwrap();
+        self.retired.store(true, Ordering::Relaxed);
+        if let Some(head) = &self.head
+            && let Err(e) = std::fs::remove_file(head)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("holon: the removed deployment's state head {} couldn't be deleted: {e}", head.display());
+        }
     }
 
     /// Keep `live` (the state now in place, its lock held by the caller) as the deployment's

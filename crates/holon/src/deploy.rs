@@ -355,6 +355,11 @@ fn refused_before_compiling(state: &AppState, body: &DeployRequestBody, who: &Ca
     if !is_valid_slug(&body.slug) {
         return Some(err(400, "slug must be non-empty ASCII alphanumeric, '-', or '_' only"));
     }
+    // One held as the server started takes no version, nor a preview of one: nothing is compiled
+    // or put in the store for it (a unit put would change what its hold found missing).
+    if let Some(refused) = state.deployments.lock().unwrap().get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
+        return Some(refused);
+    }
     if tags_now(&state.deployments, &body.slug).is_some()
         && let Err(refusal) = can(who, Action::FlowPropose, &Resource::Flow(&body.slug))
     {
@@ -612,6 +617,11 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     {
         return err(400, format!("this host can't grant that: {why}"));
     }
+    // One held takes no version (asked again under the table's lock, below): said before what
+    // this version would need is worked out against it.
+    if let Some(refused) = deployments.lock().unwrap().get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
+        return refused;
+    }
     let previous = previous_of(deployments, &body.slug);
     // What it runs of other flows that whoever deploys it may not run: a person who approves is
     // refused it, and what someone proposes waits for someone who may run it.
@@ -715,13 +725,18 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 format!("{:?} changed while this deploy was worked out (its grant, its settings or another version): deploy again, and what it needs is asked anew", body.slug),
             );
         }
+        // One held takes no version: its state, its log and its events aren't open to go on from.
+        if let Some(refused) = deployments.get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
+            return refused;
+        }
         // Two deploys at once of slugs alike but for case both passed the look above.
         if let Some((code, why)) = new_slug_refusal(deployments.keys(), &body.slug) {
             return err(code, why);
         }
         if let Some((other, _)) = deployments
             .iter()
-            .find(|(other, d)| **other != body.slug && server.port.is_some() && d.server.as_ref().is_some_and(|o| o.port == server.port))
+            // One held serves nothing now, and keeps its port for when it is fixed.
+            .find(|(other, d)| **other != body.slug && server.port.is_some() && d.server.as_ref().map_or(d.held.as_ref().and_then(|h| h.port), |o| o.port) == server.port)
         {
             return err(409, format!("port {} is already served by deployment {other:?}", server.port.unwrap_or_default()));
         }
@@ -750,6 +765,18 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             }
             None => Lifecycle::deployed(now_secs),
         };
+        let carried = deployments.get(&body.slug).and_then(|old| old.state.clone());
+        // It carries no state: a head left under its name (a removal that couldn't delete it) isn't
+        // its state, and a restart would load it as that. Not deployed over one it can't clear:
+        // refused here, before anything is taken from the deployment it replaces.
+        if carried.is_none()
+            && let Some(head) = state_head_for(deployments_path, &body.slug)
+            && let Err(e) = std::fs::remove_file(&head)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("holon: {}: a state head left at {} can't be cleared: {e}", body.slug, head.display());
+            return err(500, format!("a state file left under the name {:?} couldn't be cleared, so it isn't deployed", body.slug));
+        }
         let (log, mut versions, mut events) = match deployments.get_mut(&body.slug) {
             // The log goes on across versions: a run of the old version still in flight logs to it.
             Some(old) => (Arc::clone(&old.log), std::mem::take(&mut old.versions), std::mem::take(&mut old.events)),
@@ -787,7 +814,6 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         // Every deploy is a version, kept for good with what it asked, so it can be deployed
         // again. One deployed as a unit alone has no text: it never shows another version's.
         version = versions.last().map_or(1, |v| v.number + 1);
-        let carried = deployments.get(&body.slug).and_then(|old| old.state.clone());
         // And the state it carries, as a snapshot: the state the version before it left.
         let state_at_deploy = carried.as_ref().and_then(|arc| {
             crate::restore::save_snapshot(&arc.state.lock().unwrap(), None, store)
@@ -867,6 +893,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 events,
                 agents_propose_off,
                 agents_deploy_at_once,
+                held: None,
             },
         );
     }
@@ -1751,6 +1778,10 @@ pub(crate) fn handle_delete_deployment(
     by: Option<&str>,
     given: &mut Vec<(u64, u64)>,
 ) -> Response {
+    // One held as the server started is removed its own way: nothing of it can be read.
+    if deployments.lock().unwrap().get(slug).is_some_and(|dep| dep.held.is_some()) {
+        return remove_held(deployments, deployments_path, slug, sees_data);
+    }
     // What its records are read from, with the table's lock released while they are written.
     let held = match deployments.lock().unwrap().get(slug) {
         Some(dep) if dep.life.status != Status::Stopped => return err(409, format!("stop {slug:?} before deleting it")),
@@ -1814,8 +1845,14 @@ pub(crate) fn handle_delete_deployment(
                 log.delete_file();
             });
             dep.events.delete_file();
-            if let Some(head) = state_head_for(deployments_path, slug) {
-                let _ = std::fs::remove_file(head);
+            // Its head goes, and no run of it still going writes one again.
+            match &dep.state {
+                Some(cell) => cell.retire(),
+                None => {
+                    if let Some(head) = state_head_for(deployments_path, slug) {
+                        let _ = std::fs::remove_file(head);
+                    }
+                }
             }
             dep.arrivals.forget(deployments_path);
             inbox::forget(deployments_path, slug);
@@ -1847,6 +1884,125 @@ pub(crate) fn handle_delete_deployment(
         }
         None => err(404, format!("no deployment {slug:?}")),
     }
+}
+
+/// Remove a deployment held as the server started (persist.rs, `Held`): the way out of a hold
+/// besides fixing its file. Everything that was its own is moved, as it is, into a folder of its
+/// own beside the removed deployments' records (`deployments.logs/held/<slug>-<ms>`), never
+/// deleted: its record as the deployments file had it (`record.json`, sealed as that file is), its
+/// run log with its sealed segments, its events and its state head (`state-head`). No export of
+/// its runs can be written from a log that doesn't open, so the files themselves are what is kept,
+/// for whoever restores a key or repairs them. What they name in the store is not held for them:
+/// the sweeps let it go as after any removal. Where it has seen up to in its folders, mail, feeds
+/// and queues is forgotten, as any removal forgets it. Its name is then free: a deploy under it
+/// starts on no file of the old one.
+///
+/// All of it or none: a file that can't be moved, or a deployments file that can't be written
+/// without it, puts back what was moved and leaves it held, in the table and on disk. (Between
+/// the two, another request's save writes the file without it too; if this one's then fails, the
+/// file lacks it until the next save that goes through, which writes it again. One lock over the
+/// removal and its save would close that, and `persist_deployments` takes the table's lock
+/// itself, for the reasons it gives.) A removal
+/// half done would start, the next time, as a deployment with no log (run 0 again, on its old
+/// state) or no state. It needn't be stopped first: it runs nothing.
+fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_path: &Place, slug: &str, sees_data: bool) -> Response {
+    let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let aside: Option<PathBuf> = deployments_path.beside("logs").map(|logs| PathBuf::from(logs).join("held").join(format!("{slug}-{at_ms}")));
+    let log = recorder::file_for(deployments_path, slug);
+    let head = state_head_for(deployments_path, slug);
+    // Each file of its own that is there, and the name it is moved aside under: its head, named
+    // for its slug alone, as what it is.
+    let its: Vec<(PathBuf, std::ffi::OsString)> = [log.clone(), log.as_ref().map(|f| f.with_extension("sealed")), log.as_ref().map(|f| f.with_extension("events.jsonl"))]
+        .into_iter()
+        .flatten()
+        .map(|p| (p.clone(), p.file_name().unwrap_or_default().to_os_string()))
+        .chain(head.map(|h| (h, "state-head".into())))
+        .filter(|(p, _)| p.exists())
+        .collect();
+    // What was moved is put back, newest first; its record's copy and the folder, if empty, go.
+    let put_back = |moved: &[(PathBuf, PathBuf)], aside: &Path| {
+        let mut left = Vec::new();
+        for (from, to) in moved.iter().rev() {
+            if let Err(e) = std::fs::rename(to, from) {
+                eprintln!("holon: {slug:?}: {} couldn't be put back at {}: {e}", to.display(), from.display());
+                left.push(to.display().to_string());
+            }
+        }
+        if left.is_empty() {
+            let _ = std::fs::remove_file(aside.join("record.json"));
+            let _ = std::fs::remove_dir(aside);
+        }
+        left
+    };
+    let not_removed = |why: &str, left: Vec<String>| match left.is_empty() {
+        true => err(500, format!("\"{slug}\" was not removed: {why}. It is still paused, as it was.")),
+        // Said in full to the admin (stderr, above); here, that a person must look.
+        false => err(500, format!("\"{slug}\" was not removed: {why}. {} of its files could not be put back from where they were being moved. Put them back by hand before the server is restarted: the server's output names them.", left.len())),
+    };
+    // It stays in the table, held, until the file is written without it and what was its own is
+    // cleared (`Held::removing`): its name can't be deployed meanwhile, so nothing cleared below
+    // is ever a new deployment's (the race `handle_delete_deployment` clears under its lock for).
+    let moved = {
+        let mut table = deployments.lock().unwrap();
+        let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()).filter(|held| !held.removing) else {
+            return err(409, format!("\"{slug}\" is already being removed, or changed while it was. Try again."));
+        };
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        if let Some(aside) = &aside {
+            let record = serde_json::to_vec_pretty(&[&held.record]).map_err(std::io::Error::other);
+            let done = std::fs::create_dir_all(aside)
+                .and_then(|()| crate::at_rest::write_table(&aside.join("record.json"), crate::at_rest::role::DEPLOYMENTS, &record?))
+                .and_then(|()| {
+                    its.iter().enumerate().try_for_each(|(i, (from, name))| {
+                        // A test makes a move fail where the disk would: the first, or one partway.
+                        if crate::faults::failing("a held deployment's move").is_some_and(|partway| i > 0 || !partway) {
+                            return Err(crate::faults::error("a held deployment's move"));
+                        }
+                        let to = aside.join(name);
+                        std::fs::rename(from, &to).map(|()| moved.push((from.clone(), to)))
+                    })
+                });
+            if let Err(e) = done {
+                eprintln!("holon: {slug:?}'s files couldn't be moved to {}: {e}", aside.display());
+                return not_removed("its files couldn't be moved aside", put_back(&moved, aside));
+            }
+        }
+        held.removing = true;
+        moved
+    };
+    // The file without it. One that can't be written still names it: it is held again, its files
+    // back, and the next save writes its record as before.
+    let saved = persist_deployments(deployments_path, deployments);
+    let mut table = deployments.lock().unwrap();
+    if let Err(e) = saved {
+        if let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()) {
+            held.removing = false;
+        }
+        let left = aside.as_deref().map(|aside| put_back(&moved, aside)).unwrap_or_default();
+        return not_removed(&e, left);
+    }
+    let Some(removed) = table.remove(slug) else { return err(404, format!("no deployment {slug:?}")) };
+    // Under the table's lock, as any removal clears them: no deployment has its name yet.
+    if let Some(arrivals) = deployments_path.beside("arrivals") {
+        let _ = std::fs::remove_file(PathBuf::from(arrivals).join(format!("{slug}.json")));
+    }
+    inbox::forget(deployments_path, slug);
+    subscriptions::forget(deployments_path, slug, &removed.folders.all.feeds);
+    dequeue::forget(deployments_path, slug, &removed.folders.all.queues);
+    removed.folders.all.logs.forget(slug);
+    // What its log's opening left in the admin's warnings goes with it, as with any removal.
+    if let Some(log) = &log {
+        crate::failing::note_file(deployments_path, recorder::RUNS_UNREAD_AT_START, &log.display().to_string(), Ok(()));
+    }
+    drop(table);
+    let mut answer = serde_json::to_value(deployment_entry(slug, &removed)).unwrap_or_default();
+    let data_folder = deployments_path.at().and_then(HostPath::parent);
+    let moved = aside.filter(|p| p.exists()).map(|p| match data_folder.as_deref().and_then(|d| p.strip_prefix(d).ok()).filter(|_| !sees_data) {
+        Some(within) => within.display().to_string(),
+        None => p.display().to_string(),
+    });
+    answer["moved_aside"] = serde_json::json!(moved);
+    Response::json(&answer)
 }
 
 /// Where a removed deployment's run records are kept: beside the logs, in `removed/`, by its slug
@@ -2524,6 +2680,9 @@ pub(crate) fn handle_post_restore(state: &AppState, slug: &str, request: &Reques
     if !restore.code && !restore.state {
         return err(400, "say what to restore: \"code\": true, \"state\": true, or both");
     }
+    if let Some(refused) = state.deployments.lock().unwrap().get(slug).and_then(|dep| dep.held_refusal(slug, "restore")) {
+        return refused;
+    }
     // A state put back, or what putting it back would change, is the flow's state: state.view's,
     // as reading it is (R57).
     if restore.state
@@ -2946,6 +3105,9 @@ pub(crate) fn handle_lifecycle(state: &AppState, slug: &str, action: &str, reque
             return err(404, format!("no deployment {slug:?}"));
         };
         let now = epoch_now();
+        if let Some(refused) = dep.held_refusal(slug, action) {
+            return refused;
+        }
         if action == "run"
             && let Some(why) = &dep.attention
         {
