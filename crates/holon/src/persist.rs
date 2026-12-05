@@ -304,13 +304,18 @@ pub(crate) fn refuse_change(deployments: &Mutex<BTreeMap<String, Deployment>>, s
         .unwrap()
         .get(slug)
         .filter(|dep| dep.held.is_some())
-        .map(|_| refused_as_held(format!("{slug:?} is held, not started, and takes no change until it is fixed or removed (holon deployments {slug} says what is wrong and where)")))
+        .map(|_| refused_as_held(format!("\"{slug}\" is paused because one of its files can't be read, so it can't be changed right now. Run \"holon deployments {slug}\" to see what is wrong. Then fix it, or remove it.")))
 }
 
 /// What of a deployment's own couldn't be loaded, and the file or folder to fix or move aside.
 struct Problem {
+    /// What couldn't be read, in plain words, with the reason in brackets.
     what: String,
-    at: String,
+    /// What a person does about it, as the words after "To fix it, ": by default, repair or move
+    /// away the file or folder it names. Not for what is in a file or folder that isn't this
+    /// deployment's alone (its record in the deployments file, its code in the store): moving
+    /// that away would take every other deployment's with it.
+    fix: String,
     unit: Unit,
 }
 
@@ -330,7 +335,12 @@ enum Unit {
 impl Problem {
     /// A problem found once the store had the deployment's unit.
     fn new(what: impl Into<String>, at: impl std::fmt::Display) -> Problem {
-        Problem { what: what.into(), at: at.to_string(), unit: Unit::There }
+        Problem { what: what.into(), fix: format!("repair or move away {at}"), unit: Unit::There }
+    }
+
+    /// The same, fixed another way than by repairing or moving away a file of its own.
+    fn fixed_by(self, fix: String) -> Problem {
+        Problem { fix, ..self }
     }
 
     /// The same, found with the store having said `unit` of its unit.
@@ -341,8 +351,8 @@ impl Problem {
     /// What its deployment says while it is held.
     fn said(&self, slug: &str) -> String {
         format!(
-            "held, not started: {}. Nothing of it is read or written until this is fixed: fix or move aside {} and start the server again, or remove it (holon remove {slug})",
-            self.what, self.at
+            "Paused: {}. Holon will not read or write anything of \"{slug}\" until this is fixed. To fix it, {} and restart the server. To remove it instead, run: holon remove {slug}",
+            self.what, self.fix
         )
     }
 }
@@ -351,7 +361,7 @@ impl Problem {
 /// state, its log), so nothing is removed until it is fixed or removed.
 pub(crate) fn none_held(deployments: &BTreeMap<String, Deployment>) -> Result<(), String> {
     match deployments.iter().find(|(_, dep)| dep.held.is_some()) {
-        Some((slug, _)) => Err(format!("{slug:?} is held, not started, so what it keeps can't be told: nothing is swept until it is fixed or removed")),
+        Some((slug, _)) => Err(format!("Clean-up skipped: \"{slug}\" is paused, so Holon can't tell which stored data it still needs. Clean-up will run again once \"{slug}\" is fixed or removed.")),
         None => Ok(()),
     }
 }
@@ -359,7 +369,7 @@ pub(crate) fn none_held(deployments: &BTreeMap<String, Deployment>) -> Result<()
 impl Deployment {
     /// The answer to whoever asks to `act` on it while it is held: none if it isn't.
     pub(crate) fn held_refusal(&self, slug: &str, act: &str) -> Option<Response> {
-        self.held.as_ref().map(|held| refused_as_held(format!("can't {act} {slug:?}: it is {}", held.why)))
+        self.held.as_ref().map(|held| refused_as_held(format!("Can't {act} \"{slug}\". {}", held.why)))
     }
 }
 
@@ -418,7 +428,7 @@ pub(crate) fn load_deployments(
                     Unit::NotAsked => {}
                 }
                 let why = problem.said(&slug);
-                said.push(format!("holon: deployment {slug:?} is {why}"));
+                said.push(format!("holon: flow {slug:?}: {why}"));
                 let port = port_of(store, &raw);
                 loaded.insert(slug.clone(), held(&slug, raw, why, port, policy));
             }
@@ -440,16 +450,17 @@ pub(crate) fn load_deployments(
 /// What a start is refused with when the store has none of the `absent` units the deployments
 /// file names.
 fn wrong_store(absent: usize, store: &SharedStore, file: &HostPath) -> String {
-    let at = store.2.dir().and_then(|values| values.parent()).map_or("kept in memory".to_string(), |dir| format!("at {}", dir.display()));
-    let (flows, units) = if absent == 1 { ("the one flow", "its unit is") } else { ("every flow", "their units are") };
+    let at = store.2.dir().and_then(|values| values.parent()).map_or("the store this server keeps in memory".to_string(), |dir| format!("the store at {}", dir.display()));
+    let flows = if absent == 1 { "The flow listed in".to_string() } else { format!("None of the {absent} flows listed in") };
     format!(
-        "{WRONG_STORE}: {flows} {file} names ({absent}) was deployed into another store than this one ({at}), where {units} missing. Nothing is started and nothing is written. Start the server with the store they were deployed into (--store, or the data folder it is in); or, if that store is lost, move {file} aside to start with no deployments",
+        "{WRONG_STORE}. {flows} {file} is {}in {at}, so this is probably not the store they were deployed into. Nothing was started and nothing was changed. To fix it, start the server with the right store (--store, or the data folder that holds it). If that store is lost, move {file} away to start with no flows.",
+        if absent == 1 { "not " } else { "" },
         file = file.display()
     )
 }
 
 /// How the refusal of a start on a store with none of the deployments' units begins.
-pub(crate) const WRONG_STORE: &str = "this is not the store the deployments were deployed into";
+pub(crate) const WRONG_STORE: &str = "The server did not start: its store does not hold its flows";
 
 /// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
 /// and a log and events that open no file. What its record says that this server can read is
@@ -515,26 +526,25 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
 /// before anything of it is opened to be written: its unit, then its state, then its events, and
 /// its run log last (opening a log that reads cuts back what it no longer keeps).
 fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value) -> Result<Option<Deployment>, Problem> {
-    let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the store it was deployed into".to_string(), |dir| dir.display().to_string());
+    let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the store it was deployed into".to_string(), |dir| format!("the store at {}", dir.display()));
+    // Its code put back: deploying its text again sends it, though that deploy is refused.
+    let code_back = || format!("put its code back in {} (deploying its text again sends it)", in_store());
+    let in_record = || format!("repair its record in {}", file.display());
     {
         let record: DeploymentRecord =
-            read_record(raw).map_err(|e| Problem::new(format!("its record isn't one this server reads ({e})"), file.display()).with_unit(Unit::NotAsked))?;
+            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})"), "").fixed_by(in_record()).with_unit(Unit::NotAsked))?;
         let Some(unit_hash) = parse_hash(&record.unit) else {
-            return Err(Problem::new(format!("its record names its unit by {:?}, which is not a valid hash", record.unit), file.display()).with_unit(Unit::NotAsked));
+            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit), "").fixed_by(in_record()).with_unit(Unit::NotAsked));
         };
         // A unit this server doesn't run (core's `validate` refuses it: deployed before a rule it
         // breaks) isn't served: it is loaded paused, saying why, with no handler, its record, runs
         // and state kept as they are, until a person deploys it again (`unrunnable`).
         let (server, caps, file_triggers, unrunnable) = match closure(store, unit_hash) {
             Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why)),
-            Err(e) => return Err(Problem::new(format!("its unit can't be read from the store ({e:?})"), in_store())),
+            Err(e) => return Err(Problem::new(format!("its code can't be read from the store ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
-                    return Err(Problem::new(
-                        format!("its unit {} is not in the store (a server started with another --store than the one it was deployed into finds none of them)", record.unit),
-                        in_store(),
-                    )
-                    .with_unit(Unit::Absent));
+                    return Err(Problem::new(format!("its code is missing from the store (unit {})", record.unit), "").fixed_by(code_back()).with_unit(Unit::Absent));
                 };
                 // A deployment from before every flow was a server (one run by an interval or by
                 // hand, with no handler) isn't loaded: nothing would start it now (Holon is in
@@ -545,7 +555,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                         eprintln!("holon: deployment {slug:?} isn't loaded: it has no route, clock, file handler or action, so nothing would start a run. Deploy it again with one.");
                         return Ok(None);
                     }
-                    Err(e) => return Err(Problem::new(format!("its unit is not a valid server declaration ({e:?})"), in_store())),
+                    Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
                 };
                 (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None)
             }
@@ -586,14 +596,14 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Moved aside, it starts with an empty state: what a person does when the state is lost.
         let head_at = || head.as_deref().map_or_else(String::new, |h| h.display().to_string());
         let named = match head.as_deref() {
-            Some(h) => read_state_head(h).map_err(|e| Problem::new(format!("its state head doesn't open ({e})"), head_at()))?,
+            Some(h) => read_state_head(h).map_err(|e| Problem::new(format!("its saved state can't be read ({e})"), head_at()))?,
             None => None,
         };
         let state = match named {
             Some(hex) => {
                 let refs = crate::restore::snapshot_refs(&hex, store)
-                    .map_err(|e| Problem::new(format!("its state head names a state the store doesn't have ({e})"), head_at()))?;
-                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its state can't be loaded from the store ({e:?})"), head_at()))?;
+                    .map_err(|e| Problem::new(format!("its saved state is missing from the store ({e})"), head_at()))?;
+                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its saved state can't be read from the store ({e:?})"), head_at()))?;
                 Some(Arc::new(claims::StateCell::kept_at(state, head)))
             }
             None if derives_state(caps.iter()) => Some(Arc::new(claims::StateCell::kept_at(State::new(), head))),
@@ -626,12 +636,12 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         let events = crate::events::Events::for_deployment(path, &record.slug);
         if let Some(why) = events.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
-            return Err(Problem::new(format!("its events can't be opened ({why})"), at));
+            return Err(Problem::new(format!("its events can't be read ({why})"), at));
         }
         let mut log = Log::for_deployment(path, &record.slug);
         if let Some(why) = log.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| format!("{} (with its folder of sealed segments, {})", f.display(), f.with_extension("sealed").display()));
-            return Err(Problem::new(format!("its run log can't be opened ({why})"), at));
+            return Err(Problem::new(format!("its run log can't be read ({why})"), at));
         }
         println!("loaded deployment {:?} from {file:?} (triggers: {triggers:?})", record.slug);
         // Writing what it lets go of to the backup from its first run, as a new deployment's does

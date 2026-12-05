@@ -75,8 +75,8 @@ pub(crate) fn health(at: &Place, held: usize) -> (u16, String) {
     };
     match held {
         0 => {}
-        1 => says.push_str(". 1 deployment is held, not started"),
-        n => says.push_str(&format!(". {n} deployments are held, not started")),
+        1 => says.push_str(". 1 flow is paused because one of its files can't be read. Run \"holon deployments\" to see which."),
+        n => says.push_str(&format!(". {n} flows are paused because their files can't be read. Run \"holon deployments\" to see which.")),
     }
     (status, says)
 }

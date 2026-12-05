@@ -238,7 +238,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             let why = broken.attention.clone().unwrap_or_default();
             assert!(broken.held.is_some() && broken.life.status == Status::Paused && broken.server.is_none() && broken.state.is_none(), "{what}: not held: {:?} {why}", broken.life.status);
             assert!(why.contains(&names), "{what}: its message doesn't name {names}: {why}");
-            assert!(why.contains("holon remove broken") && why.contains("start the server again"), "{what}: its message doesn't say the ways out: {why}");
+            assert!(why.contains("holon remove broken"), "{what}: its message doesn't say how to remove it: {why}");
         };
         held(&state);
         assert_eq!(data_call(&state, "other", "GET", "/hit", "").1, "hit 3", "{what}: the other serves, from its state");

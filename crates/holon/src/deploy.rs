@@ -1935,9 +1935,9 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
         left
     };
     let not_removed = |why: &str, left: Vec<String>| match left.is_empty() {
-        true => err(500, format!("{why}, so {slug:?} isn't removed: it is held as it was")),
+        true => err(500, format!("\"{slug}\" was not removed: {why}. It is still paused, as it was.")),
         // Said in full to the admin (stderr, above); here, that a person must look.
-        false => err(500, format!("{why}, so {slug:?} isn't removed, and {} of its files couldn't be put back from where they were being moved: an admin puts them back by hand before the server starts again (the server's output names them)", left.len())),
+        false => err(500, format!("\"{slug}\" was not removed: {why}. {} of its files could not be put back from where they were being moved. Put them back by hand before the server is restarted: the server's output names them.", left.len())),
     };
     // It stays in the table, held, until the file is written without it and what was its own is
     // cleared (`Held::removing`): its name can't be deployed meanwhile, so nothing cleared below
@@ -1945,7 +1945,7 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
     let moved = {
         let mut table = deployments.lock().unwrap();
         let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()).filter(|held| !held.removing) else {
-            return err(409, format!("{slug:?} changed while it was being removed (or is being removed already): ask again"));
+            return err(409, format!("\"{slug}\" is already being removed, or changed while it was. Try again."));
         };
         let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
         if let Some(aside) = &aside {
