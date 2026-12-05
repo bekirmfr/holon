@@ -377,6 +377,10 @@ forget`](#holon-key), which needs `host.operate`): its kept log, events, records
 can't be opened again; the values only it named are swept from the shared content store, and its
 code stays there.
 
+A flow paused because its files can't be read is removed as it is: its record, run log, events
+and state file are moved, unchanged, to a folder of their own, and `remove` says where. Its
+stored data is cleaned up later.
+
 If part of its log couldn't be read as the server started (a sealed segment damaged, which `holon
 host` warns of), its records can't be kept whole, and nothing is removed: `remove` says which runs
 can't be read, and how to give them up, `runs 137 to 147 can't be read; to remove it anyway,
@@ -1063,7 +1067,9 @@ while a kept run, a version, an event, a session, a waiting run or a live state 
 value they name does; and for an hour after it was put, whoever names it. Code is never swept.
 Needs an admin. `--dry-run` says how many values and bytes it would remove, removing nothing.
 Prints what it swept, what it keeps, and what it spared as new. An in-memory store
-(`--store :memory:`) has nothing to sweep.
+(`--store :memory:`) has nothing to sweep. While a flow is paused because its files can't be
+read, nothing is cleaned up: Holon can't tell which stored data that flow still needs. Clean-up
+runs again once the flow is fixed or removed.
 
 ## `holon key`
 
