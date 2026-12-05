@@ -4891,18 +4891,26 @@ fn flows_persist_across_a_simulated_restart() {
 #[test]
 fn unloadable_records_are_an_error_and_state_always_survives_a_restart() {
     // Regression 1: a record whose unit wasn't in the store (e.g. `--store :memory:` against
-    // a persisted file) was skipped, and the next save then dropped it and its state. It is
-    // held, and a save writes it back as it was (tests/held.rs holds the whole class).
+    // a persisted file) was skipped, and the next save then dropped it and its state. With no
+    // unit of the file's in the store the start is refused, the file left as it was; a record
+    // that can't be loaded for what is its own is held, and a save writes it back as it was
+    // (tests/held.rs holds the whole class of each).
     let state = test_state();
     let path = unique_temp_path("unloadable");
     let missing = format!("{{\"slug\":\"gone\",\"unit\":\"{}\",\"trigger_count\":3,\"error_count\":0}}", "ab".repeat(32));
-    for contents in [format!("[{missing}]"), r#"[{"slug":"bad","unit":"not-hex","trigger_count":0,"error_count":0}]"#.to_string()] {
+    crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, format!("[{missing}]").as_bytes()).unwrap();
+    let on_disk = std::fs::read(&path).unwrap();
+    let refused = load_deployments(&Place::parse(&path), &state.store, &state.policy()).err().expect("refused, not skipped");
+    assert!(refused.starts_with(persist::WRONG_STORE), "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), on_disk, "file left as it was");
+    {
+        let contents = r#"[{"slug":"bad","unit":"not-hex","trigger_count":0,"error_count":0}]"#;
         crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, contents.as_bytes()).unwrap();
         let on_disk = std::fs::read(&path).unwrap();
         let loaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).expect("held, not refused");
         assert!(loaded.len() == 1 && loaded.values().all(|dep| dep.held.is_some()), "must hold, not skip");
         assert_eq!(std::fs::read(&path).unwrap(), on_disk, "file left as it was");
-        let kept: serde_json::Value = serde_json::from_str(&contents).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(contents).unwrap();
         persist_deployments(&Place::parse(&path), &Mutex::new(loaded)).unwrap();
         let saved: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(Path::new(&path), crate::at_rest::role::DEPLOYMENTS)).unwrap();
         assert_eq!(saved, kept, "a save writes its record back as it was");

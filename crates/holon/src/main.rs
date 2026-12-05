@@ -1101,6 +1101,9 @@ fn serve(args: Vec<String>) {
         // aside, which loses what it holds (the run log's runs).
         if e.contains(at_rest::RESTORE_KEYS) {
             eprintln!("holon: refusing to start rather than overwrite it — restore the key file that goes with the data");
+        } else if e.contains(persist::WRONG_STORE) {
+            // No file to fix: what to do is in the refusal itself.
+            eprintln!("holon: refusing to start");
         } else {
             eprintln!("holon: refusing to start rather than overwrite it — fix the file or move it aside");
         }

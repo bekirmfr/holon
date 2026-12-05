@@ -430,7 +430,8 @@ fn a_held_deployment_runs_again_once_its_file_is_moved_aside_and_the_server_star
 }
 
 /// **Guards:** the way out of a hold for a unit gone from the store: the unit put back, and the
-/// server started again. A unit is put by what it is, not by which deployment has it (`POST
+/// server started again (it starts while the store has another deployment's unit: with none of
+/// them there the start is refused, as on another store). A unit is put by what it is, not by which deployment has it (`POST
 /// /unit`, which `holon deploy` and the editor's Deploy send before the deploy itself), so
 /// deploying the held deployment's text again puts it back though the deploy is refused; it stays
 /// held until the start after, which finds nothing wrong and runs it from its own state.
@@ -444,6 +445,7 @@ fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_th
     let dir = unique_temp_path("held-unit");
     let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
     let text = flow("gone");
+    assert_eq!(deploy_plain_text(&state, &flow("near")), "near");
     let slug = deploy_plain_text(&state, &text);
     assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
     persist_deployments(&state.deployments_path, &state.deployments).unwrap();
@@ -474,6 +476,119 @@ fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_th
         let _ = std::fs::remove_dir_all(at.with_extension(folder));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A start, by what the store has of the units the deployments file names: what it is, how many
+/// are deployed, what is done before the start (the server, its store's folder, the deployments'
+/// names), giving the folder of the store the server is then started on, and how many are held
+/// once it has started: none if the start is refused.
+type Start = (&'static str, usize, fn(&AppState, &str, &[String]) -> String, Option<usize>);
+
+fn elsewhere(dir: &str) -> String {
+    format!("{dir}-elsewhere")
+}
+
+const STARTS: &[Start] = &[
+    ("no deployment, on an empty store", 0, |_, dir, _| elsewhere(dir), Some(0)),
+    ("every one deployed into another store", 3, |_, dir, _| elsewhere(dir), None),
+    ("the only one deployed into another store", 1, |_, dir, _| elsewhere(dir), None),
+    // No record's unit was asked for but those the store lacks: the record that doesn't read says
+    // nothing of the store.
+    ("every one deployed into another store, one's record unread besides", 3, |state, dir, slugs| {
+        change_record(state, &slugs[0], |r| r["sessions"] = "not a list".into());
+        elsewhere(dir)
+    }, None),
+    ("one's unit gone from its store", 3, |state, dir, slugs| {
+        std::fs::remove_file(unit_file(dir, state, &slugs[0])).unwrap();
+        dir.to_string()
+    }, Some(1)),
+    // The store has one of their units, damaged as it is: it is their store.
+    ("every one's unit gone from its store but one's, damaged", 3, |state, dir, slugs| {
+        std::fs::write(unit_file(dir, state, &slugs[0]), b"damaged").unwrap();
+        for slug in &slugs[1..] {
+            std::fs::remove_file(unit_file(dir, state, slug)).unwrap();
+        }
+        dir.to_string()
+    }, Some(3)),
+    // Held for what is their own, each: nothing says the store is another, and a start refused
+    // for them is the fault a hold is there to end.
+    ("every one's own state file damaged", 3, |state, dir, slugs| {
+        for slug in slugs {
+            std::fs::write(head_file(state, slug), b"damaged").unwrap();
+        }
+        dir.to_string()
+    }, Some(3)),
+];
+
+/// **Guards:** `persist::load_deployments` refuses the start when the store has none of the units
+/// the deployments file names (`WRONG_STORE`), before anything of any deployment is opened; in
+/// every other case it starts, holding each deployment whose own files don't load, and
+/// `GET /health` says how many are held (`failing::health`) while still answering 200 "ok".
+///
+/// **Why:** a server started with another `--store` than its deployments' found no unit of any.
+/// Holding each (as one deployment's missing unit is held) gave a server that listened and ran
+/// nothing, its health check "ok"; the owner chose the refusal (2026-12-05). A hold stays the
+/// answer wherever a deployment's own files are what is wrong, all of them included: refusing
+/// then is one flow's files stopping the rest again.
+///
+/// **Break:** drop the check after `load_deployments`'s loop (`absent > 0 && there == 0`): the
+/// rows on another store start, every deployment held. Or count a held deployment in
+/// `failing::health` as nothing: a start with one held answers a bare "ok".
+#[test]
+fn a_start_is_refused_only_when_the_store_has_none_of_the_deployments_units() {
+    for (what, deployed, before, held) in STARTS {
+        let dir = unique_temp_path("held-store");
+        let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+        let slugs: Vec<String> = ["first", "second", "third"][..*deployed].iter().map(|name| deploy_plain_text(&state, &flow(name))).collect();
+        for slug in &slugs {
+            assert_eq!(data_call(&state, slug, "GET", "/hit", "").1, "hit 1", "{what}");
+        }
+        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        for dep in state.deployments.lock().unwrap().values() {
+            dep.log.sync().unwrap();
+        }
+        let on = before(&state, &dir, &slugs);
+        let file = PathBuf::from(deployments_file(&state));
+        let kept = |state: &AppState| (std::fs::read(&file).ok(), slugs.iter().map(|slug| its_files(state, slug)).collect::<Vec<_>>());
+        let was = kept(&state);
+
+        state.store = store_at(&on);
+        let started = load_deployments(&state.deployments_path, &state.store, &state.policy());
+        match (started, held) {
+            (Err(refusal), None) => {
+                assert!(refusal.starts_with(persist::WRONG_STORE), "{what}: refused for something else: {refusal}");
+                assert!(refusal.contains(&on) && refusal.contains(&file.display().to_string()), "{what}: it doesn't name the store and the file: {refusal}");
+                assert!(was == kept(&state), "{what}: a refused start wrote to a deployment's files");
+                // Its folder of values not made, or made empty.
+                let put = std::fs::read_dir(state.store.2.dir().unwrap()).map_or(0, |values| values.count());
+                assert_eq!(put, 0, "{what}: a refused start wrote to the store it was started on");
+            }
+            (Ok(loaded), Some(held)) => {
+                let now: Vec<bool> = slugs.iter().map(|slug| loaded[slug].held.is_some()).collect();
+                assert_eq!(now.iter().filter(|h| **h).count(), *held, "{what}: held: {now:?}");
+                *state.deployments.lock().unwrap() = loaded;
+                let health = route(&state, &req("GET", "/health", vec![]));
+                let (status, says) = (health.status_code, String::from_utf8(body_bytes(health)).unwrap());
+                assert_eq!(status, 200, "{what}: {says}");
+                // What the command line takes for a holon answering (local.rs), held or not.
+                assert!(crate::local::is_ok(&says), "{what}: {says}");
+                assert_eq!(says == crate::failing::OK, *held == 0, "{what}: {says}");
+                assert!(*held == 0 || says.contains(&held.to_string()), "{what}: not how many: {says}");
+                for (slug, _) in slugs.iter().zip(&now).filter(|(_, held)| !**held) {
+                    assert_eq!(data_call(&state, slug, "GET", "/hit", "").1, "hit 2", "{what}: {slug}");
+                }
+            }
+            (Err(refusal), Some(_)) => panic!("{what}: the server doesn't start: {refusal}"),
+            (Ok(loaded), None) => panic!("{what}: the server started, {} held", loaded.values().filter(|dep| dep.held.is_some()).count()),
+        }
+        let at = state.deployments_path.at().unwrap();
+        let _ = std::fs::remove_file(at);
+        for folder in ["logs", "state", "arrivals"] {
+            let _ = std::fs::remove_dir_all(at.with_extension(folder));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(elsewhere(&dir));
+    }
 }
 
 /// **Guards:** a record is read with room for values nested as deep as one may be
