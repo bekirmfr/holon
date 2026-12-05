@@ -58,7 +58,7 @@ import { DeploySettings, DEFAULT_SETTINGS } from "./DeploySettings";
 import { EditBottomPane, ProblemsTab, ReplayDraft, type Problem } from "./BottomPane";
 import { useBottomPane } from "./useBottomPane";
 import { templateNames } from "./templates";
-import { primitiveName, stageClosure, unitFor, unitHeld } from "./canvasUnits";
+import { primitiveName, stageClosure, stageHeld, unitFor } from "./canvasUnits";
 import {
   deriveServer,
   type DerivedServer,
@@ -113,7 +113,7 @@ import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
 import { compileHolon, documentText, printHolon, printLinesLater, sourceOf, withUnits } from "./holonText";
 import { fitOf, sized, type FitOptions } from "./canvasSizes";
-import { BACKGROUND, nextTask, requestFacts, requestTidied, Superseded, when, type Handle } from "./compiler";
+import { BACKGROUND, nextTask, requestFacts, requestTidied, stoppedSaid, Superseded, when, type Handle } from "./compiler";
 import { Compiling } from "./Compiling";
 import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
@@ -502,6 +502,7 @@ function Canvas({
   // Saving it, the saved flows around it, and updating a holon placed from one (useSavedFlows.ts).
   // What the canvas derives is worked out below; a save reads it as of the last render.
   const derivedNow = useRef<DerivedServer | null>(null);
+  const derivedSettledNow = useRef<() => Promise<DerivedServer | null>>(async () => derivedNow.current);
   const { savedFlows, onSave } = useSavedFlows({
     refreshOn: page === "canvas" ? savedKey : null,
     flowName,
@@ -509,7 +510,7 @@ function Canvas({
     nodes,
     edges,
     settings,
-    derived: () => derivedNow.current,
+    derived: () => derivedSettledNow.current(),
     source,
     getViewport,
     ev,
@@ -647,7 +648,7 @@ function Canvas({
       h.promise.then(
         (facts) => on && setLater({ of: factsOf, facts }),
         // Not left at "still loading" for ever: what failed is said where the canvas's errors are.
-        (e) => on && !(e instanceof Superseded) && setLater({ of: factsOf, facts: { derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(e instanceof Error ? e.message : String(e))] }, caps: null, sent: undefined, marks: {} } }),
+        (e) => on && !(e instanceof Superseded) && setLater({ of: factsOf, facts: { derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(stoppedSaid(e))] }, caps: null, sent: undefined, marks: {}, failed: e } }),
       );
     });
     return () => {
@@ -672,6 +673,22 @@ function Canvas({
     [derivedHere, laterNow, later],
   );
   derivedNow.current = derived;
+  // What the canvas declares once it is known: at once, but for a large canvas whose facts are
+  // still worked out off the page (asked meanwhile, a save waits for them rather than keep the
+  // flow without its layout), and failing as they failed.
+  const factsSettled = useRef<{ loading: boolean; failed: unknown }>({ loading: false, failed: undefined });
+  factsSettled.current = { loading: big && laterNow === null, failed: big ? laterNow?.failed : undefined };
+  const factsWaiters = useRef<(() => void)[]>([]);
+  useEffect(() => {
+    if (factsSettled.current.loading) return;
+    for (const go of factsWaiters.current.splice(0)) go();
+  });
+  const derivedSettled = useCallback(async (): Promise<DerivedServer> => {
+    if (factsSettled.current.loading) await new Promise<void>((r) => factsWaiters.current.push(r));
+    if (factsSettled.current.failed !== undefined) throw factsSettled.current.failed;
+    return derivedNow.current!;
+  }, []);
+  derivedSettledNow.current = derivedSettled;
 
   // What the canvas's flow would ask for, by consent name (null while it doesn't derive): the
   // deploy settings offer each one but its trigger as something it can run without.
@@ -864,18 +881,21 @@ function Canvas({
   const freshItems = useMemo(() => new Set((mayItems ?? []).filter((m) => m.change === "new").map((m) => m.item)), [mayItems]);
   // Replay the draft (the bottom pane's): its unit staged, then run on the deployed flow's newest
   // 20 runs, as the Review replays a version.
-  const replayDraft = useCallback(
-    async (slug: string, unit: string) => {
-      // A large canvas's unit was worked out off the page: built here before it is staged.
-      unitHeld(ev, unit, () => flowUnitHash(live.current.nodes, live.current.edges, ev, settings.port, settings));
-      await stageClosure(ev, unit, new Set());
-      return replayVersion(slug, unit, 20);
-    },
-    // live.current and the settings are read as of the call.
+  /** The canvas's units made on the page: a large canvas's facts are worked out off it. */
+  const buildUnits = useCallback(
+    () => deriveServer(live.current.nodes, live.current.edges, ev, settings.port, settings),
+    // live.current is read as of the call.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ev, settings],
   );
-
+  const replayDraft = useCallback(
+    async (slug: string, unit: string) => {
+      // A large canvas's unit was worked out off the page: built here before it is staged.
+      await stageHeld(ev, unit, buildUnits);
+      return replayVersion(slug, unit, 20);
+    },
+    [ev, buildUnits],
+  );
 
   // ── Modes: view a deployment, edit the flow (useModeSwitch.ts) ───────────────────────────
   const { onView, onMode } = useModeSwitch({
@@ -1741,6 +1761,7 @@ function Canvas({
               <TryRequest
                 key={flowName ?? ""}
                 ev={ev}
+                buildUnits={buildUnits}
                 endpoints={derived.endpoints}
                 clocks={derived.clocks}
                 files={derived.files}
@@ -2152,7 +2173,7 @@ function movePane(by: -1 | 1) {
 /** A canvas of more nodes than this has what it declares worked out off the page's thread. */
 const BIG_CANVAS = 2000;
 /** What a canvas declares, as the worker gives it (compileWorker.ts `facts`). */
-type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record<string, string[]> | undefined; marks: Record<string, string[]> };
+type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record<string, string[]> | undefined; marks: Record<string, string[]>; /** Why they could not be worked out. */ failed?: unknown };
 const NOTHING_DERIVED: DerivedServer = { endpoints: [], clocks: [], files: [], mails: [], feeds: [], queues: [], websockets: [], actions: [], errors: [], serverHash: null, trace: {} };
 const NO_MARKS: Record<string, string[]> = {};
 

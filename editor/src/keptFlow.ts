@@ -66,7 +66,9 @@ export async function takenDocument(doc: FlowDocument | null, asked: Asked = {})
   if (!doc || typeof text !== "string") return doc;
   try {
     return (await requestVerdict(text, asked).promise).ok ? doc : null;
-  } catch {
+  } catch (e) {
+    // The compiler failing is not a text refused: said, where the canvas was to be edited.
+    if (e instanceof CompilerFailed) throw e;
     return null;
   }
 }

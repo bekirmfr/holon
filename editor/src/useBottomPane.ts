@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EDIT_TABS, problemsFrom, type EditTab, type Problem } from "./BottomPane";
-import { checkedNow, requestChecked, when, type Compiled, type Handle } from "./compiler";
+import { checkedNow, requestChecked, stoppedSaid, when, type Compiled, type Handle } from "./compiler";
 import { WORDS } from "./compilingWords";
 
 const TAB_KEY = "holon.bottomTab";
@@ -67,6 +67,7 @@ export function useBottomPane({ text, shown, onShown }: {
   // What Check asked and still waits for: let go when the text changes, so an answer for an
   // earlier text says nothing of this one.
   const checking = useRef<Handle<Compiled> | null>(null);
+  useEffect(() => () => checking.current?.release(), []);
   useEffect(() => {
     setChecked("");
     setFailed("");
@@ -90,7 +91,7 @@ export function useBottomPane({ text, shown, onShown }: {
       };
       when(h, (c) => said(problemsFrom(text, c.mistakes)), (e) => {
         said([]);
-        setFailed(WORDS.failedProblems(e instanceof Error ? e.message : String(e)));
+        setFailed(WORDS.failedProblems(stoppedSaid(e)));
       });
     }, PAUSE_MS);
     return () => {
@@ -136,7 +137,7 @@ export function useBottomPane({ text, shown, onShown }: {
         (e) => {
           if (!mine()) return;
           setChecked("");
-          setFailed(WORDS.failedProblems(e instanceof Error ? e.message : String(e)));
+          setFailed(WORDS.failedProblems(stoppedSaid(e)));
         },
       );
     }

@@ -76,6 +76,9 @@ export type Verdict = { ok: true } | CompiledBad;
 /** The compiler itself failed, whatever was asked of it: its worker did not load, stopped, or
  *  gave no answer in time. Nothing is said by it of the text or the canvas asked about. */
 export class CompilerFailed extends Error {}
+/** The sentence for a compiler that stopped on `e`: its own (a whole sentence), else `e`'s words
+ *  made one. */
+export const stoppedSaid = (e: unknown): string => (e instanceof CompilerFailed ? e.message : WORDS.stopped(e instanceof Error ? e.message : String(e)));
 
 /** A request dropped because a newer one took its place. */
 export class Superseded extends Error {
@@ -309,7 +312,9 @@ function workerOf(lane: Lane): Worker {
       // did not load: the compiler failed. What throws elsewhere (a canvas that can't be written
       // as text, a text that can't be formatted) is said of what was asked.
       else if (said.load) fail(job, new CompilerFailed(WORDS.notLoaded(said.error)));
-      else if (said.fatal || job.ask.op === "compile" || job.ask.op === "check" || job.ask.op === "whole") fail(job, new CompilerFailed(said.error));
+      // The wasm loaded is another version's (the bridge's `this_compiler`): only a reload mends it.
+      else if (OTHER_VERSION.test(said.error)) fail(job, new CompilerFailed(WORDS.otherVersion));
+      else if (said.fatal || job.ask.op === "compile" || job.ask.op === "check" || job.ask.op === "whole") fail(job, new CompilerFailed(WORDS.stopped(said.error)));
       else fail(job, new Error(said.error));
       // A trap leaves the wasm instance as it fell: the next request gets a new one.
       if (!said.ok && said.fatal) end(lane);
@@ -319,6 +324,8 @@ function workerOf(lane: Lane): Worker {
   // The worker itself failed (its script, or the wasm, didn't load; it ran out of memory): what
   // it was doing fails saying so, and the next request starts a new one.
   w.onerror = (e) => {
+    // A worker ended already (its job dropped, given up) says nothing of the one that followed.
+    if (lane.worker !== w) return;
     const job = lane.running;
     lane.running = null;
     unwatch(lane);
@@ -345,9 +352,20 @@ function gaveUp(lane: Lane, job: Job) {
   if (lane.running !== job) return;
   lane.running = null;
   end(lane);
+  // The same request asked again is given twice as long: it is not met by the same limit blindly.
+  const k = patienceKey(job);
+  const times = (patience.get(k) ?? 1) * 2;
+  patience.delete(k);
+  patience.set(k, times);
+  if (patience.size > 16) patience.delete(patience.keys().next().value!);
   fail(job, new CompilerFailed(WORDS.tookTooLong));
   pump(lane);
 }
+/** How many times the usual limit a request is given: doubled each time it was given up. */
+const patience = new Map<string, number>();
+const patienceKey = (job: Job) => `${job.ask.op} ${job.size}`;
+/** What the bridge's `this_compiler` throws for a request made for another compiler version. */
+const OTHER_VERSION = /^asked of compiler /;
 
 /** The compiler build whose answers are kept (wasmBuild.ts). */
 let keptOf: string | null = null;
@@ -394,7 +412,7 @@ function pump(lane: Lane) {
     job.predictedMs = predictMs(job.ask.op, job.size, job.flow);
     workerOf(lane).postMessage({ id: job.id, ask: job.ask });
     unwatch(lane);
-    lane.watch = later(() => gaveUp(lane, job), Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * job.predictedMs));
+    lane.watch = later(() => gaveUp(lane, job), Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * job.predictedMs) * (patience.get(patienceKey(job)) ?? 1));
   }
   // The long lane's worker is not kept for nobody.
   if (lane.idle) clearTimeout(lane.idle);

@@ -38,12 +38,19 @@ import { tabFromDocument, type FlowMeta, type TabState } from "./tabs";
 import type { useTextPane as UseTextPane } from "./useTextPane";
 import type { useBottomPane as UseBottomPane } from "./useBottomPane";
 
-const WASM = readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"));
+// Compiled once: each test's editor is of modules of its own (`opened`), all on this one module.
+const WASM = new WebAssembly.Module(readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")));
 initSync({ module: WASM });
 
-beforeAll(() => {
+// A slow start (a loaded machine: the first import of the editor's modules took over the usual
+// 5 s once, and the 41 tests after it fell with it, 2026-12-05) is not a failure of what is
+// tested: the modules are read once before any test, and a test is given long.
+vi.setConfig({ testTimeout: 30_000 });
+beforeAll(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-});
+  await import("./useTextPane");
+  await import("./useBottomPane");
+}, 120_000);
 
 // The worker answers when the test says, with the bridge's own answers (as compiler.test.ts).
 type Sent = { id: number; ask: WorkerAsk };
@@ -190,6 +197,18 @@ async function typed(seen: Seen, text: string) {
 }
 const names = (ns: PrimitiveNodeType[]) => ns.map((n) => n.data.name).sort();
 
+// Every way the canvas changes, as the change it makes to the flow's nodes and wires: whatever
+// made it (a key, a drag, the palette, a paste, undo, a panel), this is what the text pane sees.
+const CHANGES: [string, (ns: PrimitiveNodeType[], es: Edge[]) => { nodes: PrimitiveNodeType[]; edges: Edge[] }][] = [
+  ["a node deleted (the Delete key, a cut)", (ns, es) => ({ nodes: ns.slice(1), edges: es.filter((e) => e.source !== ns[0].id && e.target !== ns[0].id) })],
+  ["a wire deleted", (ns, es) => ({ nodes: ns, edges: es.slice(1) })],
+  ["a wire drawn", (ns, es) => ({ nodes: ns, edges: [...es, { ...es[0], id: "drawn", source: es[es.length - 1].source, sourceHandle: es[es.length - 1].sourceHandle }] })],
+  ["a node added (dragged from the palette, pasted)", (ns, es) => ({ nodes: [...ns, { ...ns[0], id: "added-99" }], edges: es })],
+  ["a node's own value changed (in the node, in the Inspector)", (ns, es) => ({ nodes: ns.map((n, i) => (i === 0 ? { ...n, data: { ...n.data, params: [...n.data.params, { kind: "Frozen" as const, name: "changed", value: '"by hand"' }] } } : n)), edges: es })],
+  ["a node moved", (ns, es) => ({ nodes: ns.map((n, i) => (i === 0 ? { ...n, position: { x: n.position.x + 40, y: n.position.y + 40 } } : n)), edges: es })],
+  ["an earlier canvas put back (undo, redo)", (ns, es) => ({ nodes: ns.slice(0, 2), edges: es.filter((e) => ns.slice(0, 2).some((n) => n.id === e.source) && ns.slice(0, 2).some((n) => n.id === e.target)) })],
+];
+
 describe("what is typed, until it is taken or refused", () => {
   it("its steps are drawn at once and are not the flow's; the canvas is locked until the check has passed, then takes them", async () => {
     const { seen, tab } = await opened();
@@ -262,17 +281,6 @@ describe("what is typed, until it is taken or refused", () => {
     expect(seen.pane!.pane.status).toContain('unknown name "nope"');
   });
 
-  // Every way the canvas changes, as the change it makes to the flow's nodes and wires: whatever
-  // made it (a key, a drag, the palette, a paste, undo, a panel), this is what the text pane sees.
-  const CHANGES: [string, (ns: PrimitiveNodeType[], es: Edge[]) => { nodes: PrimitiveNodeType[]; edges: Edge[] }][] = [
-    ["a node deleted (the Delete key, a cut)", (ns, es) => ({ nodes: ns.slice(1), edges: es.filter((e) => e.source !== ns[0].id && e.target !== ns[0].id) })],
-    ["a wire deleted", (ns, es) => ({ nodes: ns, edges: es.slice(1) })],
-    ["a wire drawn", (ns, es) => ({ nodes: ns, edges: [...es, { ...es[0], id: "drawn", source: es[es.length - 1].source, sourceHandle: es[es.length - 1].sourceHandle }] })],
-    ["a node added (dragged from the palette, pasted)", (ns, es) => ({ nodes: [...ns, { ...ns[0], id: "added-99" }], edges: es })],
-    ["a node's own value changed (in the node, in the Inspector)", (ns, es) => ({ nodes: ns.map((n, i) => (i === 0 ? { ...n, data: { ...n.data, params: [...n.data.params, { kind: "Frozen" as const, name: "changed", value: '"by hand"' }] } } : n)), edges: es })],
-    ["a node moved", (ns, es) => ({ nodes: ns.map((n, i) => (i === 0 ? { ...n, position: { x: n.position.x + 40, y: n.position.y + 40 } } : n)), edges: es })],
-    ["an earlier canvas put back (undo, redo)", (ns, es) => ({ nodes: ns.slice(0, 2), edges: es.filter((e) => ns.slice(0, 2).some((n) => n.id === e.source) && ns.slice(0, 2).some((n) => n.id === e.target)) })],
-  ];
   describe("a canvas change that gets through while the text is ahead never writes over what was typed", () => {
     for (const [what, change] of CHANGES) {
       for (const when of ["before its steps are drawn", "while it is checked"] as const) {
@@ -330,6 +338,7 @@ async function drain() {
 /** The sample's canvas with one value changed by hand: a canvas whose text is written again. */
 const greetingChanged = (ns: PrimitiveNodeType[]) =>
   ns.map((n) => (n.data.name === "const" ? { ...n, data: { ...n.data, params: n.data.params.map((p) => (p.kind === "Frozen" && p.name === "value" ? { ...p, value: "Hi, " } : p)) } } : n));
+const greeting: (typeof CHANGES)[number][1] = (ns, es) => ({ nodes: greetingChanged(ns), edges: es });
 /** The louder text, typed on. */
 const LOUDEST = LOUDER.replace("Hello,", "HELLO,");
 
@@ -342,28 +351,6 @@ const LOUDEST = LOUDER.replace("Hello,", "HELLO,");
 // lifting the lock with a newer one waiting; a tab left and come back to with its typed text
 // never asked again. If it fails: what a person typed is replaced or dropped without a word.
 describe("an answer that arrives late never replaces or unlocks what was typed since", () => {
-  it("the canvas written as text, after the text was typed in meanwhile", async () => {
-    const { seen } = await opened();
-    act(() => seen.setNodes!(greetingChanged(seen.nodes)));
-    await act(async () => {
-      await tick(20);
-    });
-    expect(waitingOps()).toContain("print");
-    act(() => seen.pane!.pane.onEdit(LOUDER, false));
-    // Its writing is let go at once (nothing waits behind it for an answer nobody takes).
-    expect(waitingOps()).not.toContain("print");
-    expect(seen.flow!.text.value).toBe(LOUDER);
-    expect(seen.pane!.locked).toBe(true);
-    await act(async () => {
-      await tick(350);
-    });
-    await drain();
-    expect(seen.pane!.locked).toBe(false);
-    expect(seen.flow!.text.value).toBe(LOUDER);
-    expect(seen.flow!.text.synced).toBe(LOUDER);
-    expect(names(seen.nodes)).toContain("uppercase");
-  });
-
   for (const late of ["its steps", "its verdict"] as const) {
     it(`an earlier text's ${late.slice(4)}, after the text was typed on (before the pause is over)`, async () => {
       const { seen } = await opened();
@@ -461,11 +448,20 @@ describe("an answer that arrives late says nothing of a text typed since: Proble
 // showed as the text refused; Problems said "No problems"; a request never answered held the
 // canvas locked until the next key (review of 2026-12-05). If it fails: a person is told their
 // code is wrong, or fine, when the editor broke; or the canvas stays locked.
+/** What the bridge throws for a request made for another compiler version: its own words. */
+const OTHER_VERSION = (() => {
+  try {
+    compile_steps({ text: "", layout: null, version: "another" });
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  throw new Error("the bridge answered a request made for another compiler");
+})();
 const WAYS: [string, (w: FakeWorker, m: Sent) => void, () => string][] = [
   ["its wasm did not load", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "Failed to fetch", ms: 0, fatal: true, load: true } }), () => WORDS.notLoaded("Failed to fetch")],
   ["its worker failed", (w) => w.onerror?.({ message: "out of memory" }), () => WORDS.workerFailed("out of memory")],
-  ["the wasm trapped", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "unreachable", ms: 1, fatal: true } }), () => "unreachable"],
-  ["it refuses to answer as this compiler", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "asked as compiler 1, this is 2", ms: 1 } }), () => "asked as compiler 1, this is 2"],
+  ["the wasm trapped", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: "unreachable", ms: 1, fatal: true } }), () => WORDS.stopped("unreachable")],
+  ["it is another version than the page", (w, m) => w.onmessage?.({ data: { id: m.id, ok: false, error: OTHER_VERSION, ms: 1 } }), () => WORDS.otherVersion],
   ["it gives no answer", () => undefined, () => WORDS.tookTooLong],
 ];
 const NO_ANSWER = WAYS[4][1];
@@ -539,6 +535,148 @@ describe("the compiler itself fails: who waited lets go and says so", () => {
     await meets("print", WAYS[1][1]);
     expect(seen.flow!.text.value).toBe(text);
     expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.workerFailed("out of memory")));
+  });
+});
+
+describe("a request given up is not met by the same limit again", () => {
+  it("asked again, it is given twice as long", async () => {
+    const { seen } = await opened();
+    compiler.LIMITS.hangMinMs = 400;
+    compiler.LIMITS.hangTimes = 0;
+    try {
+      await typed(seen, LOUDER);
+      await act(async () => {
+        await tick(500);
+      });
+      expect(seen.pane!.locked).toBe(false);
+      expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.tookTooLong));
+      // The same code asked again (typed over and back): still waited for after the first limit.
+      act(() => seen.pane!.pane.onEdit(LOUDER, true));
+      await act(async () => {
+        await tick(550);
+      });
+      expect(seen.pane!.locked).toBe(true);
+      await act(async () => {
+        await tick(450);
+      });
+      expect(seen.pane!.locked).toBe(false);
+      expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.tookTooLong));
+    } finally {
+      compiler.LIMITS.hangMinMs = 180_000;
+      compiler.LIMITS.hangTimes = 10;
+    }
+  });
+
+  it("a request expected to take long is given ten times that, not the floor", async () => {
+    const { seen } = await opened();
+    // The floor alone would give it up at once.
+    compiler.LIMITS.hangMinMs = 1;
+    try {
+      await typed(seen, LOUDER);
+      // No request is expected to take under 50 ms (compileTimes.ts), so each is given 500 ms:
+      // answered within that, long after the floor, it is taken.
+      await drain();
+      expect(seen.pane!.locked).toBe(false);
+    } finally {
+      compiler.LIMITS.hangMinMs = 180_000;
+    }
+  });
+});
+
+// One rule for both directions: whichever side is being translated, the other takes no edit.
+// While the canvas is written as text the text takes none (the owner's "Lock the code",
+// 2026-12-05), as the canvas takes none while typed text is worked on (above).
+//
+// Why: a canvas change starts its text being written (seconds on a large flow: 46 s seen on a
+// 2,000-node one). Code typed meanwhile was typed over the old code, which still spelled the
+// canvas as it was before the change: taken, it put the deleted wire back (or dropped the added
+// node, or the changed value) without a word.
+//
+// If it fails: a person's canvas edit is undone by what they typed while "Updating the code…"
+// showed, or the text stays locked after the writing ended.
+describe("while the canvas is written as text, the text takes no edit", () => {
+  const rewriting = async (seen: Seen, change: (typeof CHANGES)[number][1]) => {
+    const to = change(seen.nodes, seen.edges);
+    act(() => {
+      seen.setNodes!(to.nodes);
+      seen.setEdges!(to.edges);
+    });
+    await act(async () => {
+      await tick(20);
+    });
+    return to;
+  };
+  for (const [what, change] of CHANGES) {
+    it(`${what}: typing during the writing changes nothing; then the canvas change and its text are both there`, async () => {
+      const { seen } = await opened();
+      const before = seen.flow!.text.value;
+      const to = await rewriting(seen, change);
+      // The flow's text as the canvas change left it: the very object, until it is written again.
+      const textBefore = seen.flow!.text;
+      // A change that is no change to the text (a move) writes nothing and locks nothing.
+      if (!waitingOps().includes("print")) {
+        expect(seen.pane!.pane.readOnly).toBe(false);
+        expect(seen.flow!.text.value).toBe(before);
+        return;
+      }
+      expect(seen.pane!.pane.readOnly).toBe(true);
+      expect(seen.pane!.pane.status).toBe(WORDS.writing);
+      // Typed, pasted, formatted, undone: whatever reaches the pane as an edit.
+      act(() => seen.pane!.pane.onEdit(LOUDER, false));
+      act(() => seen.pane!.pane.onEdit(LOUDER, true));
+      expect(seen.flow!.text.value).toBe(before);
+      expect(seen.flow!.text).toBe(textBefore);
+      expect(seen.pane!.locked).toBe(false);
+      expect(waitingOps()).not.toContain("compile");
+      expect(await answer("print")).toBe(true);
+      await act(async () => {
+        await tick(350);
+      });
+      // The canvas change is there, the text is of that canvas, and it takes edits again.
+      expect(seen.nodes).toBe(to.nodes);
+      expect(seen.edges).toBe(to.edges);
+      expect(seen.flow!.text.key).not.toBe(textBefore.key);
+      expect(seen.flow!.text.key).toContain(structuralKey(to.nodes, to.edges).slice(0, 40));
+      expect(seen.flow!.text.value).not.toBe(LOUDER);
+      expect(seen.pane!.pane.readOnly).toBe(false);
+      expect(waitingOps()).not.toContain("compile");
+    });
+  }
+
+  for (const [how, way, why] of WAYS) {
+    it(`${how} during the writing: the text unlocks and says so, and the canvas change is still there`, async () => {
+      const { seen } = await opened();
+      const before = seen.flow!.text.value;
+      patience(way);
+      const to = await rewriting(seen, greeting);
+      expect(seen.pane!.pane.readOnly).toBe(true);
+      await meets("print", way);
+      expect(seen.pane!.pane.readOnly).toBe(false);
+      expect(seen.pane!.pane.status).toBe(WORDS.failed(why()));
+      expect(seen.nodes).toBe(to.nodes);
+      expect(seen.flow!.text.value).toBe(before);
+    });
+  }
+
+  it("a tab left during the writing: the other tab's text is not locked; come back to, it is written again", async () => {
+    const { seen, show } = await opened();
+    const to = await rewriting(seen, greeting);
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    show(2);
+    await act(async () => {
+      await tick(20);
+    });
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(waitingOps()).not.toContain("print");
+    show(1);
+    await act(async () => {
+      await tick(20);
+    });
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    expect(await answer("print")).toBe(true);
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(seen.nodes).toBe(to.nodes);
+    expect(seen.flow!.text.value).toContain("Hi, ");
   });
 });
 

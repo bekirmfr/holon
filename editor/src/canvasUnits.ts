@@ -40,6 +40,21 @@ export function unitHeld(ev: Evaluator, hash: string, build: () => unknown): voi
   }
 }
 
+/** The unit under `hash`, a hash that came with the canvas's facts: built on the page first when
+ *  it was worked out off it ({@link unitHeld}). Every reader of such a hash on the page asks here
+ *  or at {@link stageHeld}: a handler tried in the browser, a deploy, a replay of the draft. */
+export function heldUnit(ev: Evaluator, hash: string, build: () => unknown): WUnit {
+  unitHeld(ev, hash, build);
+  return ev.get_unit(hash) as WUnit;
+}
+
+/** The closure of the unit under `hash` (a hash that came with the canvas's facts) staged on the
+ *  server: built on the page first when it was worked out off it. */
+export async function stageHeld(ev: Evaluator, hash: string, build: () => unknown): Promise<void> {
+  unitHeld(ev, hash, build);
+  await stageClosure(ev, hash, new Set());
+}
+
 export async function stageClosure(ev: Evaluator, hash: string, staged: Set<string>): Promise<void> {
   if (staged.has(hash)) return;
   staged.add(hash); // mark before awaiting anything, so a re-entrant call can't double-queue it

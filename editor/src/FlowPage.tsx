@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Approval } from "./approvals";
 import { findRoutes } from "./derive";
+import { CompilerFailed } from "./compiler";
 import { useDialog } from "./Dialog";
 import { StateChips } from "./FlowCells";
 import { HistoryTab } from "./HistoryPane";
@@ -229,16 +230,18 @@ function useRunNow(slug: string, entry: DeploymentEntry | undefined, can: Can, o
 /** A flow saved and never deployed: what it would be allowed to, in the rows its manifest makes,
  *  and Deploy, which reviews it first. */
 function Draft({ slug, manifestOf, deployTo, onEdit, navigate, mayDeploy }: { slug: string; manifestOf: (doc: FlowDocument) => { items: string[] }; deployTo: Route | null; onEdit: () => void; navigate: (r: Route) => void; mayDeploy: Answer }) {
-  const [may, setMay] = useState<{ items: string[] } | { error: string } | null>(null);
+  const [may, setMay] = useState<{ items: string[] } | { error: string } | { failed: string } | null>(null);
   useEffect(() => {
     let live = true;
     getFlow(slug)
       .then((rec) => live && setMay(manifestOf(rec.document)))
-      .catch((e: unknown) => live && setMay({ error: say(e) }));
+      .catch((e: unknown) => live && setMay(e instanceof CompilerFailed ? { failed: e.message } : { error: say(e) }));
     return () => {
       live = false;
     };
   }, [slug, manifestOf]);
+  // The editor's compiler failing says nothing of whether the flow is saved.
+  if (may !== null && "failed" in may) return <p className="hl-flow__none" role="alert">{may.failed}</p>;
   if (may !== null && "error" in may) return <p className="hl-flow__none">{slug} isn't deployed, and isn't saved here: {may.error}</p>;
   return (
     <section className="hl-flow__section" aria-label="it would be allowed to">

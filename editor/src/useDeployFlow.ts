@@ -15,7 +15,7 @@ import { documentUnits } from "./docUnits";
 import { bindingsOfLater, printLater } from "./holonText";
 import { isWEncapError } from "./diagnostics";
 import { describeItemSending, type Evaluator } from "./holon";
-import { stageClosure, unitHeld } from "./canvasUnits";
+import { stageHeld } from "./canvasUnits";
 import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type FlowDocument } from "./server";
 import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import { browsersOf, type FlowSettings } from "./DeploySettings";
@@ -174,8 +174,7 @@ export function useDeployFlow({
     try {
       // A large canvas's facts are worked out off the page (App.tsx), so the page's workspace
       // doesn't hold the flow's unit yet: it is built here, once, for the deploy to stage.
-      unitHeld(ev, hash, () => flowUnitHash(live.current.nodes, live.current.edges, ev, settings.port, settings));
-      await stageClosure(ev, hash, new Set());
+      await stageHeld(ev, hash, () => flowUnitHash(live.current.nodes, live.current.edges, ev, settings.port, settings));
       const preview = await previewDeploy(name, hash, requirements, browsersOf(settings));
       if (preview.refused) {
         setError(`this host can't grant that: ${preview.refused}`);

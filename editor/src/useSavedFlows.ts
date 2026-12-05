@@ -44,7 +44,9 @@ export function useSavedFlows({
   settings: FlowSettings;
   /** The server the canvas declares (canvasOps.deriveServer), its trace and unit, as of the last
    *  render (null before the first). */
-  derived: () => DerivedServer | null;
+  /** What the canvas declares, once known: a large canvas's is worked out off the page, and a
+   *  save waits for it (it rejects when that failed). */
+  derived: () => Promise<DerivedServer | null>;
   /** The text kept with the flow (the pane's, as typed), or null. */
   source: string | null;
   getViewport: () => Viewport;
@@ -89,16 +91,25 @@ export function useSavedFlows({
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
       return null;
     }
-    // Read now, with the canvas it is of: an edit while the text is written must not be compared
-    // with this document.
-    const facts = derived();
+    // Read before the text is written: an edit while it is must not be compared with this
+    // document. (A large canvas's facts may still be on their way: waited for here. An edit made
+    // during that wait is the one case left where they are of a later canvas, and the save is
+    // then refused, never kept wrong.)
+    let facts: DerivedServer | null;
+    try {
+      facts = await derived();
+    } catch (e) {
+      // Not kept without its layout, saying "saved": what the graph declares could not be read.
+      notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
+      return null;
+    }
     const doc: FlowDocument = {
       nodes: nodes as unknown[],
       edges: edges as unknown[],
       viewport: getViewport(),
       ...carried,
       server: settings,
-      ...(derived()?.trace ? { trace: derived()!.trace } : {}),
+      ...(facts?.trace ? { trace: facts.trace } : {}),
       ...(source !== null ? { source } : {}),
     };
     // Kept as its text (as typed, or the canvas printed) and where its nodes were moved: a canvas

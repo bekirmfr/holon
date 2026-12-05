@@ -30,7 +30,7 @@ import type { PrimitiveNodeType } from "./PrimitiveNode";
 import type { TextLinked, TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
 import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
-import { andThen, BACKGROUND, CompilerFailed, doneWith, requestChecked, requestCompiled, requestVerdict, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
+import { andThen, BACKGROUND, CompilerFailed, doneWith, requestChecked, requestCompiled, requestVerdict, stoppedSaid, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
 import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
@@ -177,13 +177,16 @@ export function useTextPane({
   const [ahead, setAhead] = useState<false | "pause" | "compiling" | "checking">(false);
   const aheadNow = useRef(ahead);
   aheadNow.current = ahead;
-  // The text as last typed, and how many times it was typed in: set as the key is taken, before
-  // any drawing, so an answer that arrives in between is held to it.
+  // The text as last typed: set as the key is taken, before any drawing, so an answer that
+  // arrives in between is held to it.
   const newest = useRef<string | null>(null);
-  const edits = useRef(0);
-  // The canvas being written as text for the pane: let go when the text is typed in, as its
-  // answer would be dropped (and a large canvas's writing held the typed text's turn for as long).
-  const printing = useRef<Handle<string> | null>(null);
+  // One rule for both directions: whichever side is being translated, the other takes no edit.
+  // While the canvas is written as text (`writing`) the text takes none, as the canvas takes
+  // none while what was typed is worked on (`ahead`). The owner's, 2026-12-05 ("Lock the code"):
+  // code typed over the old code while the canvas's change was still being written undid that
+  // change without a word when it was taken.
+  const writingNow = useRef(writing);
+  writingNow.current = writing;
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
@@ -194,10 +197,7 @@ export function useTextPane({
     if (aheadNow.current !== false) return;
     const remembered = typedTexts.current.get(key);
     const before = text.typed ? text.value : null;
-    const asked_at = edits.current;
     const written = (value: string | null) => {
-      // Typed in while the canvas was written: what was typed stays, and is asked in its turn.
-      if (edits.current !== asked_at) return setWriting(false);
       const dropped = before !== null && value !== null && remembered === undefined ? commentCount(before) - commentCount(value) : 0;
       if (value !== null) setStatus(dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "");
       synced.current = null;
@@ -207,17 +207,18 @@ export function useTextPane({
     if (remembered !== undefined) return written(remembered);
     const h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
     if (!h.done) setWriting(true);
-    printing.current = h;
     when(h, written, (e) => {
-      if (edits.current !== asked_at) return setWriting(false);
-      setStatus(e instanceof CompilerFailed ? WORDS.failed(message(e)) : `the canvas can't be written as text yet: ${message(e)}`);
+      setStatus(e instanceof CompilerFailed ? WORDS.failed(stoppedSaid(e)) : `the canvas can't be written as text yet: ${message(e)}`);
       // The compiler failing says nothing of the canvas: the text it had stays.
       if (e instanceof CompilerFailed) return setWriting(false);
       written(null);
     });
     return () => {
-      if (printing.current === h) printing.current = null;
+      // Let go (another tab, View, the canvas changed again): nothing is being written for this
+      // pane any more, so its text is not left locked. Where it still differs from its canvas
+      // (back on the tab, the next change) it is asked again.
       h.release();
+      setWriting(false);
     };
     // Only a new canvas (or opening) writes the text; the text's own fields follow from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,7 +304,7 @@ export function useTextPane({
       const failed = (e: unknown) => {
         if (!mine()) return;
         settle();
-        setStatus(WORDS.failed(message(e)));
+        setStatus(WORDS.failed(stoppedSaid(e)));
       };
       const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
       /** `compiled` laid over the canvas as it is now. */
@@ -313,9 +314,17 @@ export function useTextPane({
         const go = (prev: Synced) => {
           // Typed on, or another tab's, while this waited: not this text's turn.
           if (!mine() || now.current.flow.text.value !== typed) return;
-          then(layOver(typed, compiled, prev));
+          try {
+            then(layOver(typed, compiled, prev));
+          } catch (e) {
+            // An error of the editor's own: the canvas is not left locked on it.
+            settle();
+            setStatus(WORDS.notDrawn(message(e)));
+          }
         };
-        when(before, (s) => go(s.synced), () => go(nothing));
+        // A canvas with no text of its own to link to (it can't be written as text) is laid over
+        // whole; the compiler failing is not that, and is said.
+        when(before, (s) => go(s.synced), (e) => (e instanceof CompilerFailed ? failed(e) : go(nothing)));
       };
       when(
         h,
@@ -355,13 +364,10 @@ export function useTextPane({
 
   const onEdit = useCallback(
     (typed: string, formatted: boolean) => {
+      // The canvas is being written as text: the text takes no edit meanwhile (the editor is
+      // read only then; held here too, whatever reaches it).
+      if (writingNow.current) return;
       newest.current = typed;
-      edits.current++;
-      if (printing.current) {
-        printing.current.release();
-        printing.current = null;
-        setWriting(false);
-      }
       setText((t) => ({ ...t, value: typed, typed: true }));
       setAhead((a) => a || "pause");
       if (timer.current) clearTimeout(timer.current);
@@ -537,7 +543,10 @@ export function useTextPane({
     revealNode,
     pane: {
       text: viewing ? (viewText ?? "") : (text.value ?? ""),
-      readOnly: viewing,
+      /** Takes no edit: the deployed version in view, or the canvas being written as text. */
+      readOnly: viewing || writing,
+      /** The deployed version, in view mode. */
+      deployed: viewing,
       onEdit,
       linked,
       onCursor,

@@ -353,11 +353,13 @@ export function askText(ask: TextAsk): boolean {
 /** Format the text as `holon fmt` writes it, off the page's thread; `said` hears false (and the
  *  text stays as it was) when it has a mistake. A text typed on meanwhile is left as typed. */
 function format(view: EditorView, said: (ok: boolean) => void) {
+  // A text that takes no edit (in view; while the canvas is written as text) is not formatted.
+  if (view.state.readOnly) return;
   const text = view.state.doc.toString();
   when(
     requestFormatted(text),
     (formatted) => {
-      if (view.state.doc.toString() !== text) return;
+      if (view.state.doc.toString() !== text || view.state.readOnly) return;
       if (formatted !== text) view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: formatted }, userEvent: "format" });
       said(true);
     },
@@ -368,6 +370,7 @@ function format(view: EditorView, said: (ok: boolean) => void) {
 export function TextPane({
   text,
   readOnly,
+  deployed = false,
   onEdit,
   linked: link = NOTHING_LINKED,
   onCursor,
@@ -381,6 +384,8 @@ export function TextPane({
   /** The text to show: when it changes from what the pane holds, it replaces it. */
   text: string;
   readOnly: boolean;
+  /** The deployed version is shown (view mode): said beside the title. */
+  deployed?: boolean;
   /** Each change the person makes, with the whole text; `formatted` when it is Format's (the
    *  canonical form, nothing half typed in it). */
   onEdit: (text: string, formatted: boolean) => void;
@@ -554,7 +559,7 @@ export function TextPane({
         <kbd className="hl-pane-key" aria-hidden="true">
           x
         </kbd>
-        {readOnly ? <span className="hl-text__note">the deployed version, read only</span> : null}
+        {deployed ? <span className="hl-text__note">the deployed version, read only</span> : null}
         <span style={{ flex: 1 }} />
         <button className="hl-text__button" onClick={onClose} title="close the text" aria-label="close the text">
           ×
