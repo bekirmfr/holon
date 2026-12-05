@@ -619,7 +619,7 @@ fn read_history(at: &Path) -> Result<String, String> {
 fn open_version<T: for<'de> Deserialize<'de>>(line: &str) -> Result<Option<T>, String> {
     match crate::at_rest::keys().open_line(crate::at_rest::SERVER, crate::at_rest::role::ACCESS_HISTORY, line) {
         Ok(plain) => Ok(serde_json::from_slice(&plain).ok()),
-        Err(e) if e.key_missing() => Err(format!("a version in the access history is {e}: {}", crate::at_rest::RESTORE_KEYS)),
+        Err(e) if e.key_missing() => Err(format!("a version in the access history is {e}")),
         Err(_) => Ok(None),
     }
 }

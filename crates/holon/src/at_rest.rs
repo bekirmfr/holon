@@ -292,7 +292,8 @@ impl std::fmt::Display for Unreadable {
         match self {
             Unreadable::NotSealed => f.write_str("not sealed: a plain file where a sealed one belongs is never read"),
             Unreadable::Damaged(why) => write!(f, "damaged: {why}"),
-            Unreadable::NoVersion { scope, version } => write!(f, "sealed under version {version} of {scope:?}, which this server's keys don't have"),
+            // What to do is part of what it is: every reader that says why says it, the same way.
+            Unreadable::NoVersion { scope, version } => write!(f, "sealed under version {version} of {scope:?}, which this server's keys don't have: {RESTORE_KEYS}"),
             Unreadable::Forgotten { scope, at_ms } => write!(f, "sealed under {scope:?}, whose keys were forgotten (at {at_ms} ms): it can't be read"),
         }
     }
@@ -323,7 +324,10 @@ pub(crate) const KEYS_UNWRITTEN: &str = "the server couldn't write its keys";
 /// read or made.
 pub(crate) const KEY_UNREAD: &str = "the server couldn't read or make one of its keys";
 
-/// What to do about a record whose key is missing, said once wherever one is found.
+/// What to do about a record whose key is missing, said once wherever one is found: by the error
+/// itself ([`Unreadable`]'s words for a key missing end with it), so no reader adds it and none
+/// leaves it out. What reads it (persist.rs's hold, the start's refusal) knows a key file's fault
+/// by it.
 pub(crate) const RESTORE_KEYS: &str = "keys.json is older than the data, or isn't the one that goes with this data folder: \
      restore the one that does (a backup folder keeps a copy, holon-archive-keys.json); nothing of it is read or written until then";
 
@@ -1751,7 +1755,12 @@ impl holon_host::AtRest for StoreKeys {
     }
     fn open(&self, role: &'static str, sealed: &[u8]) -> std::io::Result<Vec<u8>> {
         // The store hands its bytes on (a unit decoded, a value to a run): not kept zeroized.
-        self.0.open_file(role, sealed).map(|mut plain| std::mem::take(&mut *plain)).map_err(|e| std::io::Error::other(e.to_string()))
+        // A key missing is told as it is, what to do with it: the store's `failed` leaves a
+        // Failed as it finds it, where any other reason is the admin's alone (the disk's words).
+        self.0.open_file(role, sealed).map(|mut plain| std::mem::take(&mut *plain)).map_err(|e| match e.key_missing() {
+            true => std::io::Error::other(crate::failing::Failed::reason(e.to_string(), e.to_string())),
+            false => std::io::Error::other(e.to_string()),
+        })
     }
     fn name(&self, hash: &holon_core::Hash) -> String {
         self.0.name(hash)
@@ -1993,7 +2002,7 @@ impl LineSeal {
         for line in text.lines() {
             match self.read(line) {
                 Ok(plain) => lines.push(plain),
-                Err(e) if e.key_missing() => return Err(std::io::Error::other(format!("a line of its file is {e}: {RESTORE_KEYS}"))),
+                Err(e) if e.key_missing() => return Err(std::io::Error::other(format!("a line of its file is {e}"))),
                 Err(_) => {}
             }
         }

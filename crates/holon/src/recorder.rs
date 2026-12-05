@@ -1987,7 +1987,7 @@ impl Lines {
                 match &self.seal {
                     Some(seal) => match seal.read(text) {
                         Ok(plain) => f(&plain),
-                        Err(e) if e.key_missing() => drop(failed.get_or_insert(Error::other(format!("a line of its file is {e}: {}", crate::at_rest::RESTORE_KEYS)))),
+                        Err(e) if e.key_missing() => drop(failed.get_or_insert(Error::other(format!("a line of its file is {e}")))),
                         Err(_) => {}
                     },
                     None => f(text),
@@ -2216,7 +2216,7 @@ impl Wanted {
                 let line = match &self.line_seal {
                     Some(seal) => match seal.read(line) {
                         Ok(plain) => Cow::Owned(plain),
-                        Err(e) if e.key_missing() => return Err(Error::other(format!("a line of its file is {e}: {}", crate::at_rest::RESTORE_KEYS))),
+                        Err(e) if e.key_missing() => return Err(Error::other(format!("a line of its file is {e}"))),
                         Err(_) => continue,
                     },
                     None => Cow::Borrowed(line),
@@ -2639,7 +2639,7 @@ impl Log {
             let text = match read_segment(&p) {
                 Ok(t) => t,
                 Err(e) if crate::at_rest::key_missing_in(&e) => {
-                    return log.refuse(format!("its sealed segment {} is {e}: {}", p.display(), crate::at_rest::RESTORE_KEYS));
+                    return log.refuse(format!("its sealed segment {} is {e}", p.display()));
                 }
                 Err(e) => {
                     eprintln!("holon: the sealed segment {} can't be read, its runs are missing from the log: {e}", p.display());
@@ -2686,7 +2686,7 @@ impl Log {
         for (len, read, offset, missing) in lines_of(&text, seal.as_ref()) {
             log.written += 1;
             if let Some(why) = missing {
-                let why = format!("line {} of {} is {why}: {}", log.written, path.display(), crate::at_rest::RESTORE_KEYS);
+                let why = format!("line {} of {} is {why}", log.written, path.display());
                 return log.refuse(why);
             }
             // A line a crash cut short is skipped, not fatal: the others still replay, and the
@@ -3254,7 +3254,7 @@ impl Log {
             for (len, read, offset, missing) in lines_of(&text, seal.as_ref()) {
                 // A line whose key is missing is whole, and only the file holds it: never cut.
                 if let Some(why) = missing {
-                    return Err(std::io::Error::other(format!("{} holds a line {why}: not cut back. {}", path.display(), crate::at_rest::RESTORE_KEYS)));
+                    return Err(std::io::Error::other(format!("{} is not cut back: it holds a line {why}", path.display())));
                 }
                 if let Some((_, e)) = read {
                     lines.push_back(LineAt { offset, len, at_ms: e.at_ms, seq: e.seq, prev: e.prev });

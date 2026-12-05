@@ -159,7 +159,7 @@ impl Events {
             match seal.read(line) {
                 Ok(plain) => lines.push(plain),
                 Err(e) if e.key_missing() => {
-                    return refuse(format!("line {} of {} is {e}: {}", n + 1, path.display(), crate::at_rest::RESTORE_KEYS));
+                    return refuse(format!("line {} of {} is {e}", n + 1, path.display()));
                 }
                 Err(_) => {}
             }
