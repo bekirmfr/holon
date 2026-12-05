@@ -5,8 +5,9 @@
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
   a message naming the file to fix, while the other flows start as usual. Nothing of it is
   overwritten. The clean-up also no longer deletes a saved state that only its own flow still
-  points to, which is what caused this. A server started in the wrong storage folder does not
-  start, and says so. The health check still answers "ok" and adds how many flows are paused.
+  points to, which is what caused this. A server started in the wrong storage folder, or with the
+  wrong key file, does not start, and says so. The health check still answers "ok" and adds how
+  many flows are paused.
 - **Checking a big flow takes seconds, not minutes.** Checking or deploying a flow, and opening it
   in the editor, reads its text into steps and writes the steps back as text to make sure the two
   agree. Both took time that grew with the square of the flow's size: writing each handler back
