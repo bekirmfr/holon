@@ -450,17 +450,16 @@ pub(crate) fn load_deployments(
 /// What a start is refused with when the store has none of the `absent` units the deployments
 /// file names.
 fn wrong_store(absent: usize, store: &SharedStore, file: &HostPath) -> String {
-    let at = store.2.dir().and_then(|values| values.parent()).map_or("the store this server keeps in memory".to_string(), |dir| format!("the store at {}", dir.display()));
-    let flows = if absent == 1 { "The flow listed in".to_string() } else { format!("None of the {absent} flows listed in") };
+    let at = store.2.dir().and_then(|values| values.parent()).map_or("this server's storage, which is kept in memory only".to_string(), |dir| dir.display().to_string());
+    let (flows, are) = if absent == 1 { ("The flow listed in".to_string(), "is not") } else { (format!("None of the {absent} flows listed in"), "are") };
     format!(
-        "{WRONG_STORE}. {flows} {file} is {}in {at}, so this is probably not the store they were deployed into. Nothing was started and nothing was changed. To fix it, start the server with the right store (--store, or the data folder that holds it). If that store is lost, move {file} away to start with no flows.",
-        if absent == 1 { "not " } else { "" },
+        "{WRONG_STORE}. {flows} {file} {are} in {at}. Nothing was started and nothing was changed. Start it again with the right storage folder (--store). If that folder is lost, move {file} away to start with no flows.",
         file = file.display()
     )
 }
 
 /// How the refusal of a start on a store with none of the deployments' units begins.
-pub(crate) const WRONG_STORE: &str = "The server did not start: its store does not hold its flows";
+pub(crate) const WRONG_STORE: &str = "The server did not start: it was started in the wrong storage folder";
 
 /// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
 /// and a log and events that open no file. What its record says that this server can read is
@@ -526,7 +525,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
 /// before anything of it is opened to be written: its unit, then its state, then its events, and
 /// its run log last (opening a log that reads cuts back what it no longer keeps).
 fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value) -> Result<Option<Deployment>, Problem> {
-    let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the store it was deployed into".to_string(), |dir| format!("the store at {}", dir.display()));
+    let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the storage folder it was deployed into".to_string(), |dir| format!("the storage folder at {}", dir.display()));
     // Its code put back: deploying its text again sends it, though that deploy is refused.
     let code_back = || format!("put its code back in {} (deploying its text again sends it)", in_store());
     let in_record = || format!("repair its record in {}", file.display());
@@ -541,10 +540,10 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // and state kept as they are, until a person deploys it again (`unrunnable`).
         let (server, caps, file_triggers, unrunnable) = match closure(store, unit_hash) {
             Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why)),
-            Err(e) => return Err(Problem::new(format!("its code can't be read from the store ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
+            Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
-                    return Err(Problem::new(format!("its code is missing from the store (unit {})", record.unit), "").fixed_by(code_back()).with_unit(Unit::Absent));
+                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit), "").fixed_by(code_back()).with_unit(Unit::Absent));
                 };
                 // A deployment from before every flow was a server (one run by an interval or by
                 // hand, with no handler) isn't loaded: nothing would start it now (Holon is in
@@ -602,8 +601,8 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         let state = match named {
             Some(hex) => {
                 let refs = crate::restore::snapshot_refs(&hex, store)
-                    .map_err(|e| Problem::new(format!("its saved state is missing from the store ({e})"), head_at()))?;
-                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its saved state can't be read from the store ({e:?})"), head_at()))?;
+                    .map_err(|e| Problem::new(format!("its saved state is missing from the storage folder ({e})"), head_at()))?;
+                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its saved state can't be read from the storage folder ({e:?})"), head_at()))?;
                 Some(Arc::new(claims::StateCell::kept_at(state, head)))
             }
             None if derives_state(caps.iter()) => Some(Arc::new(claims::StateCell::kept_at(State::new(), head))),

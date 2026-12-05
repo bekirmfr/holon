@@ -73,10 +73,12 @@ pub(crate) fn health(at: &Place, held: usize) -> (u16, String) {
         let what: Vec<&str> = failing.iter().map(|(w, _)| w.health()).collect();
         (503, format!("{NOT_OK}: {}", what.join("; ")))
     };
+    // "ok, but": the server is well and a flow isn't. After what fails, it is one more thing.
+    let and = if status == 200 { "but" } else { "and" };
     match held {
         0 => {}
-        1 => says.push_str(". 1 flow is paused because one of its files can't be read. Run \"holon deployments\" to see which."),
-        n => says.push_str(&format!(". {n} flows are paused because their files can't be read. Run \"holon deployments\" to see which.")),
+        1 => says.push_str(&format!(", {and} 1 flow is paused. Run \"holon deployments\" to see which one and why.")),
+        n => says.push_str(&format!(", {and} {n} flows are paused. Run \"holon deployments\" to see which ones and why.")),
     }
     (status, says)
 }

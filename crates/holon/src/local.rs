@@ -194,7 +194,7 @@ fn answers(server: &str) -> Option<bool> {
 /// Whether `/health`'s 200 `body` is a holon's: "ok", alone or with what it says after.
 pub(crate) fn is_ok(body: &str) -> bool {
     let body = body.trim();
-    body.strip_prefix(crate::failing::OK).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    body.strip_prefix(crate::failing::OK).is_some_and(|rest| rest.is_empty() || rest.starts_with(','))
 }
 
 /// `--server` as given: a port alone (`7401`, on this machine), `host:port`, or a URL. A host
