@@ -197,7 +197,11 @@ const DAMAGES: &[Damage] = &[
         unreadable(&log_file(state, slug));
         log_file(state, slug).display().to_string()
     }, true, true),
-    ("a line of its events is under a key the key file doesn't have", |state, _, slug| events_under_a_key_missing(state, slug, false).display().to_string(), true, true),
+    // What its message names is the key file, in whatever words: not the file the line is in.
+    ("a line of its events is under a key the key file doesn't have", |state, _, slug| {
+        events_under_a_key_missing(state, slug, false);
+        "saved with a key".to_string()
+    }, true, true),
     ("a line of its run log is under a key the key file doesn't have", |state, _, slug| {
         use std::io::Write;
         let (seq, head) = {
@@ -206,7 +210,7 @@ const DAMAGES: &[Damage] = &[
         };
         let line = crate::at_rest::testing::line_of_missing_key(Some((seq, &head))) + "\n";
         std::fs::OpenOptions::new().append(true).open(log_file(state, slug)).unwrap().write_all(line.as_bytes()).unwrap();
-        log_file(state, slug).display().to_string()
+        "saved with a key".to_string()
     }, true, true),
 ];
 

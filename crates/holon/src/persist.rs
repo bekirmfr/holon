@@ -321,6 +321,10 @@ struct Problem {
     had: &'static [Shared],
     /// What of the server's own it stopped for want of, if that is why.
     lacked: Option<Shared>,
+    /// What was found, as whoever found it said it (which line of which file, under which
+    /// version of which scope), where `what` says it in plainer words: for the server's own
+    /// output as it starts, not for what a person reads of the deployment.
+    detail: Option<String>,
 }
 
 /// What the server holds for every deployment, and each one's load asks of it in turn: what tells
@@ -350,12 +354,16 @@ impl Problem {
         let what = what.into();
         match what.split_once(crate::at_rest::RESTORE_KEYS) {
             Some((found, rest)) => Problem {
-                what: format!("{}{rest}", found.trim_end().trim_end_matches(':')),
-                fix: format!("put back the key file that goes with this data folder{}", keys_at()),
+                what: match crate::at_rest::keys().file() {
+                    Some(keys) => format!("it was saved with a key that is not in the key file ({})", keys.display()),
+                    None => "it was saved with a key this server does not have (its keys are kept in memory only)".to_string(),
+                },
+                fix: "put back the right key file".to_string(),
                 had: &[Shared::Code],
                 lacked: Some(Shared::Keys),
+                detail: Some(format!("{}{rest}", found.trim_end().trim_end_matches(':'))),
             },
-            None => Problem { what, fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None },
+            None => Problem { what, fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None, detail: None },
         }
     }
 
@@ -459,6 +467,7 @@ pub(crate) fn load_deployments(
                 count(problem.had, problem.lacked);
                 let why = problem.said(&slug);
                 said.push(format!("holon: flow {slug:?}: {why}"));
+                said.extend(problem.detail.iter().map(|detail| format!("holon: flow {slug:?}: {detail}")));
                 let port = port_of(store, &raw);
                 loaded.insert(slug.clone(), held(&slug, raw, why, port, policy));
             }
@@ -496,17 +505,12 @@ fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPa
             )
         }
         Shared::Keys => format!(
-            "{WRONG_KEYS}. {} with {}. Nothing was started and nothing was changed. Put back the key file that goes with this data folder and start it again. If a backup folder was chosen, it keeps a copy named {}.",
+            "{WRONG_KEYS}. {} with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
             flows("can't be opened", "can be opened"),
-            crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| format!("the key file {}", path.display())),
+            crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string()),
             crate::at_rest::BACKUP_KEYS
         ),
     }
-}
-
-/// Where the server's key file is, as words after what names it: nothing for keys kept in memory.
-fn keys_at() -> String {
-    crate::at_rest::keys().file().map_or_else(String::new, |path| format!(" ({})", path.display()))
 }
 
 /// How every refusal of a start for what the server holds for all its deployments begins: what
@@ -517,7 +521,7 @@ pub(crate) const DID_NOT_START: &str = "The server did not start: ";
 pub(crate) const WRONG_STORE: &str = "The server did not start: it was started in the wrong storage folder";
 
 /// How the refusal of a start with a key file that has none of the deployments' keys begins.
-pub(crate) const WRONG_KEYS: &str = "The server did not start: its key file is not the one its flows were saved with";
+pub(crate) const WRONG_KEYS: &str = "The server did not start: it was started with the wrong key file";
 
 /// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
 /// and a log and events that open no file. What its record says that this server can read is
