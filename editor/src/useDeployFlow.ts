@@ -10,7 +10,7 @@
 
 import { createElement, useCallback, useEffect, useMemo, useState, type MutableRefObject } from "react";
 import type { Edge, Viewport } from "@xyflow/react";
-import { flowUnitHash, type DerivedServer } from "./canvasOps";
+import type { DerivedServer } from "./canvasOps";
 import { documentUnits } from "./docUnits";
 import { bindingsOfLater, printLater } from "./holonText";
 import { isWEncapError } from "./diagnostics";
@@ -173,8 +173,8 @@ export function useDeployFlow({
     let proposes = false;
     try {
       // A large canvas's facts are worked out off the page (App.tsx), so the page's workspace
-      // doesn't hold the flow's unit yet: it is built here, once, for the deploy to stage.
-      await stageHeld(ev, hash, () => flowUnitHash(live.current.nodes, live.current.edges, ev, settings.port, settings));
+      // doesn't hold the flow's unit yet: the units that came with the facts are put in.
+      await stageHeld(ev, hash);
       const preview = await previewDeploy(name, hash, requirements, browsersOf(settings));
       if (preview.refused) {
         setError(`this host can't grant that: ${preview.refused}`);

@@ -58,7 +58,8 @@ import { DeploySettings, DEFAULT_SETTINGS } from "./DeploySettings";
 import { EditBottomPane, ProblemsTab, ReplayDraft, type Problem } from "./BottomPane";
 import { useBottomPane } from "./useBottomPane";
 import { templateNames } from "./templates";
-import { primitiveName, stageClosure, stageHeld, unitFor } from "./canvasUnits";
+import { primitiveName, stageClosure, stageHeld, unitFor, unitsCarried } from "./canvasUnits";
+import type { CarriedUnits } from "./carriedUnits";
 import {
   deriveServer,
   type DerivedServer,
@@ -646,7 +647,12 @@ function Canvas({
         throw new Error("only asked where there is a worker");
       }, { flow: flowName ?? undefined });
       h.promise.then(
-        (facts) => on && setLater({ of: factsOf, facts }),
+        (facts) => {
+          if (!on) return;
+          // The units made for these facts off the page: put in when one is read (canvasUnits.ts).
+          unitsCarried(ev, facts.built);
+          setLater({ of: factsOf, facts });
+        },
         // Not left at "still loading" for ever: what failed is said where the canvas's errors are.
         (e) => on && !(e instanceof Superseded) && setLater({ of: factsOf, facts: { derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(stoppedSaid(e))] }, caps: null, sent: undefined, marks: {}, failed: e } }),
       );
@@ -881,20 +887,13 @@ function Canvas({
   const freshItems = useMemo(() => new Set((mayItems ?? []).filter((m) => m.change === "new").map((m) => m.item)), [mayItems]);
   // Replay the draft (the bottom pane's): its unit staged, then run on the deployed flow's newest
   // 20 runs, as the Review replays a version.
-  /** The canvas's units made on the page: a large canvas's facts are worked out off it. */
-  const buildUnits = useCallback(
-    () => deriveServer(live.current.nodes, live.current.edges, ev, settings.port, settings),
-    // live.current is read as of the call.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ev, settings],
-  );
   const replayDraft = useCallback(
     async (slug: string, unit: string) => {
-      // A large canvas's unit was worked out off the page: built here before it is staged.
-      await stageHeld(ev, unit, buildUnits);
+      // A large canvas's unit was worked out off the page: what came with its facts is put in.
+      await stageHeld(ev, unit);
       return replayVersion(slug, unit, 20);
     },
-    [ev, buildUnits],
+    [ev],
   );
 
   // ── Modes: view a deployment, edit the flow (useModeSwitch.ts) ───────────────────────────
@@ -1778,7 +1777,6 @@ function Canvas({
               <TryRequest
                 key={flowName ?? ""}
                 ev={ev}
-                buildUnits={buildUnits}
                 endpoints={derived.endpoints}
                 clocks={derived.clocks}
                 files={derived.files}
@@ -2190,7 +2188,7 @@ function movePane(by: -1 | 1) {
 /** A canvas of more nodes than this has what it declares worked out off the page's thread. */
 const BIG_CANVAS = 2000;
 /** What a canvas declares, as the worker gives it (compileWorker.ts `facts`). */
-type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record<string, string[]> | undefined; marks: Record<string, string[]>; /** Why they could not be worked out. */ failed?: unknown };
+type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record<string, string[]> | undefined; marks: Record<string, string[]>; /** The units made for them, for the page to put in (carriedUnits.ts). */ built?: CarriedUnits; /** Why they could not be worked out. */ failed?: unknown };
 const NOTHING_DERIVED: DerivedServer = { endpoints: [], clocks: [], files: [], mails: [], feeds: [], queues: [], websockets: [], actions: [], errors: [], serverHash: null, trace: {} };
 const NO_MARKS: Record<string, string[]> = {};
 

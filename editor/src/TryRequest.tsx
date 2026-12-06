@@ -45,9 +45,9 @@ type TesterResult = ({ from: "local" | "live" } & HttpResponse) | { error: strin
 /** Answer `req` in the browser, as the deployed server would: route it across the draft's
  *  endpoints, evaluate the matched one, and write the response the way data.rs does. State reads
  *  see nothing stored, since no state lives in the browser.
- *  `build` makes the handlers' units on the page when the canvas's facts were worked out off it
- *  (canvasUnits.ts's heldUnit). */
-export function answerLocally(ev: Evaluator, endpoints: EndpointDraft[], req: TesterRequest, build: () => unknown = () => undefined): TesterResult {
+ *  A handler's unit is read through canvasUnits.ts's heldUnit: a large canvas's are worked out
+ *  off the page and come with its facts. */
+export function answerLocally(ev: Evaluator, endpoints: EndpointDraft[], req: TesterRequest): TesterResult {
   const headers = parseHeaders(req.headers);
   if (typeof headers === "string") return { error: headers };
   const json = (status: number, error: string, extra: [string, string][] = []): TesterResult => ({
@@ -67,7 +67,7 @@ export function answerLocally(ev: Evaluator, endpoints: EndpointDraft[], req: Te
   if (!request) return { error: `"${req.url}" doesn't match ${e.path}` };
   let outputs: (WValue | null)[];
   try {
-    outputs = ev.eval(buildPreimage(heldUnit(ev, e.hash, build)), [request]) as (WValue | null)[];
+    outputs = ev.eval(buildPreimage(heldUnit(ev, e.hash)), [request]) as (WValue | null)[];
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -121,8 +121,6 @@ type TryRequestProps = {
   tickSlug?: string;
   /** Why a request node's group couldn't become a route. */
   errors: string[];
-  /** Makes the handlers' units on the page: a large canvas's are worked out off it. */
-  buildUnits?: () => unknown;
   /** The flow's server deployment, for "send live"; empty when it isn't deployed. */
   liveSlug: string;
   /** Whether whoever is signed in may call the deployment (`run.call`: its actions, send live),
@@ -138,7 +136,6 @@ type TryRequestProps = {
 
 export function TryRequest({
   ev,
-  buildUnits,
   endpoints,
   clocks = [],
   files = [],
@@ -213,7 +210,7 @@ export function TryRequest({
       .catch((err: unknown) => setTicked(`${clock}: ${err instanceof Error ? err.message : String(err)}`));
   };
 
-  const sendLocal = () => setResult(answerLocally(ev, endpoints, req, buildUnits));
+  const sendLocal = () => setResult(answerLocally(ev, endpoints, req));
 
   const sendLive = () => {
     const headers = parseHeaders(req.headers);

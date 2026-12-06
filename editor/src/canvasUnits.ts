@@ -1,5 +1,6 @@
 // Placed nodes as core units: a node's own hash, and staging a unit's closure to holon-server.
 
+import { preimagesOf, type CarriedUnits } from "./carriedUnits";
 import { buildPreimage, Evaluator, type WUnit } from "./holon";
 import { stageUnit } from "./server";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
@@ -28,30 +29,65 @@ export function unitFor(n: PrimitiveNodeType, ev: Evaluator): string {
 // `POST /unit` stores whatever bytes it's given with no closure-completeness check of its own
 // (that's `/deploy`'s job, downstream) — only "every hash gets there before `/deploy` is called"
 // matters, not the order they arrive in.
-/** `hash`'s unit is in `ev`: `build` makes it when it is not. A large canvas's facts (its unit's
- *  hash among them) are worked out off the page (compiler.ts's requestFacts), so the page's own
- *  workspace holds no such unit until something builds it; whatever stages or reads the unit by
- *  that hash (a deploy, a replay of the draft) asks here first. */
-export function unitHeld(ev: Evaluator, hash: string, build: () => unknown): void {
-  try {
-    ev.get_unit(hash);
-  } catch {
-    build();
-  }
+/** The units that came with a large canvas's latest facts and were not put into `ev` yet. */
+const waiting = new WeakMap<Evaluator, CarriedUnits>();
+
+/** A large canvas's facts arrived with the units made for them off the page (compileWorker.ts's
+ *  `facts`): kept as they crossed until one is read ({@link unitHeld}). The latest facts' only:
+ *  an earlier canvas's are not read any more. */
+export function unitsCarried(ev: Evaluator, built: CarriedUnits | undefined): void {
+  if (!built) return;
+  waiting.set(ev, built);
+  performance.mark("holon:units-carried", { detail: { bytes: built.bytes.byteLength, units: built.count, modules: built.modules?.length ?? 0 } });
 }
 
-/** The unit under `hash`, a hash that came with the canvas's facts: built on the page first when
- *  it was worked out off it ({@link unitHeld}). Every reader of such a hash on the page asks here
- *  or at {@link stageHeld}: a handler tried in the browser, a deploy, a replay of the draft. */
-export function heldUnit(ev: Evaluator, hash: string, build: () => unknown): WUnit {
-  unitHeld(ev, hash, build);
+/** `hash`'s unit is in `ev`. A large canvas's facts (its unit's hash among them) are worked out
+ *  off the page (compiler.ts's requestFacts), so the page's own workspace holds no such unit:
+ *  the units that came with the facts are put in here, the first time one is asked for. Nothing
+ *  is made on the page: it stood still a second for that on a 2,000-node flow. Whatever stages
+ *  or reads a unit by a hash from the facts (a deploy, a replay of the draft, a request tried)
+ *  asks here first. */
+export function unitHeld(ev: Evaluator, hash: string): void {
+  try {
+    ev.get_unit(hash);
+    return;
+  } catch {
+    // Not held yet: what the worker sent is put in.
+  }
+  const built = waiting.get(ev);
+  if (!built) return;
+  waiting.delete(ev);
+  const from = performance.now();
+  for (const preimage of preimagesOf(built)) {
+    try {
+      ev.insert(preimage);
+    } catch {
+      // As a document's units (docUnits.ts): the rest are put in regardless; a unit then
+      // missing is said by whoever reads it.
+    }
+  }
+  for (const m of built.modules ?? []) {
+    try {
+      ev.insert_module(m.engine, m.params);
+    } catch {
+      // The same.
+    }
+  }
+  performance.measure("holon:units-put-in", { start: from, end: performance.now(), detail: { bytes: built.bytes.byteLength, units: built.count } });
+}
+
+/** The unit under `hash`, a hash that came with the canvas's facts ({@link unitHeld}). Every
+ *  reader of such a hash on the page asks here or at {@link stageHeld}: a handler tried in the
+ *  browser, a deploy, a replay of the draft. */
+export function heldUnit(ev: Evaluator, hash: string): WUnit {
+  unitHeld(ev, hash);
   return ev.get_unit(hash) as WUnit;
 }
 
 /** The closure of the unit under `hash` (a hash that came with the canvas's facts) staged on the
- *  server: built on the page first when it was worked out off it. */
-export async function stageHeld(ev: Evaluator, hash: string, build: () => unknown): Promise<void> {
-  unitHeld(ev, hash, build);
+ *  server ({@link unitHeld}). */
+export async function stageHeld(ev: Evaluator, hash: string): Promise<void> {
+  unitHeld(ev, hash);
   await stageClosure(ev, hash, new Set());
 }
 

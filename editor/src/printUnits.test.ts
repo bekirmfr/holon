@@ -21,10 +21,6 @@ import { knownNames } from "./docUnits";
 import { fromHex } from "./flowDoc";
 import { printHolon, withUnits } from "./holonText";
 import { buildSample, samples } from "./samples";
-import { flowUnitHash } from "./canvasOps";
-import { unitHeld } from "./canvasUnits";
-import type { PrimitiveNodeType } from "./PrimitiveNode";
-import type { Edge } from "@xyflow/react";
 
 // Before the samples are listed (they are read through the bridge).
 initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
@@ -61,42 +57,4 @@ describe("a canvas sent to the worker carries every unit its text is written fro
   it("the samples include canvases that name a function by its hash", () => {
     expect(functions).toBeGreaterThan(0);
   });
-});
-
-// Guards: a flow's unit whose hash was worked out off the page (a large canvas's facts,
-// compiler.ts's requestFacts) is not in the page's own workspace, and `unitHeld` puts it there:
-// the very unit, under the very hash.
-//
-// Why: the draft's replay staged the unit by that hash straight away, and the page's evaluator
-// threw "unresolved" for any canvas above the size worked out off the page (review, 2026-12-05).
-// A deploy built it first; a replay did not. If it fails: replaying the draft of a large flow
-// fails before anything is sent.
-describe("a flow's unit worked out off the page is built on the page before it is read there", () => {
-  for (const sample of samples().slice(0, 12)) {
-    it(sample.name, () => {
-      const page = new Evaluator();
-      const doc = buildSample(sample, page);
-      const ns = doc.nodes as PrimitiveNodeType[];
-      const es = doc.edges as Edge[];
-      const port = doc.server?.port ?? "8080";
-      // As the worker: an evaluator of its own, with the units the canvas carries.
-      const off = new Evaluator();
-      const sent = JSON.parse(JSON.stringify(withUnits({ nodes: ns, edges: es }, page))) as Sent;
-      for (const hex of sent.units ?? []) off.insert(fromHex(hex));
-      for (const m of sent.modules ?? []) off.insert_module(m.engine, m.params);
-      const hash = flowUnitHash(ns, es, off, port, doc.server ?? {});
-      expect(() => page.get_unit(hash)).toThrow();
-      let built = 0;
-      const build = () => {
-        built++;
-        return flowUnitHash(ns, es, page, port, doc.server ?? {});
-      };
-      unitHeld(page, hash, build);
-      expect(built).toBe(1);
-      expect(page.get_unit(hash)).toBeTruthy();
-      // Held already: not built again.
-      unitHeld(page, hash, build);
-      expect(built).toBe(1);
-    });
-  }
 });

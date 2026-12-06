@@ -7,11 +7,12 @@ import type { WUnit } from "./holon";
 // stageClosure walks), each listed once, children before the units that reference them. A saved
 // flow carries these units' preimages: a grouped composite exists only in the in-memory
 // Evaluator, so without them a reopened flow references hashes nothing can resolve.
-export function closureOf(roots: string[], getUnit: (hash: string) => WUnit): string[] {
+// `less`: hashes left out with all they reach (what whoever asks holds already).
+export function closureOf(roots: string[], getUnit: (hash: string) => WUnit, less?: ReadonlySet<string>): string[] {
   const seen = new Set<string>();
   const order: string[] = [];
   const visit = (hash: string) => {
-    if (seen.has(hash)) return;
+    if (seen.has(hash) || less?.has(hash)) return;
     seen.add(hash);
     const unit = getUnit(hash);
     if (unit.body.kind === "Composite") unit.body.children.forEach(visit);

@@ -3,11 +3,13 @@
 // scrolling and taking keys meanwhile. One request at a time, answered in order; the page ends
 // the worker to drop a compile that is out of date (a wasm call can't be interrupted).
 
+import { hashesIn, unitsToCarry } from "./carriedUnits";
 import { tidyPositions } from "./canvasTidy";
 import type { CheckInput, Compiled, CompileInput } from "./compiler";
 import { buildOf } from "./wasmBuild";
 import init, {
   Evaluator,
+  build_preimage,
   check_text,
   compile_checked,
   compile_steps,
@@ -77,25 +79,27 @@ let classes: string[] | null = null;
 
 const fromHex = (hex: string) => Uint8Array.from(hex.match(/.{2}/g) ?? [], (b) => parseInt(b, 16));
 
-/** An evaluator of one request's own, holding the units and modules its canvas carries. */
-function withCarried<T>(doc: { units?: string[]; modules?: { engine: string; params: unknown }[] }, f: (ev: Evaluator) => T): T {
+/** An evaluator of one request's own, holding the units and modules its canvas carries (`had`:
+ *  their hashes, which the page that sent them holds). */
+function withCarried<T>(doc: { units?: string[]; modules?: { engine: string; params: unknown }[] }, f: (ev: Evaluator, had: Set<string>) => T): T {
   const ev = new Evaluator();
+  const had = new Set<string>();
   try {
     for (const hex of doc.units ?? []) {
       try {
-        ev.insert(fromHex(hex));
+        had.add(ev.insert(fromHex(hex)));
       } catch {
         // As on the page (docUnits.ts): the rest are restored regardless.
       }
     }
     for (const m of doc.modules ?? []) {
       try {
-        ev.insert_module(m.engine, m.params);
+        had.add(ev.insert_module(m.engine, m.params));
       } catch {
         // The same.
       }
     }
-    return f(ev);
+    return f(ev, had);
   } finally {
     ev.free();
   }
@@ -159,18 +163,22 @@ function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
     case "facts": {
       // What App.tsx works out of a canvas when its structure changes, each as it does there.
       const doc = JSON.parse(ask.doc) as { nodes: unknown[]; edges: unknown[]; units?: string[]; modules?: { engine: string; params: unknown }[] };
-      return {
-        value: withCarried(doc, (ev) => {
-          const derived = ev.derive_server(doc.nodes, doc.edges, ask.port, ...ask.args);
-          const hash = tried(() => ev.flow_unit(doc.nodes, doc.edges, ask.port, ...ask.args) as string, null);
-          return {
-            derived,
-            caps: doc.nodes.length === 0 || hash === null ? null : tried(() => (ev.deployed_capability_names(hash) as string[]).sort(), null),
-            sent: doc.nodes.length === 0 || hash === null ? undefined : tried(() => ev.sent_secrets(hash) as Record<string, string[]>, undefined),
-            marks: doc.nodes.length === 0 ? {} : tried(() => (ev.secret_marks(doc.nodes, doc.edges, ask.port, ...ask.args) ?? {}) as Record<string, string[]>, {}),
-          };
-        }),
-      };
+      const value = withCarried(doc, (ev, had) => {
+        const derived = ev.derive_server(doc.nodes, doc.edges, ask.port, ...ask.args);
+        const hash = tried(() => ev.flow_unit(doc.nodes, doc.edges, ask.port, ...ask.args) as string, null);
+        return {
+          derived,
+          caps: doc.nodes.length === 0 || hash === null ? null : tried(() => (ev.deployed_capability_names(hash) as string[]).sort(), null),
+          sent: doc.nodes.length === 0 || hash === null ? undefined : tried(() => ev.sent_secrets(hash) as Record<string, string[]>, undefined),
+          marks: doc.nodes.length === 0 ? {} : tried(() => (ev.secret_marks(doc.nodes, doc.edges, ask.port, ...ask.args) ?? {}) as Record<string, string[]>, {}),
+          // The units made here that the page reads by these hashes (a deploy, a replay, a
+          // request tried): sent with the facts, so the page does not make them again
+          // (carriedUnits.ts). Only what the page did not send: it holds the rest.
+          built: unitsToCarry([...(hash === null ? [] : [hash]), ...hashesIn(derived)], had, { getUnit: (h) => ev.get_unit(h), moduleEntry: (h) => ev.module_entry(h), preimage: (u) => build_preimage(u) }),
+        };
+      });
+      // Handed over, not copied.
+      return { value, transfer: [value.built.bytes.buffer] };
     }
     case "tidy": {
       // The canvas's tidy (canvasTidy.ts), of sizes and wires alone: node i is `heights[i]` tall
