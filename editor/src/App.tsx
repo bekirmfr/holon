@@ -1672,6 +1672,18 @@ function Canvas({
             {textPane.checking ? WORDS.locked : WORDS.catchingUp}
           </div>
         )}
+        {/* The work on the typed text ended without the text taken: the canvas stays locked, and
+            says why (useTextPane.ts's `held`), with the pane closed too. */}
+        {textPane.held && (
+          <div className="hl-behind" role="status">
+            {textPane.held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}
+            {textPane.held === "failed" && (
+              <button className="hl-text__button hl-behind__again" onClick={textPane.retry}>
+                {WORDS.again}
+              </button>
+            )}
+          </div>
+        )}
         {nodes.length === 0 && !candidate && page === "canvas" && !atStatements && (
           <div className="hl-canvas__empty">drag a primitive here to place it</div>
         )}

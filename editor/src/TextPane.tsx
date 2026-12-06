@@ -27,6 +27,7 @@ import { linter, lintGutter } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { foldGutter, foldKeymap, foldService, matchBrackets } from "@codemirror/language";
 import { useDark } from "./look";
+import { WORDS } from "./compilingWords";
 import type { Inspected, TextRange } from "./holonText";
 import { requestChecked, requestColours, requestCompletions, requestFormatted, requestHover, requestInspected, when, type Colours, type Compiled, type Handle } from "./compiler";
 
@@ -374,6 +375,7 @@ export function TextPane({
   readOnly,
   deployed = false,
   onEdit,
+  onRetry,
   linked: link = NOTHING_LINKED,
   onCursor,
   onInspect,
@@ -391,6 +393,8 @@ export function TextPane({
   /** Each change the person makes, with the whole text; `formatted` when it is Format's (the
    *  canonical form, nothing half typed in it). */
   onEdit: (text: string, formatted: boolean) => void;
+  /** Given when the compiler failed on what was typed: asks it again (a button in the status). */
+  onRetry?: () => void;
   /** What the canvas links to the text: the ranges of what is picked there, and the run. */
   linked?: TextLinked;
   /** Where the cursor moved to, by the person (an offset), and where its selection starts. */
@@ -570,6 +574,11 @@ export function TextPane({
       {said ? (
         <div className="hl-text__status" role="status">
           {said}
+          {onRetry && !formatError ? (
+            <button className="hl-text__button hl-text__again" onClick={onRetry}>
+              {WORDS.again}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <div className="hl-text__editor" ref={host} />

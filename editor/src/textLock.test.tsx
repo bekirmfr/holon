@@ -34,7 +34,7 @@ import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { structuralKey } from "./flowDoc";
 import { WORDS } from "./compilingWords";
 import { buildSample, samples } from "./samples";
-import { tabFromDocument, type FlowMeta, type TabState } from "./tabs";
+import { sourceToSave, syncKeyOf, tabFromDocument, type FlowMeta, type TabState } from "./tabs";
 import type { useTextPane as UseTextPane } from "./useTextPane";
 import type { useBottomPane as UseBottomPane } from "./useBottomPane";
 
@@ -114,7 +114,7 @@ function probeOf(useTextPane: typeof UseTextPane) {
   // One hook for every tab, as in the editor: each tab has its own flow, nodes and wires, and
   // the tab shown picks which the hook is given.
   type Held = { flow: FlowMeta; nodes: PrimitiveNodeType[]; edges: Edge[] };
-  return function Probe({ tab, other, ev, seen, tabId }: { tab: TabState; other: TabState; ev: Evaluator; seen: Seen; tabId: number }) {
+  return function Probe({ tab, other, ev, seen, tabId, viewing }: { tab: TabState; other: TabState; ev: Evaluator; seen: Seen; tabId: number; viewing: boolean }) {
     const [held, setHeld] = useState<Record<number, Held>>({ 1: { flow: tab.meta, nodes: tab.nodes, edges: tab.edges }, 2: { flow: other.meta, nodes: other.nodes, edges: other.edges } });
     const shown = useRef(tabId);
     shown.current = tabId;
@@ -127,7 +127,7 @@ function probeOf(useTextPane: typeof UseTextPane) {
     const setNodes = useCallback((u: PrimitiveNodeType[] | ((ns: PrimitiveNodeType[]) => PrimitiveNodeType[])) => change((h) => ({ ...h, nodes: typeof u === "function" ? u(h.nodes) : u })), [change]);
     const idRef = useRef(tab.idCounter);
     const onCandidate = useCallback((d: { nodes: PrimitiveNodeType[]; edges: Edge[] } | null) => void seen.drawn.push(d), [seen]);
-    seen.pane = useTextPane({ flow, setFlow, nodes, edges, canvasKey: structuralKey(nodes, edges), live, setNodes, setEdges, ev, idRef, viewing: false, run: null, onPick: () => undefined, tabId, onCandidate });
+    seen.pane = useTextPane({ flow, setFlow, nodes, edges, canvasKey: structuralKey(nodes, edges), live, setNodes, setEdges, ev, idRef, viewing, run: null, onPick: () => undefined, tabId, onCandidate });
     seen.flow = flow;
     seen.nodes = nodes;
     seen.edges = edges;
@@ -158,15 +158,18 @@ afterEach(() => {
 });
 
 /** The sample's draft with its text open, in an editor whose compiles go to a worker. */
-async function opened() {
+type Show = (tabId: number, viewing?: boolean) => void;
+async function opened({ empty = false } = {}) {
   // The draft is built before there are workers: at once, on this thread.
   const ev = new Evaluator();
   const tab = tabFromDocument(HELLO.name, buildSample(HELLO, ev), false, ev);
   tab.meta.text = { ...tab.meta.text, open: true };
+  // A pane with no text, as of a canvas that can't be written as text: none is asked for it.
+  if (empty) tab.meta.text = { open: true, value: null, key: syncKeyOf(tab.nodes, tab.edges, tab.meta.settings, tab.meta.name), synced: null, typed: false };
   // Another tab: the same sample, opened apart.
   const other = tabFromDocument(HELLO.name, buildSample(HELLO, ev), false, ev);
   other.meta.text = { ...other.meta.text, open: true };
-  expect(tab.meta.text.synced).toBe(tab.meta.text.value);
+  if (!empty) expect(tab.meta.text.synced).toBe(tab.meta.text.value);
   FakeWorker.all = [];
   vi.resetModules();
   vi.stubGlobal("Worker", FakeWorker);
@@ -178,7 +181,7 @@ async function opened() {
   const Probe = probeOf(useTextPane);
   const seen: Seen = { pane: null, flow: null, nodes: [], edges: [], drawn: [], setNodes: null, setEdges: null };
   root = createRoot(document.createElement("div"));
-  const show = (tabId: number) => act(() => root!.render(<Probe tab={tab} other={other} ev={ev} seen={seen} tabId={tabId} />));
+  const show: Show = (tabId, viewing = false) => act(() => root!.render(<Probe tab={tab} other={other} ev={ev} seen={seen} tabId={tabId} viewing={viewing} />));
   show(1);
   // What the canvas stands for is asked once, to link the text to it.
   while (await answer("whole")) {
@@ -255,7 +258,9 @@ describe("what is typed, until it is taken or refused", () => {
     expect(seen.nodes).toBe(before.nodes);
 
     expect(await answer("check")).toBe(true);
-    expect(seen.pane!.locked).toBe(false);
+    // Not taken: the canvas shows the flow's own steps again, and stays locked.
+    expect(seen.pane!.locked).toBe(true);
+    expect(seen.pane!.held).toBe("mistake");
     expect(seen.drawn[seen.drawn.length - 1]).toBeNull();
     expect(seen.nodes).toBe(before.nodes);
     expect(seen.edges).toBe(before.edges);
@@ -270,12 +275,13 @@ describe("what is typed, until it is taken or refused", () => {
     expect(seen.pane!.pane.status).toContain(WORDS.refused);
   });
 
-  it("a text with a mistake: nothing drawn, the mistake said, the canvas its own again", async () => {
+  it("a text with a mistake: nothing drawn, the mistake said, the canvas the flow's own and locked", async () => {
     const { seen } = await opened();
     const before = seen.nodes;
     await typed(seen, MISTAKE);
     expect(await answer("compile")).toBe(true);
-    expect(seen.pane!.locked).toBe(false);
+    expect(seen.pane!.locked).toBe(true);
+    expect(seen.pane!.held).toBe("mistake");
     expect(seen.drawn.filter(Boolean)).toHaveLength(0);
     expect(seen.nodes).toBe(before);
     expect(seen.pane!.pane.status).toContain('unknown name "nope"');
@@ -400,7 +406,7 @@ describe("an answer that arrives late never replaces or unlocks what was typed s
     await drain();
     show(1);
     await drain();
-    expect(seen.pane!.locked).toBe(false);
+    expect(seen.pane!.locked).toBe(true);
     expect(seen.flow!.text.value).toBe(MISTAKE);
     expect(seen.pane!.pane.status).toContain('unknown name "nope"');
     expect(seen.pane!.pane.status).toContain(WORDS.refused);
@@ -489,15 +495,15 @@ async function meets(op: WorkerAsk["op"], way: (typeof WAYS)[number][1]) {
 describe("the compiler itself fails: who waited lets go and says so", () => {
   for (const [how, way, why] of WAYS) {
     for (const at of ["compile", "check"] as const) {
-      it(`${how}, at the text's ${at === "compile" ? "steps" : "check"}: the canvas is unlocked and the pane says the compiler stopped`, async () => {
+      it(`${how}, at the text's ${at === "compile" ? "steps" : "check"}: the canvas shows the flow's own steps, and the pane says the compiler stopped`, async () => {
         const { seen } = await opened();
         const before = seen.nodes;
         patience(way);
         await typed(seen, LOUDER);
         if (at === "check") expect(await answer("compile")).toBe(true);
         await meets(at, way);
-        expect(seen.pane!.locked).toBe(false);
-        expect(seen.pane!.pane.status).toBe(WORDS.failed(why()));
+        expect(seen.pane!.held).toBe("failed");
+        expect(seen.pane!.pane.status).toBe(`${WORDS.failed(why())} ${WORDS.heldFailed}`);
         expect(seen.pane!.pane.status).toContain("not a mistake in your code");
         expect(seen.drawn[seen.drawn.length - 1]).toBeNull();
         expect(seen.nodes).toBe(before);
@@ -548,19 +554,19 @@ describe("a request given up is not met by the same limit again", () => {
       await act(async () => {
         await tick(500);
       });
-      expect(seen.pane!.locked).toBe(false);
-      expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.tookTooLong));
+      expect(seen.pane!.held).toBe("failed");
+      expect(seen.pane!.pane.status).toContain(WORDS.failed(WORDS.tookTooLong));
       // The same code asked again (typed over and back): still waited for after the first limit.
       act(() => seen.pane!.pane.onEdit(LOUDER, true));
       await act(async () => {
         await tick(550);
       });
-      expect(seen.pane!.locked).toBe(true);
+      expect(seen.pane!.held).toBeNull();
       await act(async () => {
         await tick(450);
       });
-      expect(seen.pane!.locked).toBe(false);
-      expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.tookTooLong));
+      expect(seen.pane!.held).toBe("failed");
+      expect(seen.pane!.pane.status).toContain(WORDS.failed(WORDS.tookTooLong));
     } finally {
       compiler.LIMITS.hangMinMs = 180_000;
       compiler.LIMITS.hangTimes = 10;
@@ -677,6 +683,187 @@ describe("while the canvas is written as text, the text takes no edit", () => {
     expect(seen.pane!.pane.readOnly).toBe(false);
     expect(seen.nodes).toBe(to.nodes);
     expect(seen.flow!.text.value).toContain("Hi, ");
+  });
+});
+
+// The same rule, for as long as it holds: the canvas takes no edit while the pane holds typed text
+// that was not taken, whatever the reason (the owner's "Keep it locked", 2026-12-06): a text with
+// a mistake, one the check refuses, one the compiler failed on.
+//
+// Why: with the canvas free after a refusal, a change made on it wrote the text again from the
+// canvas, and what the person had typed was gone without a word (second review, 1's variant and 6).
+//
+// What is held here is what the hook says and does: `locked` (all the canvas's own handlers and
+// its panels are shut by it, App.tsx: tried by hand, not here), why (`held`), that a change which
+// gets through all the same writes nothing over the typing, and every way out.
+// If it fails: typed code is lost to a canvas edit, or the canvas stays locked with no way on.
+describe("typed text that was not taken keeps the canvas locked, and every way out works", () => {
+  type Hold = "mistake" | "failed";
+  const HOLDS: [string, Hold, string, (seen: Seen) => Promise<void>][] = [
+    ["a text with a mistake", "mistake", MISTAKE, async (seen) => {
+      await typed(seen, MISTAKE);
+      expect(await answer("compile")).toBe(true);
+    }],
+    ["a text the check refuses", "mistake", REFUSED, async (seen) => {
+      await typed(seen, REFUSED);
+      expect(await answer("compile")).toBe(true);
+      expect(await answer("check")).toBe(true);
+    }],
+    ["a text the compiler failed on, at its steps", "failed", LOUDER, async (seen) => {
+      await typed(seen, LOUDER);
+      await meets("compile", WAYS[1][1]);
+    }],
+    ["a text the compiler failed on, at its check", "failed", LOUDER, async (seen) => {
+      await typed(seen, LOUDER);
+      expect(await answer("compile")).toBe(true);
+      await meets("check", WAYS[2][1]);
+    }],
+  ];
+  const isHeld = (seen: Seen, why: Hold, text: string) => {
+    expect(seen.pane!.locked).toBe(true);
+    expect(seen.pane!.held).toBe(why);
+    expect(seen.pane!.pane.status).toContain(why === "mistake" ? WORDS.heldMistake : WORDS.heldFailed);
+    expect(typeof seen.pane!.pane.onRetry).toBe(why === "failed" ? "function" : "undefined");
+    expect(seen.flow!.text.value).toBe(text);
+    expect(seen.drawn[seen.drawn.length - 1] ?? null).toBeNull();
+  };
+  const free = (seen: Seen) => {
+    expect(seen.pane!.locked).toBe(false);
+    expect(seen.pane!.held).toBeNull();
+    expect(seen.pane!.pane.onRetry).toBeUndefined();
+  };
+
+  for (const [which, why, text, hold] of HOLDS) {
+    describe(which, () => {
+      for (const [what, change] of CHANGES) {
+        it(`${what}, should it get through: the typed text is still there, nothing writes over it, the canvas still locked`, async () => {
+          const { seen } = await opened();
+          await hold(seen);
+          isHeld(seen, why, text);
+          const to = change(seen.nodes, seen.edges);
+          act(() => {
+            seen.setNodes!(to.nodes);
+            seen.setEdges!(to.edges);
+          });
+          await act(async () => {
+            await tick(20);
+          });
+          expect(waitingOps()).not.toContain("print");
+          await drain();
+          isHeld(seen, why, text);
+        });
+      }
+
+      it("the text fixed: taken, and the canvas is its own again", async () => {
+        const { seen } = await opened();
+        await hold(seen);
+        isHeld(seen, why, text);
+        await typed(seen, LOUDEST);
+        await drain();
+        free(seen);
+        expect(seen.flow!.text.synced).toBe(LOUDEST);
+        expect(names(seen.nodes)).toContain("uppercase");
+        expect(seen.pane!.pane.status).toBe("");
+      });
+
+      it("the typing undone, back to the text taken last: unlocked, the canvas as it was", async () => {
+        const { seen } = await opened();
+        const before = { nodes: seen.nodes, text: seen.flow!.text.value! };
+        await hold(seen);
+        isHeld(seen, why, text);
+        await typed(seen, before.text);
+        await drain();
+        free(seen);
+        // The same steps (laid again from the text, so not the very objects).
+        expect(names(seen.nodes)).toEqual(names(before.nodes));
+        expect(seen.flow!.text.value).toBe(before.text);
+        expect(seen.flow!.text.synced).toBe(before.text);
+        expect(seen.pane!.pane.status).toBe("");
+      });
+
+      it("Format (a text in its canonical form, no pause): taken", async () => {
+        const { seen } = await opened();
+        await hold(seen);
+        isHeld(seen, why, text);
+        act(() => seen.pane!.pane.onEdit(LOUDEST, true));
+        await drain();
+        free(seen);
+        expect(seen.flow!.text.synced).toBe(LOUDEST);
+      });
+
+      for (const [away, leave, back] of [
+        ["another tab", (show: Show) => show(2), (show: Show) => show(1)],
+        ["View", (show: Show) => show(1, true), (show: Show) => show(1)],
+      ] as const) {
+        it(`${away} and back: not locked there; back, the text is there and asked again`, async () => {
+          const { seen, show } = await opened();
+          await hold(seen);
+          isHeld(seen, why, text);
+          leave(show);
+          await drain();
+          free(seen);
+          back(show);
+          expect(seen.flow!.text.value).toBe(text);
+          expect(seen.pane!.locked).toBe(true);
+          await drain();
+          if (why === "mistake") return isHeld(seen, why, text);
+          // The compiler answers this time: asking again was the way on.
+          free(seen);
+          expect(seen.flow!.text.synced).toBe(text);
+        });
+      }
+
+      it("the pane closed and opened: still locked, and the canvas still says why", async () => {
+        const { seen } = await opened();
+        await hold(seen);
+        act(() => seen.pane!.toggle());
+        expect(seen.pane!.open).toBe(false);
+        expect(seen.pane!.locked).toBe(true);
+        expect(seen.pane!.held).toBe(why);
+        act(() => seen.pane!.toggle());
+        await drain();
+        isHeld(seen, why, text);
+      });
+
+      it("the flow saved and opened again: what was not taken is not kept with it, so it opens unlocked", async () => {
+        const { seen } = await opened();
+        await hold(seen);
+        isHeld(seen, why, text);
+        expect(sourceToSave(seen.flow!.text, seen.flow!.text.key)).toBeNull();
+      });
+
+      if (why === "failed")
+        it("Try again: asked again of a compiler that answers, taken", async () => {
+          const { seen } = await opened();
+          await hold(seen);
+          isHeld(seen, why, text);
+          act(() => seen.pane!.pane.onRetry!());
+          expect(seen.pane!.locked).toBe(true);
+          expect(seen.pane!.held).toBeNull();
+          await drain();
+          free(seen);
+          expect(seen.flow!.text.synced).toBe(text);
+        });
+      else
+        it("the same mistake typed again: still locked, said again", async () => {
+          const { seen } = await opened();
+          await hold(seen);
+          await typed(seen, `${text}\n`);
+          await drain();
+          isHeld(seen, why, `${text}\n`);
+        });
+    });
+  }
+
+  it("a pane that never held a text (a canvas that can't be written as text), typed in and emptied: not locked", async () => {
+    const { seen } = await opened({ empty: true });
+    expect(seen.flow!.text.value).toBeNull();
+    await typed(seen, "x");
+    await drain();
+    expect(seen.pane!.locked).toBe(true);
+    await typed(seen, "");
+    await drain();
+    free(seen);
   });
 });
 

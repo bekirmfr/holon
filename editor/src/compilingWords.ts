@@ -45,6 +45,14 @@ export const WORDS = {
   /** The same, where what the graph declares would be read (it can't be deployed meanwhile). */
   failedGraph: (stopped: string) => `The graph could not be loaded. ${stopped}`,
   /** The typed code could not be laid over the graph (an error of the editor's own). */
+  // Drafts, awaiting the owner's approval (2026-12-06, "Keep it locked"): why the graph takes no
+  // edit once the work on typed code ended without the code taken. Said on the graph, and after
+  // the pane's own line.
+  /** The code has a mistake. */
+  heldMistake: "The graph is locked until the mistake in your code is fixed.",
+  /** The compiler failed on it: not the code's fault. Beside it, a button (`again`) asks again. */
+  heldFailed: "The graph is locked until your code has been checked.",
+  again: "Try again",
   notDrawn: (why: string) => `Your code could not be shown on the graph: ${why}. The graph still shows the last working version.`,
 };
 

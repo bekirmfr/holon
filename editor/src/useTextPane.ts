@@ -5,9 +5,11 @@
 // with the tab (FlowMeta's `text`) and saved with the flow while it stands for the canvas, so its
 // comments survive; a canvas change that drops comments says so, and undoing it brings them back.
 //
-// From a key typed until its text is taken or refused, the canvas is locked (`locked`): what is
-// typed is ahead of it, and a canvas change then would write the text again from the canvas and
-// lose what was typed. The text's steps are drawn as soon as they are lowered (`onCandidate`), to
+// From a key typed until its text is taken, the canvas is locked (`locked`): the pane holds text
+// that is not the canvas's, and a canvas change then would write the text again from the canvas
+// and lose what was typed. A text refused, or one the compiler failed on, is still not taken: the
+// canvas stays locked until the text is (fixed, typed back to the text taken last, or asked again
+// where the compiler failed), and says why (`held`). The text's steps are drawn as soon as they are lowered (`onCandidate`), to
 // be looked at, not edited: they are not the flow's nodes until the text's check has passed, so a
 // text refused leaves nothing behind (the flow is as it was, its undo history too), and nothing
 // saved, deployed or carried to another tab is of a text not checked.
@@ -42,6 +44,10 @@ const WIDTH_KEY = "holon.textWidth";
 const PAUSE_MS = 300;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The pane holds text as typed that is not the text taken last (the canvas's). An emptied pane
+ *  is as one that never held any: a canvas that can't be written as text has none to go back to. */
+const notTaken = (t: TextState) => t.typed && t.value !== null && t.value !== (t.synced ?? "");
 
 /** The selected run, as view mode replayed it: the nodes in the order they ran, what each made,
  *  and the step shown. */
@@ -187,6 +193,16 @@ export function useTextPane({
   // change without a word when it was taken.
   const writingNow = useRef(writing);
   writingNow.current = writing;
+  // The same rule, as long as it holds: the canvas takes no edit while the pane holds typed text
+  // that was not taken (`untaken`), whatever the reason. `ahead` is only where the work on that
+  // text stands (what the canvas says meanwhile); once the work ended without the text taken,
+  // `held` is why: the text has a mistake, or the compiler failed (not the text's fault: asked
+  // again, `retry`). The owner's, 2026-12-06 ("Keep it locked"): with the canvas free after a
+  // refusal, a change made on it wrote the text again and what was typed was lost without a word.
+  const untaken = !viewing && notTaken(text);
+  const untakenNow = useRef(untaken);
+  untakenNow.current = untaken;
+  const [held, setHeld] = useState<null | "mistake" | "failed">(null);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
@@ -194,7 +210,7 @@ export function useTextPane({
     if (!text.open || viewing || text.key === key) return;
     // What is typed is ahead of the canvas, which is locked meanwhile: should the canvas change
     // all the same, the text typed is not written over. It is applied when it is taken.
-    if (aheadNow.current !== false) return;
+    if (aheadNow.current !== false || untakenNow.current) return;
     const remembered = typedTexts.current.get(key);
     const before = text.typed ? text.value : null;
     const written = (value: string | null) => {
@@ -258,6 +274,7 @@ export function useTextPane({
       synced.current = l.entry;
       remember(l.to, l.typed);
       setStatus("");
+      setHeld(null);
       if (l.to === l.from) {
         // Only comments or spacing changed: the canvas is as it was.
         setText((t) => ({ ...t, key: l.to, synced: l.typed, typed: true }));
@@ -287,6 +304,7 @@ export function useTextPane({
       verdict.current?.release();
       verdict.current = null;
       newest.current = typed;
+      setHeld(null);
       // The steps first, to draw; then the check, which the canvas waits for to take them.
       const h = requestCompiled(typed, undefined, asked());
       compiling.current = h;
@@ -298,13 +316,15 @@ export function useTextPane({
         if (!mine()) return;
         settle();
         setStatus(`${why}. ${WORDS.refused}`);
+        setHeld("mistake");
       };
-      /** The compiler itself failed: the text is neither taken nor refused, and the canvas is
-       *  the flow's own again. */
+      /** The compiler itself failed: the text is neither taken nor refused. The canvas shows the
+       *  flow's own steps again, still locked: the text is asked again (`retry`). */
       const failed = (e: unknown) => {
         if (!mine()) return;
         settle();
         setStatus(WORDS.failed(stoppedSaid(e)));
+        setHeld("failed");
       };
       const nothing: Synced = { graph: { nodes: [], edges: [] }, names: new Map(), toCanvas: new Map() };
       /** `compiled` laid over the canvas as it is now. */
@@ -317,9 +337,10 @@ export function useTextPane({
           try {
             then(layOver(typed, compiled, prev));
           } catch (e) {
-            // An error of the editor's own: the canvas is not left locked on it.
+            // An error of the editor's own: nothing is left waiting on it, and it is said.
             settle();
             setStatus(WORDS.notDrawn(message(e)));
+            setHeld("failed");
           }
         };
         // A canvas with no text of its own to link to (it can't be written as text) is laid over
@@ -368,6 +389,7 @@ export function useTextPane({
       // read only then; held here too, whatever reaches it).
       if (writingNow.current) return;
       newest.current = typed;
+      setHeld(null);
       setText((t) => ({ ...t, value: typed, typed: true }));
       setAhead((a) => a || "pause");
       if (timer.current) clearTimeout(timer.current);
@@ -379,11 +401,13 @@ export function useTextPane({
   );
   // Another tab, or View: what was typed here and not yet taken is not carried there. It stays
   // in its tab as typed, and the flow as it last compiled. Back on its tab it is asked again: it
-  // is still ahead of the canvas (locked until it is taken, or refused, said again).
+  // is still ahead of the canvas, locked until it is taken (refused, it is said again). With the
+  // pane closed too: the canvas says why it is locked.
   useEffect(() => {
     setStatus("");
+    setHeld(null);
     const t = now.current.flow.text;
-    if (!viewing && t.open && t.typed && t.value !== null && t.value !== t.synced) apply(t.value);
+    if (!viewing && notTaken(t)) apply(t.value!);
     return () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
@@ -392,6 +416,11 @@ export function useTextPane({
     // `apply` is the same for a tab's whole stay.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tabId, viewing, settle]);
+  /** The text not taken is asked again: the way on where the compiler failed on it. */
+  const retry = useCallback(() => {
+    const t = now.current.flow.text;
+    if (aheadNow.current === false && !writingNow.current && notTaken(t)) apply(t.value!);
+  }, [apply]);
 
   // In view mode: the deployed version's text, read only: the text it was kept as, which its
   // canvas is compiled from (so its compile is the one already had); a canvas that keeps none is
@@ -537,8 +566,12 @@ export function useTextPane({
     behind: !viewing && (ahead === "compiling" || ahead === "checking"),
     /** The text's steps are drawn on the canvas while its check runs. */
     checking: !viewing && ahead === "checking",
-    /** What is typed is ahead of the canvas: the canvas can't be edited until it is taken or refused. */
-    locked: !viewing && ahead !== false,
+    /** The pane holds typed text that is not the canvas's: the canvas can't be edited until it is taken. */
+    locked: !viewing && (ahead !== false || untaken),
+    /** Why the canvas is still locked once the work on the text ended: the text has a mistake,
+     *  or the compiler failed on it (then `retry` asks again); null while it is worked on. */
+    held: !viewing && ahead === false && untaken ? held : null,
+    retry,
     toggle,
     revealNode,
     pane: {
@@ -548,9 +581,11 @@ export function useTextPane({
       /** The deployed version, in view mode. */
       deployed: viewing,
       onEdit,
+      /** The compiler failed on what was typed: asks it again. */
+      onRetry: !viewing && ahead === false && untaken && held === "failed" ? retry : undefined,
       linked,
       onCursor,
-      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : writing ? WORDS.writing : status,
+      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : writing ? WORDS.writing : untaken && held && status ? `${status} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : status,
       width,
       onWidth: setWidth,
       onClose: toggle,
