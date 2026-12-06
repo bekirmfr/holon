@@ -538,7 +538,7 @@ describe("the compiler itself fails: who waited lets go and says so", () => {
     });
   }
 
-  it("the canvas written as text: the compiler failing leaves the text there was, and says so", async () => {
+  it("the canvas written as text: the compiler failing leaves the text there was, and says the canvas is the newer side", async () => {
     const { seen } = await opened();
     const text = seen.flow!.text.value;
     act(() => seen.setNodes!(greetingChanged(seen.nodes)));
@@ -547,7 +547,24 @@ describe("the compiler itself fails: who waited lets go and says so", () => {
     });
     await meets("print", WAYS[1][1]);
     expect(seen.flow!.text.value).toBe(text);
-    expect(seen.pane!.pane.status).toBe(WORDS.failed(WORDS.workerFailed("out of memory")));
+    expect(seen.pane!.pane.status).toBe(WORDS.staleCode(WORDS.workerFailed("out of memory")));
+  });
+
+  // One rule for what a failure says (drafts of 2026-12-07): "Try again" only where something
+  // beside the sentence does that; "the graph still shows the last working version" only where
+  // the graph is the older side. If it fails: a person is told to press what is not there, or
+  // that their graph change is not shown when it is.
+  it("a sentence offers Try again only where a button or an action beside it asks again", () => {
+    for (const [how, , why] of WAYS) {
+      // No button there: what the graph declares is read again only when the graph changes.
+      expect(WORDS.failedGraph(why()), how).not.toContain("Try again");
+      expect(WORDS.notSavedGraph(why()), how).not.toContain("Try again");
+      // The graph is the newer side there: never said to be the last working version.
+      expect(WORDS.staleCode(why()), how).not.toContain("last working version");
+      expect(WORDS.staleCode(why()), how).toContain("Your change on the graph is kept");
+    }
+    // What does work there is said in its place.
+    expect(WORDS.failedGraph(WORDS.tookTooLong)).toContain("Change the graph, or reload the page.");
   });
 });
 
@@ -659,18 +676,127 @@ describe("while the canvas is written as text, the text takes no edit", () => {
     });
   }
 
+  // The writing failed (the compiler, not the canvas): the text is older than the canvas, so by
+  // the same rule it takes no edit until it is the canvas's. Why: unlocked, an edit typed in the
+  // old text had its steps laid over the canvas, and the change made there was gone without a
+  // word (review of 2026-12-07). If it fails: a wire deleted on a big flow comes back after the
+  // next key typed in the code.
+  /** The canvas changed, its writing failed `way`: the pane holds the text from before. */
+  const failedWriting = async (way: (typeof WAYS)[number][1]) => {
+    const { seen, show } = await opened();
+    const before = { text: seen.flow!.text, nodes: seen.nodes, edges: seen.edges };
+    patience(way);
+    const to = await rewriting(seen, greeting);
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    await meets("print", way);
+    return { seen, show, before, to };
+  };
+  const isStale = (seen: Seen, before: { text: FlowMeta["text"] }, to: { nodes: PrimitiveNodeType[] }, why: string) => {
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    expect(seen.pane!.pane.status).toBe(WORDS.staleCode(why));
+    // Try again is beside the sentence: it asks the writing again.
+    expect(typeof seen.pane!.pane.onRetry).toBe("function");
+    // The canvas is the newer side: its change is there and it is not locked.
+    expect(seen.nodes).toBe(to.nodes);
+    expect(seen.pane!.locked).toBe(false);
+    expect(seen.flow!.text).toBe(before.text);
+  };
   for (const [how, way, why] of WAYS) {
-    it(`${how} during the writing: the text unlocks and says so, and the canvas change is still there`, async () => {
-      const { seen } = await opened();
-      const before = seen.flow!.text.value;
-      patience(way);
-      const to = await rewriting(seen, greeting);
+    it(`${how} during the writing: the text stays locked and says the canvas is newer; typing changes nothing, on the canvas least of all`, async () => {
+      const { seen, before, to } = await failedWriting(way);
+      isStale(seen, before, to, why());
+      // Typed, formatted, pasted: whatever reaches the pane as an edit.
+      act(() => seen.pane!.pane.onEdit(LOUDER, false));
+      act(() => seen.pane!.pane.onEdit(LOUDER, true));
+      await act(async () => {
+        await tick(350);
+      });
+      expect(waitingOps()).not.toContain("compile");
+      await drain();
+      isStale(seen, before, to, why());
+    });
+
+    it(`${how} during the writing, then Try again: written by a compiler that answers, the text is the canvas's and takes edits`, async () => {
+      const { seen, to } = await failedWriting(way);
+      act(() => seen.pane!.pane.onRetry!());
+      await act(async () => {
+        await tick(20);
+      });
       expect(seen.pane!.pane.readOnly).toBe(true);
-      await meets("print", way);
+      expect(seen.pane!.pane.status).toBe(WORDS.writing);
+      expect(await answer("print")).toBe(true);
       expect(seen.pane!.pane.readOnly).toBe(false);
-      expect(seen.pane!.pane.status).toBe(WORDS.failed(why()));
+      expect(seen.pane!.pane.onRetry).toBeUndefined();
+      expect(seen.pane!.pane.status).not.toContain("locked");
       expect(seen.nodes).toBe(to.nodes);
-      expect(seen.flow!.text.value).toBe(before);
+      expect(seen.flow!.text.value).toContain("Hi, ");
+    });
+  }
+
+  it("a writing that failed, then Try again failing again: still locked, said again", async () => {
+    const { seen, before, to } = await failedWriting(WAYS[1][1]);
+    act(() => seen.pane!.pane.onRetry!());
+    await act(async () => {
+      await tick(20);
+    });
+    await meets("print", WAYS[1][1]);
+    isStale(seen, before, to, WAYS[1][2]());
+  });
+
+  it("a writing that failed, then the canvas change undone: the text is that canvas's again, unlocked with nothing asked", async () => {
+    const { seen, before } = await failedWriting(WAYS[1][1]);
+    act(() => {
+      seen.setNodes!(before.nodes);
+      seen.setEdges!(before.edges);
+    });
+    await act(async () => {
+      await tick(20);
+    });
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(seen.pane!.pane.onRetry).toBeUndefined();
+    expect(waitingOps()).not.toContain("print");
+    expect(seen.flow!.text).toBe(before.text);
+    expect(seen.pane!.pane.status).toBe("");
+  });
+
+  it("a writing that failed, then another canvas change: written again for the canvas as it is", async () => {
+    const { seen } = await failedWriting(WAYS[1][1]);
+    const again = CHANGES[4][1](seen.nodes, seen.edges);
+    act(() => {
+      seen.setNodes!(again.nodes);
+      seen.setEdges!(again.edges);
+    });
+    await act(async () => {
+      await tick(20);
+    });
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    expect(seen.pane!.pane.status).toBe(WORDS.writing);
+    await drain();
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(seen.flow!.text.key).toBe(syncKeyOf(seen.nodes, seen.edges, seen.flow!.settings, seen.flow!.name));
+  });
+
+  for (const [away, leave, back] of [
+    ["another tab", (show: Show) => show(2), (show: Show) => show(1)],
+    ["View", (show: Show) => show(1, true), (show: Show) => show(1)],
+    ["the pane closed and opened", (_: Show, seen: Seen) => act(() => seen.pane!.toggle()), (_: Show, seen: Seen) => act(() => seen.pane!.toggle())],
+  ] as const) {
+    it(`a writing that failed, then ${away} and back: the writing is asked again, never an unlocked old text`, async () => {
+      const { seen, show, to } = await failedWriting(WAYS[1][1]);
+      leave(show, seen);
+      await act(async () => {
+        await tick(20);
+      });
+      back(show, seen);
+      await act(async () => {
+        await tick(20);
+      });
+      expect(seen.pane!.pane.readOnly).toBe(true);
+      expect(waitingOps()).toContain("print");
+      expect(await answer("print")).toBe(true);
+      expect(seen.pane!.pane.readOnly).toBe(false);
+      expect(seen.nodes).toBe(to.nodes);
+      expect(seen.flow!.text.value).toContain("Hi, ");
     });
   }
 

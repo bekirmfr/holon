@@ -205,6 +205,19 @@ export function useTextPane({
   const [held, setHeld] = useState<null | "mistake" | "failed">(null);
   /** Counted up to have the text written from the canvas again (`back`, on a canvas that moved). */
   const [rewrite, setRewrite] = useState(0);
+  // The other way round, the same rule: a canvas change that could not be written as text because
+  // the compiler failed leaves the text older than the canvas. The text takes no edit until it
+  // is the canvas's (`stale`): typed in, the old text's steps were laid over the canvas and the
+  // change made there was undone without a word (review of 2026-12-07). The ways out: the
+  // writing asked again (`rewriteAgain`, a button; another canvas change; the pane opened again)
+  // and succeeding, or the canvas change undone (the text is that canvas's again).
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  /** What the pane says while its text is stale: gone with it, whichever way out was taken. */
+  const [staleWhy, setStaleWhy] = useState("");
+  const stale = !viewing && failedFor === key && text.key !== key;
+  const staleNow = useRef(stale);
+  staleNow.current = stale;
+  const rewriteAgain = useCallback(() => setRewrite((n) => n + 1), []);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
@@ -220,15 +233,22 @@ export function useTextPane({
       if (value !== null) setStatus(dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "");
       synced.current = null;
       setWriting(false);
+      setFailedFor(null);
       setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined }));
     };
     if (remembered !== undefined) return written(remembered);
     const h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
     if (!h.done) setWriting(true);
     when(h, written, (e) => {
-      setStatus(e instanceof CompilerFailed ? WORDS.failed(stoppedSaid(e)) : `the canvas can't be written as text yet: ${message(e)}`);
-      // The compiler failing says nothing of the canvas: the text it had stays.
-      if (e instanceof CompilerFailed) return setWriting(false);
+      // The compiler failing says nothing of the canvas: the text it had stays, older than the
+      // canvas now, and locked until it is written (`stale`).
+      if (e instanceof CompilerFailed) {
+        setStatus("");
+        setStaleWhy(WORDS.staleCode(stoppedSaid(e)));
+        setFailedFor(key);
+        return setWriting(false);
+      }
+      setStatus(`the canvas can't be written as text yet: ${message(e)}`);
       written(null);
     });
     return () => {
@@ -392,7 +412,7 @@ export function useTextPane({
     (typed: string, formatted: boolean) => {
       // The canvas is being written as text: the text takes no edit meanwhile (the editor is
       // read only then; held here too, whatever reaches it).
-      if (writingNow.current) return;
+      if (writingNow.current || staleNow.current) return;
       const was = now.current.flow.text;
       if (!notTaken(was)) typedBefore.current.set(tabId, was.typed);
       newest.current = typed;
@@ -609,18 +629,19 @@ export function useTextPane({
     revealNode,
     pane: {
       text: viewing ? (viewText ?? "") : (text.value ?? ""),
-      /** Takes no edit: the deployed version in view, or the canvas being written as text. */
-      readOnly: viewing || writing,
+      /** Takes no edit: the deployed version in view, the canvas being written as text, or a text
+     *  left older than its canvas by a writing that failed. */
+      readOnly: viewing || writing || stale,
       /** The deployed version, in view mode. */
       deployed: viewing,
       onEdit,
       /** The compiler failed on what was typed: asks it again. */
-      onRetry: !viewing && ahead === false && untaken && held === "failed" ? retry : undefined,
+      onRetry: !viewing && ahead === false && untaken && held === "failed" ? retry : stale && !writing ? rewriteAgain : undefined,
       /** What was typed and not taken is let go: back to the text taken last. */
       onBack: !viewing && ahead === false && untaken && held && text.synced !== null ? back : undefined,
       linked,
       onCursor,
-      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : writing ? WORDS.writing : untaken && held && status ? `${status} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : status,
+      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : writing ? WORDS.writing : stale ? staleWhy : untaken && held && status ? `${status} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : status,
       width,
       onWidth: setWidth,
       onClose: toggle,

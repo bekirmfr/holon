@@ -39,14 +39,24 @@ export const WORDS = {
   notLoaded: (why: string) => `The editor could not start working on your code (${why}). Reload the page.`,
   /** The wasm it loaded is of another version than the page (the server was upgraded under it). */
   otherVersion: "This page is out of date. Reload the page.",
+  // Drafts for the owner (2026-12-07), by one rule: a sentence says "Try again" only where a
+  // button or an action beside it does that; elsewhere it says what does work there. And "the
+  // graph still shows the last working version" only where the graph is the older side.
+  /** One of the five, where nothing beside it asks again (what a graph declares is read again
+   *  only when the graph changes): the same words, with what works there. */
+  noAgain: (stopped: string): string => (stopped === WORDS.tookTooLong ? "The editor took too long to work on your code. Change the graph, or reload the page." : stopped),
+  /** In the text pane, when a change on the graph could not be written as code because the
+   *  editor failed: the graph is the newer side, the code shown is the older one and takes no
+   *  edit until it is written (a button beside it asks again). */
+  staleCode: (stopped: string) => `${stopped} Your change on the graph is kept. The code shown is from before that change, and is locked until it has been updated.`,
   /** In the text pane, in place of a refusal: `stopped` is one of the five above. */
   failed: (stopped: string) => `${stopped} This is not a mistake in your code. The graph still shows the last working version.`,
   /** The same, where the text's mistakes would be listed. */
   failedProblems: (stopped: string) => `Your code could not be checked. ${stopped} This is not a mistake in your code.`,
   /** The same, where what the graph declares would be read (it can't be deployed meanwhile). */
-  failedGraph: (stopped: string) => `The graph could not be loaded. ${stopped}`,
+  failedGraph: (stopped: string): string => `The graph could not be loaded. ${WORDS.noAgain(stopped)}`,
   /** A save refused because what the graph declares could not be read (shown as a notice). */
-  notSavedGraph: (stopped: string) => `Not saved: the graph could not be loaded. ${stopped}`,
+  notSavedGraph: (stopped: string): string => `Not saved: the graph could not be loaded. ${WORDS.noAgain(stopped)}`,
   /** The typed code could not be laid over the graph (an error of the editor's own). */
   // The owner's (approved 2026-12-06, "Keep it locked"): why the graph takes no edit once the
   // work on typed code ended without the code taken. Said on the graph, and after the pane's own
