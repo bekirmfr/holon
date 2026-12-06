@@ -420,7 +420,12 @@ export function useTextPane({
       // read only then; held here too, whatever reaches it).
       if (writingNow.current || staleNow.current) return;
       const was = now.current.flow.text;
-      if (!notTaken(was)) typedBefore.current.set(tabId, was.typed);
+      if (!notTaken(was)) {
+        // The latest tabs typed in only (as `typedTexts`): a tab closed is never asked again.
+        typedBefore.current.delete(tabId);
+        typedBefore.current.set(tabId, was.typed);
+        if (typedBefore.current.size > 100) typedBefore.current.delete(typedBefore.current.keys().next().value!);
+      }
       newest.current = typed;
       setHeld(null);
       setText((t) => ({ ...t, value: typed, typed: true }));
