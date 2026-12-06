@@ -24,6 +24,7 @@ import { build_preimage, Evaluator, initSync } from "../wasm/holon_wasm.js";
 import { deriveServer, flowUnitHash } from "./canvasOps";
 import { heldUnit, stageHeld, unitsCarried } from "./canvasUnits";
 import { hashesIn, preimagesOf, unitsToCarry, type UnitSource } from "./carriedUnits";
+import { WORDS } from "./compilingWords";
 import { fromHex, toHex } from "./flowDoc";
 import type { ModuleEntry, WUnit } from "./holon";
 import { withUnits } from "./holonText";
@@ -115,7 +116,7 @@ describe("a unit named by a large canvas's facts is read on the page from what t
   it("without what the worker sent, the unit is said to be missing: the page does not make it", async () => {
     const { page, facts, hash, madeOnPage } = largeCanvas("hello-api", { carry: false });
     expect(answerLocally(page, facts.endpoints, { method: "GET", url: "/hello/ada", headers: "", body: "" })).toHaveProperty("error");
-    await expect(stageHeld(page, hash)).rejects.toThrow();
+    await expect(stageHeld(page, hash)).rejects.toThrow(WORDS.unitGone);
     expect(madeOnPage()).toBe(0);
   });
 
@@ -130,6 +131,39 @@ describe("a unit named by a large canvas's facts is read on the page from what t
       expect(unitsToCarry(named, all, sourceOf(off)).bytes.length).toBe(0);
     });
   }
+
+  // Facts are worked out anew while a reader waits with the hash it took (a deploy writes the
+  // text first: seconds). Why: with one bundle kept, the newer facts' units replaced the unread
+  // ones, were put in for the older hash, and the deploy failed with "unresolved" (review of
+  // 2026-12-07). If it fails: a deploy or replay started just before a change fails with a
+  // lookup error, or reads another version's units.
+  describe("a reader holding a hash from before newer facts arrived", () => {
+    const other = samples().filter((s) => s.name !== "hello-api").slice(0, 3);
+    const laterFacts = (page: Evaluator, name: string) => {
+      const b = largeCanvas(name, { carry: false });
+      unitsCarried(page, structuredClone(b.built));
+      return b;
+    };
+    it("one newer answer: the older hash still finds its own units, and the newer its own after", async () => {
+      const a = largeCanvas("hello-api");
+      const b = laterFacts(a.page, other[0].name);
+      staged.sent = 0;
+      await stageHeld(a.page, a.hash);
+      expect(staged.sent).toBeGreaterThan(1);
+      // The newer answer's units were not spent on it.
+      for (const h of b.named) expect(toHex(build_preimage(heldUnit(a.page, h)) as Uint8Array), h).toBe(toHex(build_preimage(b.off.get_unit(h)) as Uint8Array));
+      expect(a.madeOnPage()).toBe(0);
+    });
+    it("more newer answers than are kept: said plainly to be gone, nothing of another version put in for it, nothing made", async () => {
+      const a = largeCanvas("hello-api");
+      const later = other.slice(0, 2).map((s) => laterFacts(a.page, s.name));
+      await expect(stageHeld(a.page, a.hash)).rejects.toThrow(WORDS.unitGone);
+      expect(answerLocally(a.page, a.facts.endpoints, { method: "GET", url: "/hello/ada", headers: "", body: "" })).toMatchObject({ error: WORDS.unitGone });
+      // The kept answers are untouched: each still reads its own.
+      for (const b of later) for (const h of b.named) expect(heldUnit(a.page, h), h).toBeTruthy();
+      expect(a.madeOnPage()).toBe(0);
+    });
+  });
 
   it("the readers are the three known, and each reads through canvasUnits.ts with no way to make the unit", () => {
     const src = join(process.cwd(), "src");

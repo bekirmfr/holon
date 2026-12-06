@@ -16,8 +16,10 @@ import { closureOf } from "./flowDoc";
 import type { ModuleEntry, WUnit } from "./holon";
 
 /** Units on their way to the page: each preimage after its length (4 bytes, little end first),
- *  children before what refers to them; a module of a known engine as its entry. */
-export type CarriedUnits = { bytes: Uint8Array; count: number; modules?: ModuleEntry[] };
+ *  children before what refers to them; a module of a known engine as its entry. `names`: the
+ *  hashes the facts name that these are for, so a reader's hash finds its own bundle and never
+ *  has another canvas's put in for it. */
+export type CarriedUnits = { bytes: Uint8Array; count: number; names: string[]; modules?: ModuleEntry[] };
 
 /** What reads units out of an evaluator, for {@link unitsToCarry}. */
 export type UnitSource = { getUnit: (hash: string) => WUnit; moduleEntry: (hash: string) => ModuleEntry | null | undefined; preimage: (unit: WUnit) => Uint8Array };
@@ -53,7 +55,7 @@ export function unitsToCarry(roots: string[], had: ReadonlySet<string>, from: Un
     bytes.set(p, at + 4);
     at += 4 + p.length;
   }
-  return { bytes, count: parts.length, ...(modules.length > 0 ? { modules } : {}) };
+  return { bytes, count: parts.length, names: known, ...(modules.length > 0 ? { modules } : {}) };
 }
 
 /** Each preimage of `carried`, in order, as a view of its bytes (nothing copied). */

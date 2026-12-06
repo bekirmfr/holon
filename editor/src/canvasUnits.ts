@@ -1,6 +1,7 @@
 // Placed nodes as core units: a node's own hash, and staging a unit's closure to holon-server.
 
 import { preimagesOf, type CarriedUnits } from "./carriedUnits";
+import { WORDS } from "./compilingWords";
 import { buildPreimage, Evaluator, type WUnit } from "./holon";
 import { stageUnit } from "./server";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
@@ -29,15 +30,20 @@ export function unitFor(n: PrimitiveNodeType, ev: Evaluator): string {
 // `POST /unit` stores whatever bytes it's given with no closure-completeness check of its own
 // (that's `/deploy`'s job, downstream) — only "every hash gets there before `/deploy` is called"
 // matters, not the order they arrive in.
-/** The units that came with a large canvas's latest facts and were not put into `ev` yet. */
-const waiting = new WeakMap<Evaluator, CarriedUnits>();
+/** The units that came with a large canvas's facts and were not put into `ev` yet: the latest
+ *  answer's and the one before it, each with the hashes it is for. */
+const waiting = new WeakMap<Evaluator, CarriedUnits[]>();
+/** How many answers' units wait at most. Two: a deploy or a replay takes its hash, waits a few
+ *  seconds (the text written, the bindings read), and the canvas's facts may be worked out anew
+ *  meanwhile (a setting changed, typed code taken): its hash is the answer before's. Not more:
+ *  each is megabytes on a large flow, and a hash older than that is said to be gone. */
+const KEPT = 2;
 
 /** A large canvas's facts arrived with the units made for them off the page (compileWorker.ts's
- *  `facts`): kept as they crossed until one is read ({@link unitHeld}). The latest facts' only:
- *  an earlier canvas's are not read any more. */
+ *  `facts`): kept as they crossed until one of the hashes they are for is read ({@link unitHeld}). */
 export function unitsCarried(ev: Evaluator, built: CarriedUnits | undefined): void {
   if (!built) return;
-  waiting.set(ev, built);
+  waiting.set(ev, [...(waiting.get(ev) ?? []), built].slice(-KEPT));
   performance.mark("holon:units-carried", { detail: { bytes: built.bytes.byteLength, units: built.count, modules: built.modules?.length ?? 0 } });
 }
 
@@ -54,9 +60,11 @@ export function unitHeld(ev: Evaluator, hash: string): void {
   } catch {
     // Not held yet: what the worker sent is put in.
   }
-  const built = waiting.get(ev);
+  // The units made for this very hash: another canvas's would leave it unresolved all the same.
+  const all = waiting.get(ev) ?? [];
+  const built = [...all].reverse().find((b) => b.names.includes(hash));
   if (!built) return;
-  waiting.delete(ev);
+  waiting.set(ev, all.filter((b) => b !== built));
   const from = performance.now();
   for (const preimage of preimagesOf(built)) {
     try {
@@ -81,13 +89,18 @@ export function unitHeld(ev: Evaluator, hash: string): void {
  *  browser, a deploy, a replay of the draft. */
 export function heldUnit(ev: Evaluator, hash: string): WUnit {
   unitHeld(ev, hash);
-  return ev.get_unit(hash) as WUnit;
+  try {
+    return ev.get_unit(hash) as WUnit;
+  } catch {
+    // Its units are neither held nor waiting: a hash of a canvas the editor has moved on from.
+    throw new Error(WORDS.unitGone);
+  }
 }
 
 /** The closure of the unit under `hash` (a hash that came with the canvas's facts) staged on the
  *  server ({@link unitHeld}). */
 export async function stageHeld(ev: Evaluator, hash: string): Promise<void> {
-  unitHeld(ev, hash);
+  heldUnit(ev, hash);
   await stageClosure(ev, hash, new Set());
 }
 

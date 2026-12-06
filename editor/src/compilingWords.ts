@@ -49,6 +49,9 @@ export const WORDS = {
    *  editor failed: the graph is the newer side, the code shown is the older one and takes no
    *  edit until it is written (a button beside it asks again). */
   staleCode: (stopped: string) => `${stopped} Your change on the graph is kept. The code shown is from before that change, and is locked until it has been updated.`,
+  /** A deploy, a replay or a request tried asked for a version of the flow the graph has moved
+   *  on from since (its pieces are no longer kept): pressing it again takes the graph as it is. */
+  unitGone: "The graph changed while this was being prepared. Try again.",
   /** In the text pane, in place of a refusal: `stopped` is one of the five above. */
   failed: (stopped: string) => `${stopped} This is not a mistake in your code. The graph still shows the last working version.`,
   /** The same, where the text's mistakes would be listed. */
