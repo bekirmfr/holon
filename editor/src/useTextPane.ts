@@ -354,8 +354,12 @@ export function useTextPane({
         // What the canvas stood for before: had already, but for a canvas changed by hand since.
         const before = syncedAsk();
         const go = (prev: Synced) => {
-          // Typed on, or another tab's, while this waited: not this text's turn.
-          if (!mine() || now.current.flow.text.value !== typed) return;
+          // Typed on since, or another tab's: a later request's turn, which settles for itself.
+          if (!mine()) return;
+          // Still the request asked last, yet the pane no longer holds its text (it was written
+          // over, or let go): nothing comes after it, so nothing is left waiting on it. Left as
+          // it was, `ahead` stayed "compiling" and the canvas locked until the next key.
+          if (now.current.flow.text.value !== typed) return settle();
           try {
             then(layOver(typed, compiled, prev));
           } catch (e) {
@@ -385,6 +389,8 @@ export function useTextPane({
             v,
             (said) => {
               if (!mine()) return;
+              // The same as for its steps: the pane no longer holds this text, nothing waits.
+              if (now.current.flow.text.value !== typed) return settle();
               if (!said.ok) return refused(holonErrorOf(said).message);
               const done = (l: Laid) => {
                 settle();

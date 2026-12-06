@@ -108,7 +108,7 @@ async function answer(op: WorkerAsk["op"]): Promise<boolean> {
 const waitingOps = () => FakeWorker.all.filter((w) => !w.ended).flatMap((w) => w.waiting.map((m) => m.ask.op));
 
 type Pane = ReturnType<typeof UseTextPane>;
-type Seen = { pane: Pane | null; flow: FlowMeta | null; nodes: PrimitiveNodeType[]; edges: Edge[]; drawn: ({ nodes: PrimitiveNodeType[]; edges: Edge[] } | null)[]; setNodes: ((ns: PrimitiveNodeType[]) => void) | null; setEdges: ((es: Edge[]) => void) | null };
+type Seen = { pane: Pane | null; flow: FlowMeta | null; nodes: PrimitiveNodeType[]; edges: Edge[]; drawn: ({ nodes: PrimitiveNodeType[]; edges: Edge[] } | null)[]; setNodes: ((ns: PrimitiveNodeType[]) => void) | null; setEdges: ((es: Edge[]) => void) | null; setFlow: ((u: (m: FlowMeta) => FlowMeta) => void) | null };
 
 function probeOf(useTextPane: typeof UseTextPane) {
   // One hook for every tab, as in the editor: each tab has its own flow, nodes and wires, and
@@ -133,6 +133,7 @@ function probeOf(useTextPane: typeof UseTextPane) {
     seen.edges = edges;
     seen.setNodes = setNodes;
     seen.setEdges = setEdges;
+    seen.setFlow = setFlow;
     return null;
   };
 }
@@ -179,7 +180,7 @@ async function opened({ empty = false } = {}) {
   useBottomPane = (await import("./useBottomPane")).useBottomPane;
   expect(compiler.BACKGROUND).toBe(true);
   const Probe = probeOf(useTextPane);
-  const seen: Seen = { pane: null, flow: null, nodes: [], edges: [], drawn: [], setNodes: null, setEdges: null };
+  const seen: Seen = { pane: null, flow: null, nodes: [], edges: [], drawn: [], setNodes: null, setEdges: null, setFlow: null };
   root = createRoot(document.createElement("div"));
   const show: Show = (tabId, viewing = false) => act(() => root!.render(<Probe tab={tab} other={other} ev={ev} seen={seen} tabId={tabId} viewing={viewing} />));
   show(1);
@@ -1066,6 +1067,32 @@ describe("typed text that was not taken keeps the canvas locked, and every way o
     await drain();
     free(seen);
   });
+});
+
+// Guards: whatever answer arrives for the request asked last, nothing is left waiting on it.
+// Why: its steps arriving when the pane no longer held its text (the text was written over
+// meanwhile) returned without settling: "Working on your code" stayed, and the canvas locked,
+// until the next key (review of 2026-12-07). The state is put here by hand: no sequence of real
+// events was found that reaches it (an edit that lands before the canvas change's effect keeps
+// the text and is taken; the pane is read only once the writing is asked).
+// If it fails: the canvas stays locked with no work in flight and no way out but typing.
+describe("an answer for a text the pane no longer holds leaves nothing waiting", () => {
+  for (const at of ["its steps", "its verdict"] as const) {
+    it(`the pane's text replaced while ${at} are worked out: once answered, the canvas is free`, async () => {
+      const { seen } = await opened();
+      const before = seen.flow!.text.value!;
+      await typed(seen, LOUDER);
+      if (at === "its verdict") expect(await answer("compile")).toBe(true);
+      // The pane's text is the taken one again, by no edit (as a writing that got through would).
+      act(() => seen.setFlow!((m) => ({ ...m, text: { ...m.text, value: before } })));
+      expect(seen.pane!.locked).toBe(true);
+      await drain();
+      expect(seen.pane!.locked).toBe(false);
+      expect(seen.pane!.behind).toBe(false);
+      expect(seen.flow!.text.value).toBe(before);
+      expect(seen.drawn[seen.drawn.length - 1] ?? null).toBeNull();
+    });
+  }
 });
 
 describe("nothing is held when idle", () => {
