@@ -67,6 +67,36 @@ describe("with nothing sound to stand on, no time is predicted", () => {
   });
 });
 
+// Times seen scatter (the machine was busy, the flow's shape differs): a curve through them must
+// not carry the scatter far. Why: a fit through three points up to four times away, all on one
+// side, with a power up to 3, could be out by tens of times (review of 2026-12-07).
+// If it fails: a time left far from the truth is shown again, from an honest but noisy history.
+describe("times that scatter do not carry a prediction far from the truth", () => {
+  // A fixed scatter (no dice in a test): each time seen is off by one of these.
+  const OFF = [1.35, 0.7, 1.3, 0.75, 1.25, 0.72, 1.33];
+  const LAYOUTS: [string, number[]][] = [
+    ["three, all smaller, up to four times away", [0.25, 0.35, 0.5]],
+    ["three, all larger, up to four times away", [2, 3, 4]],
+    ["three close together below", [0.26, 0.4, 0.55]],
+    ["five around the size", [0.3, 0.6, 0.9, 1.5, 3]],
+    ["four below and near", [0.25, 0.5, 0.7, 0.95]],
+    ["seven over the whole reach", [0.25, 0.4, 0.7, 1.1, 1.8, 2.9, 4]],
+  ];
+  for (const [op, measure] of KINDS)
+    for (const p of [0, 1, 2])
+      for (const [what, parts] of LAYOUTS)
+        for (const turn of [0, 1])
+          it(`${op}, size^${p}: ${what}${turn ? ", the scatter the other way" : ""}`, () => {
+            const size = BIG[measure];
+            parts.forEach((part, i) => recordMs(op, Math.max(1, Math.round(size * part)), 3_000 * part ** p * (turn ? 1 / OFF[i] : OFF[i]), null));
+            const said = predictMs(op, size, null);
+            // None is always sound; one that is said is within three times.
+            if (said === null) return;
+            expect(said / 3_000).toBeLessThanOrEqual(3);
+            expect(said / 3_000).toBeGreaterThanOrEqual(1 / 3);
+          });
+});
+
 describe("a time predicted is near the truth, however the kind's time grows with size", () => {
   // The true time of a kind: a·size^p. Between not growing at all and the square.
   const POWERS = [0, 0.5, 1, 1.5, 2];

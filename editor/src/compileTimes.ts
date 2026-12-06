@@ -10,7 +10,9 @@
 // - this flow's last finished request of the kind in this session, when the size now is within
 //   `REACH` of it (a `NEAR` of it where no curve is fitted);
 // - a curve of time against size fitted to the times this browser has seen of the kind, with this
-//   release, within `REACH` of the size (three or more, over a doubling of size);
+//   release, within `REACH` of the size (three or more, over a doubling of size), where the size
+//   lies among them or within `NEAR` of them (not carried further from one side), and held to
+//   what the nearest of them allows for any growth between none and the square;
 // - the nearest time seen of the kind within `NEAR` of the size, carried in proportion.
 // Times seen far from the size say nothing about it, not even through a curve: a kind's time does
 // not follow one power of its size from a 400-character flow to a 900,000-character one.
@@ -70,13 +72,16 @@ export function fitted(op: string, size: number, all: Seen[] = load()): { a: num
   if (pts.length < 3) return null;
   const sizes = pts.map((p) => p.size);
   if (Math.max(...sizes) < 2 * Math.min(...sizes)) return null;
+  // All on one side and further than a time alone is carried: a curve through times that
+  // scatter says little out there (three of them, each a third off, were out by tens of times).
+  if (size > Math.max(...sizes) * NEAR || size < Math.min(...sizes) / NEAR) return null;
   const xs = pts.map((p) => Math.log(p.size));
   const ys = pts.map((p) => Math.log(p.ms));
   const mx = xs.reduce((s, x) => s + x, 0) / xs.length;
   const my = ys.reduce((s, y) => s + y, 0) / ys.length;
   const sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
   if (sxx === 0) return null;
-  const b = Math.min(3, Math.max(0, xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / sxx));
+  const b = Math.min(2, Math.max(0, xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0) / sxx));
   return { a: Math.exp(my - b * mx), b };
 }
 
@@ -87,8 +92,15 @@ export function predictMs(op: string, size: number, flow: string | null): number
   const fit = fitted(op, size);
   const mine = flow === null ? undefined : last.get(`${op} ${flow}`);
   if (mine && within(size, mine.size, fit ? REACH : NEAR)) return Math.max(50, mine.ms * (size / mine.size) ** (fit?.b ?? 1));
-  if (fit) return Math.max(50, fit.a * size ** fit.b);
-  const nearest = load().filter((s) => s.op === op && s.size > 0 && within(size, s.size, NEAR)).sort((a, b) => Math.abs(Math.log(a.size / size)) - Math.abs(Math.log(b.size / size)))[0];
+  const byNearness = (a: Seen, b: Seen) => Math.abs(Math.log(a.size / size)) - Math.abs(Math.log(b.size / size));
+  if (fit) {
+    // What a curve may claim: no more and no less than the nearest time seen allows, whatever
+    // the growth between none and the square.
+    const near = load().filter((s) => s.op === op && s.size > 0 && s.ms > 0 && within(size, s.size, REACH)).sort(byNearness)[0];
+    const square = near.ms * (size / near.size) ** 2;
+    return Math.max(50, Math.min(Math.max(near.ms, square), Math.max(Math.min(near.ms, square), fit.a * size ** fit.b)));
+  }
+  const nearest = load().filter((s) => s.op === op && s.size > 0 && within(size, s.size, NEAR)).sort(byNearness)[0];
   return nearest ? Math.max(50, (nearest.ms * size) / nearest.size) : null;
 }
 
