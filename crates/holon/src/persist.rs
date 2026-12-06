@@ -972,3 +972,74 @@ pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, c
     }
     Ok(loaded)
 }
+
+/// Where the files of the server's own are kept, as it was started.
+pub(crate) struct Files<'a> {
+    pub(crate) secrets: &'a str,
+    pub(crate) folders: &'a str,
+    pub(crate) databases: &'a str,
+    pub(crate) mails: &'a str,
+    pub(crate) feeds: &'a str,
+    pub(crate) queues: &'a str,
+    pub(crate) host_key: &'a str,
+    pub(crate) accounts: &'a str,
+    pub(crate) flows: &'a Place,
+    pub(crate) deployments: &'a Place,
+    /// The file a secret's, a database's or a mail server's source is read from, beside the
+    /// environment.
+    pub(crate) dotenv: Option<PathBuf>,
+    /// What no folder or database an admin bound may be, or hold (folders.rs).
+    pub(crate) apart: &'a [PathBuf],
+    pub(crate) keys: &'a Arc<crate::at_rest::Keyring>,
+}
+
+/// What a start read of the server's own: every file `at_rest::OWN_FILES` names but the list of
+/// flows.
+pub(crate) struct OwnFiles {
+    pub(crate) secrets: SecretStore,
+    /// With the databases, mailboxes, feeds and queues an admin bound.
+    pub(crate) folders: folders::Folders,
+    pub(crate) flows: BTreeMap<String, FlowRecord>,
+    pub(crate) proposals: proposals::Proposals,
+    pub(crate) accounts: accounts::Accounts,
+    /// Whether there is no host key yet (`durable::make_host_key`).
+    no_host_key: bool,
+}
+
+/// Every file of the server's own but the list of flows, opened: the first thing a start does
+/// with the data folder, so that one of them the server can't read ends the start before anything
+/// of a flow is read. It only reads: nothing is written to the data folder, nothing is sent
+/// (`Accounts::find_provider` is the caller's, later), and no thread is started.
+fn own_files(at: &Files) -> Result<OwnFiles, crate::at_rest::Unread> {
+    let sources = || secret_sources::Sources::new(at.dotenv.clone());
+    let secrets = SecretStore::open(at.secrets, Arc::clone(at.keys), sources()?)?;
+    // The folders an admin bound (folders.rs), and beside them the databases, the mail resources,
+    // the feeds and the queues: each one's URL with its login is fetched from the environment and
+    // dotenv file a secret's source is.
+    let folders = folders::Folders::open(at.folders, at.apart)?
+        .with_databases(databases::Databases::open(at.databases, at.apart)?.with_sources(sources()?))
+        .with_mails(mails::Mails::open(at.mails)?.with_sources(sources()?))
+        .with_feeds(feeds::Feeds::open(at.feeds)?.with_sources(sources()?))
+        .with_queues(queues::Queues::open(at.queues)?.with_sources(sources()?));
+    let no_host_key = durable::load_host_key(at.host_key, at.keys)?;
+    let flows = load_flows(at.flows)?;
+    let proposals = proposals::Proposals::beside(at.flows)?;
+    // Who may sign in, with the access document, its history and its proposals beside them.
+    let accounts = accounts::Accounts::open(at.accounts)?;
+    Ok(OwnFiles { secrets, folders, flows, proposals, accounts, no_host_key })
+}
+
+/// The start's steps on the data folder up to the first write, in their order: the server's own
+/// files are opened ([`own_files`]), then the list of flows is loaded with each flow's files
+/// ([`load_deployments`]). Either may refuse the start, and has then written nothing: "nothing was
+/// changed" is true of every refusal. Only once neither can any more is the host key made, where
+/// there is none, and the mark of the last stop taken away (whether it was there, the third
+/// value: `stopping::stopped_cleanly`).
+pub(crate) fn opened(at: &Files, store: &SharedStore, policy: &Policy) -> Result<(OwnFiles, BTreeMap<String, Deployment>, bool), crate::at_rest::Unread> {
+    let own = own_files(at)?;
+    let deployments = load_deployments(at.deployments, store, policy)?;
+    if own.no_host_key {
+        durable::make_host_key(at.host_key, at.keys)?;
+    }
+    Ok((own, deployments, stopping::stopped_cleanly(at.deployments)))
+}

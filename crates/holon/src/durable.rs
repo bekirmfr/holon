@@ -93,26 +93,28 @@ fn random_key() -> [u8; 32] {
 /// The role the host key's file is sealed for.
 pub(crate) const HOST_KEY_ROLE: &str = "host key";
 
-/// Read the host key at `path`, or make one and write it there, sealed under the keyring's
-/// `server` scope (owner-only); `":memory:"` keeps a fresh one in memory. Called once, at
-/// startup. A file that exists but doesn't open as a host key is an error: replacing it would
-/// invalidate every token handed out.
-pub(crate) fn load_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Result<(), crate::at_rest::Unread> {
-    const ROLE: &str = HOST_KEY_ROLE;
-    let key = if path == ":memory:" {
-        random_key()
-    } else {
-        let file = std::path::Path::new(path);
-        match crate::at_rest::read(keys, file, ROLE)? {
-            Some(bytes) => <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("{path:?} is not a host key (32 bytes)"))?,
-            None => {
-                let key = random_key();
-                crate::at_rest::write_private(keys, file, crate::at_rest::SERVER, ROLE, &key).map_err(|e| format!("could not write {path:?}: {e}"))?;
-                key
-            }
-        }
-    };
-    HOST_KEY.set(key).map_err(|_| "the host key was already loaded".into())
+/// Read the host key at `path`, sealed under the keyring's `server` scope: whether there is none
+/// yet (`":memory:"` keeps a fresh one in memory, and has none to make). Nothing is written: a
+/// start reads it with its other files, and makes one ([`make_host_key`]) only once nothing can
+/// refuse the start any more. A file that exists but doesn't open as a host key is an error:
+/// replacing it would invalidate every token handed out.
+pub(crate) fn load_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Result<bool, crate::at_rest::Unread> {
+    if path == ":memory:" {
+        return Ok(false);
+    }
+    let Some(bytes) = crate::at_rest::read(keys, std::path::Path::new(path), HOST_KEY_ROLE)? else { return Ok(true) };
+    let key = <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| format!("{path:?} is not a host key (32 bytes)"))?;
+    match *HOST_KEY.get_or_init(|| key) == key {
+        true => Ok(false),
+        false => Err("the host key was already loaded".into()),
+    }
+}
+
+/// Write this process's host key at `path` (owner-only), where [`load_host_key`] found none: the
+/// one a token was made under already, if any was.
+pub(crate) fn make_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Result<(), String> {
+    let key = HOST_KEY.get_or_init(random_key);
+    crate::at_rest::write_private(keys, std::path::Path::new(path), crate::at_rest::SERVER, HOST_KEY_ROLE, key).map_err(|e| format!("could not write {path:?}: {e}"))
 }
 
 /// The resume token for waiting point `name` of run `run_id` (hex): the first 128 bits of a

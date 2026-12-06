@@ -1189,20 +1189,6 @@ fn serve(args: Vec<String>) {
     data_limits.max_connections_total = bounds::max_connections_total();
     data_limits.connections = Arc::new(tokio::sync::Semaphore::new(data_limits.max_connections_total));
     let policy = Arc::new(Policy::load(&policy_at).unwrap_or_else(|e| refuse_to_start(e.for_the_admin().to_string())));
-    let dotenv_path = dotenv_arg.clone().map(std::path::PathBuf::from);
-    let sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let secrets = Arc::new(SecretStore::open(&secrets_arg, Arc::clone(&keys), sources).unwrap_or_else(|e| refuse_to_start(e)));
-    {
-        // References are read again every minute: a value changed or revoked where it is kept
-        // reaches the runs without a restart.
-        let secrets = Arc::clone(&secrets);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(secret_sources::REFRESH);
-                secrets.refresh();
-            }
-        });
-    }
     // The folders an admin bound (folders.rs): never the server's own files, nor what holds them.
     let mut own = server_files(
         &[&store_arg, &deployments_arg, &flows_arg, &policy_arg, &secrets_arg, &folders_arg, &databases_arg, &mails_arg, &feeds_arg, &queues_arg, &accounts_arg, &host_key_arg],
@@ -1220,32 +1206,46 @@ fn serve(args: Vec<String>) {
         let access = bindings::beside(Path::new(&accounts_arg));
         own.extend([bindings::history(&access), access]);
     }
-    let folders =folders::Folders::open(&folders_arg, &own).unwrap_or_else(|e| refuse_to_start(e));
-    // The databases an admin bound (databases.rs), beside them: a Postgres or MySQL one's
-    // connection is fetched from the environment and dotenv file a secret's source is.
-    let db_sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_databases(databases::Databases::open(&databases_arg, &own).unwrap_or_else(|e| refuse_to_start(e)).with_sources(db_sources));
-    // And the mail resources (mails.rs): a server's URL with its login is read as a database's is.
-    let mail_sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_mails(mails::Mails::open(&mails_arg).unwrap_or_else(|e| refuse_to_start(e)).with_sources(mail_sources));
-    // And the feeds (feeds.rs): a feed's URL and headers are read as a mail server's are.
-    let feed_sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_feeds(feeds::Feeds::open(&feeds_arg).unwrap_or_else(|e| refuse_to_start(e)).with_sources(feed_sources));
-    // And the queues (queues.rs): a queue's URL with its key is read as a feed's is.
-    let queue_sources = secret_sources::Sources::new(dotenv_path).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_queues(queues::Queues::open(&queues_arg).unwrap_or_else(|e| refuse_to_start(e)).with_sources(queue_sources));
+    // Every file of the server's own is opened, then the list of flows loaded, before anything is
+    // written, sent or started: a start either may refuse has changed nothing (persist.rs `opened`).
+    let files = persist::Files {
+        secrets: &secrets_arg,
+        folders: &folders_arg,
+        databases: &databases_arg,
+        mails: &mails_arg,
+        feeds: &feeds_arg,
+        queues: &queues_arg,
+        host_key: &host_key_arg,
+        accounts: &accounts_arg,
+        flows: &flows_at,
+        deployments: &deployments_at,
+        dotenv: dotenv_arg.clone().map(std::path::PathBuf::from),
+        apart: &own,
+        keys: &keys,
+    };
+    // Whether the server before stopped with every line on disk (the third value): after a crash,
+    // a run may have been cut off between its commit and its line, and each deployment it left a
+    // state says so.
+    let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
+    let secrets = Arc::new(opened.secrets);
+    {
+        // References are read again every minute: a value changed or revoked where it is kept
+        // reaches the runs without a restart.
+        let secrets = Arc::clone(&secrets);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(secret_sources::REFRESH);
+                secrets.refresh();
+            }
+        });
+    }
     // The lines flows write to their logs, in a folder beside the deployments file (logs.rs).
-    let folders = folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
+    let folders = opened.folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
     // The texts of files runs read are kept beside the content store (blobs.rs).
     let folders = Arc::new(if store_arg == ":memory:" { folders } else { folders.with_blobs(blobs::Blobs::at(Path::new(&store_arg).join("blobs"))) });
-    durable::load_host_key(&host_key_arg, &keys).unwrap_or_else(|e| refuse_to_start(e));
-    // Whether the server before stopped with every line on disk: after a crash, a run may have
-    // been cut off between its commit and its line, and each deployment it left a state says so.
-    let stopped_cleanly = stopping::stopped_cleanly(&deployments_at);
-    let mut initial_deployments = load_deployments(&deployments_at, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
     let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stopped_cleanly);
-    let flows = Mutex::new(load_flows(&flows_at).unwrap_or_else(|e| refuse_to_start(e)));
-    let proposals = proposals::Proposals::beside(&flows_at).unwrap_or_else(|e| refuse_to_start(e));
+    let flows = Mutex::new(opened.flows);
+    let proposals = opened.proposals;
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));
     if ended_cut_off {
         let _ = persist_deployments(&deployments_at, &deployments);
@@ -1289,7 +1289,8 @@ fn serve(args: Vec<String>) {
     let port = bound.port();
     // Everyone signs in (access.rs); a new server first needs its admin, set up with the code
     // it prints here.
-    let accounts = Arc::new(accounts::Accounts::open(&accounts_arg).unwrap_or_else(|e| refuse_to_start(e)));
+    let accounts = Arc::new(opened.accounts);
+    accounts.find_provider();
     // The tags each flow is deployed with, for a binding on a tag to cover it (bindings.rs).
     for (slug, dep) in deployments.lock().unwrap().iter() {
         accounts.set_tags(slug, dep.server.as_ref().map(|s| s.tags.as_slice()).unwrap_or_default());
