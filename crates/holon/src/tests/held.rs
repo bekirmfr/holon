@@ -87,6 +87,23 @@ fn under_a_key_missing(state: &AppState, hash: &Hash) {
     std::fs::write(file, crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
 }
 
+/// The store's value `hash` packed, its own file gone, and the pack whole but its index sealed
+/// under a version of the server's key the keys don't have: what a sweep after a rotation leaves
+/// for an older key file to find.
+fn packed_under_a_key_missing(state: &AppState, hash: &Hash) {
+    let file = state.store.2.dir().unwrap().join(crate::at_rest::keys().name(hash));
+    let plain = crate::at_rest::keys().open_file(holon_host::role::VALUE, &std::fs::read(&file).unwrap()).unwrap().to_vec();
+    let packs = state.store.2.packs().unwrap();
+    assert_eq!(packs.pack(&[(*hash, plain)]).unwrap(), 1);
+    std::fs::remove_file(file).unwrap();
+    let pack = std::fs::read_dir(state.store.2.dir().unwrap().join("packs")).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "pack")).unwrap();
+    let whole = std::fs::read(&pack).unwrap();
+    // A pack ends with where its sealed index begins, and its mark (holon-host's packs.rs).
+    let (body, end) = whole.split_at(whole.len() - 16);
+    let index_at = u64::from_le_bytes(end[..8].try_into().unwrap()) as usize;
+    std::fs::write(pack, [&body[..index_at], &crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER), end].concat()).unwrap();
+}
+
 /// Every file that is one deployment's own beside the deployments file, with its bytes: its run
 /// log, its sealed segments, its events, its state head.
 fn its_files(state: &AppState, slug: &str) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -242,6 +259,17 @@ const DAMAGES: &[Damage] = &[
         under_a_key_missing(state, &hash);
         "saved with a key".to_string()
     }, false, true),
+    // The same value packed by a sweep after the rotation: the pack doesn't open as the store
+    // does, and the store can't say which value it held. Still the key file's to mend.
+    ("a value of its state is in a pack under a server key the key file doesn't have", |state, _, slug| {
+        let hash = {
+            let table = state.deployments.lock().unwrap();
+            let live = table[slug].state.as_ref().unwrap().state.lock().unwrap();
+            *live.hash_of("hits").unwrap()
+        };
+        packed_under_a_key_missing(state, &hash);
+        "saved with a key".to_string()
+    }, false, true),
     ("its unit's file is under a server key the key file doesn't have", |state, dir, slug| {
         std::fs::write(unit_file(dir, state, slug), crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
         "saved with a key".to_string()
@@ -312,6 +340,9 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
 
         // The server starts: the healthy one as it was, the damaged one held, saying why and where.
         let start = |state: &mut AppState| {
+            // The stopped server's store goes with it before the folder is opened again: its
+            // packs are read as a start reads them, not as that server left them in memory.
+            state.store = SharedStore::new(Box::new(holon_host::MemStore::new()));
             state.store = store_at(&dir);
             let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
             // As after a crash: every step a start takes with what it loaded.

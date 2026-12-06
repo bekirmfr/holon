@@ -310,9 +310,21 @@ impl Unreadable {
     }
 }
 
-/// Whether `e` (a [`LineSeal::open_file`]'s) is [`Unreadable::key_missing`].
+/// Whether `e` is, or was caused by (its sources, as far as they go), a
+/// [`LineSeal::open_file`]'s [`Unreadable::key_missing`]: a file opened now, or one that didn't
+/// open earlier and is why this failed (a pack of the store's, read once as the store opens).
 pub(crate) fn key_missing_in(e: &std::io::Error) -> bool {
-    e.get_ref().and_then(|i| i.downcast_ref::<Unreadable>()).is_some_and(Unreadable::key_missing)
+    let mut at: Option<&(dyn std::error::Error + 'static)> = e.get_ref().map(|inner| inner as _);
+    while let Some(e) = at {
+        if let Some(unreadable) = e.downcast_ref::<Unreadable>() {
+            return unreadable.key_missing();
+        }
+        at = match e.downcast_ref::<std::io::Error>() {
+            Some(io) => io.get_ref().map(|inner| inner as _),
+            None => e.source(),
+        };
+    }
+    false
 }
 
 /// What whoever made keys.json be written (a rotation, a forget, a scope made) is told when it

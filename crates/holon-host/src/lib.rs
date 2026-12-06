@@ -822,10 +822,32 @@ impl FileStore {
         match self.packs.unreadable().first() {
             None => Ok(None),
             Some((pack, why)) => {
-                let e = io::Error::other(format!("the value {} isn't in a file it could read, and may be in a pack it couldn't read as it opened: {why}", holon_core::hex(key)));
+                let said = format!("the value {} isn't in a file it could read, and may be in a pack it couldn't read as it opened: {why}", holon_core::hex(key));
+                let e = io::Error::other(MayBePacked { said, why: std::sync::Arc::clone(why) });
                 Err(StoreError::Io(self.at_rest.failed(pack, e)))
             }
         }
+    }
+}
+
+/// A value not found while a pack couldn't be read as the store opened: what is said of it, and
+/// that pack's own error as its source, so `AtRest::failed` reads the same kind from it that it
+/// reads from an error of a file opened now.
+#[derive(Debug)]
+struct MayBePacked {
+    said: String,
+    why: std::sync::Arc<io::Error>,
+}
+
+impl std::fmt::Display for MayBePacked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl std::error::Error for MayBePacked {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.why)
     }
 }
 

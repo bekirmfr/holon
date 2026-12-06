@@ -98,8 +98,9 @@ pub struct Packs {
     kept: RwLock<Kept>,
     blocks: Mutex<VecDeque<Inflated>>,
     /// The packs found that couldn't be read as they opened, and why: left as they are, their
-    /// values missing from the store until one is restored.
-    unreadable: Vec<(PathBuf, String)>,
+    /// values missing from the store until one is restored. The error itself, not its words:
+    /// what reads its kind (a server telling a key missing from a pack damaged) still can.
+    unreadable: Vec<(PathBuf, Arc<io::Error>)>,
 }
 
 /// The packs of each values folder this process opened, so the store reading values and the
@@ -129,7 +130,7 @@ impl Packs {
         // a pack is that can't be read: its values aren't taken as none (release audit R92).
         let listed = crate::listed(fs::read_dir(&dir)).unwrap_or_else(|e| {
             eprintln!("holon: the store's packs in {} can't be listed, their values are missing from the store until they can: {e}", dir.display());
-            unreadable.push((dir.clone(), e.to_string()));
+            unreadable.push((dir.clone(), Arc::new(e)));
             Vec::new()
         });
         {
@@ -143,7 +144,7 @@ impl Packs {
                     Ok(read) => read,
                     Err(e) => {
                         eprintln!("holon: the pack {} can't be read, its values are missing from the store until it is restored: {e}", path.display());
-                        unreadable.push((path, e.to_string()));
+                        unreadable.push((path, Arc::new(e)));
                         continue;
                     }
                 };
@@ -165,7 +166,7 @@ impl Packs {
     }
 
     /// The packs that couldn't be read as they opened, and why.
-    pub fn unreadable(&self) -> &[(PathBuf, String)] {
+    pub fn unreadable(&self) -> &[(PathBuf, Arc<io::Error>)] {
         &self.unreadable
     }
 
