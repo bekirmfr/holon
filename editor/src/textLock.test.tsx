@@ -584,10 +584,13 @@ describe("a request given up is not met by the same limit again", () => {
     const { seen } = await opened();
     // The floor alone would give it up at once.
     compiler.LIMITS.hangMinMs = 1;
+    // Each kind of request was seen to take 60 ms at this size, so each is expected to
+    // (compileTimes.ts) and is given 600 ms.
+    const times = await import("./compileTimes");
+    for (const op of ["compile", "check", "whole", "print"]) times.recordMs(op, LOUDER.length, 60, null);
     try {
       await typed(seen, LOUDER);
-      // No request is expected to take under 50 ms (compileTimes.ts), so each is given 500 ms:
-      // answered within that, long after the floor, it is taken.
+      // Answered within that, long after the floor, it is taken.
       await drain();
       expect(seen.pane!.locked).toBe(false);
     } finally {

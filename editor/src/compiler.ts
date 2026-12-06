@@ -172,7 +172,8 @@ type Job = {
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
   startedAt: number | null;
-  predictedMs: number;
+  /** How long it is expected to take; null when nothing seen says (compileTimes.ts). */
+  predictedMs: number | null;
   settled: boolean;
   /** Where its answer is kept, when not under its own key. */
   keepAs?: (value: unknown) => void;
@@ -250,7 +251,7 @@ function kept(key: string): { value: unknown } | undefined {
 }
 
 // ── what the indicator reads ────────────────────────────────────────────────────────────────
-export type Running = { id: number; label: string; flow: string | null; op: WorkerAsk["op"]; startedAt: number; predictedMs: number; size: number };
+export type Running = { id: number; label: string; flow: string | null; op: WorkerAsk["op"]; startedAt: number; predictedMs: number | null; size: number };
 export type CompilerState = { running: Running[]; waiting: number };
 let state: CompilerState = { running: [], waiting: 0 };
 const listeners = new Set<() => void>();
@@ -413,9 +414,9 @@ function pump(lane: Lane) {
     job.predictedMs = predictMs(job.ask.op, job.size, job.flow);
     workerOf(lane).postMessage({ id: job.id, ask: job.ask });
     unwatch(lane);
-    // Never past `hangMaxMs` at the first try: an estimate out by far (700 minutes was shown for a
-    // large canvas's writing, 2026-12-06) must not turn the limit off.
-    lane.watch = later(() => gaveUp(lane, job), Math.min(LIMITS.hangMaxMs, Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * job.predictedMs)) * (patience.get(patienceKey(job)) ?? 1));
+    // Never past `hangMaxMs` at the first try, whatever is predicted; with no prediction, the
+    // floor.
+    lane.watch = later(() => gaveUp(lane, job), Math.min(LIMITS.hangMaxMs, Math.max(LIMITS.hangMinMs, LIMITS.hangTimes * (job.predictedMs ?? 0))) * (patience.get(patienceKey(job)) ?? 1));
   }
   // The long lane's worker is not kept for nobody.
   if (lane.idle) clearTimeout(lane.idle);
@@ -442,8 +443,8 @@ function drop(job: Job) {
     return;
   }
   if (lane.running === job) {
-    const left = job.predictedMs - (performance.now() - job.startedAt!);
-    if (job.key !== null && left > 0 && left < LET_END_MS) return; // about to end: its result is kept
+    const left = job.predictedMs === null ? null : job.predictedMs - (performance.now() - job.startedAt!);
+    if (job.key !== null && left !== null && left > 0 && left < LET_END_MS) return; // about to end: its result is kept
     lane.running = null;
     unwatch(lane);
     end(lane);
@@ -491,7 +492,7 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     });
     // One dropped with nobody waiting is not an error anyone must catch.
     promise.catch(() => undefined);
-    job = { id: nextId++, lane, ask, key, label: opts.label ?? ask.op, flow: opts.flow ?? null, size, priority: opts.priority ?? 0, waiters: 1, promise, resolve, reject, startedAt: null, predictedMs: 0, settled: false, keepAs };
+    job = { id: nextId++, lane, ask, key, label: opts.label ?? ask.op, flow: opts.flow ?? null, size, priority: opts.priority ?? 0, waiters: 1, promise, resolve, reject, startedAt: null, predictedMs: null, settled: false, keepAs };
     if (key !== null) inflight.set(key, job);
     const l = lanes[lane];
     l.queue.push(job);

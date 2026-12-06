@@ -35,13 +35,16 @@ export function Compiling() {
   }, [running?.id]);
   if (!running) return null;
   const elapsed = Math.max(0, now - running.startedAt);
-  if (elapsed < SHOW_AFTER_MS && running.predictedMs < 2 * SHOW_AFTER_MS) return null;
+  if (elapsed < SHOW_AFTER_MS && (running.predictedMs === null || running.predictedMs < 2 * SHOW_AFTER_MS)) return null;
   const { fraction, leftMs, over } = progressOf(elapsed, running.predictedMs);
-  const left = over || leftMs === null ? WORDS.over : WORDS.left(about(leftMs));
+  // Nothing seen says how long this takes (compileTimes.ts): the bar moves without filling, and
+  // no time left is said, nor that it is taking longer than usual.
+  const unknown = fraction === null;
+  const left = unknown ? "" : over || leftMs === null ? WORDS.over : WORDS.left(about(leftMs));
   const more = state.waiting > 0 ? WORDS.waiting(state.waiting) : "";
   const bar = (
-    <div className="hl-compiling__track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-label={titleOf(running)} title={WORDS.estimate}>
-      <div className={over ? "hl-compiling__fill hl-compiling__fill--over" : "hl-compiling__fill"} style={{ transform: `scaleX(${fraction.toFixed(3)})` }} />
+    <div className="hl-compiling__track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={unknown ? undefined : Math.round(fraction * 100)} aria-label={titleOf(running)} title={unknown ? undefined : WORDS.estimate}>
+      <div className={over || unknown ? "hl-compiling__fill hl-compiling__fill--over" : "hl-compiling__fill"} style={{ transform: `scaleX(${(fraction ?? 1).toFixed(3)})` }} />
     </div>
   );
   return (
@@ -50,10 +53,12 @@ export function Compiling() {
         <span className="hl-compiling__title">{titleOf(running)}…</span>
       </div>
       {bar}
-      <div className="hl-compiling__left">
-        {left}
-        {more && <span className="hl-compiling__more"> · {more}</span>}
-      </div>
+      {(left || more) && (
+        <div className="hl-compiling__left">
+          {left}
+          {more && <span className="hl-compiling__more">{left ? " · " : ""}{more}</span>}
+        </div>
+      )}
     </div>
   );
 }
