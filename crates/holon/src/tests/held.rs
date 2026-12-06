@@ -255,6 +255,19 @@ const DAMAGES: &[Damage] = &[
     }, true, true),
 ];
 
+/// A kind of file that is a deployment's own: what it is, where it is, and words only the
+/// sentence of its cost has.
+type Cost = (&'static str, fn(&AppState, &str) -> PathBuf, &'static str);
+
+/// What moving away a file of a deployment's own costs, one row per kind of file: the file, and
+/// words only its own sentence has. A message that says to move a file away says what that one
+/// costs and no other's; one that doesn't (its record, the store, a key missing) says none.
+const COSTS: &[Cost] = &[
+    ("its saved state", head_file, "starts again with nothing saved"),
+    ("its run log", log_file, "its next run is numbered 0 again"),
+    ("its events", |state, slug| log_file(state, slug).with_extension("events.jsonl"), "Its history no longer shows"),
+];
+
 /// **Guards:** `persist::load_deployments` loads each deployment on its own (`load_one`) and holds
 /// the one whose own files don't load (`Held`), through the start's own steps
 /// (`persist::made_ready`); `persist_deployments` writes a held one's record back as read;
@@ -266,7 +279,11 @@ const DAMAGES: &[Damage] = &[
 /// overwrite it"). What the refusal was for is kept another way: the damaged one is never
 /// overwritten because nothing of it is opened, and the others run.
 ///
-/// **Break:** have `load_deployments` return a `load_one` error as it used to (every row fails:
+/// And whoever is told to move a file away is told, with it, what moving that file costs
+/// (`persist::Own::moved_away`, by `COSTS`): each kind of file its own sentence.
+///
+/// **Break:** give `Own::Runs` the state's sentence, or drop the cost from `Problem::said`; or
+/// have `load_deployments` return a `load_one` error as it used to (every row fails:
 /// the server doesn't start); or let `grants::recheck` run on a held deployment (a policy reload
 /// resumes it); or leave `none_held` out of the sweep (it removes what the held one's log names);
 /// or drop the router's `refuse_change` (a secret set or a grant changed is answered 200); or the
@@ -274,6 +291,7 @@ const DAMAGES: &[Damage] = &[
 /// (a move failing partway leaves its log aside and its record in place).
 #[test]
 fn one_deployments_damaged_files_hold_it_and_no_other() {
+    let costs_said = std::cell::RefCell::new(BTreeSet::new());
     for (what, damage, deploys_again, unit_reads) in DAMAGES {
         let dir = unique_temp_path("held");
         let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
@@ -311,6 +329,13 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             assert!(why.contains("holon remove broken"), "{what}: its message doesn't say how to remove it: {why}");
             // A key missing is mended by the key file: moving its file aside loses what it holds.
             assert!(!what.contains("key") || (why.contains("key file") && !why.contains("move away")), "{what}: {why}");
+            // Told to move a file away, it is told what moving that file costs, and no other's.
+            let said: Vec<&str> = COSTS.iter().filter(|(_, _, cost)| why.contains(cost)).map(|c| c.0).collect();
+            let due: Vec<&str> = COSTS.iter().filter(|(_, file, _)| why.contains("move away") && names == file(state, "broken").display().to_string()).map(|c| c.0).collect();
+            assert_eq!(said, due, "{what}: {why}");
+            assert_eq!(why.contains("move away"), due.len() == 1, "{what}: told to move away a file with no cost said: {why}");
+            assert_eq!(why.contains("If you move it away, \"broken\""), due.len() == 1, "{what}: {why}");
+            costs_said.borrow_mut().extend(said);
         };
         held(&state);
         assert_eq!(data_call(&state, "other", "GET", "/hit", "").1, "hit 3", "{what}: the other serves, from its state");
@@ -459,6 +484,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+    assert_eq!(costs_said.into_inner().len(), COSTS.len(), "a kind of file whose cost no row of the table was told");
 }
 
 /// **Guards:** the other way out of a hold: the file fixed or moved aside, and the server started

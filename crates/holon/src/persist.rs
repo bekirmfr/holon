@@ -325,6 +325,42 @@ struct Problem {
     /// version of which scope), where `what` says it in plainer words: for the server's own
     /// output as it starts, not for what a person reads of the deployment.
     detail: Option<String>,
+    /// Which file of its own `fix` says to move away, if it says so: what that costs is said
+    /// with it ([`Own::moved_away`]).
+    moving_away: Option<Own>,
+}
+
+/// A file (or folder) that is one deployment's own, which a person can move away to get it
+/// running again: each at a cost of its own, said beside the advice so nobody finds it out after.
+#[derive(Clone, Copy)]
+enum Own {
+    /// Its state head: what names the state it saved.
+    State,
+    /// Its run log, with its folder of sealed segments.
+    Runs,
+    /// Its events: what was done to it (deployed, paused, restored) and by whom.
+    Changes,
+}
+
+impl Own {
+    /// What `slug` has and has lost once this is moved away and the server started. Each was
+    /// done to a deployment with runs and state before it was worded: its state
+    /// moved away, a later `holon verify` fails at the next run; its run log, its next run is
+    /// numbered 0 and the check ends incomplete; its events, the check passes and `holon history`
+    /// begins at the move.
+    fn moved_away(self, slug: &str) -> String {
+        match self {
+            Own::State => format!(
+                "If you move it away, \"{slug}\" starts again with nothing saved. Its past runs are kept, but a later check of them (holon verify) will fail at the first run after the move."
+            ),
+            Own::Runs => format!(
+                "If you move it away, \"{slug}\" keeps what it saved, but its past runs are gone from the lists, its next run is numbered 0 again, and a later check of its runs (holon verify) will say they are incomplete."
+            ),
+            Own::Changes => format!(
+                "If you move it away, \"{slug}\" keeps what it saved and its runs. Its history no longer shows what happened to it before, such as when it was deployed and by whom."
+            ),
+        }
+    }
 }
 
 /// What the server holds for every deployment, and each one's load asks of it in turn: what tells
@@ -346,9 +382,16 @@ impl Shared {
 }
 
 impl Problem {
-    /// A problem found once the store had the deployment's unit, in a file or folder of its own.
-    fn new(what: impl Into<String>, at: impl std::fmt::Display) -> Problem {
-        Problem { what: what.into(), fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None, detail: None }
+    /// A problem found once the store had the deployment's unit, mended as [`Problem::fixed_by`]
+    /// says.
+    fn new(what: impl Into<String>) -> Problem {
+        Problem { what: what.into(), fix: String::new(), had: &[Shared::Code], lacked: None, detail: None, moving_away: None }
+    }
+
+    /// A problem found in a file or folder of its own, `own`, `at` this place: repaired or moved
+    /// away, at the cost moving that one away has.
+    fn in_its_own(what: impl Into<String>, own: Own, at: impl std::fmt::Display) -> Problem {
+        Problem { fix: format!("repair or move away {at}"), moving_away: Some(own), ..Problem::new(what) }
     }
 
     /// What was `found` when something of its own, whole, is sealed under a key `keys.json`
@@ -365,18 +408,19 @@ impl Problem {
             had: &[Shared::Code],
             lacked: Some(Shared::Keys),
             detail: Some(found),
+            moving_away: None,
         }
     }
 
-    /// [`Problem::for_a_key`] if `key_missing`, else [`Problem::new`]: the one rule every reader
-    /// of something of a deployment's own goes by.
-    fn found(what: String, at: impl std::fmt::Display, key_missing: bool) -> Problem {
-        if key_missing { Problem::for_a_key(what) } else { Problem::new(what, at) }
+    /// [`Problem::for_a_key`] if `key_missing`, else [`Problem::in_its_own`]: the one rule every
+    /// reader of something of a deployment's own goes by.
+    fn found(what: String, own: Own, at: impl std::fmt::Display, key_missing: bool) -> Problem {
+        if key_missing { Problem::for_a_key(what) } else { Problem::in_its_own(what, own, at) }
     }
 
     /// The same, fixed another way than by repairing or moving away a file of its own.
     fn fixed_by(self, fix: String) -> Problem {
-        Problem { fix, ..self }
+        Problem { fix, moving_away: None, ..self }
     }
 
     /// The same, found before the store was asked for its unit.
@@ -391,8 +435,9 @@ impl Problem {
 
     /// What its deployment says while it is held.
     fn said(&self, slug: &str) -> String {
+        let cost = self.moving_away.map(|own| format!(" {}", own.moved_away(slug))).unwrap_or_default();
         format!(
-            "Paused: {}. Holon will not read or write anything of \"{slug}\" until this is fixed. To fix it, {} and restart the server. To remove it instead, run: holon remove {slug}",
+            "Paused: {}. Holon will not read or write anything of \"{slug}\" until this is fixed. To fix it, {} and restart the server.{cost} To remove it instead, run: holon remove {slug}",
             self.what, self.fix
         )
     }
@@ -617,9 +662,9 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
     let in_record = || format!("repair its record in {}", file.display());
     {
         let record: DeploymentRecord =
-            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})"), "").fixed_by(in_record()).before_its_code())?;
+            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})")).fixed_by(in_record()).before_its_code())?;
         let Some(unit_hash) = parse_hash(&record.unit) else {
-            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit), "").fixed_by(in_record()).before_its_code());
+            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit)).fixed_by(in_record()).before_its_code());
         };
         // A unit this server doesn't run (core's `validate` refuses it: deployed before a rule it
         // breaks) isn't served: it is loaded paused, saying why, with no handler, its record, runs
@@ -629,10 +674,10 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             Err(crate::units::Closure::Store(e)) if crate::at_rest::key_missing_in_store(&e) => {
                 return Err(Problem::for_a_key(format!("its code can't be read from the storage folder ({e:?})")));
             }
-            Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
+            Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})")).fixed_by(format!("repair {}", in_store()))),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
-                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit), "").fixed_by(code_back()).for_want_of_its_code());
+                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit)).fixed_by(code_back()).for_want_of_its_code());
                 };
                 // A deployment from before every flow was a server (one run by an interval or by
                 // hand, with no handler) isn't loaded: nothing would start it now (Holon is in
@@ -643,7 +688,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                         eprintln!("holon: deployment {slug:?} isn't loaded: it has no route, clock, file handler or action, so nothing would start a run. Deploy it again with one.");
                         return Ok(None);
                     }
-                    Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
+                    Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})")).fixed_by(format!("repair {}", in_store()))),
                 };
                 (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None)
             }
@@ -684,16 +729,16 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Moved aside, it starts with an empty state: what a person does when the state is lost.
         let head_at = || head.as_deref().map_or_else(String::new, |h| h.display().to_string());
         let named = match head.as_deref() {
-            Some(h) => read_state_head(h).map_err(|e| Problem::found(format!("its saved state can't be read ({e})"), head_at(), e.key_missing))?,
+            Some(h) => read_state_head(h).map_err(|e| Problem::found(format!("its saved state can't be read ({e})"), Own::State, head_at(), e.key_missing))?,
             None => None,
         };
         let state = match named {
             Some(hex) => {
                 let refs = crate::restore::snapshot_refs(&hex, store)
-                    .map_err(|e| Problem::found(format!("its saved state is missing from the storage folder ({e})"), head_at(), e.key_missing))?;
+                    .map_err(|e| Problem::found(format!("its saved state is missing from the storage folder ({e})"), Own::State, head_at(), e.key_missing))?;
                 let state = State::load(&refs, store).map_err(|e| {
                     let key_missing = matches!(&e, holon_host::LoadError::Store(e) if crate::at_rest::key_missing_in_store(e));
-                    Problem::found(format!("its saved state can't be read from the storage folder ({e:?})"), head_at(), key_missing)
+                    Problem::found(format!("its saved state can't be read from the storage folder ({e:?})"), Own::State, head_at(), key_missing)
                 })?;
                 Some(Arc::new(claims::StateCell::kept_at(state, head)))
             }
@@ -727,12 +772,12 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         let events = crate::events::Events::for_deployment(path, &record.slug);
         if let Some(why) = events.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
-            return Err(Problem::found(format!("its events can't be read ({why})"), at, events.refused_for_a_key()));
+            return Err(Problem::found(format!("its events can't be read ({why})"), Own::Changes, at, events.refused_for_a_key()));
         }
         let mut log = Log::for_deployment(path, &record.slug);
         if let Some(why) = log.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| format!("{} (with its folder of sealed segments, {})", f.display(), f.with_extension("sealed").display()));
-            return Err(Problem::found(format!("its run log can't be read ({why})"), at, log.is_refused_for_a_key()));
+            return Err(Problem::found(format!("its run log can't be read ({why})"), Own::Runs, at, log.is_refused_for_a_key()));
         }
         println!("loaded deployment {:?} from {file:?} (triggers: {triggers:?})", record.slug);
         // Writing what it lets go of to the backup from its first run, as a new deployment's does
