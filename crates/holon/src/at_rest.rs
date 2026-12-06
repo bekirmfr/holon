@@ -1689,6 +1689,9 @@ pub(crate) struct Unread {
     /// The file that didn't open, and the role it is sealed for: which of the server's own it
     /// is ([`OWN_FILES`]). None for what isn't a file read here (a value of the store's).
     pub(crate) file: Option<(String, PathBuf)>,
+    /// Whether `said` is a start's whole refusal, what to do about it included
+    /// ([`Unread::whole`]): nothing is said after it.
+    pub(crate) whole: bool,
 }
 
 /// Each file of the server's own that a start reads (not one deployment's), by the role it (or
@@ -1718,6 +1721,11 @@ impl Unread {
         Unread { said: format!("{what} {}", self.said), ..self }
     }
 
+    /// A start's whole refusal: what happened and what to do, with nothing to add.
+    pub(crate) fn whole(said: String) -> Unread {
+        Unread { whole: true, ..said.into() }
+    }
+
     /// If a file didn't open for being whole under a key the keys don't have: what a person
     /// calls it, and where it is.
     pub(crate) fn under_a_key_missing(&self) -> Option<(&'static str, &Path)> {
@@ -1740,7 +1748,7 @@ impl From<Unread> for String {
 
 impl From<String> for Unread {
     fn from(said: String) -> Unread {
-        Unread { said, key_missing: false, file: None }
+        Unread { said, key_missing: false, file: None, whole: false }
     }
 }
 
@@ -1757,6 +1765,7 @@ pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zer
             said: crate::failing::Failed::reason(format!("{}: {e}", crate::failing::FILE_UNREAD), format!("{}: {e}", path.display())).said(),
             key_missing: e.key_missing(),
             file: Some((role.to_string(), path.to_path_buf())),
+            whole: false,
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         // disk's error, where and why on stderr already.

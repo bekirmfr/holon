@@ -4901,7 +4901,7 @@ fn unloadable_records_are_an_error_and_state_always_survives_a_restart() {
     crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, format!("[{missing}]").as_bytes()).unwrap();
     let on_disk = std::fs::read(&path).unwrap();
     let refused = load_deployments(&Place::parse(&path), &state.store, &state.policy()).err().expect("refused, not skipped");
-    assert!(refused.starts_with(persist::WRONG_STORE), "{refused}");
+    assert!(refused.said.starts_with(persist::WRONG_STORE), "{refused}");
     assert_eq!(std::fs::read(&path).unwrap(), on_disk, "file left as it was");
     {
         let contents = r#"[{"slug":"bad","unit":"not-hex","trigger_count":0,"error_count":0}]"#;
@@ -5018,7 +5018,7 @@ fn every_table_opens_only_sealed_and_only_as_itself() {
     type Opens<'a> = Box<dyn Fn(&str) -> Result<(), crate::at_rest::Unread> + 'a>;
     let access = serde_json::to_vec(&crate::bindings::Document::default()).unwrap();
     let tables: Vec<(&str, &str, &[u8], Opens)> = vec![
-        ("deployments", role::DEPLOYMENTS, b"[]", Box::new(|p| load_deployments(&Place::parse(p), &state.store, &state.policy()).map(|_| ()).map_err(Into::into))),
+        ("deployments", role::DEPLOYMENTS, b"[]", Box::new(|p| load_deployments(&Place::parse(p), &state.store, &state.policy()).map(|_| ()))),
         ("flows", role::FLOWS, b"[]", Box::new(|p| load_flows(&Place::parse(p)).map(|_| ()))),
         ("flow proposals", role::FLOW_PROPOSALS, b"[]", Box::new(|p| crate::proposals::Proposals::beside(&Place::parse(&Path::new(p).with_file_name("flows.json").to_string_lossy())).map(|_| ()))),
         ("folders", role::FOLDERS, b"{}", Box::new(|p| crate::folders::Folders::open(p, &[]).map(|_| ()))),

@@ -479,7 +479,7 @@ pub(crate) fn load_deployments(
     path: &Place,
     store: &SharedStore,
     policy: &Policy,
-) -> Result<BTreeMap<String, Deployment>, String> {
+) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
     let mut loaded = BTreeMap::new();
     let Some(file) = path.at() else { return Ok(loaded) };
 
@@ -487,8 +487,8 @@ pub(crate) fn load_deployments(
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(loaded),
         // The same key file's fault as when it opens none of the flows, found one file sooner.
-        Err(e) if e.key_missing => return Err(refused_start(&e).0),
-        Err(e) => return Err(e.said),
+        Err(e) if e.key_missing => return Err(crate::at_rest::Unread::whole(refused_start(&e).0)),
+        Err(e) => return Err(e),
     };
     // Each record as the file has it: one this server can't read is held with the rest of what
     // is its own, not the end of them all.
@@ -509,10 +509,10 @@ pub(crate) fn load_deployments(
         // A record is held by its name: one with none (or another's) can't be, and a start
         // without it would let the next save drop it.
         let Some(slug) = raw.get("slug").and_then(|s| s.as_str()).filter(|s| is_valid_slug(s)).map(str::to_string) else {
-            return Err(format!("{file:?} holds a deployment's record with no name to hold it by"));
+            return Err(format!("{file:?} holds a deployment's record with no name to hold it by").into());
         };
         if loaded.contains_key(&slug) {
-            return Err(format!("{file:?} holds two records of deployment {slug:?}"));
+            return Err(format!("{file:?} holds two records of deployment {slug:?}").into());
         }
         match load_one(path, file, store, policy, &slug, &raw) {
             Ok(Some(dep)) => {
@@ -540,7 +540,7 @@ pub(crate) fn load_deployments(
     // well, which counts its keys as there).
     for (i, shared) in Shared::ASKED.iter().enumerate() {
         if lacked[i] > 0 && had[i] == 0 {
-            return Err(not_started(*shared, lacked[i], store, file));
+            return Err(crate::at_rest::Unread::whole(not_started(*shared, lacked[i], store, file)));
         }
     }
     for line in said {
@@ -585,25 +585,22 @@ fn not_opened(what: &str, file: &std::path::Path) -> String {
     )
 }
 
-/// What a start that `e` ends says, and the line after it: the one place the advice is picked.
-/// A file whole under a key the key file doesn't have is the key file's to mend, whichever file
-/// it is (by the kind `e` carries, never its words): it is never said to be fixed or moved
-/// aside, which would lose what it holds (every account, every secret).
-pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, &'static str) {
+/// What a start that `e` ends says, and the line after it, if there is one: the one place the
+/// advice is picked, by the kind `e` carries, never its words. A file whole under a key the key
+/// file doesn't have is the key file's to mend, whichever file it is: it is never said to be
+/// fixed or moved aside, which would lose what it holds (every account, every secret). That
+/// refusal, and one for what the server holds for all its flows (`Unread::whole`), opens with
+/// "The server did not start:" and says what to do: no line follows it.
+pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, Option<&'static str>) {
     if let Some((what, file)) = e.under_a_key_missing() {
-        return (not_opened(what, file), "refusing to start");
+        return (not_opened(what, file), None);
     }
-    let then = if e.said.starts_with(DID_NOT_START) {
-        // No file to fix: what to do is in the refusal itself.
-        "refusing to start"
-    } else {
-        "refusing to start rather than overwrite it — fix the file or move it aside"
-    };
-    (e.said.clone(), then)
+    (e.said.clone(), (!e.whole).then_some("refusing to start rather than overwrite it — fix the file or move it aside"))
 }
 
 /// How every refusal of a start for what the server holds for all its deployments begins: what
 /// to do is in the refusal itself, there being no file of a deployment's to fix (main.rs).
+#[cfg(test)]
 pub(crate) const DID_NOT_START: &str = "The server did not start: ";
 
 /// How the refusal of a start on a store with none of the deployments' units begins.

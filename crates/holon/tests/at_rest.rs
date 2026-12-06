@@ -944,7 +944,7 @@ const OUTSIDE: &[(&str, &str)] = &[
 const PURE: &[(&[&str], &str)] = &[
     (&["deployment", "deployment_of", "role::state_head", "role::segment", "role::batch", "role::export"], "a scope's or a role's name, made from a slug or a path"),
     (
-        &["seen_held", "key_missing_in", "key_missing_in_store", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt", "Unread::fmt", "Unread::from", "Unread::about", "Unread::under_a_key_missing", "String::from"],
+        &["seen_held", "key_missing_in", "key_missing_in_store", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt", "Unread::fmt", "Unread::from", "Unread::about", "Unread::whole", "Unread::under_a_key_missing", "String::from"],
         "words, or which error one is",
     ),
     (&["StoreKeys::failed"], "a store's error made into what whoever asked may be told (failing::Failed): nothing read or written"),

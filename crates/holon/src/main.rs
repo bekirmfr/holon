@@ -1099,7 +1099,9 @@ fn serve(args: Vec<String>) {
     fn refuse_to_start(e: impl Into<at_rest::Unread>) -> ! {
         let (said, then) = persist::refused_start(&e.into());
         eprintln!("holon: {said}");
-        eprintln!("holon: {then}");
+        if let Some(then) = then {
+            eprintln!("holon: {then}");
+        }
         std::process::exit(1);
     }
     // The keys everything the server seals is sealed under (at_rest.rs), opened before anything

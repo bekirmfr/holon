@@ -740,9 +740,10 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
         std::fs::create_dir_all(&own).unwrap();
         crate::stopping::mark_stopped(&state.deployments_path).unwrap();
         let mark: PathBuf = state.deployments_path.beside("stopped").unwrap().into();
-        let started = started_in(&own, &state.deployments_path, &state).map_err(|e| e.said);
+        let started = started_in(&own, &state.deployments_path, &state).map_err(|e| persist::refused_start(&e));
         match (started, held) {
-            (Err(refusal), Err(begins)) => {
+            (Err((refusal, then)), Err(begins)) => {
+                assert_eq!(then, None, "{what}: a line follows a refusal that says it all: {refusal}");
                 assert!(std::fs::read_dir(&own).unwrap().next().is_none(), "{what}: a refused start wrote one of the server's own files (a host key)");
                 assert!(mark.exists(), "{what}: a refused start took the mark of the last stop away");
                 assert!(refusal.starts_with(begins) && refusal.starts_with(persist::DID_NOT_START), "{what}: refused for something else: {refusal}");
@@ -768,7 +769,7 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
                     assert_eq!(data_call(&state, slug, "GET", "/hit", "").1, "hit 2", "{what}: {slug}");
                 }
             }
-            (Err(refusal), Ok(_)) => panic!("{what}: the server doesn't start: {refusal}"),
+            (Err((refusal, _)), Ok(_)) => panic!("{what}: the server doesn't start: {refusal}"),
             (Ok(loaded), Err(_)) => panic!("{what}: the server started, {} held", loaded.values().filter(|dep| dep.held.is_some()).count()),
         }
         let at = state.deployments_path.at().unwrap();
@@ -859,6 +860,7 @@ const OWN_FILES: &[OwnFile] = &[
 ///
 /// **Break:** have a loader pass the failure on as its words (`.map_err(|e| format!(…))`), or
 /// `refused_start` pick by the words: that file's row is told to fix it or move it aside. Or
+/// have `refused_start` give a second line for these: each row has a line after its refusal. Or
 /// have `durable::load_host_key` write the key it finds none of: every row but the host key's
 /// finds a host key made. Or load the list of flows before `own_files` in `persist::opened`:
 /// every row but the list's is refused for the list.
@@ -880,7 +882,9 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
         let was = all_of(&dir);
         let refused = started_in(&dir, &list, &state).err().unwrap_or_else(|| panic!("{name}: it was read"));
         let (said, then) = persist::refused_start(&refused);
-        let all = format!("{said} {then}");
+        // It opens with "The server did not start" and says what to do: no line follows it.
+        assert_eq!(then, None, "{name}: a line follows the refusal: {said}");
+        let all = said.clone();
         let called = crate::at_rest::OWN_FILES.iter().find(|(r, _)| r == role).unwrap_or_else(|| panic!("{name}: at_rest::OWN_FILES has no name for it")).1;
         assert!(said.starts_with(persist::WRONG_KEYS), "{name}: refused for something else: {all}");
         assert!(said.to_lowercase().contains(called) && said.contains(&file.display().to_string()), "{name}: it doesn't say which file ({called}): {all}");
@@ -898,6 +902,14 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
     let rows: BTreeSet<&str> = OWN_FILES.iter().map(|row| row.0).collect();
     let named: BTreeSet<&str> = crate::at_rest::OWN_FILES.iter().map(|row| row.0).collect();
     assert_eq!(rows, named, "a file of the server's own with no row here, or a row with no name there");
+    // A file that is damaged itself is another refusal: it keeps the line that says what to do.
+    let dir = PathBuf::from(unique_temp_path("own-files"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("flows.json"), b"not a file of the server's").unwrap();
+    let refused = started_in(&dir, &Place::parse(&dir.join("deployments.json").to_string_lossy()), &state).err().expect("a damaged file is refused");
+    let (said, then) = persist::refused_start(&refused);
+    assert!(!said.starts_with(persist::DID_NOT_START) && then.is_some_and(|then| then.contains("fix the file")), "{said} / {then:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// **Guards:** what the store tells whoever asked for a value it can't open is the same fixed
