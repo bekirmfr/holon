@@ -564,7 +564,7 @@ impl SecretStore {
 
     /// The store at `path`, its values sealed under `keys`. A file that exists but doesn't
     /// parse is an error: starting empty would lose every secret at the next write.
-    pub(crate) fn open(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, String> {
+    pub(crate) fn open(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
         if path == ":memory:" {
             return Ok(SecretStore { keys, ..SecretStore::memory() });
         }
@@ -586,7 +586,7 @@ impl SecretStore {
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("{path:?} is not a valid secrets file: {e}"))?;
         let format = parsed.get("format").and_then(serde_json::Value::as_u64);
         if format != Some(u64::from(FORMAT)) {
-            return Err(format!("{path:?} is secrets format {}, this server reads {FORMAT}", format.map_or("(none)".into(), |f| f.to_string())));
+            return Err(format!("{path:?} is secrets format {}, this server reads {FORMAT}", format.map_or("(none)".into(), |f| f.to_string())).into());
         }
         let file: SecretsFile = serde_json::from_value(parsed).map_err(|e| format!("{path:?} is not a valid secrets file: {e}"))?;
         let salts = file.salts.into_iter().flat_map(|(slug, salts)| salts.into_iter().map(move |s| ((slug.clone(), s.name, s.version, s.print), s.sealed))).collect();
@@ -2310,7 +2310,7 @@ mod tests {
         store.forget("api", None).unwrap();
         assert!(SecretStore::open(&path, Arc::clone(&key), Sources::none()).unwrap().names("api").is_empty());
         std::fs::write(&path, "{not json").unwrap();
-        assert!(SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap().contains("not sealed"));
+        assert!(SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap().said.contains("not sealed"));
     }
 
     /// Guards: each value of a secret has one salt, for as long as the store is kept. Drawn when
@@ -2522,12 +2522,12 @@ mod tests {
         for text in [r#"{"sign-payload": {"signing_key": "sample-signing-key-42"}}"#, r#"{"format": 3, "cipher": "AES-256-GCM", "key_check": "00", "deployments": {}}"#] {
             std::fs::write(&path, text).unwrap();
             let refused = SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap();
-            assert!(refused.contains("not sealed"), "{refused}");
+            assert!(refused.said.contains("not sealed"), "{refused}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "left as it was");
             seal(&key, &path, text.as_bytes());
             let on_disk = std::fs::read(&path).unwrap();
             let refused = SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap();
-            assert!(refused.contains("this server reads 4"), "{refused}");
+            assert!(refused.said.contains("this server reads 4"), "{refused}");
             assert_eq!(std::fs::read(&path).unwrap(), on_disk, "left as it was");
         }
     }

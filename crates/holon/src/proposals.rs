@@ -79,7 +79,7 @@ fn now_ms() -> u64 {
 impl Proposals {
     /// The proposals kept beside the saved flows at `flows_path`, read back. A file that can't be
     /// read is an error: the next write would lose every proposal in it.
-    pub(crate) fn beside(flows_path: &Place) -> Result<Proposals, String> {
+    pub(crate) fn beside(flows_path: &Place) -> Result<Proposals, crate::at_rest::Unread> {
         let path = flows_path.beside("proposals.json").map(PathBuf::from);
         let kept = match &path {
             None => Vec::new(),

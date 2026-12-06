@@ -896,8 +896,6 @@ fn no_writer_under_the_data_folder_bypasses_at_rest() {
 /// each goes through the one named, which does or goes on through another that does (R87).
 const THROUGH: &[(&str, &str)] = &[
     ("read_sealed", "read"),
-    ("read", "read_or_why"),
-    ("read_sealed_or_why", "read_or_why"),
     ("write_table", "write_private"),
     ("write_sealed", "write_private"),
     ("write_sealed_with", "write_private_with"),
@@ -946,7 +944,7 @@ const OUTSIDE: &[(&str, &str)] = &[
 const PURE: &[(&[&str], &str)] = &[
     (&["deployment", "deployment_of", "role::state_head", "role::segment", "role::batch", "role::export"], "a scope's or a role's name, made from a slug or a path"),
     (
-        &["seen_held", "key_missing_in", "key_missing_in_store", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt", "Unread::fmt", "Unread::from", "String::from"],
+        &["seen_held", "key_missing_in", "key_missing_in_store", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt", "Unread::fmt", "Unread::from", "Unread::about", "Unread::under_a_key_missing", "String::from"],
         "words, or which error one is",
     ),
     (&["StoreKeys::failed"], "a store's error made into what whoever asked may be told (failing::Failed): nothing read or written"),
@@ -1159,7 +1157,7 @@ fn every_way_into_at_rest_can_be_made_to_fail() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // The scan reads what it should: the ways that ask, the ones that swallow their error, the
     // store's sealing, and the fault's own left out.
-    for name in ["Keyring::persist", "Keyring::current", "Keyring::version", "write_private", "read_or_why", "read_sealed_in", "LineSeal::append", "Keyring::keep_copy_in", "LineSeal::read_lines", "disk::read_dir"] {
+    for name in ["Keyring::persist", "Keyring::current", "Keyring::version", "write_private", "read", "read_sealed_in", "LineSeal::append", "Keyring::keep_copy_in", "LineSeal::read_lines", "disk::read_dir"] {
         assert!(asks(name), "{name} asks data_folder: the scan doesn't read it");
     }
     for name in ["StoreKeys::seal", "StoreKeys::open", "LineSeal::open", "LineSeal::read_lines", "disk::open"] {

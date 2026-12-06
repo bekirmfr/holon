@@ -628,10 +628,10 @@ impl Bindings {
     /// The access document at `path`, as its newest version says: the history's last version when
     /// the server stopped after keeping it there but before writing the document; none yet if
     /// neither is there.
-    pub(crate) fn open(path: PathBuf) -> Result<Bindings, String> {
+    pub(crate) fn open(path: PathBuf) -> Result<Bindings, crate::at_rest::Unread> {
         // Both sealed under the server's keys (at_rest.rs): the document whole, the history a
         // line at a time.
-        let mut document = match crate::at_rest::read_sealed(&path, crate::at_rest::role::ACCESS).map_err(|e| format!("the access file {e}"))? {
+        let mut document = match crate::at_rest::read_sealed(&path, crate::at_rest::role::ACCESS).map_err(|e| e.about("the access file"))? {
             Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("the access file {path:?}: {e}"))?,
             None => Document::default(),
         };

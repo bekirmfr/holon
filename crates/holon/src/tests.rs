@@ -5015,10 +5015,10 @@ fn state_is_kept_by_reference_and_its_root_survives_a_restart() {
 fn every_table_opens_only_sealed_and_only_as_itself() {
     use crate::at_rest::role;
     let state = test_state();
-    type Opens<'a> = Box<dyn Fn(&str) -> Result<(), String> + 'a>;
+    type Opens<'a> = Box<dyn Fn(&str) -> Result<(), crate::at_rest::Unread> + 'a>;
     let access = serde_json::to_vec(&crate::bindings::Document::default()).unwrap();
     let tables: Vec<(&str, &str, &[u8], Opens)> = vec![
-        ("deployments", role::DEPLOYMENTS, b"[]", Box::new(|p| load_deployments(&Place::parse(p), &state.store, &state.policy()).map(|_| ()))),
+        ("deployments", role::DEPLOYMENTS, b"[]", Box::new(|p| load_deployments(&Place::parse(p), &state.store, &state.policy()).map(|_| ()).map_err(Into::into))),
         ("flows", role::FLOWS, b"[]", Box::new(|p| load_flows(&Place::parse(p)).map(|_| ()))),
         ("flow proposals", role::FLOW_PROPOSALS, b"[]", Box::new(|p| crate::proposals::Proposals::beside(&Place::parse(&Path::new(p).with_file_name("flows.json").to_string_lossy())).map(|_| ()))),
         ("folders", role::FOLDERS, b"{}", Box::new(|p| crate::folders::Folders::open(p, &[]).map(|_| ()))),
@@ -5040,13 +5040,13 @@ fn every_table_opens_only_sealed_and_only_as_itself() {
         opens(path).unwrap_or_else(|e| panic!("{name}: sealed for its role, it opens: {e}"));
         std::fs::write(&file, empty).unwrap();
         let refused = opens(path).expect_err(name);
-        assert!(refused.contains("not sealed"), "{name}, plain: {refused}");
+        assert!(refused.said.contains("not sealed"), "{name}, plain: {refused}");
         assert_eq!(std::fs::read(&file).unwrap(), *empty, "{name}: left as it was");
         let other = if *own == role::FLOWS { role::DEPLOYMENTS } else { role::FLOWS };
         crate::at_rest::write_table(&file, other, empty).unwrap();
         let sealed = std::fs::read(&file).unwrap();
         let refused = opens(path).expect_err(name);
-        assert!(refused.contains("doesn't open"), "{name}, sealed as another table: {refused}");
+        assert!(refused.said.contains("doesn't open"), "{name}, sealed as another table: {refused}");
         assert_eq!(std::fs::read(&file).unwrap(), sealed, "{name}: left as it was");
         // Sealed as itself but not read whole (cut short, or not its shape): refused, not taken as
         // an empty table the next write would put over it, and left as it was.

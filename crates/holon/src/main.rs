@@ -1095,20 +1095,13 @@ fn serve(args: Vec<String>) {
         eprintln!("holon: is another holon running there? Stop it, or pick another address with --at");
         std::process::exit(1);
     });
-    let refuse_to_start = |e: String| -> ! {
-        eprintln!("holon: {e}");
-        // A key missing is fixed by the key file that goes with the data, never by moving the file
-        // aside, which loses what it holds (the run log's runs).
-        if e.contains(at_rest::RESTORE_KEYS) {
-            eprintln!("holon: refusing to start rather than overwrite it — restore the key file that goes with the data");
-        } else if e.starts_with(persist::DID_NOT_START) {
-            // No file to fix: what to do is in the refusal itself.
-            eprintln!("holon: refusing to start");
-        } else {
-            eprintln!("holon: refusing to start rather than overwrite it — fix the file or move it aside");
-        }
+    // What it says, and what to do about it, are picked in one place (`persist::refused_start`).
+    fn refuse_to_start(e: impl Into<at_rest::Unread>) -> ! {
+        let (said, then) = persist::refused_start(&e.into());
+        eprintln!("holon: {said}");
+        eprintln!("holon: {then}");
         std::process::exit(1);
-    };
+    }
     // The keys everything the server seals is sealed under (at_rest.rs), opened before anything
     // that reads what they sealed: `keys.json` in the data folder, its root where --root-key
     // says. A server that keeps nothing keeps them in memory only.

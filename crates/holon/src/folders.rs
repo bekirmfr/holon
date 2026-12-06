@@ -344,7 +344,7 @@ impl Folders {
 
     /// The folders bound in `file` (none yet if it doesn't exist), refusing ever to bind one of
     /// `forbidden` or anything holding it.
-    pub(crate) fn open(file: &str, forbidden: &[PathBuf]) -> Result<Folders, String> {
+    pub(crate) fn open(file: &str, forbidden: &[PathBuf]) -> Result<Folders, crate::at_rest::Unread> {
         let forbidden: Vec<HostPath> = forbidden.iter().map(|p| real(p)).collect();
         if file == ":memory:" {
             return Ok(Folders { forbidden, ..Folders::memory() });

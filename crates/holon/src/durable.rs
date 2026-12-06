@@ -90,12 +90,15 @@ fn random_key() -> [u8; 32] {
     key
 }
 
+/// The role the host key's file is sealed for.
+pub(crate) const HOST_KEY_ROLE: &str = "host key";
+
 /// Read the host key at `path`, or make one and write it there, sealed under the keyring's
 /// `server` scope (owner-only); `":memory:"` keeps a fresh one in memory. Called once, at
 /// startup. A file that exists but doesn't open as a host key is an error: replacing it would
 /// invalidate every token handed out.
-pub(crate) fn load_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Result<(), String> {
-    const ROLE: &str = "host key";
+pub(crate) fn load_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Result<(), crate::at_rest::Unread> {
+    const ROLE: &str = HOST_KEY_ROLE;
     let key = if path == ":memory:" {
         random_key()
     } else {
@@ -109,7 +112,7 @@ pub(crate) fn load_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Resul
             }
         }
     };
-    HOST_KEY.set(key).map_err(|_| "the host key was already loaded".to_string())
+    HOST_KEY.set(key).map_err(|_| "the host key was already loaded".into())
 }
 
 /// The resume token for waiting point `name` of run `run_id` (hex): the first 128 bits of a

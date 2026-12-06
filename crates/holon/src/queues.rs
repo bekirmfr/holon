@@ -259,7 +259,7 @@ impl Queues {
     }
 
     /// The queues bound in `file` (none yet if it doesn't exist), the spool beside it.
-    pub(crate) fn open(file: &str) -> Result<Queues, String> {
+    pub(crate) fn open(file: &str) -> Result<Queues, crate::at_rest::Unread> {
         if file == ":memory:" {
             return Ok(Queues::memory());
         }

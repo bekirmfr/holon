@@ -201,7 +201,7 @@ impl Databases {
 
     /// The databases bound in `file` (none yet if it doesn't exist), refusing ever to bind one in
     /// `forbidden`.
-    pub(crate) fn open(file: &str, forbidden: &[PathBuf]) -> Result<Databases, String> {
+    pub(crate) fn open(file: &str, forbidden: &[PathBuf]) -> Result<Databases, crate::at_rest::Unread> {
         let forbidden: Vec<HostPath> = forbidden.iter().map(|p| real_file(p)).collect();
         if file == ":memory:" {
             return Ok(Databases { forbidden, ..Databases::memory() });

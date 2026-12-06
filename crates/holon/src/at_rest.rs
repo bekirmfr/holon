@@ -1679,10 +1679,6 @@ fn unreadable_of(e: std::io::Error) -> Unreadable {
 /// The file at `path`, sealed for `role`, opened: `Ok(None)` if there is none. A file that
 /// doesn't open says why in holon's own words ([`Unreadable`]: not sealed, sealed for another
 /// role, its key gone), never where: the path goes to stderr (audit R87).
-pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-    read_or_why(keys, path, role).map_err(|e| e.said)
-}
-
 /// Why a file or a value of the server's wasn't read: what whoever asked is told, and whether it
 /// is whole under a key the keys don't have. That is a kind, for what decides what a person does
 /// about it (put back the key file, never move the file away): never read back out of the words.
@@ -1690,6 +1686,43 @@ pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zer
 pub(crate) struct Unread {
     pub(crate) said: String,
     pub(crate) key_missing: bool,
+    /// The file that didn't open, and the role it is sealed for: which of the server's own it
+    /// is ([`OWN_FILES`]). None for what isn't a file read here (a value of the store's).
+    pub(crate) file: Option<(String, PathBuf)>,
+}
+
+/// Each file of the server's own that a start reads (not one deployment's), by the role it is
+/// sealed for, and what a person calls it: the one place its name is written. A start one of
+/// these ends, whole under a key the key file doesn't have, says so by that name
+/// ([`Unread::under_a_key_missing`], `persist::refused_start`).
+pub(crate) const OWN_FILES: &[(&str, &str)] = &[
+    (role::DEPLOYMENTS, "the list of flows"),
+    (role::FLOWS, "the saved flows"),
+    (role::FLOW_PROPOSALS, "the flow proposals"),
+    (role::SECRETS, "the secrets file"),
+    (role::FOLDERS, "the folders file"),
+    (role::DATABASES, "the databases file"),
+    (role::MAILS, "the mailboxes file"),
+    (role::FEEDS, "the feeds file"),
+    (role::QUEUES, "the queues file"),
+    (crate::durable::HOST_KEY_ROLE, "the host key"),
+    (role::ACCOUNTS, "the accounts file"),
+    (role::ACCESS, "the access file"),
+    (role::ACCESS_PROPOSALS, "the access proposals"),
+];
+
+impl Unread {
+    /// The same, said of `what` ("the accounts file"): its kind and its file kept.
+    pub(crate) fn about(self, what: &str) -> Unread {
+        Unread { said: format!("{what} {}", self.said), ..self }
+    }
+
+    /// If a file didn't open for being whole under a key the keys don't have: what a person
+    /// calls it, and where it is.
+    pub(crate) fn under_a_key_missing(&self) -> Option<(&'static str, &Path)> {
+        let (role, path) = self.file.as_ref().filter(|_| self.key_missing)?;
+        Some((OWN_FILES.iter().find(|(r, _)| r == role).map_or("one of the server's files", |(_, name)| name), path))
+    }
 }
 
 impl std::fmt::Display for Unread {
@@ -1706,7 +1739,7 @@ impl From<Unread> for String {
 
 impl From<String> for Unread {
     fn from(said: String) -> Unread {
-        Unread { said, key_missing: false }
+        Unread { said, key_missing: false, file: None }
     }
 }
 
@@ -1716,12 +1749,13 @@ impl From<&str> for Unread {
     }
 }
 
-/// [`read`], saying which kind of failure it was.
-pub(crate) fn read_or_why(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
+/// It says which kind of failure it was ([`Unread`]), beside the words.
+pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
     match disk::read(path) {
         Ok(bytes) => keys.open_file(role, &bytes).map(Some).map_err(|e| Unread {
             said: crate::failing::Failed::reason(format!("{}: {e}", crate::failing::FILE_UNREAD), format!("{}: {e}", path.display())).said(),
             key_missing: e.key_missing(),
+            file: Some((role.to_string(), path.to_path_buf())),
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         // disk's error, where and why on stderr already.
@@ -2101,13 +2135,8 @@ pub(crate) fn write_sealed_with(path: &Path, scope: &str, role: &str, fill: impl
 
 /// The file at `path` sealed for `role`, opened under the server's keyring: `Ok(None)` if there
 /// is none; an error if it doesn't open (a plain one where a sealed one belongs included).
-pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
     read(keys(), path, role)
-}
-
-/// [`read_sealed`], saying which kind of failure it was ([`Unread`]).
-pub(crate) fn read_sealed_or_why(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
-    read_or_why(keys(), path, role)
 }
 
 /// [`read_sealed`], refused unless it was sealed under `scope` ([`Keyring::open_file_in`]): for a

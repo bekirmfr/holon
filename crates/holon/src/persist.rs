@@ -237,7 +237,7 @@ pub(crate) fn write_state_head(head: &std::path::Path, hex: &str) -> std::io::Re
 /// doesn't open (a plain one, another deployment's, or damaged).
 pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, crate::at_rest::Unread> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let opened = crate::at_rest::read_sealed_or_why(head, &crate::at_rest::role::state_head(&slug))?;
+    let opened = crate::at_rest::read_sealed(head, &crate::at_rest::role::state_head(&slug))?;
     opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()).into())).transpose()
 }
 
@@ -483,11 +483,11 @@ pub(crate) fn load_deployments(
     let mut loaded = BTreeMap::new();
     let Some(file) = path.at() else { return Ok(loaded) };
 
-    let bytes = match crate::at_rest::read_sealed_or_why(file, crate::at_rest::role::DEPLOYMENTS) {
+    let bytes = match crate::at_rest::read_sealed(file, crate::at_rest::role::DEPLOYMENTS) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => return Ok(loaded),
         // The same key file's fault as when it opens none of the flows, found one file sooner.
-        Err(e) if e.key_missing => return Err(list_not_opened(file)),
+        Err(e) if e.key_missing => return Err(refused_start(&e).0),
         Err(e) => return Err(e.said),
     };
     // Each record as the file has it: one this server can't read is held with the rest of what
@@ -571,15 +571,38 @@ fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPa
     }
 }
 
-/// What a start is refused with when the list of flows itself is whole under a key the key file
-/// doesn't have: the wrong key file's refusal ([`not_started`]), said of the list.
-fn list_not_opened(file: &HostPath) -> String {
+/// What a start is refused with when a file of the server's own (`what`, at `file`) is whole
+/// under a key the key file doesn't have: the wrong key file's refusal ([`not_started`]), said
+/// of that file. The one place it is worded, whichever file it is.
+fn not_opened(what: &str, file: &std::path::Path) -> String {
+    let mut what = what.to_string();
+    what[..1].make_ascii_uppercase();
     format!(
-        "{WRONG_KEYS}. The list of flows ({}) can't be opened with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
+        "{WRONG_KEYS}. {what} ({}) can't be opened with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
         file.display(),
         crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string()),
         crate::at_rest::BACKUP_KEYS
     )
+}
+
+/// What a start that `e` ends says, and the line after it: the one place the advice is picked.
+/// A file whole under a key the key file doesn't have is the key file's to mend, whichever file
+/// it is (by the kind `e` carries, never its words): it is never said to be fixed or moved
+/// aside, which would lose what it holds (every account, every secret).
+pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, &'static str) {
+    if let Some((what, file)) = e.under_a_key_missing() {
+        return (not_opened(what, file), "refusing to start");
+    }
+    let then = if e.said.contains(crate::at_rest::RESTORE_KEYS) {
+        // A line of a file read as lines (the access history): the same key file's fault.
+        "refusing to start rather than overwrite it — restore the key file that goes with the data"
+    } else if e.said.starts_with(DID_NOT_START) {
+        // No file to fix: what to do is in the refusal itself.
+        "refusing to start"
+    } else {
+        "refusing to start rather than overwrite it — fix the file or move it aside"
+    };
+    (e.said.clone(), then)
 }
 
 /// How every refusal of a start for what the server holds for all its deployments begins: what
@@ -937,7 +960,7 @@ pub(crate) fn persist_flows(path: &Place, flows: &BTreeMap<String, FlowRecord>) 
 /// server refuses to start, for the same reason as `load_deployments`: the next save would
 /// overwrite every flow with the empty table. A record whose name fails `is_valid_slug` is an
 /// `Err` too, for the same reason.
-pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, String> {
+pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, crate::at_rest::Unread> {
     let Some(path) = path.at() else { return Ok(BTreeMap::new()) };
     let Some(bytes) = crate::at_rest::read_sealed(path, crate::at_rest::role::FLOWS)? else { return Ok(BTreeMap::new()) };
     let records: Vec<FlowRecord> =
@@ -946,7 +969,7 @@ pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, S
     for record in records {
         if !is_valid_slug(&record.name) {
             // Skipping it would let the next save drop it; refuse instead, like a parse error.
-            return Err(format!("{path:?} has a flow with an invalid name: {:?}", record.name));
+            return Err(format!("{path:?} has a flow with an invalid name: {:?}", record.name).into());
         }
         loaded.insert(record.name.clone(), record);
     }

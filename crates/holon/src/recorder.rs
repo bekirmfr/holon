@@ -3856,7 +3856,7 @@ mod tests {
         // The access history: a version under a missing key is an error, never passed over.
         let access = dir.join("access.json");
         append(&crate::bindings::history(&access), &(line_of_missing_key(None) + "\n"));
-        let said = crate::bindings::Bindings::open(access).err().unwrap_or_default();
+        let said = crate::bindings::Bindings::open(access).err().map(String::from).unwrap_or_default();
         assert!(said.contains("version 999"), "{said}");
         let _ = std::fs::remove_dir_all(&dir);
     }

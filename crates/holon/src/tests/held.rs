@@ -773,35 +773,65 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
     }
 }
 
-/// **Guards:** a start whose list of flows is whole under a key the key file doesn't have is
-/// refused as the wrong key file is (`persist::WRONG_KEYS`, by the kind `at_rest::Unread` carries),
-/// naming the list and the key file; what it says to do is put the key file back, never to fix or
-/// move anything; and the list is left as it was.
+/// A file of the server's own that a start reads: the role it is sealed for, the file's name
+/// beside `dir`, and how the start reads it there (`state`: a server's, for what a reader asks).
+type OwnFile = (&'static str, &'static str, fn(&AppState, &Path) -> Result<(), crate::at_rest::Unread>);
+
+/// Every one of them (`at_rest::OWN_FILES` names each: the test says so), read as `main` reads it.
+const OWN_FILES: &[OwnFile] = &[
+    (crate::at_rest::role::DEPLOYMENTS, "deployments.json", |state, p| load_deployments(&Place::parse(&p.to_string_lossy()), &state.store, &state.policy()).map(|_| ()).map_err(Into::into)),
+    (crate::at_rest::role::FLOWS, "flows.json", |_, p| load_flows(&Place::parse(&p.to_string_lossy())).map(|_| ())),
+    (crate::at_rest::role::FLOW_PROPOSALS, "flows.proposals.json", |_, p| crate::proposals::Proposals::beside(&Place::parse(&p.with_file_name("flows.json").to_string_lossy())).map(|_| ())),
+    (crate::at_rest::role::SECRETS, "secrets.json", |_, p| crate::secrets::SecretStore::open(&p.to_string_lossy(), Arc::clone(crate::at_rest::keys()), crate::secret_sources::Sources::none()).map(|_| ())),
+    (crate::at_rest::role::FOLDERS, "folders.json", |_, p| crate::folders::Folders::open(&p.to_string_lossy(), &[]).map(|_| ())),
+    (crate::at_rest::role::DATABASES, "databases.json", |_, p| crate::databases::Databases::open(&p.to_string_lossy(), &[]).map(|_| ())),
+    (crate::at_rest::role::MAILS, "mails.json", |_, p| crate::mails::Mails::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::at_rest::role::FEEDS, "feeds.json", |_, p| crate::feeds::Feeds::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::at_rest::role::QUEUES, "queues.json", |_, p| crate::queues::Queues::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::durable::HOST_KEY_ROLE, "host.key", |_, p| crate::durable::load_host_key(&p.to_string_lossy(), crate::at_rest::keys())),
+    (crate::at_rest::role::ACCOUNTS, "accounts.json", |_, p| crate::accounts::Accounts::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::at_rest::role::ACCESS, "access.json", |_, p| crate::bindings::Bindings::open(p.to_path_buf()).map(|_| ())),
+    (crate::at_rest::role::ACCESS_PROPOSALS, "access.proposals.json", |_, p| crate::access_proposals::Proposals::open(p.to_path_buf()).map(|_| ())),
+];
+
+/// **Guards:** a file of the server's own that the key file can't open (whole, under a key it
+/// doesn't have) ends the start as the wrong key file does: what the start says
+/// (`persist::refused_start`, which `main` prints) names that file and the key file, says to put
+/// the right key file back, and never to fix the file or move it aside; and the file is left as
+/// it was. One row per file a start reads, each read as `main` reads it; every file
+/// `at_rest::OWN_FILES` names has its row.
 ///
-/// **Why:** the list is under the server's own key, as each state head and the store are. With
-/// that key rotated and an older key file put in place, the start said to "fix the file or move
-/// it aside": moved aside, every flow is gone from the server.
+/// **Why:** each is under the server's own key. With that key rotated and an older key file put
+/// in place, the start said to "fix the file or move it aside": moved aside, every flow, account
+/// or secret is gone from the server.
 ///
-/// **Break:** have `load_deployments` pass a key missing on as any other failure of the file
-/// (`Err(e.said)`): the refusal isn't the wrong key file's.
+/// **Break:** have a loader pass the failure on as its words (`.map_err(|e| format!(…))`), or
+/// `refused_start` pick by the words: that file's row is told to fix it or move it aside.
 #[test]
-fn a_list_of_flows_the_key_file_cant_open_refuses_the_start_as_the_wrong_key_file() {
-    let dir = unique_temp_path("held-list");
-    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
-    deploy_plain_text(&state, &flow("first"));
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+fn a_file_of_the_servers_own_the_key_file_cant_open_is_never_said_to_be_fixed_or_moved_aside() {
+    let dir = PathBuf::from(unique_temp_path("own-files"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = test_state();
     let under = crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER);
-    std::fs::write(deployments_file(&state), &under).unwrap();
-    let said = load_deployments(&state.deployments_path, &store_at(&dir), &state.policy()).err().expect("it started");
-    assert!(said.starts_with(persist::WRONG_KEYS), "refused for something else: {said}");
-    assert!(said.contains(&deployments_file(&state)) && said.contains("key file"), "{said}");
-    assert!(!said.contains("away") && !said.contains("aside") && !said.contains("version"), "{said}");
-    assert!(std::fs::read(deployments_file(&state)).unwrap() == under, "the file was written");
-    let at = state.deployments_path.at().unwrap();
-    let _ = std::fs::remove_file(at);
-    for folder in ["logs", "state", "arrivals"] {
-        let _ = std::fs::remove_dir_all(at.with_extension(folder));
+    for (role, name, read) in OWN_FILES {
+        let file = dir.join(name);
+        std::fs::write(&file, &under).unwrap();
+        let refused = read(&state, &file).err().unwrap_or_else(|| panic!("{name}: it was read"));
+        let (said, then) = persist::refused_start(&refused);
+        let all = format!("{said} {then}");
+        let called = crate::at_rest::OWN_FILES.iter().find(|(r, _)| r == role).unwrap_or_else(|| panic!("{name}: at_rest::OWN_FILES has no name for it")).1;
+        assert!(said.starts_with(persist::WRONG_KEYS), "{name}: refused for something else: {all}");
+        assert!(said.to_lowercase().contains(called) && said.contains(&file.display().to_string()), "{name}: it doesn't say which file ({called}): {all}");
+        assert!(said.contains("Put back the right key file"), "{name}: {all}");
+        for never in ["fix the file", "aside", "away", "version"] {
+            assert!(!all.contains(never), "{name}: it says {never:?}: {all}");
+        }
+        assert!(std::fs::read(&file).unwrap() == under, "{name}: the file was written");
+        std::fs::remove_file(&file).unwrap();
     }
+    let rows: BTreeSet<&str> = OWN_FILES.iter().map(|row| row.0).collect();
+    let named: BTreeSet<&str> = crate::at_rest::OWN_FILES.iter().map(|row| row.0).collect();
+    assert_eq!(rows, named, "a file of the server's own with no row here, or a row with no name there");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

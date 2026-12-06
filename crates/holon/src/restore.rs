@@ -46,7 +46,7 @@ fn snapshot_record(state: &State) -> Value {
 /// The references a snapshot (`save_snapshot`) holds, key → value hash.
 pub(crate) fn snapshot_refs(hex: &str, store: &SharedStore) -> Result<BTreeMap<String, Hash>, crate::at_rest::Unread> {
     let hash = parse_hash(hex).ok_or("its snapshot isn't a hash")?;
-    let Some(Value::Record(refs)) = store.get_value(&hash).map_err(|e| crate::at_rest::Unread { key_missing: crate::at_rest::key_missing_in_store(&e), said: format!("{e:?}") })? else {
+    let Some(Value::Record(refs)) = store.get_value(&hash).map_err(|e| crate::at_rest::Unread { key_missing: crate::at_rest::key_missing_in_store(&e), said: format!("{e:?}"), file: None })? else {
         return Err("its snapshot isn't in the store (as its run ended, the store couldn't keep it: its line names it, by its hash)".into());
     };
     refs.into_iter()
