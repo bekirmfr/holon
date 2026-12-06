@@ -56,6 +56,8 @@ export const WORDS = {
   /** The compiler failed on it: not the code's fault. Beside it, a button (`again`) asks again. */
   heldFailed: "The graph is locked until your code has been checked.",
   again: "Try again",
+  /** Beside both: what was typed and not taken is let go, the code is the one taken last. */
+  back: "Back to the working code",
   notDrawn: (why: string) => `Your code could not be shown on the graph: ${why}. The graph still shows the last working version.`,
 };
 

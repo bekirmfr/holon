@@ -21,7 +21,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
 import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { linter, lintGutter } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
@@ -346,7 +346,7 @@ const theme = (dark: boolean) => EditorView.theme(
 
 /** What the command palette (`:12`, `:fmt`), the bar's Format, Problems (a mistake's line, at
  *  `at` in it) and the statement graph (a row picked: its mark) ask of the text pane. */
-export type TextAsk = { do: "line"; line: number; at?: number } | { do: "format" } | { do: "select"; from: number; to: number };
+export type TextAsk = { do: "line"; line: number; at?: number } | { do: "format" } | { do: "select"; from: number; to: number } | { do: "back"; text: string };
 
 /** Ask the open text pane to go to a line or format; false when no pane is open to take it. */
 export function askText(ask: TextAsk): boolean {
@@ -376,6 +376,7 @@ export function TextPane({
   deployed = false,
   onEdit,
   onRetry,
+  onBack,
   linked: link = NOTHING_LINKED,
   onCursor,
   onInspect,
@@ -395,6 +396,8 @@ export function TextPane({
   onEdit: (text: string, formatted: boolean) => void;
   /** Given when the compiler failed on what was typed: asks it again (a button in the status). */
   onRetry?: () => void;
+  /** Given when what was typed was not taken: lets it go, for the text taken last. */
+  onBack?: () => void;
   /** What the canvas links to the text: the ranges of what is picked there, and the run. */
   linked?: TextLinked;
   /** Where the cursor moved to, by the person (an offset), and where its selection starts. */
@@ -503,6 +506,14 @@ export function TextPane({
         format(v, (ok) => setFormatError(ok ? "" : "it has a mistake: fix it, then format"));
         return;
       }
+      // Back to the text taken last (useTextPane's `back`): not an edit of the person's (nothing
+      // is asked for it), but a step of the pane's own history, alone: one undo brings what was
+      // typed back, as an edit.
+      if (ask.do === "back") {
+        setFormatError("");
+        if (v.state.doc.toString() !== ask.text) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ask.text }, annotations: [outside.of(true), isolateHistory.of("full")] });
+        return;
+      }
       // A row picked: its mark selected and in view, the focus left where it is (on the row, so
       // Enter opens it).
       if (ask.do === "select") {
@@ -577,6 +588,11 @@ export function TextPane({
           {onRetry && !formatError ? (
             <button className="hl-text__button hl-text__again" onClick={onRetry}>
               {WORDS.again}
+            </button>
+          ) : null}
+          {onBack ? (
+            <button className="hl-text__button hl-text__again" onClick={onBack}>
+              {WORDS.back}
             </button>
           ) : null}
         </div>

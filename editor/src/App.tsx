@@ -1682,6 +1682,11 @@ function Canvas({
                 {WORDS.again}
               </button>
             )}
+            {textPane.back && (
+              <button className="hl-text__button hl-behind__again" onClick={textPane.back}>
+                {WORDS.back}
+              </button>
+            )}
           </div>
         )}
         {nodes.length === 0 && !candidate && page === "canvas" && !atStatements && (

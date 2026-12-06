@@ -29,7 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import type { Edge } from "@xyflow/react";
 import type { Evaluator, WValue } from "./holon";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
-import type { TextLinked, TextNote } from "./TextPane";
+import { askText, type TextLinked, type TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
 import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
 import { andThen, BACKGROUND, CompilerFailed, doneWith, requestChecked, requestCompiled, requestVerdict, stoppedSaid, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
@@ -203,6 +203,8 @@ export function useTextPane({
   const untakenNow = useRef(untaken);
   untakenNow.current = untaken;
   const [held, setHeld] = useState<null | "mistake" | "failed">(null);
+  /** Counted up to have the text written from the canvas again (`back`, on a canvas that moved). */
+  const [rewrite, setRewrite] = useState(0);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
   // text typed for it before comes back.
@@ -238,7 +240,7 @@ export function useTextPane({
     };
     // Only a new canvas (or opening) writes the text; the text's own fields follow from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text.open, viewing, key]);
+  }, [text.open, viewing, key, rewrite]);
 
   // What was typed, compiled after a pause, off the page's thread: the canvas it stands for, with
   // what it didn't touch where it was. The latest text wins: a compile of an earlier one still
@@ -383,11 +385,16 @@ export function useTextPane({
     [syncedAsk, take, settle],
   );
 
+  /** Per tab: whether the text taken last was a typed one (kept with the flow as its source) when
+   *  the typing on it began; `back` puts that back with the text. */
+  const typedBefore = useRef(new Map<number | string, boolean>());
   const onEdit = useCallback(
     (typed: string, formatted: boolean) => {
       // The canvas is being written as text: the text takes no edit meanwhile (the editor is
       // read only then; held here too, whatever reaches it).
       if (writingNow.current) return;
+      const was = now.current.flow.text;
+      if (!notTaken(was)) typedBefore.current.set(tabId, was.typed);
       newest.current = typed;
       setHeld(null);
       setText((t) => ({ ...t, value: typed, typed: true }));
@@ -397,7 +404,7 @@ export function useTextPane({
       if (formatted) apply(typed);
       else timer.current = setTimeout(() => apply(typed), PAUSE_MS);
     },
-    [apply, setText],
+    [apply, setText, tabId],
   );
   // Another tab, or View: what was typed here and not yet taken is not carried there. It stays
   // in its tab as typed, and the flow as it last compiled. Back on its tab it is asked again: it
@@ -421,6 +428,29 @@ export function useTextPane({
     const t = now.current.flow.text;
     if (aheadNow.current === false && !writingNow.current && notTaken(t)) apply(t.value!);
   }, [apply]);
+
+  /** The text not taken is let go: the pane holds the text taken last again, and the canvas is
+   *  free. Nothing is asked of the compiler (that text is the canvas's already), so it is a way
+   *  out where the compiler fails too. With the pane open the text goes back as a change of its
+   *  own (TextPane's "back"): one undo there brings what was typed back, and the lock with it.
+   *  Only where there is a text taken to go back to: a pane that never held one is emptied by
+   *  hand. */
+  const back = useCallback(() => {
+    const t = now.current.flow.text;
+    if (aheadNow.current !== false || writingNow.current || !notTaken(t) || t.synced === null) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    settle();
+    setStatus("");
+    setHeld(null);
+    newest.current = t.synced;
+    askText({ do: "back", text: t.synced });
+    // Not known (it should be): kept as a typed one, so that nothing typed earlier is dropped at a save.
+    const kept = typedBefore.current.get(tabId) ?? true;
+    setText((x) => ({ ...x, value: x.synced, typed: kept }));
+    // A canvas changed all the same while it was locked: its text is written again.
+    if (t.key !== now.current.key) setRewrite((n) => n + 1);
+  }, [settle, setText, tabId]);
 
   // In view mode: the deployed version's text, read only: the text it was kept as, which its
   // canvas is compiled from (so its compile is the one already had); a canvas that keeps none is
@@ -572,6 +602,9 @@ export function useTextPane({
      *  or the compiler failed on it (then `retry` asks again); null while it is worked on. */
     held: !viewing && ahead === false && untaken ? held : null,
     retry,
+    /** Lets the text not taken go, for the text taken last; undefined where there is nothing to
+     *  let go, or no text taken to go back to. */
+    back: !viewing && ahead === false && untaken && held && text.synced !== null ? back : undefined,
     toggle,
     revealNode,
     pane: {
@@ -583,6 +616,8 @@ export function useTextPane({
       onEdit,
       /** The compiler failed on what was typed: asks it again. */
       onRetry: !viewing && ahead === false && untaken && held === "failed" ? retry : undefined,
+      /** What was typed and not taken is let go: back to the text taken last. */
+      onBack: !viewing && ahead === false && untaken && held && text.synced !== null ? back : undefined,
       linked,
       onCursor,
       status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : writing ? WORDS.writing : untaken && held && status ? `${status} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : status,
