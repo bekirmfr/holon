@@ -774,24 +774,26 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
 }
 
 /// A file of the server's own that a start reads: the role it is sealed for, the file's name
-/// beside `dir`, and how the start reads it there (`state`: a server's, for what a reader asks).
-type OwnFile = (&'static str, &'static str, fn(&AppState, &Path) -> Result<(), crate::at_rest::Unread>);
+/// beside `dir`, whether it is sealed whole (not a line at a time), and how the start reads it
+/// there (`state`: a server's, for what a reader asks).
+type OwnFile = (&'static str, &'static str, bool, fn(&AppState, &Path) -> Result<(), crate::at_rest::Unread>);
 
 /// Every one of them (`at_rest::OWN_FILES` names each: the test says so), read as `main` reads it.
 const OWN_FILES: &[OwnFile] = &[
-    (crate::at_rest::role::DEPLOYMENTS, "deployments.json", |state, p| load_deployments(&Place::parse(&p.to_string_lossy()), &state.store, &state.policy()).map(|_| ()).map_err(Into::into)),
-    (crate::at_rest::role::FLOWS, "flows.json", |_, p| load_flows(&Place::parse(&p.to_string_lossy())).map(|_| ())),
-    (crate::at_rest::role::FLOW_PROPOSALS, "flows.proposals.json", |_, p| crate::proposals::Proposals::beside(&Place::parse(&p.with_file_name("flows.json").to_string_lossy())).map(|_| ())),
-    (crate::at_rest::role::SECRETS, "secrets.json", |_, p| crate::secrets::SecretStore::open(&p.to_string_lossy(), Arc::clone(crate::at_rest::keys()), crate::secret_sources::Sources::none()).map(|_| ())),
-    (crate::at_rest::role::FOLDERS, "folders.json", |_, p| crate::folders::Folders::open(&p.to_string_lossy(), &[]).map(|_| ())),
-    (crate::at_rest::role::DATABASES, "databases.json", |_, p| crate::databases::Databases::open(&p.to_string_lossy(), &[]).map(|_| ())),
-    (crate::at_rest::role::MAILS, "mails.json", |_, p| crate::mails::Mails::open(&p.to_string_lossy()).map(|_| ())),
-    (crate::at_rest::role::FEEDS, "feeds.json", |_, p| crate::feeds::Feeds::open(&p.to_string_lossy()).map(|_| ())),
-    (crate::at_rest::role::QUEUES, "queues.json", |_, p| crate::queues::Queues::open(&p.to_string_lossy()).map(|_| ())),
-    (crate::durable::HOST_KEY_ROLE, "host.key", |_, p| crate::durable::load_host_key(&p.to_string_lossy(), crate::at_rest::keys())),
-    (crate::at_rest::role::ACCOUNTS, "accounts.json", |_, p| crate::accounts::Accounts::open(&p.to_string_lossy()).map(|_| ())),
-    (crate::at_rest::role::ACCESS, "access.json", |_, p| crate::bindings::Bindings::open(p.to_path_buf()).map(|_| ())),
-    (crate::at_rest::role::ACCESS_PROPOSALS, "access.proposals.json", |_, p| crate::access_proposals::Proposals::open(p.to_path_buf()).map(|_| ())),
+    (crate::at_rest::role::DEPLOYMENTS, "deployments.json", true, |state, p| load_deployments(&Place::parse(&p.to_string_lossy()), &state.store, &state.policy()).map(|_| ()).map_err(Into::into)),
+    (crate::at_rest::role::FLOWS, "flows.json", true, |_, p| load_flows(&Place::parse(&p.to_string_lossy())).map(|_| ())),
+    (crate::at_rest::role::FLOW_PROPOSALS, "flows.proposals.json", true, |_, p| crate::proposals::Proposals::beside(&Place::parse(&p.with_file_name("flows.json").to_string_lossy())).map(|_| ())),
+    (crate::at_rest::role::SECRETS, "secrets.json", true, |_, p| crate::secrets::SecretStore::open(&p.to_string_lossy(), Arc::clone(crate::at_rest::keys()), crate::secret_sources::Sources::none()).map(|_| ())),
+    (crate::at_rest::role::FOLDERS, "folders.json", true, |_, p| crate::folders::Folders::open(&p.to_string_lossy(), &[]).map(|_| ())),
+    (crate::at_rest::role::DATABASES, "databases.json", true, |_, p| crate::databases::Databases::open(&p.to_string_lossy(), &[]).map(|_| ())),
+    (crate::at_rest::role::MAILS, "mails.json", true, |_, p| crate::mails::Mails::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::at_rest::role::FEEDS, "feeds.json", true, |_, p| crate::feeds::Feeds::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::at_rest::role::QUEUES, "queues.json", true, |_, p| crate::queues::Queues::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::durable::HOST_KEY_ROLE, "host.key", true, |_, p| crate::durable::load_host_key(&p.to_string_lossy(), crate::at_rest::keys())),
+    (crate::at_rest::role::ACCOUNTS, "accounts.json", true, |_, p| crate::accounts::Accounts::open(&p.to_string_lossy()).map(|_| ())),
+    (crate::at_rest::role::ACCESS, "access.json", true, |_, p| crate::bindings::Bindings::open(p.to_path_buf()).map(|_| ())),
+    (crate::at_rest::role::ACCESS_HISTORY, "access.versions.jsonl", false, |_, p| crate::bindings::Bindings::open(p.with_file_name("access.json")).map(|_| ())),
+    (crate::at_rest::role::ACCESS_PROPOSALS, "access.proposals.json", true, |_, p| crate::access_proposals::Proposals::open(p.to_path_buf()).map(|_| ())),
 ];
 
 /// **Guards:** a file of the server's own that the key file can't open (whole, under a key it
@@ -812,8 +814,12 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_is_never_said_to_be_fixed_or
     let dir = PathBuf::from(unique_temp_path("own-files"));
     std::fs::create_dir_all(&dir).unwrap();
     let state = test_state();
-    let under = crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER);
-    for (role, name, read) in OWN_FILES {
+    for (role, name, whole, read) in OWN_FILES {
+        let under = match whole {
+            true => crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER),
+            false => (crate::at_rest::testing::line_of_missing_key(None) + "
+").into_bytes(),
+        };
         let file = dir.join(name);
         std::fs::write(&file, &under).unwrap();
         let refused = read(&state, &file).err().unwrap_or_else(|| panic!("{name}: it was read"));
@@ -823,8 +829,10 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_is_never_said_to_be_fixed_or
         assert!(said.starts_with(persist::WRONG_KEYS), "{name}: refused for something else: {all}");
         assert!(said.to_lowercase().contains(called) && said.contains(&file.display().to_string()), "{name}: it doesn't say which file ({called}): {all}");
         assert!(said.contains("Put back the right key file"), "{name}: {all}");
+        // But for where the file is: a file's own name may hold any word.
+        let words = all.replace(&file.display().to_string(), "");
         for never in ["fix the file", "aside", "away", "version"] {
-            assert!(!all.contains(never), "{name}: it says {never:?}: {all}");
+            assert!(!words.contains(never), "{name}: it says {never:?}: {all}");
         }
         assert!(std::fs::read(&file).unwrap() == under, "{name}: the file was written");
         std::fs::remove_file(&file).unwrap();

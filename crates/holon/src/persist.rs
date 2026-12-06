@@ -593,10 +593,7 @@ pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, &'static str
     if let Some((what, file)) = e.under_a_key_missing() {
         return (not_opened(what, file), "refusing to start");
     }
-    let then = if e.said.contains(crate::at_rest::RESTORE_KEYS) {
-        // A line of a file read as lines (the access history): the same key file's fault.
-        "refusing to start rather than overwrite it — restore the key file that goes with the data"
-    } else if e.said.starts_with(DID_NOT_START) {
+    let then = if e.said.starts_with(DID_NOT_START) {
         // No file to fix: what to do is in the refusal itself.
         "refusing to start"
     } else {

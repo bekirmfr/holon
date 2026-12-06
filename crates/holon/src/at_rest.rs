@@ -1691,8 +1691,8 @@ pub(crate) struct Unread {
     pub(crate) file: Option<(String, PathBuf)>,
 }
 
-/// Each file of the server's own that a start reads (not one deployment's), by the role it is
-/// sealed for, and what a person calls it: the one place its name is written. A start one of
+/// Each file of the server's own that a start reads (not one deployment's), by the role it (or
+/// each line of it) is sealed for, and what a person calls it: the one place its name is written. A start one of
 /// these ends, whole under a key the key file doesn't have, says so by that name
 /// ([`Unread::under_a_key_missing`], `persist::refused_start`).
 pub(crate) const OWN_FILES: &[(&str, &str)] = &[
@@ -1708,6 +1708,7 @@ pub(crate) const OWN_FILES: &[(&str, &str)] = &[
     (crate::durable::HOST_KEY_ROLE, "the host key"),
     (role::ACCOUNTS, "the accounts file"),
     (role::ACCESS, "the access file"),
+    (role::ACCESS_HISTORY, "the access history"),
     (role::ACCESS_PROPOSALS, "the access proposals"),
 ];
 
