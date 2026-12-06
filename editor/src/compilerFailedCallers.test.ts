@@ -46,7 +46,7 @@ const READERS: [string, () => Promise<unknown>][] = [
 describe("a compiler failure while a flow is read is passed on as that", () => {
   for (const [what, read] of READERS) {
     it(what, async () => {
-      fails.with = new CompilerFailed("The editor's compiler could not be started (gone). Reload the page.");
+      fails.with = new CompilerFailed("The editor could not start working on your code (gone). Reload the page.");
       await expect(read()).rejects.toBe(fails.with);
     });
   }

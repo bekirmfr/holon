@@ -25,29 +25,32 @@ export const WORDS = {
   refused: "The graph still shows the last working version.",
   /** Why a large canvas has no unit yet: what it declares is still being worked out. */
   readingCanvas: "Still loading the graph…",
-  // The ones below: drafts, awaiting the owner's approval (2026-12-05). The first five are whole
-  // sentences on their own: they are what a failed compiler's error says wherever it surfaces (a
-  // save, a deploy, a flow opened), and the three after them put one in its place.
+  // The ones below: the owner's (approved 2026-12-06; "the editor", never "the compiler"). The
+  // first five are whole sentences on their own: they are what a failed compiler's error says
+  // wherever it surfaces (a save, a deploy, a flow opened), and the ones after them put one in
+  // its place.
   /** The compiler threw `why` (not about the code: a text refused is an answer). */
-  stopped: (why: string) => `The editor's compiler stopped: ${why}.`,
+  stopped: (why: string) => `The editor stopped while working on your code: ${why}.`,
   /** It gave no answer in time. */
-  tookTooLong: "The editor's compiler gave no answer in time. Try again, or reload the page.",
+  tookTooLong: "The editor took too long to work on your code. Try again, or reload the page.",
   /** Its worker failed while it worked. */
-  workerFailed: (why: string) => `The editor's compiler stopped: its background worker failed (${why}). Reload the page if it happens again.`,
+  workerFailed: (why: string) => `The editor stopped while working on your code (${why}). Reload the page if it happens again.`,
   /** It could not be started. */
-  notLoaded: (why: string) => `The editor's compiler could not be started (${why}). Reload the page.`,
+  notLoaded: (why: string) => `The editor could not start working on your code (${why}). Reload the page.`,
   /** The wasm it loaded is of another version than the page (the server was upgraded under it). */
-  otherVersion: "This page is of another version than its compiler. Reload the page.",
+  otherVersion: "This page is out of date. Reload the page.",
   /** In the text pane, in place of a refusal: `stopped` is one of the five above. */
   failed: (stopped: string) => `${stopped} This is not a mistake in your code. The graph still shows the last working version.`,
   /** The same, where the text's mistakes would be listed. */
   failedProblems: (stopped: string) => `Your code could not be checked. ${stopped} This is not a mistake in your code.`,
   /** The same, where what the graph declares would be read (it can't be deployed meanwhile). */
   failedGraph: (stopped: string) => `The graph could not be loaded. ${stopped}`,
+  /** A save refused because what the graph declares could not be read (shown as a notice). */
+  notSavedGraph: (stopped: string) => `Not saved: the graph could not be loaded. ${stopped}`,
   /** The typed code could not be laid over the graph (an error of the editor's own). */
-  // Drafts, awaiting the owner's approval (2026-12-06, "Keep it locked"): why the graph takes no
-  // edit once the work on typed code ended without the code taken. Said on the graph, and after
-  // the pane's own line.
+  // The owner's (approved 2026-12-06, "Keep it locked"): why the graph takes no edit once the
+  // work on typed code ended without the code taken. Said on the graph, and after the pane's own
+  // line.
   /** The code has a mistake. */
   heldMistake: "The graph is locked until the mistake in your code is fixed.",
   /** The compiler failed on it: not the code's fault. Beside it, a button (`again`) asks again. */

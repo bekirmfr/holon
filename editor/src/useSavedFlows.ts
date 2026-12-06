@@ -4,6 +4,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Edge, Viewport } from "@xyflow/react";
+import { stoppedSaid } from "./compiler";
+import { WORDS } from "./compilingWords";
 import { documentUnits } from "./docUnits";
 import { listFlows, saveFlow, StaleSave, type FlowDocument } from "./server";
 import { savedKeyOf } from "./tabs";
@@ -100,7 +102,7 @@ export function useSavedFlows({
       facts = await derived();
     } catch (e) {
       // Not kept without its layout, saying "saved": what the graph declares could not be read.
-      notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
+      notify(WORDS.notSavedGraph(stoppedSaid(e)), "bad");
       return null;
     }
     const doc: FlowDocument = {

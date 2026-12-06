@@ -493,6 +493,13 @@ async function meets(op: WorkerAsk["op"], way: (typeof WAYS)[number][1]) {
   compiler.LIMITS.hangMinMs = 180_000;
 }
 describe("the compiler itself fails: who waited lets go and says so", () => {
+  // The promise, not the words: each kind says what to do (all but a compiler that threw, whose
+  // own error is what there is to say), and none names the code as the cause.
+  it("each kind of failure says to try again or to reload", () => {
+    for (const [how, , why] of WAYS) if (how !== "the wasm trapped") expect(why(), how).toMatch(/Try again|Reload the page/);
+    for (const [how, , why] of WAYS) expect(WORDS.failed(why()), how).toContain("not a mistake in your code");
+    for (const [how, , why] of WAYS) expect(WORDS.failedProblems(why()), how).toContain("not a mistake in your code");
+  });
   for (const [how, way, why] of WAYS) {
     for (const at of ["compile", "check"] as const) {
       it(`${how}, at the text's ${at === "compile" ? "steps" : "check"}: the canvas shows the flow's own steps, and the pane says the compiler stopped`, async () => {
