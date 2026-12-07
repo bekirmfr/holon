@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.40
+
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
   a message naming the file to fix, while the other flows start as usual. Nothing of it is
   overwritten. The clean-up also no longer deletes a saved state that only its own flow still
@@ -29,6 +31,9 @@
   and wire for each question: the same 23,000-step flow took about a minute to draw. Now its
   steps and wires are looked up through indexes made once, and each handler reads only its own
   wires; it draws in about half a second. What the graph shows is unchanged.
+- **The JSON library is updated.** `serde_json` goes from 1.0.150 to 1.0.157, the release that
+  fixes two faults in how it reads a "raw value" (RUSTSEC-2026-0649, RUSTSEC-2026-0650). Holon's
+  builds don't switch that feature on. Who notices: no one; JSON is read and written as before.
 
 ## 0.1.0-rc.39
 
