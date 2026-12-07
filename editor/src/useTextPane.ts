@@ -258,15 +258,15 @@ export function useTextPane({
     const before = text.typed ? text.value : null;
     setFailedFor((f) => (f?.tab === tabId ? null : f));
     const at = stay;
-    const written = (value: string | null, why = "") => {
+    const written = (value: string | null, why?: string) => {
       // Answered after another tab was shown, before this effect was let go (effects run a
       // moment after the tab is drawn): not that tab's.
       if (stayNow.current !== at) return;
       const dropped = before !== null && value !== null && remembered === undefined ? commentCount(before) - commentCount(value) : 0;
-      const word = value === null ? why : dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "";
+      const word = value === null ? "" : dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "";
       setNotice(word ? { tab: tabId, text: word } : null);
       synced.current = null;
-      setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined }));
+      setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined, cant: value === null ? why : undefined }));
     };
     if (remembered !== undefined) return written(remembered);
     // What is raised here while the request is made ready (a unit the page no longer holds) is
@@ -721,7 +721,7 @@ export function useTextPane({
       onBack: untaken && held && text.synced !== null ? back : undefined,
       linked,
       onCursor,
-      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : stale ? failedFor!.why : older ? WORDS.writing : mine && mine.said ? (untaken && held ? `${mine.said} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : mine.said) : notice !== null && notice.tab === tabId ? notice.text : "",
+      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : stale ? failedFor!.why : older ? WORDS.writing : mine && mine.said ? (untaken && held ? `${mine.said} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : mine.said) : text.value === null && text.key === key && text.cant ? text.cant : notice !== null && notice.tab === tabId ? notice.text : "",
       width,
       onWidth: setWidth,
       onClose: toggle,
