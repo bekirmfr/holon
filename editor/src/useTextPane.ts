@@ -183,7 +183,7 @@ export function useTextPane({
   // stood, why the canvas was held, the sentence, the writing in flight) was true of the tab it
   // was set on. An effect put each right a render after a tab was shown: in that render the new
   // tab was read by the old tab's values, and what was decided then stuck (four faults of this
-  // shape, reviews of 2026-12-07 and 12-08; the last left a tab's code read only with nothing
+  // shape, reviews of 2026-12-06 and 12-07; the last left a tab's code read only with nothing
   // asked and no button). The map: side-session note editor-review-eec156a7-map.md.
   //
   // `stage`: `pause`, the typing has not paused yet; `compiling`, its steps are asked;
@@ -283,7 +283,7 @@ export function useTextPane({
       // (the compiler stopped, timed out, or the request could not be made ready on the page)
       // and says nothing of the canvas: the text it had stays, older than the canvas now, and
       // locked until it is written (`stale`). Emptied for those, the pane was editable, and what
-      // was typed next replaced the whole canvas (review of 2026-12-08).
+      // was typed next replaced the whole canvas (review of 2026-12-07).
       if (e instanceof Refused) return written(null, `the canvas can't be written as text yet: ${message(e)}`);
       if (stayNow.current !== at) return;
       setNotice(null);
@@ -294,7 +294,7 @@ export function useTextPane({
     return () => h.release();
     // The tab too: two tabs can hold the same canvas (the same sample opened twice), and coming
     // back to one whose writing failed is then no change of `key`: it is asked again all the
-    // same (found by the row that switches tabs, 2026-12-08).
+    // same (found by the row that switches tabs, 2026-12-07).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [older, key, rewrite, tabId]);
 
@@ -375,7 +375,7 @@ export function useTextPane({
       // And still the stay it was asked in: an answer that arrives after another tab is drawn and
       // before the effect that lets this request go has run (effects run a moment later; a tab
       // shown by a flow that finished loading, not by a click) is not that tab's, even where it
-      // holds the very same text (review of 2026-12-08).
+      // holds the very same text (review of 2026-12-07).
       const mine = () => compiling.current === h && newest.current === typed && stayNow.current === at;
       setJob({ stay: at, code: typed, stage: "compiling", said: "" });
       const refused = (why: string) => {
@@ -413,7 +413,7 @@ export function useTextPane({
         // text stands for, and a first save names the flow while its text is checked): neither
         // answer comes. The work ends here, and the text, still not taken, is asked again for the
         // canvas as it is (`unasked`). Left waiting, the canvas stayed locked on "Checking your
-        // code" with nothing in flight (review of 2026-12-08).
+        // code" with nothing in flight (review of 2026-12-07).
         when(
           before,
           (s) => go(s.synced),

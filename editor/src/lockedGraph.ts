@@ -18,7 +18,7 @@
 /** The parts of the page that edit the graph. styles.css names the same ones (a test says so). */
 // The flow's own graph and the panes that write to it, and no more: a graph drawn on a page
 // laid over the editor (a review in Approvals, a flow's page) is another flow's and stays as it
-// was, and the Inspector only reads (review of 2026-12-08). A composite's window is inside the
+// was, and the Inspector only reads (review of 2026-12-07). A composite's window is inside the
 // flow's graph and is held with it, whole (CompositeOverlay.tsx's `held`): what is changed there
 // could not be applied meanwhile.
 export const LOCKED_PARTS = [

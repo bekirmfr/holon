@@ -341,7 +341,7 @@ function Canvas({
   const lockSaid = useRef<string>(WORDS.locked);
   // An action the lock refuses says the lock's own line, in one place whatever was tried (a
   // drop, tidy, group, ungroup, a wire): where a person looks after acting, not in the deploy's
-  // error box, and never nothing (review of 2026-12-08).
+  // error box, and never nothing (review of 2026-12-07).
   const refusedByLock = useCallback(() => {
     if (!textAhead.current) return false;
     toast(lockSaid.current);

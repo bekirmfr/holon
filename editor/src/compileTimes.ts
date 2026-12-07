@@ -98,7 +98,7 @@ export function predictMs(op: string, size: number, flow: string | null): number
     const said = mine && within(size, mine.size, REACH) ? mine.ms * (size / mine.size) ** fit.b : fit.a * size ** fit.b;
     // What either may claim: no more and no less than the nearest time seen allows, whatever
     // the growth between none and the square. The flow's own last time went round this, and a
-    // quarter of the size on a square curve said sixteen times it (review of 2026-12-08).
+    // quarter of the size on a square curve said sixteen times it (review of 2026-12-07).
     const near = load().filter((s) => s.op === op && s.size > 0 && s.ms > 0 && within(size, s.size, REACH)).sort(byNearness)[0];
     const square = near.ms * (size / near.size) ** 2;
     return Math.max(50, Math.min(Math.max(near.ms, square), Math.max(Math.min(near.ms, square), said)));

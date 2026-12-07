@@ -137,7 +137,7 @@ function probeOf(useTextPane: typeof UseTextPane) {
     // Every render of every row: a text that is another canvas's than the one drawn, with
     // nothing typed waiting, is read only in that very render. And where a row asks for it
     // (`typeInWindow`), a key is typed right then, before any effect of the pane has run: the
-    // window a flag set by an effect left open (review of 2026-12-08). Told from what the tab
+    // window a flag set by an effect left open (review of 2026-12-07). Told from what the tab
     // holds alone, not from the pane's own `locked`: with the code's own rule copied here, a
     // render the code got wrong was a render this skipped (the review after it; the class is held
     // over any sequence of events by textModel.test.tsx).
@@ -824,7 +824,7 @@ describe("while the canvas is written as text, the text takes no edit", () => {
   // The window itself: a key typed in the very render the text becomes (or comes back as) an
   // older one, before the writing is asked. Why: what failed was kept as one value for all tabs
   // and read-only followed flags an effect sets, so for one render the old text took a key, and
-  // its steps were laid over the canvas (review of 2026-12-08).
+  // its steps were laid over the canvas (review of 2026-12-07).
   it("a writing that failed, another tab's writing succeeding, then back and a key typed in the render it comes back in: nothing is taken", async () => {
     const { seen, show, before, to } = await failedWriting(WAYS[1][1]);
     show(2);

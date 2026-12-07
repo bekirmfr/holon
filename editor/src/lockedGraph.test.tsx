@@ -328,7 +328,7 @@ describe("the real graph, held off as the page holds it off", () => {
 // (useCompositeOverlay.ts's applyVersion) and the page's refusing setters.
 // Why: apply wrote through the refusing setters and went on all the same: a toast said the
 // composite "is a new version", the window said "applied" and marked its changes clean, and the
-// flow had not changed; closing then dropped the changes without asking (review of 2026-12-08).
+// flow had not changed; closing then dropped the changes without asking (review of 2026-12-07).
 // If it fails: work done inside a composite is lost while the editor says it was applied.
 describe("a composite's changes applied while the graph is locked", () => {
   const LOCK_LINE = "the lock's own sentence";
@@ -405,7 +405,7 @@ describe("a composite's changes applied while the graph is locked", () => {
 // changes, by whatever route the change comes, and the lock's line is said; looking (a level
 // left with nothing changed in it) stays. Why: its nodes took no click or key (they are inside
 // the flow's graph) while its empty area did, so a box drawn there and Delete changed a window
-// whose changes could not be applied (review of 2026-12-08). Every write of the window goes
+// whose changes could not be applied (review of 2026-12-07). Every write of the window goes
 // through one place (CompositeOverlay's own `onFrames`), driven here by the one write a test
 // can make without a mouse: Escape, which folds the level left into the one above.
 // If it fails: a composite is changed while the editor says the graph can't be edited.
@@ -480,7 +480,7 @@ describe("the page sends every write to the graph through the lock (by reading i
 
   // Every line of the page that names the plain setters of the nodes and wires is one of these.
   // A new one fails here: write through editNodes / editEdges, or list it with why it is not a
-  // person's edit of the graph. (The review of 2026-12-08 found this row had passed a write that
+  // person's edit of the graph. (The review of 2026-12-07 found this row had passed a write that
   // was refused and then reported as done: what a caller does with a refusal is held by the rows
   // that drive the real thing, above; this row holds only which setter a line uses.)
   const PLAIN: [RegExp, string][] = [

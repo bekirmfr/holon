@@ -13,7 +13,7 @@
 // The oracle reads only what each tab holds (its flow.text, its graph), what waits in the fake
 // worker for that tab (each request is marked, here, with the tab shown when it was posted) and
 // what the person did (this file's own record). Never the hook's own flags for what the state
-// IS: a rule copied from the code passes with the code's fault (the review of 2026-12-08: the
+// IS: a rule copied from the code passes with the code's fault (the review of 2026-12-07: the
 // watcher that used `locked` to decide what "older" meant). What the pane SHOWS (locked, the
 // buttons, read-only, the sentence) is read from the hook, as the page draws it: that is what
 // is being checked.
@@ -554,7 +554,7 @@ const tab = (n: number): Event => ({ do: "tab", to: n - 1 });
 // The faults found by reading, each as the events that reach it: every one failed this model on
 // the code as it was before its fix (the commit that adds this file says which were run).
 describe("the faults found by reading, as events", () => {
-  it("another tab's code still worked on, and a tab come to whose code is older than its graph (review of 2026-12-08, 1)", async () => {
+  it("another tab's code still worked on, and a tab come to whose code is older than its graph (review of 2026-12-07, 1)", async () => {
     const m = await editor();
     // Tab 2's graph changes and the tab is left before its code is written; tab 1's code is
     // typed and still worked on when tab 2 is shown again.
@@ -567,7 +567,7 @@ describe("the faults found by reading, as events", () => {
     await m.play([{ do: "settle" }, { do: "graph", n: 0 }, { do: "fail", n: 0 }, { do: "fail", n: 0 }, { do: "type", text: "louder" }, { do: "pause" }, { do: "settle" }], "review 3, finding 1");
   });
 
-  it("a failed writing, another tab's writing succeeding, and back: no render takes a key (review of 2026-12-08 on c8e06bd5, 4)", async () => {
+  it("a failed writing, another tab's writing succeeding, and back: no render takes a key (review of 2026-12-07 on c8e06bd5, 4)", async () => {
     const m = await editor();
     await m.play(
       [{ do: "settle" }, { do: "graph", n: 0 }, { do: "fail", n: 0 }, { do: "fail", n: 0 }, tab(3), { do: "graph", n: 0 }, { do: "settle" }, tab(1), { do: "settle" }],
@@ -593,7 +593,7 @@ describe("the faults found by reading, as events", () => {
   });
 });
 
-// The same for the review after (2026-12-08, on fcaa6cf1).
+// The same for the review after (2026-12-07, on fcaa6cf1).
 describe("more faults found by reading, as events", () => {
   it("a graph that can't be made ready to be written (a unit the page does not hold): the code is held with Try again, not emptied", async () => {
     const m = await editor();

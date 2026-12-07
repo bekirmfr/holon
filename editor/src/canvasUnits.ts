@@ -42,7 +42,7 @@ const KEPT = 2;
  *  kept since is for: what "the graph changed meanwhile" is true of, and nothing else. A hash an
  *  answer came for again is not let go: the list is matched by hash, a graph put back to an
  *  earlier shape has that shape's hash again, and were its units then missing for another reason
- *  the sentence would be said for ever (review of 2026-12-08). Hashes only, of the latest answers
+ *  the sentence would be said for ever (review of 2026-12-07). Hashes only, of the latest answers
  *  let go. */
 const letGo = new WeakMap<Evaluator, string[][]>();
 const LET_GO_KEPT = 32;

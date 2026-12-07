@@ -170,7 +170,7 @@ describe("a unit named by a large canvas's facts is read on the page from what t
   // Guards: "The graph changed while this was being prepared. Try again." is said only when
   // that is so. Why: every unit not found was answered with it, so units that could not be put
   // in, or a hash the answer did not carry, said the graph had changed, and trying again said
-  // it for ever (review of 2026-12-08). If it fails: a person is told to try again at something
+  // it for ever (review of 2026-12-07). If it fails: a person is told to try again at something
   // that trying again cannot mend, and the real fault is hidden.
   describe("a unit missing for another reason than a newer answer says its own fault", () => {
     it("units that can't be put in (the bytes spoiled on the way): not 'the graph changed', the first time or the next", async () => {

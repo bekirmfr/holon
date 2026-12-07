@@ -453,7 +453,7 @@ export function CompositeOverlay({
   // an ungroup, its own undo, a level folded into the one above. While the flow's graph is locked
   // none is taken, and the lock's line is said. Held whole and not in part: its nodes took no
   // click or key already (they are inside the flow's graph), while its empty area did, and a box
-  // drawn there with Delete after it changed what could not be applied (review of 2026-12-08).
+  // drawn there with Delete after it changed what could not be applied (review of 2026-12-07).
   // Why held and not free: a change made here can't reach the flow until the lock ends, and the
   // lock ends by the code being taken, which may replace the very node this window is inside.
   const onFrames = (update: (frames: OverlayFrame[]) => OverlayFrame[]) => {
