@@ -112,15 +112,18 @@ export function failedWith<T>(error: unknown): Handle<T> {
 
 /** `ok` with the answer, or `bad` with why there is none: in this same tick when it is already
  *  had (so without workers everything goes on as it did), else when it comes. A request dropped
- *  for a newer one calls neither. */
-export function when<T>(h: Handle<T>, ok: (v: T) => void, bad?: (e: unknown) => void): void {
+ *  for a newer one calls neither of those, but `gone`: for who would otherwise wait for ever on
+ *  it (the caller's own release ends that way too: `gone` checks it is still the one waited on). */
+export function when<T>(h: Handle<T>, ok: (v: T) => void, bad?: (e: unknown) => void, gone?: () => void): void {
   if (h.done) {
     if (!h.failed) ok(h.value as T);
-    else if (!(h.error instanceof Superseded)) bad?.(h.error);
+    else if (h.error instanceof Superseded) gone?.();
+    else bad?.(h.error);
     return;
   }
   h.promise.then(ok, (e) => {
-    if (!(e instanceof Superseded)) bad?.(e);
+    if (e instanceof Superseded) gone?.();
+    else bad?.(e);
   });
 }
 

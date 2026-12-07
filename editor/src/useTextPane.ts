@@ -409,7 +409,17 @@ export function useTextPane({
         };
         // A canvas with no text of its own to link to (it can't be written as text) is laid over
         // whole; the compiler failing is not that, and is said.
-        when(before, (s) => go(s.synced), (e) => (e instanceof CompilerFailed ? failed(e) : go(nothing)));
+        // Let go for a canvas that is no longer the one asked about (its name is part of what a
+        // text stands for, and a first save names the flow while its text is checked): neither
+        // answer comes. The work ends here, and the text, still not taken, is asked again for the
+        // canvas as it is (`unasked`). Left waiting, the canvas stayed locked on "Checking your
+        // code" with nothing in flight (review of 2026-12-08).
+        when(
+          before,
+          (s) => go(s.synced),
+          (e) => (e instanceof CompilerFailed ? failed(e) : go(nothing)),
+          () => mine() && ended(null),
+        );
       };
       when(
         h,
