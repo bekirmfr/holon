@@ -474,7 +474,7 @@ describe("the page sends every write to the graph through the lock (by reading i
   });
 
   it("the graph is handed the filtered changes and the locked parts are held off", () => {
-    for (const piece of ["onNodesChange={onNodesLooked}", "onEdgesChange={onEdgesLooked}", "onNodesChange(textAhead.current ? lookingOnly(cs) : cs)", "onEdgesChange(textAhead.current ? lookingOnly(cs) : cs)", "onFocusCapture={textPane.locked ? holdOff : undefined}", "onKeyDownCapture={textPane.locked ? holdOff : undefined}", "setSettings={editSettings}", "whenFree(() => textAhead.current, setSettings)"])
+    for (const piece of ["onNodesChange={onNodesLooked}", "onEdgesChange={onEdgesLooked}", "onNodesChange(textAhead.current ? lookingOnly(cs) : cs)", "onEdgesChange(textAhead.current ? lookingOnly(cs) : cs)", "nodesFocusable={!textPane.locked}", "edgesFocusable={!textPane.locked}", "locked: () => textAhead.current,", "onFocusCapture={textPane.locked ? holdOff : undefined}", "onKeyDownCapture={textPane.locked ? holdOff : undefined}", "setSettings={editSettings}", "whenFree(() => textAhead.current, setSettings)"])
       expect(app, piece).toContain(piece);
   });
 
@@ -498,6 +498,22 @@ describe("the page sends every write to the graph through the lock (by reading i
     const lines = app.split("\n").map((l) => l.trim()).filter((l) => /\bset(Nodes|Edges)\b/.test(l));
     expect(lines.length).toBeGreaterThan(10);
     for (const line of lines) expect(PLAIN.some(([allowed]) => allowed.test(line)), `not through the lock: ${line}`).toBe(true);
+  });
+
+  // The row above passes any part handed `setNodes,` on a line of its own. Who is handed the
+  // plain setters whole is named here: a new hook given them fails, until it is given the locked
+  // ones or listed with why what it writes is not a person's edit of a locked graph.
+  it("the plain setters are handed whole to undo, the tabs and view mode, and to nothing else", () => {
+    const ls = app.split("\n");
+    const to = new Set<string>();
+    ls.forEach((l, i) => {
+      if (!/^\s*set(Nodes|Edges),$/.test(l)) return;
+      const indent = l.search(/\S/);
+      let j = i;
+      while (j > 0 && !(ls[j].search(/\S/) < indent && /\(\{?$/.test(ls[j].trimEnd()))) j--;
+      to.add(/(\w+)\(\{?$/.exec(ls[j].trimEnd())?.[1] ?? ls[j].trim());
+    });
+    expect([...to].sort()).toEqual(["useCanvasHistory", "useTabs", "useViewMode"]);
   });
 
   it("nothing but the page holds the nodes' and wires' state; a part inside the graph can only write through the graph library", () => {
