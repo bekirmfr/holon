@@ -921,8 +921,9 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 /// **Guards:** no key file is made in a folder that holds anything kept under one. A start with no
 /// key file, on a data folder holding one file of the server's own, or a storage folder holding
 /// one file (a pack), is refused for the missing key file, and has written nothing: no key file,
-/// no root key, every file as it was. One row per file `at_rest::OWN_FILES` names, and one for
-/// the storage folder, each alone in its folder, through the start's own steps in their order
+/// no root key, every file as it was. One row per file `at_rest::OWN_FILES` names, and one per
+/// place a flow's own files, the activity, the secrets' audit and the store are kept, each alone
+/// in its folder, through the start's own steps in their order
 /// (`persist::keys_at`, which `main` calls: the look, the folder's lock, the keys), so not even
 /// the lock's file is made. A folder that holds nothing, its storage folder there and empty
 /// included, still gets its key file; and a folder another server holds is refused at the lock.
@@ -932,18 +933,33 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 /// and the start then blamed "the wrong key file" for the accounts it could no longer open: the
 /// folder was changed, and the refusal pointed away from what had happened.
 ///
-/// **Break:** drop a row's arm from `persist::Files::of`, or the storage folder from
-/// `Files::sealed`: that row gets a key file. Or have `Keyring::open` take a folder that is there
+/// **Break:** drop a row's arm from `persist::Files::of`, or a place from `Files::sealed` (the
+/// storage folder, a spool, a name of `BESIDE_DEPLOYMENTS`): that row gets a key file. Or mark
+/// the heads kept in `BESIDE_DEPLOYMENTS`: the new folder is refused. Or have `Keyring::open` take a folder that is there
 /// for one that holds a file: the new folder with an empty storage folder is refused. Or take
 /// the lock before the look in `keys_at`: every row finds a `keys.lock` made.
 #[test]
 fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
-    let pack: OwnFile = ("the storage folder", "store/values/packs/one.pack", true);
+    // What is kept under a key that isn't a file of the server's own: a flow's, the activity,
+    // the secrets' audit, the store's. Each by one file of it, as the server names them.
+    let others: [OwnFile; 11] = [
+        ("a run log", "deployments.logs/kept.jsonl", false),
+        ("a state head", "deployments.state/kept", true),
+        ("the files seen", "deployments.arrivals/kept.json", true),
+        ("the mail seen", "deployments.mail-seen/kept/in.json", true),
+        ("a feed's entries seen", "deployments.feed-seen/kept/news.json", true),
+        ("a queue's messages seen", "deployments.queue-seen/kept/jobs.json", true),
+        ("the activity", "deployments.activity.jsonl", false),
+        ("mail on its way", "mail-spool/kept.1.0.mail", true),
+        ("a queue message on its way", "queue-spool/kept.1.0.msg", true),
+        ("the secrets' audit", "secrets.audit.jsonl", false),
+        ("the storage folder", "store/values/packs/one.pack", true),
+    ];
     let keys_in = |dir: &Path, root: &Path| {
         let list = Place::parse(&dir.join("deployments.json").to_string_lossy());
         with_files_in(dir, &list, |files| persist::keys_at(dir, Some(&format!("file:{}", root.display())), files))
     };
-    for (_, name, whole) in OWN_FILES.iter().chain([&pack]) {
+    for (_, name, whole) in OWN_FILES.iter().chain(&others) {
         let dir = PathBuf::from(unique_temp_path("no-keys"));
         let root = PathBuf::from(unique_temp_path("no-keys-root"));
         let file = dir.join(name);
@@ -956,7 +972,8 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
         std::fs::write(&file, held).unwrap();
         let was = all_of(&dir);
         let refused = keys_in(&dir, &root).err().unwrap_or_else(|| panic!("{name}: a key file was made over it"));
-        let there = if name.starts_with("store/") { dir.join("store") } else { file.clone() };
+        // It names the place it found something in: the file, or the folder of the data folder.
+        let there = dir.join(Path::new(name).components().next().unwrap());
         assert!(refused.contains("keys.json is missing") && refused.contains(&there.display().to_string()), "{name}: refused for something else: {refused}");
         assert!(!refused.contains("written in clear"), "{name}: {refused}");
         let now = all_of(&dir);
@@ -971,10 +988,16 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     let rows: BTreeSet<&str> = OWN_FILES.iter().map(|row| row.0).collect();
     let named: BTreeSet<&str> = crate::at_rest::OWN_FILES.iter().map(|row| row.0).collect();
     assert_eq!(rows, named, "a file of the server's own with no row here, or a row with no name there");
-    // A folder nothing was ever kept in, its storage folder there and empty: a new key file.
+    // A folder nothing was ever kept in: its storage folder there and empty, and in it what is
+    // in clear on purpose (the policy a person wrote before the first start, a clean stop's
+    // mark, the heads published). A new key file.
     let dir = PathBuf::from(unique_temp_path("no-keys"));
     let root = PathBuf::from(unique_temp_path("no-keys-root"));
     std::fs::create_dir_all(dir.join("store").join("values")).unwrap();
+    std::fs::create_dir_all(dir.join("deployments.heads")).unwrap();
+    for clear in ["holon.toml", "secrets.env", "deployments.stopped", "deployments.heads/pending.jsonl"] {
+        std::fs::write(dir.join(clear), "in clear\n").unwrap();
+    }
     drop(keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}")));
     assert!(dir.join("keys.json").is_file() && root.is_file(), "a new folder got no key file");
     // A root key kept in the folder it opens is refused, and that folder too is left as it was.

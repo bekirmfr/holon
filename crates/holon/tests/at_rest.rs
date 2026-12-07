@@ -504,6 +504,76 @@ route.post("/keep", (req) => {{
     };
     let hashed: Vec<String> = files.iter().filter_map(|f| hex_hash_in(&std::fs::read(f).unwrap()).map(|h| format!("{}: {h}", f.display()))).collect();
     assert!(hashed.is_empty(), "a state's hash in clear: {hashed:#?}");
+    no_key_file_is_made_over_any_of(&home.join("data"), &base);
+}
+
+/// What a sealed file starts with: whole, in pieces, a sealed line, a run log's line (at_rest.rs).
+const SEALED: [&[u8]; 4] = [b"HLA1", b"HLA2", b"a1.", b"r2."];
+
+/// The files of a data folder kept in clear on purpose (§2.5), by their place in it.
+const CLEAR: [&str; 5] = ["keys.json", "keys.lock", "holon.toml", "deployments.stopped", "deployments.heads/"];
+
+/// Guards: no key file is made over anything a server left under its keys. Every file of `data`
+/// (what the run above left: every kind of file the server writes) is either in clear on purpose
+/// (CLEAR) or sealed; and each sealed one, put alone at its place in a new data folder with no
+/// `keys.json`, ends a start there with "keys.json is missing", no key file made, and the folder
+/// as it was. One file of each folder is tried.
+/// Why: a start looked only for some of the server's files before making a new key file; over
+/// the others (a flow's logs, a spool) it made one that opens none of them, and went on.
+/// If it fails: a kind of file the server keeps under a key sits where a start doesn't look
+/// before it makes a key file. Add its place to `persist::Files::sealed` (a name beside the list
+/// of flows goes in `persist::BESIDE_DEPLOYMENTS`); or, if it is in clear on purpose, to CLEAR.
+fn no_key_file_is_made_over_any_of(data: &Path, base: &Path) {
+    let mut left = Vec::new();
+    files_under(data, &mut left);
+    let place = |f: &Path| f.strip_prefix(data).unwrap().to_string_lossy().replace('\\', "/");
+    let mut alone_of: std::collections::BTreeMap<PathBuf, PathBuf> = std::collections::BTreeMap::new();
+    let mut unknown = Vec::new();
+    for file in &left {
+        let (at, bytes) = (place(file), std::fs::read(file).unwrap());
+        if CLEAR.iter().any(|clear| at == *clear || (clear.ends_with('/') && at.starts_with(clear))) || bytes.is_empty() {
+            continue;
+        }
+        // A pack is many values, each sealed, behind a header of its own (holon-host's packs.rs).
+        match at.ends_with(".pack") || SEALED.iter().any(|magic| bytes.starts_with(magic)) {
+            true => drop(alone_of.entry(file.parent().unwrap().to_path_buf()).or_insert_with(|| file.clone())),
+            false => unknown.push(at),
+        }
+    }
+    assert!(unknown.is_empty(), "neither sealed nor in clear on purpose: {unknown:#?}");
+    assert!(alone_of.len() >= 12, "too few kinds of file to mean anything: {alone_of:#?}");
+    let listing = |dir: &Path| {
+        let mut all = Vec::new();
+        files_under(dir, &mut all);
+        all.sort();
+        all.into_iter().map(|f| (f.clone(), std::fs::read(&f).unwrap_or_default())).collect::<Vec<_>>()
+    };
+    let mut made = Vec::new();
+    for file in alone_of.values() {
+        let at = place(file);
+        let home = base.join("alone");
+        let _ = std::fs::remove_dir_all(&home);
+        let to = home.join("data").join(&at);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(file, &to).unwrap();
+        let was = listing(&home);
+        let said = base.join("alone.err");
+        let mut child = serve(&home, &format!("file:{}", base.join("alone-root.key").display()), free_port(), Stdio::from(std::fs::File::create(&said).unwrap()));
+        // A start that is refused ends at once; one that isn't goes on serving.
+        let by = Instant::now() + Duration::from_secs(20);
+        while child.try_wait().unwrap().is_none() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = std::fs::read_to_string(&said).unwrap_or_default();
+        let refused = ended.is_some_and(|status| !status.success()) && said.contains("keys.json is missing");
+        if !refused || home.join("data").join("keys.json").exists() || listing(&home) != was {
+            made.push(format!("{at}: {}", said.lines().last().unwrap_or("(it said nothing)")));
+        }
+    }
+    assert!(made.is_empty(), "a start with no key file, on a folder holding only this, wasn't refused with the folder left as it was: {made:#?}");
 }
 
 /// `holon serve` on `home`, its root where `root` says (`file:…`), at `port`.

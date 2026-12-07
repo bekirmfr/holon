@@ -970,6 +970,24 @@ pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, c
     Ok(loaded)
 }
 
+/// What the server keeps beside its list of flows, each named after it (`deployments.logs`), and
+/// whether it is kept under a key: the flows' logs (run logs, their sealed segments, events,
+/// console lines, what a removal or a hold set aside), their state heads, what each has seen of
+/// its folders, mailboxes, feeds and queues, and the activity record. In clear on purpose: the
+/// heads published to a witness, and the mark of a clean stop. No folder an admin binds may be
+/// one of them (main.rs `server_files`); no key file is made over a kept one ([`Files::sealed`]).
+pub(crate) const BESIDE_DEPLOYMENTS: &[(&str, bool)] = &[
+    ("logs", true),
+    ("state", true),
+    ("arrivals", true),
+    ("mail-seen", true),
+    ("feed-seen", true),
+    ("queue-seen", true),
+    ("activity.jsonl", true),
+    ("heads", false),
+    ("stopped", false),
+];
+
 /// Where the files of the server's own are kept, as it was started.
 pub(crate) struct Files<'a> {
     /// The storage folder: the flows' units and the values of their state.
@@ -1016,11 +1034,20 @@ impl Files<'_> {
         }
     }
 
-    /// Everything kept under the server's keys that a start reads: each file `at_rest::OWN_FILES`
-    /// names, and the storage folder. Paths only: nothing is read to tell them.
+    /// Every place the server keeps something under its keys, the server's or a flow's: each
+    /// file `at_rest::OWN_FILES` names; what is kept beside the list of flows
+    /// ([`BESIDE_DEPLOYMENTS`]); the mail and the queue messages on their way, beside the
+    /// mailboxes and the queues files (mails.rs, queues.rs); the secrets' audit, beside the
+    /// secrets file (secrets.rs); and the storage folder. Paths only: nothing is read to tell
+    /// them.
     pub(crate) fn sealed(&self) -> Vec<PathBuf> {
+        let kept = |at: &str| (at != ":memory:").then(|| PathBuf::from(at));
         let own = crate::at_rest::OWN_FILES.iter().filter_map(|(role, _)| self.of(role));
-        own.chain((self.store != ":memory:").then(|| PathBuf::from(self.store))).collect()
+        let list = self.deployments.at().map(|p| PathBuf::from(p.clone()));
+        let beside = BESIDE_DEPLOYMENTS.iter().filter(|(_, kept)| *kept).filter_map(|(name, _)| list.as_ref().map(|list| list.with_extension(name)));
+        let spools = [kept(self.mails).map(|p| p.with_file_name("mail-spool")), kept(self.queues).map(|p| p.with_file_name("queue-spool"))];
+        let audit = kept(self.secrets).map(|p| p.with_extension("audit.jsonl"));
+        own.chain(beside).chain(spools.into_iter().flatten()).chain(audit).chain(kept(self.store)).collect()
     }
 }
 

@@ -190,17 +190,13 @@ use scheduler::*;
 use units::*;
 use wire::*;
 
-/// What the server keeps beside its deployments file: the flow logs (and their sealed segments
-/// inside), the state heads, the arrivals it noted, the heads it published, its activity log.
-const BESIDE_DEPLOYMENTS: [&str; 6] = ["logs", "state", "arrivals", "mail-seen", "heads", "activity.jsonl"];
-
 /// The server's own files, which no folder may be or hold: those it was given (`files`), what it
 /// keeps beside its deployments file (`BESIDE_DEPLOYMENTS`) and beside its secrets file (their
 /// audit), the `.env` it reads secrets from, and the root key's file.
 fn server_files(files: &[&String], deployments: &str, secrets: &str, dotenv: Option<&str>, key: Option<&sealing::KeySource>) -> Vec<PathBuf> {
     let mut own: Vec<PathBuf> = files.iter().filter(|p| p.as_str() != ":memory:").map(PathBuf::from).collect();
     if deployments != ":memory:" {
-        own.extend(BESIDE_DEPLOYMENTS.map(|beside| Path::new(deployments).with_extension(beside)));
+        own.extend(BESIDE_DEPLOYMENTS.iter().map(|(beside, _)| Path::new(deployments).with_extension(beside)));
     }
     if secrets != ":memory:" {
         own.push(Path::new(secrets).with_extension("audit.jsonl"));
