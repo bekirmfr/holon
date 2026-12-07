@@ -363,7 +363,17 @@ async function editor(emptyThird = true) {
       const to = 1 + (e.to % 3);
       if (to === shown && !viewing) return;
       const ws = live().filter((w) => e.op === undefined || w.waiting[0].ask.op === e.op);
-      if (ws.length > 0) seen.gap = () => saysNow(ws[e.n % ws.length]);
+      // The answer is read as the tab is drawn, and the drawing then takes longer than React
+      // works in one go (5 ms: scheduler's frame), so the pane's effects run in a later task,
+      // after who waited for the answer has been told. Without the wait the effects run in the
+      // same task as the drawing, before anyone is told, and the moment is never reached (seen
+      // 2026-12-07: the stay's guard in apply's `mine` taken out failed nothing).
+      if (ws.length > 0)
+        seen.gap = () => {
+          saysNow(ws[e.n % ws.length]);
+          const from = performance.now();
+          while (performance.now() - from < 12);
+        };
       seen.typing[shown] = false;
       shown = to;
       viewing = false;
@@ -638,6 +648,23 @@ describe("more faults found by reading, as events", () => {
     const after = m.seen.all[3].nodes.find((n) => n.id === moved.id)!;
     expect(m.seen.all[3].flow.text.synced).toBe(LOUDER);
     expect(after.position).toEqual(moved.position);
+  });
+
+  it("a flow named while its typed code is checked (a first save): the work ends and is asked again, nothing is left waiting", async () => {
+    // The typed code's steps are had and laid over what the graph stood for, and that reading is
+    // still in flight when the name changes (the name is part of what a code stands for): the
+    // reading is let go, neither of its answers comes, and the work ends there and is asked
+    // again. The sequences are the shortest that left the graph locked with nothing in flight
+    // when that ending is taken out (found by trying every sequence of up to five answers and
+    // namings, 2026-12-07).
+    const a = (n: number): Event => ({ do: "answer", n });
+    const rn: Event = { do: "rename" };
+    for (const mid of [[a(0), rn, a(0), rn], [rn, a(0), a(0), rn], [a(1), rn, a(1), rn], [rn, a(1), a(1), rn]]) {
+      const m = await editor();
+      await m.play([{ do: "settle" }, { do: "type", text: "louder" }, { do: "pause" }, ...mid, { do: "settle" }], "review 6, finding 3", true);
+      act(() => root?.unmount());
+      root = null;
+    }
   });
 
   it("a pane emptied because its graph can't be written as code still says why after another tab", async () => {
