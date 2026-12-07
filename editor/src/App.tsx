@@ -674,7 +674,7 @@ function Canvas({
     const off = nextTask(() => {
       h = requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
         throw new Error("only asked where there is a worker");
-      }, { flow: flowName ?? undefined });
+      }, { flow: flowName ?? undefined, by: "graph facts" });
       h.promise.then(
         (facts) => {
           if (!on) return;
@@ -1313,7 +1313,7 @@ function Canvas({
   const inspecting = inspected !== null;
   useEffect(() => {
     if (!inspecting || printedLines?.key === linesKey) return;
-    const h = printLinesLater(flowName, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, { flow: flowName, label: flowName ? `write ${flowName} as text` : "write the text" });
+    const h = printLinesLater(flowName, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, { flow: flowName, label: flowName ? `write ${flowName} as text` : "write the text", by: "inspector: the node's line" });
     let on = true;
     when(
       h,

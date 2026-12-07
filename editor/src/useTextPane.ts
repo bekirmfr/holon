@@ -158,7 +158,7 @@ export function useTextPane({
   const syncedAsk = useCallback((): Handle<Entry> => {
     const { flow: f, key: k } = now.current;
     if (synced.current?.key === k) return doneWith(synced.current);
-    const base: Handle<string> = f.text.key === k && f.text.synced !== null ? doneWith(f.text.synced) : printLater(printedNameKept(f.name, f.text.synced), canvasDoc(), ev, undefined, asked());
+    const base: Handle<string> = f.text.key === k && f.text.synced !== null ? doneWith(f.text.synced) : printLater(printedNameKept(f.name, f.text.synced), canvasDoc(), ev, undefined, { ...asked(), by: "code pane: what the graph stood for" });
     return andThen(base, (written) =>
       andThen(requestChecked(written, undefined, asked()), (c) => {
         if (!c.ok) throw holonErrorOf(c);
@@ -273,7 +273,7 @@ export function useTextPane({
     // the editor failing, as below.
     let h: Handle<string>;
     try {
-      h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
+      h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text", by: "code pane" });
     } catch (e) {
       h = failedWith<string>(e);
     }
@@ -560,7 +560,7 @@ export function useTextPane({
   const printView = viewing && text.open && viewSource === null;
   useEffect(() => {
     if (!printView) return;
-    const h = printLater(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
+    const h = printLater(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text", by: "code pane: the deployed version" });
     let on = true;
     when(
       h,

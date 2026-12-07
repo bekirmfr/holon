@@ -119,7 +119,7 @@ export function useSavedFlows({
     let flow: KeptFlow & { document: FlowDocument };
     try {
       // Off the page's thread (compiler.ts): both read the whole flow.
-      const text = source ?? (await printLater(name, doc, ev, undefined, { flow: name }).promise);
+      const text = source ?? (await printLater(name, doc, ev, undefined, { flow: name, by: "save" }).promise);
       flow = { ...(await keptOrDraft(doc, text, facts, name)), document: doc };
     } catch (e) {
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");

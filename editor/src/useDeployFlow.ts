@@ -158,7 +158,7 @@ export function useDeployFlow({
         ...(bindings ? { bindings } : {}),
       };
       // Off the page's thread (compiler.ts): both read the whole flow.
-      const text = source ?? (await printLater(name, document, ev, undefined, { flow: name }).promise);
+      const text = source ?? (await printLater(name, document, ev, undefined, { flow: name, by: "deploy" }).promise);
       kept = { ...(await flowToKeepLater(document, text, hash, { flow: name })), document };
     } catch (err) {
       setError(isWEncapError(err) ? err.message : err instanceof Error ? err.message : String(err));

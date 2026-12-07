@@ -187,6 +187,10 @@ type Job = {
   settled: boolean;
   /** Where its answer is kept, when not under its own key. */
   keepAs?: (value: unknown) => void;
+  /** When it was asked, and by whom (each asker's `by`, in the order they asked): for the page's
+   *  own record of long work ({@link WORK}). */
+  askedAt: number;
+  by: string[];
 };
 type Lane = { name: LaneName; worker: Worker | null; queue: Job[]; running: Job | null; starts: number; watch: ReturnType<typeof setTimeout> | null; idle: ReturnType<typeof setTimeout> | null };
 
@@ -395,9 +399,25 @@ function answeredBy(build: string | undefined) {
   keptOf = build;
 }
 
+/** The page's own record of every request to a worker, one entry as it ends, read with
+ *  `performance.getEntriesByName("holon:work")`: what was asked (`op`), by whom (`by`, one name
+ *  per asker that shared it), how long it waited in line and ran, and how it ended. Seen by
+ *  nobody on the page; what tells one writing of a canvas from three (the owner's "show it
+ *  running before designing", 2026-12-07). */
+export const WORK = "holon:work";
+function noted(job: Job, ended: "answered" | "refused" | "failed" | "let go") {
+  const now = performance.now();
+  try {
+    performance.measure(WORK, { start: job.askedAt, end: now, detail: { op: job.ask.op, flow: job.flow, by: job.by, size: job.size, waitedMs: Math.round((job.startedAt ?? now) - job.askedAt), ranMs: job.startedAt === null ? 0 : Math.round(now - job.startedAt), ended } });
+  } catch {
+    // No such record here (an old jsdom): nothing is lost but the record.
+  }
+}
+
 function settle(job: Job, value: unknown) {
   if (job.settled) return;
   job.settled = true;
+  noted(job, "answered");
   if (job.key !== null) {
     inflight.delete(job.key);
     if (job.keepAs) job.keepAs(value);
@@ -410,6 +430,7 @@ function settle(job: Job, value: unknown) {
 function fail(job: Job, e: unknown) {
   if (job.settled) return;
   job.settled = true;
+  noted(job, e instanceof Superseded ? "let go" : e instanceof Refused ? "refused" : "failed");
   if (job.key !== null) inflight.delete(job.key);
   job.reject(e);
 }
@@ -470,7 +491,7 @@ function drop(job: Job) {
  *  `apart` (of {@link requestChecked}): the text's steps are worked out first and alone, then its
  *  check, never the two in one pass. For a text being typed, whose steps are drawn as soon as they
  *  are there (useTextPane.ts): one pass would hold the drawing until the check has ended. */
-export type Asked = { label?: string; flow?: string | null; priority?: number; signal?: AbortSignal; apart?: boolean };
+export type Asked = { label?: string; flow?: string | null; priority?: number; signal?: AbortSignal; apart?: boolean; /** Who asks, for the page's record ({@link WORK}); shown nowhere. */ by?: string };
 
 /** Ask a worker; `direct` answers on this thread where there are no workers. */
 function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: number, direct: () => T, opts: Asked = {}, keepAs?: (value: unknown) => void): Handle<T> {
@@ -493,6 +514,7 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
   let job = key === null ? undefined : inflight.get(key);
   if (job) {
     job.waiters++;
+    job.by.push(opts.by ?? "?");
     if (opts.priority !== undefined && opts.priority < job.priority) job.priority = opts.priority;
   } else {
     let resolve!: (v: unknown) => void;
@@ -503,7 +525,7 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     });
     // One dropped with nobody waiting is not an error anyone must catch.
     promise.catch(() => undefined);
-    job = { id: nextId++, lane, ask, key, label: opts.label ?? ask.op, flow: opts.flow ?? null, size, priority: opts.priority ?? 0, waiters: 1, promise, resolve, reject, startedAt: null, predictedMs: null, settled: false, keepAs };
+    job = { id: nextId++, lane, ask, key, label: opts.label ?? ask.op, flow: opts.flow ?? null, size, priority: opts.priority ?? 0, waiters: 1, promise, resolve, reject, startedAt: null, predictedMs: null, settled: false, keepAs, askedAt: performance.now(), by: [opts.by ?? "?"] };
     if (key !== null) inflight.set(key, job);
     const l = lanes[lane];
     l.queue.push(job);
