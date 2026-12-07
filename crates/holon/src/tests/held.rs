@@ -960,6 +960,11 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
         assert!(!root.exists(), "{name}: a root key was made for a start that was refused");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    // A file named in `at_rest::OWN_FILES` with no row here would go unlooked for (`Files::of`
+    // gives no path for a role it has no arm for).
+    let rows: BTreeSet<&str> = OWN_FILES.iter().map(|row| row.0).collect();
+    let named: BTreeSet<&str> = crate::at_rest::OWN_FILES.iter().map(|row| row.0).collect();
+    assert_eq!(rows, named, "a file of the server's own with no row here, or a row with no name there");
     // A folder nothing was ever kept in, its storage folder there and empty: a new key file.
     let dir = PathBuf::from(unique_temp_path("no-keys"));
     let root = PathBuf::from(unique_temp_path("no-keys-root"));

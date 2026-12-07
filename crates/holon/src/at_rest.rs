@@ -1955,9 +1955,6 @@ fn export_role(scope: &str) -> Result<String, String> {
     Ok(role::export(slug))
 }
 
-/// Whether the file at `path` is a table written in clear, as releases before the server sealed
-/// its data (0.1.0-rc.35 and earlier) wrote them: there, not empty, and not sealed. A folder
-/// is a log folder, not a table.
 /// Whether there is a file at `path`, or one anywhere in the folder there: an empty folder holds
 /// nothing kept under a key. What can't be listed counts as holding one.
 fn holds_a_file(path: &Path) -> bool {
@@ -1967,8 +1964,10 @@ fn holds_a_file(path: &Path) -> bool {
     disk::read_dir(path).map_or(true, |entries| entries.flatten().any(|entry| holds_a_file(&entry.path())))
 }
 
-/// Whether the file at `path` holds something no key sealed: neither sealed whole or in pieces,
-/// nor a log sealed a line at a time (the access history), which starts with a sealed line.
+/// Whether the file at `path` is written in clear, as releases before the server sealed its data
+/// (0.1.0-rc.35 and earlier) wrote their tables: there, not empty, and not sealed, neither whole
+/// or in pieces nor a line at a time (the access history starts with a sealed line). A folder is
+/// never one.
 fn written_in_clear(path: &Path) -> bool {
     let sealed = |b: &[u8]| is_sealed(b) || b.starts_with(LINE.as_bytes()) || b.starts_with(NUMBERED.as_bytes());
     path.is_file() && std::fs::read(path).is_ok_and(|b| !b.is_empty() && !sealed(&b))
