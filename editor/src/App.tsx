@@ -20,7 +20,10 @@ import {
   type NodeTypes,
   type Connection,
   type Edge,
+  type EdgeChange,
+  type NodeChange,
 } from "@xyflow/react";
+import { holdOff, lookingOnly, whenFree } from "./lockedGraph";
 import "@xyflow/react/dist/style.css";
 
 import {
@@ -331,6 +334,14 @@ function Canvas({
   // taken or refused the canvas is looked at, not edited. `candidate`: that text's steps, drawn
   // meanwhile in place of the flow's nodes, which they become only when the text is taken.
   const textAhead = useRef(false);
+  // A locked graph takes no edit by any route (lockedGraph.ts): the page's own writes to the
+  // nodes and wires go through these, which refuse while it is locked. The plain setters are for
+  // what is not an edit of a person's: the code taken, undo, a tab or a mode shown.
+  const editNodes = useMemo(() => whenFree(() => textAhead.current, setNodes), [setNodes]);
+  const editEdges = useMemo(() => whenFree(() => textAhead.current, setEdges), [setEdges]);
+  const editSettings = useMemo(() => whenFree(() => textAhead.current, setSettings), [setSettings]);
+  const onNodesLooked = useCallback((cs: NodeChange<PrimitiveNodeType>[]) => onNodesChange(textAhead.current ? lookingOnly(cs) : cs), [onNodesChange]);
+  const onEdgesLooked = useCallback((cs: EdgeChange<Edge>[]) => onEdgesChange(textAhead.current ? lookingOnly(cs) : cs), [onEdgesChange]);
   const [candidate, setCandidate] = useState<{ nodes: PrimitiveNodeType[]; edges: Edge[] } | null>(null);
   const { history, restoring, histVersion, bump, undo, redo } = useCanvasHistory(
     nodes,
@@ -363,12 +374,12 @@ function Canvas({
     const ns = live.current.nodes;
     if (!(BACKGROUND && ns.length > BIG_CANVAS)) {
       const at = tidyPositions(measuredNow(), live.current.edges);
-      setNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+      editNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
       return;
     }
     when(requestTidied(measuredNow(), live.current.edges), (at) => {
       // Laid out for the canvas as it was: one changed meanwhile keeps its places.
-      if (live.current.nodes === ns) setNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+      if (live.current.nodes === ns) editNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
     });
   }, [setNodes, measuredNow]);
   // The text a save keeps with the flow (the pane's, as typed, while it stands for the canvas).
@@ -573,7 +584,7 @@ function Canvas({
           if (placed === null) return;
           if (typeof placed === "string") return setDeployError(placed);
           setDeployError("");
-          setNodes((ns) => ns.concat(placed));
+          editNodes((ns) => ns.concat(placed));
         });
         return;
       }
@@ -585,10 +596,10 @@ function Canvas({
       }
       const node = nodeFromPalette(name, byName, variadic, `${name}-${idRef.current++}`, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       if (!node) return;
-      setNodes((ns) => ns.concat(node));
+      editNodes((ns) => ns.concat(node));
       // A sink placed on a canvas with one trigger is tied to it; with several, it is flagged.
       const triggers = triggersOf(getNodes());
-      if (takesTrigger(node) && triggers.length === 1) setEdges((es) => es.concat(tieEdge(node.id, triggers[0])));
+      if (takesTrigger(node) && triggers.length === 1) editEdges((es) => es.concat(tieEdge(node.id, triggers[0])));
     },
     [byName, variadic, screenToFlowPosition, setNodes, setEdges, getNodes, viewing, ev, market],
   );
@@ -782,7 +793,7 @@ function Canvas({
       const srcPort = getNode(c.source)?.data.outputs.find((p) => p.name === c.sourceHandle);
       const srcTy = srcPort?.ty ?? null;
       const edge = { ...c, style: { stroke: outputColor(srcTy), strokeWidth: 1.6 } };
-      setEdges((es) => addEdge(edge, es));
+      editEdges((es) => addEdge(edge, es));
     },
     [getNode, setEdges, viewing],
   );
@@ -1199,8 +1210,8 @@ function Canvas({
     const result = groupSelection(selected, edges, ev, () => idRef.current++);
     if (result.ok) {
       const selectedIds = new Set(selected.map((n) => n.id));
-      setNodes((ns) => [...ns.filter((n) => !selectedIds.has(n.id)), result.node]);
-      setEdges(result.edges);
+      editNodes((ns) => [...ns.filter((n) => !selectedIds.has(n.id)), result.node]);
+      editEdges(result.edges);
       setProjError("");
       setErrorNodeIds(new Set());
     } else {
@@ -1224,8 +1235,8 @@ function Canvas({
     if (!target || target.data.body.kind !== "Composite") return;
     const result = expandComposite(target, live.current.edges, ev, () => idRef.current++, knownNames());
     if (result.ok) {
-      setNodes((ns) => [...ns.filter((n) => n.id !== target.id), ...result.nodes]);
-      setEdges(result.edges);
+      editNodes((ns) => [...ns.filter((n) => n.id !== target.id), ...result.nodes]);
+      editEdges(result.edges);
       setProjError("");
       setErrorNodeIds(new Set());
     } else {
@@ -1245,8 +1256,8 @@ function Canvas({
     viewing: viewing !== null,
     run: { selectedRun: flow.selectedRun, viewTrace: flow.viewTrace },
     closeOn: activeId,
-    setNodes,
-    setEdges,
+    setNodes: editNodes,
+    setEdges: editEdges,
     onMessage: toast,
     onError: setProjError,
   });
@@ -1254,7 +1265,7 @@ function Canvas({
   overlayOpen.current = compositeOverlay.open;
   // A sink's quick fix: tie its trigger to the one picked.
   const tie = useCallback(
-    (id: string, trigger: { id: string; output: string }) => setEdges((es) => (es.some((e) => e.target === id && e.targetHandle === "trigger") ? es : es.concat(tieEdge(id, trigger)))),
+    (id: string, trigger: { id: string; output: string }) => editEdges((es) => (es.some((e) => e.target === id && e.targetHandle === "trigger") ? es : es.concat(tieEdge(id, trigger)))),
     [setEdges],
   );
   const nodeActions = useMemo(() => ({ expandComposite: expandNode, ungroup, tie }), [expandNode, ungroup, tie]);
@@ -1528,7 +1539,7 @@ function Canvas({
         onNew={start.onNew}
       />
     )}
-    <div className={textPane.locked ? "hl-work hl-work--text-ahead" : "hl-work"}>
+    <div className={textPane.locked ? "hl-work hl-work--text-ahead" : "hl-work"} onFocusCapture={textPane.locked ? holdOff : undefined} onKeyDownCapture={textPane.locked ? holdOff : undefined}>
     {/* The palette is the flow tab's, at the Nodes level: edit mode places nodes from it; view
         mode is read only. */}
     {!viewing && shown === "canvas" && canvasLevel.level === "nodes" && (
@@ -1621,9 +1632,9 @@ function Canvas({
           onNodeClick={onNodeClick}
           onEdgeMouseEnter={viewing ? onWireIn : undefined}
           onEdgeMouseLeave={viewing ? onWireOut : undefined}
-          onNodesChange={onNodesChange}
+          onNodesChange={onNodesLooked}
           edges={decoratedEdges}
-          onEdgesChange={onEdgesChange}
+          onEdgesChange={onEdgesLooked}
           onConnect={onConnect}
           isValidConnection={isValidConnection}
           nodeTypes={nodeTypes}
@@ -1645,6 +1656,8 @@ function Canvas({
           // Grouped the nodes stand where their statements put them.
           nodesDraggable={!grouped && !textPane.locked}
           nodesConnectable={!viewing && !textPane.locked}
+          nodesFocusable={!textPane.locked}
+          edgesFocusable={!textPane.locked}
         >
           <Background variant={BackgroundVariant.Lines} gap={26} color="var(--border)" />
           <Controls showInteractive={false} onFitView={() => void fitView({ padding: 0.1 })} />
@@ -1810,7 +1823,7 @@ function Canvas({
               <DeploySettings
                 open={editing && bottomShown && bottom.tab === "settings"}
                 settings={settings}
-                setSettings={setSettings}
+                setSettings={editSettings}
                 slug={flowName}
                 secretNames={secretNames}
                 capabilities={flowCapabilities}
