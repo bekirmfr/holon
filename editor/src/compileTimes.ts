@@ -91,15 +91,19 @@ export function predictMs(op: string, size: number, flow: string | null): number
   if (!(size > 0)) return null;
   const fit = fitted(op, size);
   const mine = flow === null ? undefined : last.get(`${op} ${flow}`);
-  if (mine && within(size, mine.size, fit ? REACH : NEAR)) return Math.max(50, mine.ms * (size / mine.size) ** (fit?.b ?? 1));
   const byNearness = (a: Seen, b: Seen) => Math.abs(Math.log(a.size / size)) - Math.abs(Math.log(b.size / size));
   if (fit) {
-    // What a curve may claim: no more and no less than the nearest time seen allows, whatever
-    // the growth between none and the square.
+    // With a curve, this flow's own last time is carried along it from as far as REACH; without
+    // one it is carried in proportion, from no further than NEAR (below).
+    const said = mine && within(size, mine.size, REACH) ? mine.ms * (size / mine.size) ** fit.b : fit.a * size ** fit.b;
+    // What either may claim: no more and no less than the nearest time seen allows, whatever
+    // the growth between none and the square. The flow's own last time went round this, and a
+    // quarter of the size on a square curve said sixteen times it (review of 2026-12-08).
     const near = load().filter((s) => s.op === op && s.size > 0 && s.ms > 0 && within(size, s.size, REACH)).sort(byNearness)[0];
     const square = near.ms * (size / near.size) ** 2;
-    return Math.max(50, Math.min(Math.max(near.ms, square), Math.max(Math.min(near.ms, square), fit.a * size ** fit.b)));
+    return Math.max(50, Math.min(Math.max(near.ms, square), Math.max(Math.min(near.ms, square), said)));
   }
+  if (mine && within(size, mine.size, NEAR)) return Math.max(50, (mine.ms * size) / mine.size);
   const nearest = load().filter((s) => s.op === op && s.size > 0 && within(size, s.size, NEAR)).sort(byNearness)[0];
   return nearest ? Math.max(50, (nearest.ms * size) / nearest.size) : null;
 }

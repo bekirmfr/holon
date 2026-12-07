@@ -86,10 +86,15 @@ describe("times that scatter do not carry a prediction far from the truth", () =
     for (const p of [0, 1, 2])
       for (const [what, parts] of LAYOUTS)
         for (const turn of [0, 1])
-          it(`${op}, size^${p}: ${what}${turn ? ", the scatter the other way" : ""}`, () => {
+          // `own`: the time furthest from the size is this flow's own last one (it is carried
+          // from further than any other, so it is the one that could say most).
+          for (const own of [false, true])
+          it(`${op}, size^${p}: ${what}${turn ? ", the scatter the other way" : ""}${own ? ", the furthest one this flow's own last" : ""}`, () => {
             const size = BIG[measure];
-            parts.forEach((part, i) => recordMs(op, Math.max(1, Math.round(size * part)), 3_000 * part ** p * (turn ? 1 / OFF[i] : OFF[i]), null));
-            const said = predictMs(op, size, null);
+            const far = [...parts].sort((a, b) => Math.abs(Math.log(b)) - Math.abs(Math.log(a)))[0];
+            const order = own ? [...parts.filter((x) => x !== far), far] : parts;
+            order.forEach((part, i) => recordMs(op, Math.max(1, Math.round(size * part)), 3_000 * part ** p * (turn ? 1 / OFF[i] : OFF[i]), own && part === far ? "wr" : null));
+            const said = predictMs(op, size, own ? "wr" : null);
             // None is always sound; one that is said is within three times.
             if (said === null) return;
             expect(said / 3_000).toBeLessThanOrEqual(3);
