@@ -1067,14 +1067,10 @@ fn serve(args: Vec<String>) {
     if let Some(note) = migrate::left_here() {
         println!("holon: {note}");
     }
-    if let Some(url) = &export_heads {
-        // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.
-        let token = std::env::var("HOLON_EXPORT_HEADS_TOKEN").ok();
-        if let Err(e) = heads::start(url, token, heads::dir_for(&deployments_at), Duration::from_secs(5)) {
-            eprintln!("holon: {e}");
-            std::process::exit(2);
-        }
-        println!("holon: each run's head goes to the witness at {url}");
+    // Where the heads go is checked now; they are sent from once nothing can refuse the start.
+    if let Some(Err(e)) = export_heads.as_deref().map(heads::check_url) {
+        eprintln!("holon: {e}");
+        std::process::exit(2);
     }
     // The address first: a second server (one still running from before an update, say) stops
     // here, before its clock and listeners start beside the first one's. Requests wait for the
@@ -1100,6 +1096,9 @@ fn serve(args: Vec<String>) {
         }
         std::process::exit(1);
     }
+    // The policy first: it is in clear and needs no key, so one that doesn't parse refuses the
+    // start before a key file is made in a folder that has none.
+    let policy = Arc::new(Policy::load(&policy_at).unwrap_or_else(|e| refuse_to_start(e.for_the_admin().to_string())));
     // The keys everything the server seals is sealed under (at_rest.rs), opened before anything
     // that reads what they sealed: `keys.json` in the data folder, its root where --root-key
     // says. A server that keeps nothing keeps them in memory only.
@@ -1191,7 +1190,6 @@ fn serve(args: Vec<String>) {
     }
     data_limits.max_connections_total = bounds::max_connections_total();
     data_limits.connections = Arc::new(tokio::sync::Semaphore::new(data_limits.max_connections_total));
-    let policy = Arc::new(Policy::load(&policy_at).unwrap_or_else(|e| refuse_to_start(e.for_the_admin().to_string())));
     // The folders an admin bound (folders.rs): never the server's own files, nor what holds them.
     let mut own = server_files(
         &[&store_arg, &deployments_arg, &flows_arg, &policy_arg, &secrets_arg, &folders_arg, &databases_arg, &mails_arg, &feeds_arg, &queues_arg, &accounts_arg, &host_key_arg],
@@ -1215,8 +1213,22 @@ fn serve(args: Vec<String>) {
     // a run may have been cut off between its commit and its line, and each deployment it left a
     // state says so.
     let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
-    // The secrets' values read now that nothing can refuse the start: it asks Vault, and may
-    // write a new value's salt to the secrets file.
+    // Nothing can refuse the start any more: what it had to write, send or start waited for
+    // this. What the key file's opening held back; the heads' sender; the secrets' values, which
+    // asks Vault and may write a new value's salt to the secrets file.
+    if let Err(e) = keys.settle() {
+        eprintln!("holon: {e}");
+        std::process::exit(1);
+    }
+    if let Some(url) = &export_heads {
+        // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.
+        let token = std::env::var("HOLON_EXPORT_HEADS_TOKEN").ok();
+        if let Err(e) = heads::start(url, token, heads::dir_for(&deployments_at), Duration::from_secs(5)) {
+            eprintln!("holon: {e}");
+            std::process::exit(2);
+        }
+        println!("holon: each run's head goes to the witness at {url}");
+    }
     opened.secrets.resolve_now();
     let secrets = Arc::new(opened.secrets);
     {

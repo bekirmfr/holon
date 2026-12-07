@@ -1074,7 +1074,9 @@ pub(crate) fn keys_at(dir: &Path, root: Option<&str>, at: &Files) -> Result<crat
         ));
     }
     crate::at_rest::hold_folder(dir)?;
-    crate::at_rest::Keyring::open(&path, root, &sealed)
+    // What opening a key file that is there would write waits for `Keyring::settle`, which the
+    // start calls once nothing can refuse it.
+    crate::at_rest::Keyring::open_held(&path, root, &sealed)
 }
 
 /// What a start read of the server's own: every file `at_rest::OWN_FILES` names but the list of

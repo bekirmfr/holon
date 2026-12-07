@@ -485,6 +485,9 @@ pub(crate) struct Keyring {
     /// of `keys.json` after is copied there in the same step, so the copy never opens what a
     /// forget or a root rotation has just put out of reach (release audit R5).
     backup: Mutex<Option<PathBuf>>,
+    /// Whether a root rotation cut short was finished as this opened and isn't written yet
+    /// ([`Keyring::settle`]).
+    unsettled: std::sync::atomic::AtomicBool,
 }
 
 fn now_ms() -> u64 {
@@ -653,7 +656,32 @@ impl Keyring {
     /// and starting anew would make them unreadable for good. A root that's missing or not the
     /// one the file was made under refuses too, and nothing is written.
     pub(crate) fn open(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
+        let keyring = Keyring::open_held(path, root_arg, sealed)?;
+        keyring.settle()?;
+        Ok(keyring)
+    }
+
+    /// [`Keyring::open`] with what it would write for a `keys.json` that is there held back: a
+    /// root rotation cut short is finished in memory only, and this keys file isn't listed
+    /// beside its root, until [`Keyring::settle`]. A start opens its keys so: what it reads next
+    /// may refuse it, and it has then written nothing (persist.rs `keys_at`). A `keys.json`
+    /// made here is written at once, as its root is: nothing may be sealed under a key that
+    /// isn't kept.
+    pub(crate) fn open_held(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
         Keyring::open_as(path, root_arg, sealed, false)
+    }
+
+    /// What [`Keyring::open_held`] held back, done: a root rotation cut short written as it was
+    /// finished, and this keys file listed beside its root.
+    pub(crate) fn settle(&self) -> Result<(), String> {
+        if self.read_only {
+            return Ok(());
+        }
+        if self.unsettled.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.persist(&self.inner.read().unwrap().file)?;
+        }
+        self.register();
+        Ok(())
     }
 
     /// The keyring at `path` opened to read only, as [`Keyring::open`] but writing nothing: none
@@ -745,13 +773,8 @@ impl Keyring {
             read_only,
             made: false,
             backup: Mutex::new(None),
+            unsettled: std::sync::atomic::AtomicBool::new(cut_short && !read_only),
         };
-        if cut_short && !read_only {
-            keyring.persist(&keyring.inner.read().unwrap().file)?;
-        }
-        if !read_only {
-            keyring.register();
-        }
         Ok(keyring)
     }
 
@@ -805,7 +828,7 @@ impl Keyring {
         }
         let names = derive(NAMES_CONTEXT, derived[NAMES].as_slice());
         let prints = derive(PRINTS_CONTEXT, derived[SECRETS].as_slice());
-        Keyring { path, inner: RwLock::new(Inner { file, open, source, memory_root }), names, prints, read_only: false, made: false, backup: Mutex::new(None) }
+        Keyring { path, inner: RwLock::new(Inner { file, open, source, memory_root }), names, prints, read_only: false, made: false, backup: Mutex::new(None), unsettled: std::sync::atomic::AtomicBool::new(false) }
     }
 
     /// A new data key for `scope` at `version`, and it wrapped under `root`.
