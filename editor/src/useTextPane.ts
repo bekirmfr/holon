@@ -211,12 +211,20 @@ export function useTextPane({
   // change made there was undone without a word (review of 2026-12-07). The ways out: the
   // writing asked again (`rewriteAgain`, a button; another canvas change; the pane opened again)
   // and succeeding, or the canvas change undone (the text is that canvas's again).
-  const [failedFor, setFailedFor] = useState<string | null>(null);
+  //
+  // Read from what the pane holds, not from what an effect has got round to: `older` is the
+  // text being another canvas's than the one drawn, with nothing typed waiting. From the render
+  // the canvas changes in (or the tab comes back) the text takes no edit, before the writing is
+  // asked, while it is written and after it failed. A flag an effect sets left one render in
+  // which the old text took a key (review of 2026-12-08).
+  const older = !viewing && text.open && text.key !== key && ahead === false && !untaken;
+  const olderNow = useRef(older);
+  olderNow.current = older;
+  /** The writing that failed: this tab's, for this canvas (another tab's writing says nothing of it). */
+  const [failedFor, setFailedFor] = useState<{ tab: number | string; key: string } | null>(null);
   /** What the pane says while its text is stale: gone with it, whichever way out was taken. */
   const [staleWhy, setStaleWhy] = useState("");
-  const stale = !viewing && failedFor === key && text.key !== key;
-  const staleNow = useRef(stale);
-  staleNow.current = stale;
+  const stale = older && failedFor !== null && failedFor.tab === tabId && failedFor.key === key;
   const rewriteAgain = useCallback(() => setRewrite((n) => n + 1), []);
 
   // The canvas changed (or the pane opened on it): the text is written again from it, or the
@@ -233,7 +241,7 @@ export function useTextPane({
       if (value !== null) setStatus(dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "");
       synced.current = null;
       setWriting(false);
-      setFailedFor(null);
+      setFailedFor((f) => (f?.tab === tabId ? null : f));
       setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined }));
     };
     if (remembered !== undefined) return written(remembered);
@@ -245,7 +253,7 @@ export function useTextPane({
       if (e instanceof CompilerFailed) {
         setStatus("");
         setStaleWhy(WORDS.staleCode(stoppedSaid(e)));
-        setFailedFor(key);
+        setFailedFor({ tab: tabId, key });
         return setWriting(false);
       }
       setStatus(`the canvas can't be written as text yet: ${message(e)}`);
@@ -259,8 +267,11 @@ export function useTextPane({
       setWriting(false);
     };
     // Only a new canvas (or opening) writes the text; the text's own fields follow from it.
+    // The tab too: two tabs can hold the same canvas (the same sample opened twice), and coming
+    // back to one whose text is older was then no change of `key`, so nothing was asked and the
+    // text stayed older (found by the row that switches tabs, 2026-12-08).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text.open, viewing, key, rewrite]);
+  }, [text.open, viewing, key, rewrite, tabId]);
 
   // What was typed, compiled after a pause, off the page's thread: the canvas it stands for, with
   // what it didn't touch where it was. The latest text wins: a compile of an earlier one still
@@ -418,7 +429,7 @@ export function useTextPane({
     (typed: string, formatted: boolean) => {
       // The canvas is being written as text: the text takes no edit meanwhile (the editor is
       // read only then; held here too, whatever reaches it).
-      if (writingNow.current || staleNow.current) return;
+      if (writingNow.current || olderNow.current) return;
       const was = now.current.flow.text;
       if (!notTaken(was)) {
         // The latest tabs typed in only (as `typedTexts`): a tab closed is never asked again.
@@ -642,7 +653,7 @@ export function useTextPane({
       text: viewing ? (viewText ?? "") : (text.value ?? ""),
       /** Takes no edit: the deployed version in view, the canvas being written as text, or a text
      *  left older than its canvas by a writing that failed. */
-      readOnly: viewing || writing || stale,
+      readOnly: viewing || writing || older,
       /** The deployed version, in view mode. */
       deployed: viewing,
       onEdit,

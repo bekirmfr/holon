@@ -24,7 +24,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, useCallback, useRef, useState } from "react";
+import { act, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Edge } from "@xyflow/react";
@@ -108,7 +108,7 @@ async function answer(op: WorkerAsk["op"]): Promise<boolean> {
 const waitingOps = () => FakeWorker.all.filter((w) => !w.ended).flatMap((w) => w.waiting.map((m) => m.ask.op));
 
 type Pane = ReturnType<typeof UseTextPane>;
-type Seen = { pane: Pane | null; flow: FlowMeta | null; nodes: PrimitiveNodeType[]; edges: Edge[]; drawn: ({ nodes: PrimitiveNodeType[]; edges: Edge[] } | null)[]; setNodes: ((ns: PrimitiveNodeType[]) => void) | null; setEdges: ((es: Edge[]) => void) | null; setFlow: ((u: (m: FlowMeta) => FlowMeta) => void) | null };
+type Seen = { pane: Pane | null; flow: FlowMeta | null; nodes: PrimitiveNodeType[]; edges: Edge[]; drawn: ({ nodes: PrimitiveNodeType[]; edges: Edge[] } | null)[]; setNodes: ((ns: PrimitiveNodeType[]) => void) | null; setEdges: ((es: Edge[]) => void) | null; setFlow: ((u: (m: FlowMeta) => FlowMeta) => void) | null; unguarded: string[]; typeInWindow: boolean };
 
 function probeOf(useTextPane: typeof UseTextPane) {
   // One hook for every tab, as in the editor: each tab has its own flow, nodes and wires, and
@@ -134,6 +134,15 @@ function probeOf(useTextPane: typeof UseTextPane) {
     seen.setNodes = setNodes;
     seen.setEdges = setEdges;
     seen.setFlow = setFlow;
+    // Every render of every row: a text that is another canvas's than the one drawn, with
+    // nothing typed waiting, is read only in that very render. And where a row asks for it
+    // (`typeInWindow`), a key is typed right then, before any effect of the pane has run: the
+    // window a flag set by an effect left open (review of 2026-12-08).
+    const older = !viewing && flow.text.open && flow.text.key !== syncKeyOf(nodes, edges, flow.settings, flow.name) && !seen.pane.locked;
+    if (older && !seen.pane.pane.readOnly) seen.unguarded.push(`tab ${tabId}: an older text was editable`);
+    useLayoutEffect(() => {
+      if (older && seen.typeInWindow) seen.pane!.pane.onEdit(LOUDER, false);
+    });
     return null;
   };
 }
@@ -150,9 +159,15 @@ let below: Root | null = null;
 /** The compiler and the bottom pane's hook of the editor `opened` made (its modules are its own). */
 let compiler: typeof import("./compiler");
 let useBottomPane: typeof UseBottomPane;
+/** The row's own view of its pane: looked at after every row for a render that broke the rule. */
+let watched: Seen | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   act(() => below?.unmount());
+  const unguarded = watched?.unguarded ?? [];
+  watched = null;
+  // In no render of the row was a text older than its canvas open to edits.
+  expect(unguarded).toEqual([]);
   root = null;
   below = null;
   vi.unstubAllGlobals();
@@ -180,7 +195,8 @@ async function opened({ empty = false } = {}) {
   useBottomPane = (await import("./useBottomPane")).useBottomPane;
   expect(compiler.BACKGROUND).toBe(true);
   const Probe = probeOf(useTextPane);
-  const seen: Seen = { pane: null, flow: null, nodes: [], edges: [], drawn: [], setNodes: null, setEdges: null, setFlow: null };
+  const seen: Seen = { pane: null, flow: null, nodes: [], edges: [], drawn: [], setNodes: null, setEdges: null, setFlow: null, unguarded: [], typeInWindow: false };
+  watched = seen;
   root = createRoot(document.createElement("div"));
   const show: Show = (tabId, viewing = false) => act(() => root!.render(<Probe tab={tab} other={other} ev={ev} seen={seen} tabId={tabId} viewing={viewing} />));
   show(1);
@@ -800,6 +816,76 @@ describe("while the canvas is written as text, the text takes no edit", () => {
       expect(seen.flow!.text.value).toContain("Hi, ");
     });
   }
+
+  // The window itself: a key typed in the very render the text becomes (or comes back as) an
+  // older one, before the writing is asked. Why: what failed was kept as one value for all tabs
+  // and read-only followed flags an effect sets, so for one render the old text took a key, and
+  // its steps were laid over the canvas (review of 2026-12-08).
+  it("a writing that failed, another tab's writing succeeding, then back and a key typed in the render it comes back in: nothing is taken", async () => {
+    const { seen, show, before, to } = await failedWriting(WAYS[1][1]);
+    show(2);
+    await act(async () => {
+      await tick(20);
+    });
+    await rewriting(seen, greeting);
+    expect(await answer("print")).toBe(true);
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    seen.typeInWindow = true;
+    show(1);
+    // (Not the pause after typing: a key that was taken locks the canvas at once, looked at below.)
+    await act(async () => {
+      await tick(20);
+    });
+    seen.typeInWindow = false;
+    expect(seen.flow!.text).toBe(before.text);
+    expect(seen.nodes).toBe(to.nodes);
+    expect(seen.pane!.locked).toBe(false);
+    expect(waitingOps()).not.toContain("compile");
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    // The writing is asked again, behind what the other tab left waiting (one request at a
+    // time reaches the worker), and answered.
+    await drain();
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(seen.nodes).toBe(to.nodes);
+    expect(seen.flow!.text.value).toContain("Hi, ");
+  });
+
+  it("a writing that failed, then another canvas change and a key typed in the render it lands in: nothing is taken, the text is written for the canvas as it is", async () => {
+    const { seen, before } = await failedWriting(WAYS[1][1]);
+    const again = CHANGES[4][1](seen.nodes, seen.edges);
+    seen.typeInWindow = true;
+    act(() => {
+      seen.setNodes!(again.nodes);
+      seen.setEdges!(again.edges);
+    });
+    // (Not the pause after typing: a key that was taken locks the canvas at once, looked at below.)
+    await act(async () => {
+      await tick(20);
+    });
+    seen.typeInWindow = false;
+    expect(seen.flow!.text).toBe(before.text);
+    expect(seen.nodes).toBe(again.nodes);
+    expect(seen.pane!.locked).toBe(false);
+    expect(waitingOps()).not.toContain("compile");
+    await drain();
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(seen.nodes).toBe(again.nodes);
+    expect(seen.flow!.text.key).toBe(syncKeyOf(seen.nodes, seen.edges, seen.flow!.settings, seen.flow!.name));
+  });
+
+  it("a canvas change and a key typed in the render it lands in, before its writing is asked: nothing is taken", async () => {
+    const { seen } = await opened();
+    const before = seen.flow!.text;
+    seen.typeInWindow = true;
+    const to = await rewriting(seen, greeting);
+    seen.typeInWindow = false;
+    expect(seen.flow!.text).toBe(before);
+    expect(seen.pane!.locked).toBe(false);
+    expect(waitingOps()).not.toContain("compile");
+    expect(await answer("print")).toBe(true);
+    expect(seen.nodes).toBe(to.nodes);
+    expect(seen.flow!.text.value).toContain("Hi, ");
+  });
 
   it("a tab left during the writing: the other tab's text is not locked; come back to, it is written again", async () => {
     const { seen, show } = await opened();
