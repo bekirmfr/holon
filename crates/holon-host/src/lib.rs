@@ -582,6 +582,15 @@ impl FileStore {
     pub fn new(root: impl Into<PathBuf>, at_rest: std::sync::Arc<dyn AtRest>) -> io::Result<Self> {
         let root = root.into();
         create_private_dir(&root)?;
+        FileStore::open(root, at_rest)
+    }
+
+    /// The store rooted at `root` as it is, nothing made: one whose folder isn't there holds
+    /// nothing, and the folder is whoever opened it's to make before the first write
+    /// ([`create_private_dir`]). For who must read a store before it may write anything (a
+    /// server as it starts).
+    pub fn open(root: impl Into<PathBuf>, at_rest: std::sync::Arc<dyn AtRest>) -> io::Result<Self> {
+        let root = root.into();
         let packs = packs::Packs::shared(&root.join("values"), std::sync::Arc::clone(&at_rest))?;
         Ok(FileStore { root, packs, at_rest })
     }

@@ -1148,7 +1148,9 @@ fn serve(args: Vec<String>) {
         println!("holon: in-memory store (nothing persists past this run)");
         SharedStore::new(Box::new(MemStore::new()))
     } else {
-        let store = FileStore::new(&store_arg, at_rest::store())
+        // Opened as it is: its folder is made once nothing can refuse the start (below), so a
+        // start refused for a storage folder that isn't there leaves none behind.
+        let store = FileStore::open(&store_arg, at_rest::store())
             .unwrap_or_else(|e| panic!("could not open store at {store_arg:?}: {e}"));
         println!("holon: file store at {store_arg:?}");
         let values = store.values_dir();
@@ -1214,8 +1216,15 @@ fn serve(args: Vec<String>) {
     // state says so.
     let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
     // Nothing can refuse the start any more: what it had to write, send or start waited for
-    // this. What the key file's opening held back; the heads' sender; the secrets' values, which
+    // this. The storage folder, made if it isn't there; what the key file's opening held back;
+    // the heads' sender; the secrets' values, which
     // asks Vault and may write a new value's salt to the secrets file.
+    if store_arg != ":memory:"
+        && let Err(e) = holon_host::create_private_dir(Path::new(&store_arg))
+    {
+        eprintln!("holon: could not make the storage folder {store_arg:?}: {e}");
+        std::process::exit(1);
+    }
     if let Err(e) = keys.settle() {
         eprintln!("holon: {e}");
         std::process::exit(1);
