@@ -431,7 +431,8 @@ impl std::fmt::Debug for StoreError {
 /// from units: a deployment's state and its session snapshots hold value hashes, so a value
 /// shared by several snapshots is stored once.
 pub trait Store {
-    /// Persist `unit`; returns the hash it is filed under (its identity).
+    /// Persist `unit`; returns the hash it is filed under (its identity). Storing a unit that is
+    /// already there is a no-op.
     fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError>;
     /// Fetch the unit filed under `key`. `Ok(None)` if absent; `Err(Corrupt)` if
     /// the stored bytes do not hash to `key`.
@@ -1055,8 +1056,16 @@ impl Store for FileStore {
         let (key, bytes) = encode_keyed(unit)?;
         let path = self.path(&key);
         let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
-        let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
-        self.at_rest.data_folder(&path).and_then(|()| write_atomically(&path, &sealed)).map_err(failed)?;
+        self.at_rest.data_folder(&path).map_err(failed)?;
+        // Content-addressed, as a value is: a file there under this name holds this very unit (a
+        // read verifies it). It got the name only by a rename after its sync, and no sweep removes
+        // a unit, so it was written whole. Not written again: a deploy puts every unit of its
+        // text, each write synced on its own, and most are there already. A file damaged since is
+        // left as it is, for the read that finds it to say so.
+        if !path.exists() {
+            let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
+            write_atomically(&path, &sealed).map_err(failed)?;
+        }
         Ok(key)
     }
     fn get(&self, key: &Hash) -> Result<Option<Unit>, StoreError> {
