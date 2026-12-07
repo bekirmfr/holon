@@ -10,9 +10,20 @@
 //    taken or let go by the person; a graph changes only by the person's own change or by typed
 //    code taken.
 //
-// The oracle reads only what each tab holds (its flow.text, its graph) and what waits in the fake
-// worker, never the hook's own flags: a rule copied from the code passes with the code's fault
-// (the review of 2026-12-08: the watcher that used `locked` to decide what "older" meant).
+// The oracle reads only what each tab holds (its flow.text, its graph), what waits in the fake
+// worker for that tab (each request is marked, here, with the tab shown when it was posted) and
+// what the person did (this file's own record). Never the hook's own flags for what the state
+// IS: a rule copied from the code passes with the code's fault (the review of 2026-12-08: the
+// watcher that used `locked` to decide what "older" meant). What the pane SHOWS (locked, the
+// buttons, read-only, the sentence) is read from the hook, as the page draws it: that is what
+// is being checked.
+//
+// Not driven here, and why: the real CodeMirror (its undo, its read-only: jsdom lays out no
+// editor; seen by hand); closing a tab (to the pane a tab closed is a tab left; the list of
+// tabs is useTabs's); the composite window (lockedGraph.test.tsx drives the real one); an
+// exception while typed code's steps are laid over the graph (it needs a compiler answer no real
+// compiler gives). Not counted: the same request asked twice (the compiler answers one request
+// per key; a count here would be of the hook's calls, not of work done).
 //
 // Why: four faults of one shape in a row (2026-12-07/08): a value the pane kept once while it was
 // true of one tab only, or a flag an effect set a render late. Each was found by reading, after
@@ -44,9 +55,11 @@ beforeAll(async () => {
   await import("./useTextPane");
 }, 120_000);
 
-type Sent = { id: number; ask: WorkerAsk };
+type Sent = { id: number; ask: WorkerAsk; tab?: number };
 class FakeWorker {
   static all: FakeWorker[] = [];
+  /** The tab shown: whose request a message posted now is. */
+  static shown = 1;
   onmessage: ((e: { data: WorkerSaid }) => void) | null = null;
   onerror: ((e: unknown) => void) | null = null;
   waiting: Sent[] = [];
@@ -55,7 +68,7 @@ class FakeWorker {
     FakeWorker.all.push(this);
   }
   postMessage(m: Sent) {
-    this.waiting.push(m);
+    this.waiting.push({ ...m, tab: FakeWorker.shown });
   }
   terminate() {
     this.ended = true;
@@ -80,28 +93,46 @@ const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 const live = () => FakeWorker.all.filter((w) => !w.ended && w.waiting.length > 0);
 /** What waits in the fake worker: all that is in flight, as the page's compiler sees it. */
 const waitingOps = () => live().map((w) => w.waiting[0].ask.op);
+/** The worker says what it has to say of the first request it holds: its answer, or a failure. */
+function says(w: FakeWorker, fail: boolean) {
+  const m = w.waiting.shift()!;
+  if (fail) return w.onmessage?.({ data: { id: m.id, ok: false, error: "unreachable", ms: 1, fatal: true } });
+  try {
+    w.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: "one" } });
+  } catch (e) {
+    w.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: "one" } });
+  }
+}
 /** The n-th worker with something waiting answers it, or fails on it. */
 async function meet(n: number, fail: boolean) {
   await act(async () => {
     await tick();
     const ws = live();
-    if (ws.length > 0) {
-      const w = ws[n % ws.length];
-      const m = w.waiting.shift()!;
-      if (fail) w.onmessage?.({ data: { id: m.id, ok: false, error: "unreachable", ms: 1, fatal: true } });
-      else {
-        try {
-          w.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: "one" } });
-        } catch (e) {
-          w.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: "one" } });
-        }
-      }
-    }
+    if (ws.length > 0) says(ws[n % ws.length], fail);
     await tick();
   });
 }
+/** The same, read by the page at once and not in a task of its own (compiler.ts hands an answer
+ *  on through a MessageChannel): for an answer that lands at a chosen moment. */
+function saysNow(w: FakeWorker) {
+  const real = globalThis.MessageChannel;
+  class Now {
+    port1: { onmessage: (() => void) | null; close(): void } = { onmessage: null, close: () => undefined };
+    port2 = { postMessage: () => this.port1.onmessage?.() };
+  }
+  (globalThis as { MessageChannel: unknown }).MessageChannel = Now;
+  try {
+    says(w, false);
+  } finally {
+    globalThis.MessageChannel = real;
+  }
+}
 
 const HELLO = samples().find((s) => s.name === "hello-api")!;
+const NOTES = samples().find((s) => s.name === "notes-api")!;
+/** A unit no page holds: a node of it can't be made ready to be written as code. */
+const NO_UNIT = "f".repeat(64);
+const unprepared = (h: Held) => h.nodes.some((n) => (n.data.body as { hash?: string }).hash === NO_UNIT);
 const LOUDER = 'import { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n';
 const LOUDEST = LOUDER.replace("Hello,", "HELLO,");
 const MISTAKE = 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n';
@@ -117,7 +148,10 @@ const keyOf = (h: Held) => syncKeyOf(h.nodes, h.edges, h.flow.settings, h.flow.n
 const olderOf = (h: Held, viewing: boolean) => !viewing && h.flow.text.open && h.flow.text.key !== keyOf(h) && !notTaken(h.flow.text);
 
 type Pane = ReturnType<typeof UseTextPane>;
-type Seen = { pane: Pane | null; all: Record<number, Held>; change: ((u: (h: Held) => Held) => void) | null; broke: string[] };
+/** `typing`: the test's own record of the tabs typed in since they were shown, whose work has not
+ *  ended yet. Code typed that equals the code taken last is still typed code being worked on:
+ *  it is not "older", whatever its graph is called meanwhile (a save names the flow). */
+type Seen = { pane: Pane | null; all: Record<number, Held>; change: ((u: (h: Held) => Held) => void) | null; broke: string[]; gap: (() => void) | null; typing: Record<number, boolean>; fresh: boolean };
 
 function probeOf(useTextPane: typeof UseTextPane) {
   return function Probe({ first, ev, seen, tabId, viewing }: { first: Record<number, Held>; ev: Evaluator; seen: Seen; tabId: number; viewing: boolean }) {
@@ -138,11 +172,27 @@ function probeOf(useTextPane: typeof UseTextPane) {
     seen.change = change;
     // Promise 1, in every render: older code is read only in that very render, and a key that
     // lands in it (before any effect of the pane has run) is not taken.
-    const older = olderOf(all[tabId], viewing);
+    const older = olderOf(all[tabId], viewing) && !seen.typing[tabId];
+    // In every render, the first of a tab just shown too: a tab that holds nothing typed, and
+    // was not typed in since it was shown, is not locked by anything. Another tab's work (even
+    // on the very same code) is not this tab's.
+    if (!viewing && pane.locked && !notTaken(flow.text) && !seen.typing[tabId]) seen.broke.push(`tab ${tabId}: shown locked ("${pane.pane.status}") while it holds nothing typed and nothing was typed in it`);
+    if (!viewing && (pane.behind || pane.checking || pane.held) && !notTaken(flow.text) && !seen.typing[tabId]) seen.broke.push(`tab ${tabId}: shown as worked on or held while it holds nothing typed`);
+    // The first drawing of a tab (or of the editing side) just shown: nothing was asked in this
+    // stay yet, so nothing is being worked on in it and nothing was refused in it. What another
+    // tab left running or was told, even of the very same code (a mistake typed in two tabs is
+    // the same text whatever the flow), is not said here: the effect that lets the other tab's
+    // work go runs only after this drawing, and the work's own tag is all that keeps it out.
+    if (seen.fresh && !viewing && (pane.behind || pane.checking || pane.held)) seen.broke.push(`tab ${tabId}: in its first drawing since shown it says work is going on or was held ("${pane.pane.status}"): nothing was asked in it yet`);
     if (older && !pane.pane.readOnly) seen.broke.push(`tab ${tabId}: code older than its graph was editable in a render`);
     for (const [id, h] of Object.entries(all)) if (h.flow.text.value === KEYED) seen.broke.push(`tab ${id}: a key typed into code older than its graph was taken`);
     useLayoutEffect(() => {
+      seen.fresh = false;
       if (older) pane.pane.onEdit(KEYED, false);
+      // Drawn, and none of the pane's effects has run yet: what a row wants to happen right here.
+      const gap = seen.gap;
+      seen.gap = null;
+      gap?.();
     });
     return null;
   };
@@ -166,11 +216,22 @@ const GRAPH: ((h: Held) => { nodes: PrimitiveNodeType[]; edges: Edge[] })[] = [
   (h) => ({ nodes: h.nodes, edges: h.edges.slice(1) }),
   // A node deleted, with its wires.
   (h) => (h.nodes.length < 2 ? h : { nodes: h.nodes.slice(1), edges: h.edges.filter((e) => e.source !== h.nodes[0].id && e.target !== h.nodes[0].id) }),
+  // A node moved: the same graph to the code, another place on the screen.
+  (h) => ({ nodes: h.nodes.map((n, i) => (i === 0 ? { ...n, position: { x: n.position.x + 400, y: n.position.y + 400 } } : n)), edges: h.edges }),
+  // A composite whose unit the page does not hold: the graph can't be made ready to be written.
+  (h) => (unprepared(h) ? h : { nodes: [...h.nodes, { ...h.nodes[0], id: "no-unit", data: { ...h.nodes[0].data, name: "inner", body: { kind: "Composite", hash: NO_UNIT }, inputs: [], outputs: [], params: [] } } as unknown as PrimitiveNodeType], edges: h.edges }),
 ];
+const MOVED = 3;
+const UNPREPARED = 4;
 
 type Event =
   | { do: "type"; text: "louder" | "loudest" | "mistake" | "refused" | "same" | "note" }
+  | { do: "format" }
   | { do: "pause" }
+  | { do: "rename" }
+  | { do: "settings" }
+  /** Another tab shown, and an answer that lands when it is drawn and its effects have not run. */
+  | { do: "gap"; to: number; n: number; op?: WorkerAsk["op"] }
   | { do: "answer"; n: number }
   | { do: "fail"; n: number }
   | { do: "graph"; n: number }
@@ -183,16 +244,16 @@ type Event =
   | { do: "settle" };
 const said = (e: Event) => Object.values(e).join(" ");
 
-/** The editor on three tabs (the same sample opened three times; the third with an empty pane, as
- *  of a graph that can't be written as code), and the model beside it. */
-async function editor() {
+/** The editor on three tabs (one sample opened twice, the second time with an empty pane, as of a
+ *  graph that can't be written as code; and another sample between them), and the model beside it. */
+async function editor(emptyThird = true) {
   const ev = new Evaluator();
-  const tabOf = (empty: boolean): Held => {
-    const t = tabFromDocument(HELLO.name, buildSample(HELLO, ev), false, ev);
+  const tabOf = (empty: boolean, sample = HELLO): Held => {
+    const t = tabFromDocument(sample.name, buildSample(sample, ev), false, ev);
     const text: TextState = empty ? { open: true, value: null, key: syncKeyOf(t.nodes, t.edges, t.meta.settings, t.meta.name), synced: null, typed: false } : { ...t.meta.text, open: true };
     return { flow: { ...t.meta, text }, nodes: t.nodes, edges: t.edges };
   };
-  const first: Record<number, Held> = { 1: tabOf(false), 2: tabOf(false), 3: tabOf(true) };
+  const first: Record<number, Held> = { 1: tabOf(false), 2: tabOf(false, NOTES), 3: tabOf(emptyThird) };
   FakeWorker.all = [];
   vi.resetModules();
   vi.stubGlobal("Worker", FakeWorker);
@@ -200,12 +261,17 @@ async function editor() {
   const { useTextPane } = await import("./useTextPane");
   const compiler = await import("./compiler");
   expect(compiler.BACKGROUND).toBe(true);
+  FakeWorker.shown = 1;
   const Probe = probeOf(useTextPane);
-  const seen: Seen = { pane: null, all: first, change: null, broke: [] };
+  const seen: Seen = { pane: null, all: first, change: null, broke: [], gap: null, typing: { 1: false, 2: false, 3: false }, fresh: false };
   root = createRoot(document.createElement("div"));
   let shown = 1;
   let viewing = false;
-  const show = () => act(() => root!.render(<Probe first={first} ev={ev} seen={seen} tabId={shown} viewing={viewing} />));
+  const probe = () => <Probe first={first} ev={ev} seen={seen} tabId={shown} viewing={viewing} />;
+  const show = () => {
+    FakeWorker.shown = shown;
+    act(() => root!.render(probe()));
+  };
   show();
 
   // The model: what the person did, and so what each tab must still hold.
@@ -217,6 +283,19 @@ async function editor() {
   const undo: Record<number, { nodes: PrimitiveNodeType[]; edges: Edge[] }[]> = { 1: [], 2: [], 3: [] };
   let pausing = false;
   const log: string[] = [];
+  // Why a tab's pane is empty, as it was said when it became so (for the graph it was said of).
+  const emptyWhy: Record<number, { key: string; why: string } | undefined> = {};
+  /** Something is in flight for `tab`: its typing pause runs, a request posted while it was shown
+   *  waits in the worker, or a request waits in line behind one (only the tab shown asks). */
+  const flyingFor = (tab: number) => {
+    const { value: code, synced } = seen.all[tab].flow.text;
+    // A request another tab left running is this tab's too when it is for the very same code
+    // (the compiler answers one request per code, whoever asks). And so is one for the code its
+    // graph stood for last, which typed code is laid over: a request that waited in line is
+    // posted, and so marked, under whichever tab is shown by then.
+    const forIts = (a: WorkerAsk) => (a.op === "compile" || a.op === "check" || a.op === "whole") && (a.input.text === code || a.input.text === synced);
+    return (tab === shown && pausing) || live().some((w) => w.waiting[0].tab === tab || forIts(w.waiting[0].ask)) || (tab === shown && compiler.compilerState().waiting > 0);
+  };
 
   const now = () => seen.all[shown];
   const pane = () => seen.pane!;
@@ -240,7 +319,8 @@ async function editor() {
       if (viewing || !now().flow.text.open) return;
       const t = now().flow.text;
       const text = { louder: LOUDER, loudest: LOUDEST, mistake: MISTAKE, refused: REFUSED, same: t.synced ?? "", note: `${t.value ?? ""}// a note\n` }[e.text];
-      const older = olderOf(now(), viewing);
+      const older = olderOf(now(), viewing) && !seen.typing[shown];
+      if (!older) seen.typing[shown] = true;
       act(() => p.pane.onEdit(text, false));
       // Promise 1, by the key itself.
       if (older) {
@@ -250,11 +330,47 @@ async function editor() {
       lastTyped[shown] = text;
       waits[shown] = true;
       pausing = true;
+    } else if (e.do === "format") {
+      // Format: the code as it is, handed back as formatted (nothing half typed: no pause).
+      const t = now().flow.text;
+      if (viewing || !t.open || t.value === null || (olderOf(now(), viewing) && !seen.typing[shown])) return;
+      seen.typing[shown] = true;
+      act(() => p.pane.onEdit(t.value!, true));
+      lastTyped[shown] = t.value;
+      waits[shown] = true;
+      pausing = false;
     } else if (e.do === "pause") {
       await act(async () => {
         await tick(340);
       });
       pausing = false;
+    } else if (e.do === "rename") {
+      // A save that names the flow: not an edit of the graph, so the lock does not hold it.
+      if (viewing) return;
+      act(() => seen.change!((x) => ({ ...x, flow: { ...x.flow, name: x.flow.name?.endsWith("-2") ? x.flow.name.slice(0, -2) : `${x.flow.name}-2` } })));
+    } else if (e.do === "settings") {
+      // The settings pane writes through the lock (App.tsx's editSettings).
+      if (viewing || p.locked) return;
+      act(() => seen.change!((x) => ({ ...x, flow: { ...x.flow, settings: { ...x.flow.settings, port: x.flow.settings.port === "8101" ? "8102" : "8101" } } })));
+    } else if (e.do === "gap") {
+      const to = 1 + (e.to % 3);
+      if (to === shown && !viewing) return;
+      const ws = live().filter((w) => e.op === undefined || w.waiting[0].ask.op === e.op);
+      if (ws.length > 0) seen.gap = () => saysNow(ws[e.n % ws.length]);
+      seen.typing[shown] = false;
+      shown = to;
+      viewing = false;
+      pausing = false;
+      FakeWorker.shown = shown;
+      // Not inside act: as in the page, the tab is drawn and its effects run a task later, and
+      // the answer is read in between.
+      const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      seen.fresh = true;
+      root!.render(probe());
+      await tick(40);
+      env.IS_REACT_ACT_ENVIRONMENT = true;
+      seen.gap = null;
     } else if (e.do === "answer") await meet(e.n, false);
     else if (e.do === "fail") await meet(e.n, true);
     else if (e.do === "graph" || e.do === "undo") {
@@ -263,6 +379,8 @@ async function editor() {
       if (viewing || p.locked) return;
       const h = now();
       const to = e.do === "graph" ? GRAPH[e.n % GRAPH.length](h) : undo[shown].pop();
+      // A graph that can't be made ready takes no further change here but its undo.
+      if (e.do === "graph" && unprepared(h)) return;
       if (!to || (to.nodes === h.nodes && to.edges === h.edges)) return;
       if (e.do === "graph") undo[shown].push({ nodes: h.nodes, edges: h.edges });
       act(() => seen.change!((x) => ({ ...x, nodes: to.nodes, edges: to.edges })));
@@ -270,19 +388,24 @@ async function editor() {
     } else if (e.do === "tab") {
       // The tab shown already, shown again: nothing happens.
       if (shown === 1 + (e.to % 3) && !viewing) return;
+      seen.typing[shown] = false;
       shown = 1 + (e.to % 3);
       viewing = false;
       pausing = false;
+      seen.fresh = true;
       show();
     } else if (e.do === "view") {
+      seen.typing[shown] = false;
       viewing = !viewing;
       pausing = false;
+      seen.fresh = true;
       show();
     } else if (e.do === "toggle") act(() => p.toggle());
     else if (e.do === "back") {
       const back = p.pane.onBack ?? p.back;
       if (!back) return;
       act(() => back());
+      seen.typing[shown] = false;
       lastTyped[shown] = null;
       waits[shown] = false;
     } else if (e.do === "again") {
@@ -310,15 +433,20 @@ async function editor() {
       }
       if (taken) waits[id] = false;
       else if (waits[id] && t.value !== lastTyped[id]) broke.push(`tab ${id}: the code typed is no longer in its pane, and was not taken`);
+      // A graph the editor could not make ready to be written is never called written: that is
+      // the editor failing, and the code it had stays (older, held, asked again by a button).
+      if (unprepared(h) && t.key === keyOf(h)) broke.push(`tab ${id}: a graph that could not be made ready was taken as written (its pane ${t.value === null ? "emptied" : "kept"})`);
     }
     if (viewing) return;
     // Promise 2: the tab shown.
     const p = pane();
     const h = now();
     const t = h.flow.text;
-    const flying = pausing || waitingOps().length > 0;
+    const flying = flyingFor(shown);
     const untaken = notTaken(t);
-    const older = olderOf(h, viewing);
+    // The work on what was typed here has ended: from now the tab is read by what it holds.
+    if (seen.typing[shown] && !flying) seen.typing[shown] = false;
+    const older = olderOf(h, viewing) && !seen.typing[shown];
     const status = p.pane.status;
     if (untaken && !p.locked) broke.push(`tab ${shown}: typed code waits to be taken and the graph is free`);
     // A locked graph: something in flight, or a button, or (a mistake with no code to go back
@@ -335,6 +463,11 @@ async function editor() {
     if (t.open && older && !(status === WORDS.writing || (p.pane.onRetry && status !== "" && status !== WORDS.writing))) broke.push(`tab ${shown}: code older than its graph, said as "${status}"`);
     if (status === WORDS.writing && !(older && flying)) broke.push(`tab ${shown}: "${status}" with no writing to wait for`);
     if ((status === WORDS.behind || status === WORDS.checking) && !flying) broke.push(`tab ${shown}: "${status}" with nothing in flight`);
+    // An empty pane says why, as long as it is empty for that reason: also after another tab.
+    if (t.open && t.value === null && t.key === keyOf(h) && !untaken) {
+      if (status !== "") emptyWhy[shown] = { key: t.key, why: status };
+      else if (emptyWhy[shown]?.key === t.key) broke.push(`tab ${shown}: its pane is empty and no longer says why ("${emptyWhy[shown]!.why}")`);
+    }
     // Nothing in flight and nothing locked: the code shown is its graph's.
     if (e.do === "settle" && t.open && !p.locked && !older && t.key !== keyOf(h)) broke.push(`tab ${shown}: settled, and the code is not its graph's`);
   };
@@ -342,8 +475,11 @@ async function editor() {
   return {
     seen,
     log,
-    async play(events: Event[], seed: string) {
-      for (const e of events) {
+    async play(events: Event[], seed: string, every = false) {
+      // Where it ends, everything is answered, on every tab in turn: a tab left locked with
+      // nothing asked shows there, whichever tab the sequence ended on.
+      const all: Event[] = every ? [...events, ...[0, 1, 2].flatMap((to): Event[] => [{ do: "tab", to }, { do: "settle" }])] : events;
+      for (const e of all) {
         await run(e);
         check(e);
         if (seen.broke.length > 0) {
@@ -370,27 +506,46 @@ function rng(seed: number) {
   };
 }
 const TEXTS = ["louder", "loudest", "mistake", "refused", "same", "note"] as const;
-function eventsOf(seed: number, length: number): Event[] {
+/** `close`: the events that bring the tabs close to each other: two texts only, typed in one tab
+ *  after another (the same text ends up in several, taken, refused or still worked on), a tab
+ *  shown while another's work is in flight, and little else. What holds a tab's work apart from
+ *  another's (the tag of the stay it was asked in) is tried by these, not by the wide mix. */
+function eventsOf(seed: number, length: number, close = false): Event[] {
   const r = rng(seed);
   const pick = (n: number) => Math.floor(r() * n);
   const out: Event[] = [];
   for (let i = 0; i < length; i++) {
     const x = r();
-    if (x < 0.16) out.push({ do: "type", text: TEXTS[pick(TEXTS.length)] });
+    if (close) {
+      if (x < 0.28) out.push({ do: "type", text: r() < 0.5 ? "mistake" : "louder" });
+      else if (x < 0.31) out.push({ do: "format" });
+      else if (x < 0.41) out.push({ do: "pause" });
+      else if (x < 0.59) out.push({ do: "answer", n: pick(3) });
+      else if (x < 0.62) out.push({ do: "fail", n: pick(3) });
+      else if (x < 0.66) out.push({ do: "graph", n: pick(GRAPH.length) });
+      else if (x < 0.9) out.push({ do: "tab", to: pick(3) });
+      else if (x < 0.96) out.push({ do: "gap", to: pick(3), n: pick(3) });
+      else if (x < 0.98) out.push({ do: "back" });
+      else out.push({ do: "settle" });
+      continue;
+    }
+    if (x < 0.15) out.push({ do: "type", text: TEXTS[pick(TEXTS.length)] });
+    else if (x < 0.17) out.push({ do: "format" });
     else if (x < 0.26) out.push({ do: "pause" });
-    else if (x < 0.46) out.push({ do: "answer", n: pick(3) });
-    else if (x < 0.52) out.push({ do: "fail", n: pick(3) });
-    else if (x < 0.66) out.push({ do: "graph", n: pick(GRAPH.length) });
-    else if (x < 0.71) out.push({ do: "undo" });
-    else if (x < 0.83) out.push({ do: "tab", to: pick(3) });
+    else if (x < 0.44) out.push({ do: "answer", n: pick(3) });
+    else if (x < 0.49) out.push({ do: "fail", n: pick(3) });
+    else if (x < 0.61) out.push({ do: "graph", n: pick(GRAPH.length) });
+    else if (x < 0.66) out.push({ do: "undo" });
+    else if (x < 0.69) out.push({ do: "rename" });
+    else if (x < 0.71) out.push({ do: "settings" });
+    else if (x < 0.79) out.push({ do: "tab", to: pick(3) });
+    else if (x < 0.83) out.push({ do: "gap", to: pick(3), n: pick(3) });
     else if (x < 0.86) out.push({ do: "view" });
     else if (x < 0.89) out.push({ do: "toggle" });
     else if (x < 0.93) out.push({ do: "back" });
     else if (x < 0.97) out.push({ do: "again" });
     else out.push({ do: "settle" });
   }
-  // Where it ends, everything is answered: a tab left locked with nothing asked shows here.
-  out.push({ do: "settle" });
   return out;
 }
 
@@ -403,7 +558,7 @@ describe("the faults found by reading, as events", () => {
     const m = await editor();
     // Tab 2's graph changes and the tab is left before its code is written; tab 1's code is
     // typed and still worked on when tab 2 is shown again.
-    await m.play([tab(2), { do: "graph", n: 0 }, tab(1), { do: "type", text: "louder" }, { do: "pause" }, tab(2), { do: "settle" }], "review 5, finding 1");
+    await m.play([tab(3), { do: "graph", n: 0 }, tab(1), { do: "type", text: "louder" }, { do: "pause" }, tab(3), { do: "settle" }], "review 5, finding 1");
     expect(m.pane().pane.readOnly).toBe(false);
   });
 
@@ -415,14 +570,14 @@ describe("the faults found by reading, as events", () => {
   it("a failed writing, another tab's writing succeeding, and back: no render takes a key (review of 2026-12-08 on c8e06bd5, 4)", async () => {
     const m = await editor();
     await m.play(
-      [{ do: "settle" }, { do: "graph", n: 0 }, { do: "fail", n: 0 }, { do: "fail", n: 0 }, tab(2), { do: "graph", n: 0 }, { do: "settle" }, tab(1), { do: "settle" }],
+      [{ do: "settle" }, { do: "graph", n: 0 }, { do: "fail", n: 0 }, { do: "fail", n: 0 }, tab(3), { do: "graph", n: 0 }, { do: "settle" }, tab(1), { do: "settle" }],
       "review 4, finding 4",
     );
   });
 
   it("the same flow in two tabs: one left while its code is written, and come back to", async () => {
     const m = await editor();
-    await m.play([{ do: "settle" }, { do: "graph", n: 0 }, tab(2), { do: "settle" }, tab(1), { do: "settle" }], "the two-tab row");
+    await m.play([{ do: "settle" }, { do: "graph", n: 0 }, tab(3), { do: "settle" }, tab(1), { do: "settle" }], "the two-tab row");
     expect(m.now().flow.text.key).toBe(keyOf(m.now()));
   });
 
@@ -438,13 +593,72 @@ describe("the faults found by reading, as events", () => {
   });
 });
 
+// The same for the review after (2026-12-08, on fcaa6cf1).
+describe("more faults found by reading, as events", () => {
+  it("a graph that can't be made ready to be written (a unit the page does not hold): the code is held with Try again, not emptied", async () => {
+    const m = await editor();
+    await m.play([{ do: "settle" }, { do: "graph", n: UNPREPARED }, { do: "settle" }], "review 6, finding 1");
+    const p = m.pane();
+    expect(m.now().flow.text.value).not.toBeNull();
+    expect(p.pane.readOnly).toBe(true);
+    expect(p.pane.onRetry).toBeDefined();
+    // Asked again, it fails the same way and says so again; the change undone, the code is the graph's.
+    await m.play([{ do: "again" }, { do: "settle" }], "review 6, finding 1, again");
+    expect(m.pane().pane.onRetry).toBeDefined();
+    await m.play([{ do: "undo" }, { do: "settle" }], "review 6, finding 1, undone");
+    expect(m.pane().pane.readOnly).toBe(false);
+  });
+
+  it("the same typed code in two tabs: what one is told of it, or has running for it, is not said in the other's first drawing", async () => {
+    const m = await editor();
+    // The same mistake typed in a tab of another flow and left there; then in tab 1, where it is
+    // refused. Back in the other tab its first drawing says nothing of tab 1's refusal.
+    await m.play([tab(2), { do: "type", text: "mistake" }, tab(1), { do: "type", text: "mistake" }, { do: "settle" }, tab(2), { do: "settle" }], "the tab tag, held");
+    // And work still running: typed in tab 3, left; typed in tab 1 and waited on; tab 3 shown.
+    await m.play([tab(3), { do: "type", text: "louder" }, tab(1), { do: "type", text: "louder" }, { do: "pause" }, tab(3), { do: "settle" }], "the tab tag, running");
+  });
+
+  it("the same code in two tabs, and one's answer landing as the other is drawn: nothing of the first is taken into the second", async () => {
+    const m = await editor();
+    // Tab 3 (the same flow as tab 1) has a node moved, and the code typed; tab 1 the same code,
+    // worked on until it is checked.
+    await m.play([tab(3), { do: "graph", n: MOVED }, { do: "type", text: "louder" }, tab(1), { do: "type", text: "louder" }, { do: "pause" }], "review 6, finding 2");
+    for (let i = 0; i < 6 && !m.pane().checking; i++) await m.play([{ do: "answer", n: 0 }], "review 6, finding 2");
+    expect(m.pane().checking).toBe(true);
+    const moved = m.seen.all[3].nodes[0];
+    await m.play([{ do: "gap", to: 2, n: 0, op: "check" }, { do: "settle" }], "review 6, finding 2");
+    // Taken there from its own graph: the node moved is where it was moved to.
+    const after = m.seen.all[3].nodes.find((n) => n.id === moved.id)!;
+    expect(m.seen.all[3].flow.text.synced).toBe(LOUDER);
+    expect(after.position).toEqual(moved.position);
+  });
+
+  it("a pane emptied because its graph can't be written as code still says why after another tab", async () => {
+    const m = await editor();
+    await m.play([{ do: "settle" }, { do: "graph", n: 2 }, { do: "settle" }], "review 6, finding 4");
+    const why = m.pane().pane.status;
+    expect(m.now().flow.text.value).toBeNull();
+    expect(why).not.toBe("");
+    await m.play([tab(2), { do: "settle" }, tab(1), { do: "settle" }], "review 6, finding 4");
+    expect(m.pane().pane.status).toBe(why);
+  });
+});
+
 describe("any sequence of events on three tabs keeps the three promises", () => {
   const only = process.env.HOLON_MODEL_SEED;
   const seeds = only ? [Number(only)] : Array.from({ length: 40 }, (_, i) => 20261208 + i * 7919);
   for (const seed of seeds) {
     it(`seed ${seed}`, async () => {
-      const m = await editor();
-      await m.play(eventsOf(seed, 45), String(seed));
+      // Every other seed, the third tab holds the very same code as the first from the start.
+      const m = await editor(seed % 2 === 0);
+      await m.play(eventsOf(seed, 45), String(seed), true);
+    });
+  }
+  // The tabs brought close to each other (see `eventsOf`), the third always with the first's code.
+  for (const seed of only ? [] : Array.from({ length: 20 }, (_, i) => 20261209 + i * 104729)) {
+    it(`tabs close to each other, seed ${seed}`, async () => {
+      const m = await editor(false);
+      await m.play(eventsOf(seed, 45, true), `close ${seed}`, true);
     });
   }
 });
