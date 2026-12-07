@@ -937,7 +937,9 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 /// storage folder, a spool, a name of `BESIDE_DEPLOYMENTS`): that row gets a key file. Or mark
 /// the heads kept in `BESIDE_DEPLOYMENTS`: the new folder is refused. Or have `Keyring::open` take a folder that is there
 /// for one that holds a file: the new folder with an empty storage folder is refused. Or take
-/// the lock before the look in `keys_at`: every row finds a `keys.lock` made.
+/// the lock before the look in `keys_at`: every row finds a `keys.lock` made. Or count an empty
+/// file in `at_rest::holds_a_file`: the new folder is refused. Or have `written_in_clear` look at
+/// a file only: the old release's folder is told to put back a key file it never had.
 #[test]
 fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     // What is kept under a key that isn't a file of the server's own: a flow's, the activity,
@@ -998,8 +1000,30 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     for clear in ["holon.toml", "secrets.env", "deployments.stopped", "deployments.heads/pending.jsonl"] {
         std::fs::write(dir.join(clear), "in clear\n").unwrap();
     }
+    // Nor does an empty file hold anything: nothing sealed is empty.
+    std::fs::write(dir.join("accounts.json"), "").unwrap();
     drop(keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}")));
     assert!(dir.join("keys.json").is_file() && root.is_file(), "a new folder got no key file");
+    // A folder an older release wrote in clear is told so, wherever in it the clear file is: there
+    // was never a key file to put back.
+    let old = PathBuf::from(unique_temp_path("no-keys"));
+    std::fs::create_dir_all(old.join("deployments.logs")).unwrap();
+    std::fs::write(old.join("deployments.logs").join("kept.jsonl"), "{\"seq\":0}\n").unwrap();
+    let refused = keys_in(&old, &root).err().expect("a key file was made over a folder written in clear");
+    assert!(refused.contains("written in clear") && !refused.contains("is missing"), "{refused}");
+    let _ = std::fs::remove_dir_all(&old);
+    // A link is something there, and is not followed: one that leads back up ends the look.
+    let looped = PathBuf::from(unique_temp_path("no-keys"));
+    std::fs::create_dir_all(looped.join("store")).unwrap();
+    #[cfg(windows)]
+    let linked = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(looped.join("store").join("up")).arg(&looped).output().is_ok_and(|o| o.status.success());
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&looped, looped.join("store").join("up")).is_ok();
+    assert!(linked, "the link was made");
+    let refused = keys_in(&looped, &root).err().expect("a key file was made over a folder holding a link");
+    assert!(refused.contains("keys.json is missing"), "{refused}");
+    let _ = std::fs::remove_dir(looped.join("store").join("up"));
+    let _ = std::fs::remove_dir_all(&looped);
     // A root key kept in the folder it opens is refused, and that folder too is left as it was.
     let inside = PathBuf::from(unique_temp_path("no-keys"));
     std::fs::create_dir_all(&inside).unwrap();

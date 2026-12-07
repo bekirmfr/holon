@@ -32,7 +32,7 @@ use crate::{role, AtRest};
 
 /// The second form: blocks and index sealed. A pack of the first (plain) is not one of these, and
 /// is said as unreadable.
-const MAGIC: &[u8; 8] = b"HOLONPK2";
+pub const MAGIC: &[u8; 8] = b"HOLONPK2";
 /// About how many bytes of values a block holds before it is deflated.
 pub const BLOCK: usize = 64 << 10;
 /// How many bytes of inflated blocks are kept for the reads that come next: a read of a packed

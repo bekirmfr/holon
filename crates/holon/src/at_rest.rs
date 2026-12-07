@@ -1988,22 +1988,43 @@ fn export_role(scope: &str) -> Result<String, String> {
     Ok(role::export(slug))
 }
 
-/// Whether there is a file at `path`, or one anywhere in the folder there: an empty folder holds
-/// nothing kept under a key. What can't be listed counts as holding one.
+/// Whether there is a file that holds something at `path`, or anywhere in the folder there: an
+/// empty folder, or an empty file, holds nothing kept under a key (nothing sealed is empty).
+/// What can't be listed or read, and a link, count as holding something.
 fn holds_a_file(path: &Path) -> bool {
-    if !path.is_dir() {
-        return path.exists();
+    walk(path, &|_, len| len > 0, true)
+}
+
+/// Whether `is(file, its length)` holds of the file at `path`, or of one anywhere in the folder
+/// there. A link (or a junction) is not followed, so no walk goes round: it, a folder that
+/// can't be listed and an entry that can't be read each count as `unknown` says. Nothing there:
+/// false.
+fn walk(path: &Path, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(_) => return unknown,
+    };
+    if meta.file_type().is_symlink() {
+        return unknown;
     }
-    disk::read_dir(path).map_or(true, |entries| entries.flatten().any(|entry| holds_a_file(&entry.path())))
+    if !meta.is_dir() {
+        return is(path, meta.len());
+    }
+    match disk::read_dir(path) {
+        Ok(entries) => entries.into_iter().any(|entry| entry.map_or(unknown, |entry| walk(&entry.path(), is, unknown))),
+        Err(_) => unknown,
+    }
 }
 
 /// Whether the file at `path` is written in clear, as releases before the server sealed its data
 /// (0.1.0-rc.35 and earlier) wrote their tables: there, not empty, and not sealed, neither whole
-/// or in pieces nor a line at a time (the access history starts with a sealed line). A folder is
-/// never one.
+/// or in pieces nor a line at a time (the access history starts with a sealed line), nor a pack
+/// of the store's (many values, each sealed, behind its own header). Or a folder that holds
+/// such a file anywhere in it (a flow's logs). What can't be read isn't taken for one.
 fn written_in_clear(path: &Path) -> bool {
-    let sealed = |b: &[u8]| is_sealed(b) || b.starts_with(LINE.as_bytes()) || b.starts_with(NUMBERED.as_bytes());
-    path.is_file() && std::fs::read(path).is_ok_and(|b| !b.is_empty() && !sealed(&b))
+    let sealed = |b: &[u8]| is_sealed(b) || [LINE.as_bytes(), NUMBERED.as_bytes(), holon_host::packs::MAGIC.as_slice()].iter().any(|start| b.starts_with(start));
+    walk(path, &|file, len| len > 0 && std::fs::read(file).is_ok_and(|b| !sealed(&b)), false)
 }
 
 /// Whether `bytes` are a sealed file, whole or in pieces (§4): what `holon verify` needs keys for.
