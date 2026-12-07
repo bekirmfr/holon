@@ -19,7 +19,8 @@
 // The flow's own graph and the panes that write to it, and no more: a graph drawn on a page
 // laid over the editor (a review in Approvals, a flow's page) is another flow's and stays as it
 // was, and the Inspector only reads (review of 2026-12-08). A composite's window is inside the
-// flow's graph and is held with it: what is changed there could not be applied meanwhile.
+// flow's graph and is held with it, whole (CompositeOverlay.tsx's `held`): what is changed there
+// could not be applied meanwhile.
 export const LOCKED_PARTS = [
   ".hl-canvas__flow .react-flow__node",
   ".hl-canvas__flow .react-flow__edge",
@@ -45,6 +46,17 @@ export function whenFree<A extends unknown[]>(locked: () => boolean, write: (...
     write(...args);
     return true;
   };
+}
+
+type Looked = { nodes: object[]; edges: object[] };
+const LOOKS = ["selected", "measured", "dragging"];
+const looksOff = (xs: object[]) => JSON.stringify(xs.map((x) => Object.fromEntries(Object.entries(x).filter(([k]) => !LOOKS.includes(k)))));
+/** `next` is `was` but for what only looks (what is selected, a measured size): the same rule as
+ *  {@link lookingOnly}, for a graph that is written whole and not by the library's changes. */
+export function looksOnly<G extends Looked>(was: G, next: G): boolean {
+  const { nodes: wn, edges: we, ...wr } = was;
+  const { nodes: nn, edges: ne, ...nr } = next;
+  return was === next || (JSON.stringify(wr) === JSON.stringify(nr) && looksOff(wn) === looksOff(nn) && looksOff(we) === looksOff(ne));
 }
 
 type Held = { target: EventTarget | null; type: string; preventDefault(): void; stopPropagation(): void };

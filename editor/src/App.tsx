@@ -1278,6 +1278,7 @@ function Canvas({
     setNodes: editNodes,
     setEdges: editEdges,
     refused: () => lockSaid.current,
+    locked: () => textAhead.current,
     onMessage: toast,
     onError: setProjError,
   });

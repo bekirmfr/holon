@@ -32,6 +32,7 @@ import {
   type NodeTypes,
 } from "@xyflow/react";
 import { GESTURES } from "./canvasGestures";
+import { looksOnly } from "./lockedGraph";
 import { PrimitiveNode, type PrimitiveNodeType } from "./PrimitiveNode";
 import { NodeActions, useNodeActions } from "./NodeDocs";
 import {
@@ -420,8 +421,9 @@ export function CompositeOverlay({
   frames,
   from,
   editable,
+  held,
   ops,
-  onFrames,
+  onFrames: put,
   onApply,
   onClose,
 }: {
@@ -431,6 +433,9 @@ export function CompositeOverlay({
   from: { left: number; top: number; width: number; height: number };
   editable: boolean;
   ops: OverlayOps;
+  /** The flow's own graph is locked: its line, else null. The window is then held whole, as the
+   *  graph it is drawn in: it is looked at (a level opened or left, a selection) and not changed. */
+  held?: () => string | null;
   onFrames: (update: (frames: OverlayFrame[]) => OverlayFrame[]) => void;
   /** True once it is in the flow; else why it is not (the changes stay to be applied). */
   onApply: (nodeId: string, frozen: FrozenOk, renames: Renames) => true | string;
@@ -444,6 +449,20 @@ export function CompositeOverlay({
     return () => cancelAnimationFrame(t);
   }, []);
   const dirty = frames.some((f) => f.dirty);
+  // Every write of the window comes through here: its nodes' and wires' changes, a drop, a wire,
+  // an ungroup, its own undo, a level folded into the one above. While the flow's graph is locked
+  // none is taken, and the lock's line is said. Held whole and not in part: its nodes took no
+  // click or key already (they are inside the flow's graph), while its empty area did, and a box
+  // drawn there with Delete after it changed what could not be applied (review of 2026-12-08).
+  // Why held and not free: a change made here can't reach the flow until the lock ends, and the
+  // lock ends by the code being taken, which may replace the very node this window is inside.
+  const onFrames = (update: (frames: OverlayFrame[]) => OverlayFrame[]) => {
+    const why = held?.() ?? null;
+    if (why === null) return put(update);
+    const next = update(frames);
+    if (next.every((f, i) => i >= frames.length || looksOnly(frames[i], f))) return put(update);
+    setMsg(why);
+  };
   const history = useLevelHistory(frames, onFrames, editable);
 
   const close = async () => {

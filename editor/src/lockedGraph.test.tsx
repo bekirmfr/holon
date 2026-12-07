@@ -21,7 +21,7 @@ import { PrimitiveNode, type PrimitiveData, type PrimitiveNodeType } from "./Pri
 import { initSync } from "../wasm/holon_wasm";
 import { CompositeOverlay, type OverlayFrame, type OverlayOps } from "./CompositeOverlay";
 import { applyVersion } from "./useCompositeOverlay";
-import { holdOff, LOCKED_PARTS, LOOKING, lookingOnly, whenFree } from "./lockedGraph";
+import { holdOff, LOCKED_PARTS, LOOKING, lookingOnly, looksOnly, whenFree } from "./lockedGraph";
 
 // A request node works out its ports again when a param changes: the real core does that.
 initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
@@ -398,6 +398,64 @@ describe("a composite's changes applied while the graph is locked", () => {
     // Still marked as changed: apply stays offered, and closing asks before dropping them.
     expect(apply.disabled).toBe(false);
     expect(bar).toContain("inner •");
+  });
+});
+
+// Guards: while the flow's graph is locked, a composite's window is held whole: nothing inside it
+// changes, by whatever route the change comes, and the lock's line is said; looking (a level
+// left with nothing changed in it) stays. Why: its nodes took no click or key (they are inside
+// the flow's graph) while its empty area did, so a box drawn there and Delete changed a window
+// whose changes could not be applied (review of 2026-12-08). Every write of the window goes
+// through one place (CompositeOverlay's own `onFrames`), driven here by the one write a test
+// can make without a mouse: Escape, which folds the level left into the one above.
+// If it fails: a composite is changed while the editor says the graph can't be edited.
+describe("a composite's window while the graph is locked", () => {
+  const LOCK_LINE = "the lock's own sentence";
+  const inner = { id: "d", type: "primitive", position: { x: 0, y: 0 }, data: { name: "deeper", body: { kind: "Composite", hash: "old" }, inputs: [], outputs: [], params: [], variadic: false, minInputs: 0 } } as unknown as PrimitiveNodeType;
+  function opened(locked: boolean, changed: boolean) {
+    const ops: OverlayOps = { inside: () => "not opened here", freeze: () => ({ ok: true, hash: "new", inputs: [], outputs: [] }), paletteNode: () => null, ungroupIn: () => "not here" };
+    const seen: { frames: OverlayFrame[] } = { frames: [] };
+    function Window() {
+      const [frames, setFrames] = useState<OverlayFrame[]>([
+        { title: "outer", nodeId: "c", nodes: [inner], edges: [], dirty: false },
+        { title: "deeper", nodeId: "d", nodes: [], edges: [], dirty: changed },
+      ]);
+      seen.frames = frames;
+      return <CompositeOverlay root="flow" frames={frames} from={{ left: 0, top: 0, width: 200, height: 100 }} editable held={() => (locked ? LOCK_LINE : null)} ops={ops} onFrames={(update) => setFrames(update)} onApply={() => LOCK_LINE} onClose={() => undefined} />;
+    }
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    unmount = () => root.unmount();
+    act(() => root.render(<Window />));
+    const before = seen.frames;
+    act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+    return { before, after: seen.frames, bar: container.querySelector(".hl-overlay__bar")!.textContent ?? "" };
+  }
+  it("free, a level changed and left: it is folded into the one above (so the row below is not empty)", () => {
+    const { after } = opened(false, true);
+    expect(after).toHaveLength(1);
+    expect(after[0].dirty).toBe(true);
+    expect((after[0].nodes[0].data as PrimitiveData).body).toMatchObject({ hash: "new" });
+  });
+  it("locked, the same: nothing in the window changes, and the lock's line is said", () => {
+    const { before, after, bar } = opened(true, true);
+    expect(after).toBe(before);
+    expect(bar).toContain(LOCK_LINE);
+  });
+  it("what only looks is a selection or a measured size; a move, a value, a wire or a node is a change", () => {
+    const was: { title: string; nodes: object[]; edges: object[] } = { title: "t", nodes: [{ id: "a", position: { x: 0, y: 0 }, data: { v: 1 } }], edges: [{ id: "e" }] };
+    expect(looksOnly(was, { ...was, nodes: [{ ...was.nodes[0], selected: true, measured: { width: 9, height: 9 } }], edges: [{ id: "e", selected: true }] })).toBe(true);
+    expect(looksOnly(was, { ...was, nodes: [{ ...was.nodes[0], position: { x: 5, y: 0 } }] })).toBe(false);
+    expect(looksOnly(was, { ...was, nodes: [{ ...was.nodes[0], data: { v: 2 } }] })).toBe(false);
+    expect(looksOnly(was, { ...was, edges: [] })).toBe(false);
+    expect(looksOnly(was, { ...was, nodes: [] })).toBe(false);
+    expect(looksOnly(was, { ...was, title: "u" })).toBe(false);
+  });
+  it("locked, a level left with nothing changed in it: looking, and taken", () => {
+    const { after, bar } = opened(true, false);
+    expect(after).toHaveLength(1);
+    expect(bar).not.toContain(LOCK_LINE);
   });
 });
 

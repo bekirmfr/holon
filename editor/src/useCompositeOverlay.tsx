@@ -47,6 +47,7 @@ export function useCompositeOverlay({
   setNodes,
   setEdges,
   refused,
+  locked,
   onMessage,
   onError,
 }: {
@@ -67,6 +68,8 @@ export function useCompositeOverlay({
   setEdges: (es: Edge[]) => boolean;
   /** Why a write was refused, in the lock's own words. */
   refused: () => string;
+  /** The flow's graph is locked, as of now (read when something is done, not when drawn). */
+  locked: () => boolean;
   /** Said once a new version is applied. */
   onMessage: (m: string) => void;
   /** Why a composite can't be opened. */
@@ -137,6 +140,7 @@ export function useCompositeOverlay({
         frames={overlay.frames}
         from={overlay.from}
         editable={!viewing}
+        held={() => (locked() ? refused() : null)}
         ops={ops}
         onFrames={(update) => setOverlay((o) => (o ? { ...o, frames: update(o.frames) } : o))}
         onApply={apply}
