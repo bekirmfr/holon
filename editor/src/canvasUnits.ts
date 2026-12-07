@@ -38,8 +38,12 @@ const waiting = new WeakMap<Evaluator, CarriedUnits[]>();
  *  meanwhile (a setting changed, typed code taken): its hash is the answer before's. Not more:
  *  each is megabytes on a large flow, and a hash older than that is said to be gone. */
 const KEPT = 2;
-/** The hashes of answers let go unread (pushed out by newer ones): what "the graph changed
- *  meanwhile" is true of, and nothing else. Hashes only, of the latest answers let go. */
+/** The hashes of answers let go unread (pushed out by newer ones), less every hash an answer
+ *  kept since is for: what "the graph changed meanwhile" is true of, and nothing else. A hash an
+ *  answer came for again is not let go: the list is matched by hash, a graph put back to an
+ *  earlier shape has that shape's hash again, and were its units then missing for another reason
+ *  the sentence would be said for ever (review of 2026-12-08). Hashes only, of the latest answers
+ *  let go. */
 const letGo = new WeakMap<Evaluator, string[][]>();
 const LET_GO_KEPT = 32;
 
@@ -48,8 +52,10 @@ const LET_GO_KEPT = 32;
 export function unitsCarried(ev: Evaluator, built: CarriedUnits | undefined): void {
   if (!built) return;
   const all = [...(waiting.get(ev) ?? []), built];
-  waiting.set(ev, all.slice(-KEPT));
-  if (all.length > KEPT) letGo.set(ev, [...(letGo.get(ev) ?? []), ...all.slice(0, -KEPT).map((b) => b.names)].slice(-LET_GO_KEPT));
+  const kept = all.slice(-KEPT);
+  waiting.set(ev, kept);
+  const gone = [...(letGo.get(ev) ?? []), ...all.slice(0, -KEPT).map((b) => b.names)].map((names) => names.filter((h) => !kept.some((b) => b.names.includes(h)))).filter((names) => names.length > 0);
+  letGo.set(ev, gone.slice(-LET_GO_KEPT));
   performance.mark("holon:units-carried", { detail: { bytes: built.bytes.byteLength, units: built.count, modules: built.modules?.length ?? 0 } });
 }
 
@@ -98,12 +104,14 @@ export function heldUnit(ev: Evaluator, hash: string): WUnit {
   try {
     return ev.get_unit(hash) as WUnit;
   } catch (e) {
-    // Its units were let go unread for newer ones: a hash of a canvas the editor has moved on
-    // from, and pressing again takes the canvas as it is. Said of that only: a unit missing for
-    // another reason (its units could not be put in, the answer did not carry it) is not the
-    // canvas having changed, and trying again would say the same for ever (review of 2026-12-08).
+    // One rule for a unit that is missing. Its units were let go unread for newer ones, and no
+    // answer came for this hash since: a hash of a canvas the editor has moved on from, and
+    // pressing again takes the canvas as it is. Missing for any other reason (its units could
+    // not be put in, the answer did not carry it): not the canvas having changed, and trying
+    // again would say the same, so that is not what is said. The core's own error for it
+    // ("unresolved …") is no word to a person: it is kept as the cause, for the console.
     if ((letGo.get(ev) ?? []).some((names) => names.includes(hash))) throw new Error(WORDS.unitGone);
-    throw e;
+    throw new Error(WORDS.unitMissing, { cause: e });
   }
 }
 

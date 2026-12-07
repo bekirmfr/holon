@@ -52,6 +52,10 @@ export const WORDS = {
   /** A deploy, a replay or a request tried asked for a version of the flow the graph has moved
    *  on from since (its pieces are no longer kept): pressing it again takes the graph as it is. */
   unitGone: "The graph changed while this was being prepared. Try again.",
+  /** A draft (2026-12-08), for the owner: a unit a deploy, a replay or a request tried needs is
+   *  not there, and not because the graph changed. Trying again would end the same; a page
+   *  loaded anew works the flow out again. In place of the core's own error. */
+  unitMissing: "The editor could not prepare this flow. Reload the page.",
   /** In the text pane, in place of a refusal: `stopped` is one of the five above. */
   failed: (stopped: string) => `${stopped} This is not a mistake in your code. The graph still shows the last working version.`,
   /** The same, where the text's mistakes would be listed. */

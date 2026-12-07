@@ -134,18 +134,18 @@ describe("a unit named by a large canvas's facts is read on the page from what t
     });
   }
 
+  const other = samples().filter((s) => s.name !== "hello-api").slice(0, 3);
+  const laterFacts = (page: Evaluator, name: string) => {
+    const b = largeCanvas(name, { carry: false });
+    unitsCarried(page, structuredClone(b.built));
+    return b;
+  };
   // Facts are worked out anew while a reader waits with the hash it took (a deploy writes the
   // text first: seconds). Why: with one bundle kept, the newer facts' units replaced the unread
   // ones, were put in for the older hash, and the deploy failed with "unresolved" (review of
   // 2026-12-07). If it fails: a deploy or replay started just before a change fails with a
   // lookup error, or reads another version's units.
   describe("a reader holding a hash from before newer facts arrived", () => {
-    const other = samples().filter((s) => s.name !== "hello-api").slice(0, 3);
-    const laterFacts = (page: Evaluator, name: string) => {
-      const b = largeCanvas(name, { carry: false });
-      unitsCarried(page, structuredClone(b.built));
-      return b;
-    };
     it("one newer answer: the older hash still finds its own units, and the newer its own after", async () => {
       const a = largeCanvas("hello-api");
       const b = laterFacts(a.page, other[0].name);
@@ -180,7 +180,8 @@ describe("a unit named by a large canvas's facts is read on the page from what t
       unitsCarried(a.page, spoiled);
       for (const again of [1, 2]) {
         await expect(stageHeld(a.page, a.hash), `try ${again}`).rejects.not.toThrow(WORDS.unitGone);
-        await expect(stageHeld(a.page, a.hash), `try ${again}`).rejects.toThrow();
+        // Nor the core's own error: the plain sentence, which does not say to try again.
+        await expect(stageHeld(a.page, a.hash), `try ${again}`).rejects.toThrow(WORDS.unitMissing);
       }
       expect(answerLocally(a.page, a.facts.endpoints, { method: "GET", url: "/hello/ada", headers: "", body: "" })).not.toMatchObject({ error: WORDS.unitGone });
       expect(a.madeOnPage()).toBe(0);
@@ -188,8 +189,29 @@ describe("a unit named by a large canvas's facts is read on the page from what t
     it("a hash the answer did not carry: not 'the graph changed'", () => {
       const a = largeCanvas("hello-api");
       const never = "0".repeat(64);
-      expect(() => heldUnit(a.page, never)).toThrow();
+      expect(() => heldUnit(a.page, never)).toThrow(WORDS.unitMissing);
       expect(() => heldUnit(a.page, never)).not.toThrow(WORDS.unitGone);
+    });
+    // The list of answers let go is matched by hash, and a graph put back to an earlier shape
+    // has that shape's hash again.
+    it("an answer let go, then the graph back at that shape and its new answer spoiled: not 'the graph changed', however often", async () => {
+      const a = largeCanvas("hello-api");
+      for (const s of other.slice(0, 2)) laterFacts(a.page, s.name);
+      await expect(stageHeld(a.page, a.hash)).rejects.toThrow(WORDS.unitGone);
+      // Back at the first shape: an answer for its hash again, whose units can't be put in.
+      const spoiled = structuredClone(a.built);
+      spoiled.bytes.fill(0xff);
+      unitsCarried(a.page, spoiled);
+      for (const again of [1, 2]) await expect(stageHeld(a.page, a.hash), `try ${again}`).rejects.toThrow(WORDS.unitMissing);
+    });
+    it("a hash both an answer let go and an answer kept are for: read from the one kept", async () => {
+      const a = largeCanvas("hello-api");
+      laterFacts(a.page, other[0].name);
+      // The same graph's answer again, then one more: the first is pushed out, its twin is kept.
+      unitsCarried(a.page, structuredClone(a.built));
+      staged.sent = 0;
+      await stageHeld(a.page, a.hash);
+      expect(staged.sent).toBeGreaterThan(1);
     });
   });
 
