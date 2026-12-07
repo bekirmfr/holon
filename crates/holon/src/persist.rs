@@ -972,6 +972,8 @@ pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, c
 
 /// Where the files of the server's own are kept, as it was started.
 pub(crate) struct Files<'a> {
+    /// The storage folder: the flows' units and the values of their state.
+    pub(crate) store: &'a str,
     pub(crate) secrets: &'a str,
     pub(crate) folders: &'a str,
     pub(crate) databases: &'a str,
@@ -985,9 +987,50 @@ pub(crate) struct Files<'a> {
     /// The file a secret's, a database's or a mail server's source is read from, beside the
     /// environment.
     pub(crate) dotenv: Option<PathBuf>,
-    /// What no folder or database an admin bound may be, or hold (folders.rs).
-    pub(crate) apart: &'a [PathBuf],
-    pub(crate) keys: &'a Arc<crate::at_rest::Keyring>,
+}
+
+impl Files<'_> {
+    /// Where the file sealed for `role` is kept, for each row of `at_rest::OWN_FILES`: none for
+    /// one kept nowhere (`:memory:`).
+    fn of(&self, role: &str) -> Option<PathBuf> {
+        use crate::at_rest::role;
+        let kept = |at: &str| (at != ":memory:").then(|| PathBuf::from(at));
+        let place = |at: Option<&HostPath>| at.map(|p| PathBuf::from(p.clone()));
+        let access = || kept(self.accounts).map(|accounts| crate::bindings::beside(&accounts));
+        match role {
+            role::DEPLOYMENTS => place(self.deployments.at()),
+            role::FLOWS => place(self.flows.at()),
+            role::FLOW_PROPOSALS => place(self.flows.beside("proposals.json").as_ref()),
+            role::SECRETS => kept(self.secrets),
+            role::FOLDERS => kept(self.folders),
+            role::DATABASES => kept(self.databases),
+            role::MAILS => kept(self.mails),
+            role::FEEDS => kept(self.feeds),
+            role::QUEUES => kept(self.queues),
+            crate::durable::HOST_KEY_ROLE => kept(self.host_key),
+            role::ACCOUNTS => kept(self.accounts),
+            role::ACCESS => access(),
+            role::ACCESS_HISTORY => access().map(|access| crate::bindings::history(&access)),
+            role::ACCESS_PROPOSALS => access().map(|access| crate::access_proposals::beside(&access)),
+            _ => None,
+        }
+    }
+
+    /// Everything kept under the server's keys that a start reads: each file `at_rest::OWN_FILES`
+    /// names, and the storage folder. Paths only: nothing is read to tell them.
+    pub(crate) fn sealed(&self) -> Vec<PathBuf> {
+        let own = crate::at_rest::OWN_FILES.iter().filter_map(|(role, _)| self.of(role));
+        own.chain((self.store != ":memory:").then(|| PathBuf::from(self.store))).collect()
+    }
+}
+
+/// The server's keys, from the key file at `path`. With no key file, a new one is made only in a
+/// folder that holds nothing kept under one: none of `at`'s files, and no file in the storage
+/// folder ([`Files::sealed`]). Over any of them a new key file would open none of it, and the
+/// start would go on to blame the wrong file; it is refused instead, with nothing written.
+pub(crate) fn keys_at(path: &Path, root: Option<&str>, at: &Files) -> Result<crate::at_rest::Keyring, String> {
+    let sealed = at.sealed();
+    crate::at_rest::Keyring::open(path, root, &sealed.iter().map(PathBuf::as_path).collect::<Vec<_>>())
 }
 
 /// What a start read of the server's own: every file `at_rest::OWN_FILES` names but the list of
@@ -1007,18 +1050,18 @@ pub(crate) struct OwnFiles {
 /// with the data folder, so that one of them the server can't read ends the start before anything
 /// of a flow is read. It only reads: nothing is written to the data folder, nothing is sent
 /// (`Accounts::find_provider` is the caller's, later), and no thread is started.
-fn own_files(at: &Files) -> Result<OwnFiles, crate::at_rest::Unread> {
+fn own_files(at: &Files, apart: &[PathBuf], keys: &Arc<crate::at_rest::Keyring>) -> Result<OwnFiles, crate::at_rest::Unread> {
     let sources = || secret_sources::Sources::new(at.dotenv.clone());
-    let secrets = SecretStore::open(at.secrets, Arc::clone(at.keys), sources()?)?;
+    let secrets = SecretStore::open(at.secrets, Arc::clone(keys), sources()?)?;
     // The folders an admin bound (folders.rs), and beside them the databases, the mail resources,
     // the feeds and the queues: each one's URL with its login is fetched from the environment and
     // dotenv file a secret's source is.
-    let folders = folders::Folders::open(at.folders, at.apart)?
-        .with_databases(databases::Databases::open(at.databases, at.apart)?.with_sources(sources()?))
+    let folders = folders::Folders::open(at.folders, apart)?
+        .with_databases(databases::Databases::open(at.databases, apart)?.with_sources(sources()?))
         .with_mails(mails::Mails::open(at.mails)?.with_sources(sources()?))
         .with_feeds(feeds::Feeds::open(at.feeds)?.with_sources(sources()?))
         .with_queues(queues::Queues::open(at.queues)?.with_sources(sources()?));
-    let no_host_key = durable::load_host_key(at.host_key, at.keys)?;
+    let no_host_key = durable::load_host_key(at.host_key, keys)?;
     let flows = load_flows(at.flows)?;
     let proposals = proposals::Proposals::beside(at.flows)?;
     // Who may sign in, with the access document, its history and its proposals beside them.
@@ -1032,11 +1075,19 @@ fn own_files(at: &Files) -> Result<OwnFiles, crate::at_rest::Unread> {
 /// changed" is true of every refusal. Only once neither can any more is the host key made, where
 /// there is none, and the mark of the last stop taken away (whether it was there, the third
 /// value: `stopping::stopped_cleanly`).
-pub(crate) fn opened(at: &Files, store: &SharedStore, policy: &Policy) -> Result<(OwnFiles, BTreeMap<String, Deployment>, bool), crate::at_rest::Unread> {
-    let own = own_files(at)?;
+///
+/// `apart` is what no folder or database an admin bound may be, or hold (folders.rs).
+pub(crate) fn opened(
+    at: &Files,
+    apart: &[PathBuf],
+    keys: &Arc<crate::at_rest::Keyring>,
+    store: &SharedStore,
+    policy: &Policy,
+) -> Result<(OwnFiles, BTreeMap<String, Deployment>, bool), crate::at_rest::Unread> {
+    let own = own_files(at, apart, keys)?;
     let deployments = load_deployments(at.deployments, store, policy)?;
     if own.no_host_key {
-        durable::make_host_key(at.host_key, at.keys)?;
+        durable::make_host_key(at.host_key, keys)?;
     }
     Ok((own, deployments, stopping::stopped_cleanly(at.deployments)))
 }

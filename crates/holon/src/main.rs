@@ -1108,6 +1108,22 @@ fn serve(args: Vec<String>) {
     // that reads what they sealed: `keys.json` in the data folder, its root where --root-key
     // says. A server that keeps nothing keeps them in memory only.
     let kept_anywhere = [&store_arg, &deployments_arg, &secrets_arg, &host_key_arg].iter().any(|a| a.as_str() != ":memory:");
+    // Where every file of the server's own is kept: what no key file is made over, and what the
+    // start then opens (persist.rs `keys_at`, `opened`).
+    let files = persist::Files {
+        store: &store_arg,
+        secrets: &secrets_arg,
+        folders: &folders_arg,
+        databases: &databases_arg,
+        mails: &mails_arg,
+        feeds: &feeds_arg,
+        queues: &queues_arg,
+        host_key: &host_key_arg,
+        accounts: &accounts_arg,
+        flows: &flows_at,
+        deployments: &deployments_at,
+        dotenv: dotenv_arg.clone().map(std::path::PathBuf::from),
+    };
     let keys_path = dir.join("keys.json");
     let keys = Arc::new(if kept_anywhere {
         if let Err(e) = holon_host::create_private_dir(&dir) {
@@ -1124,9 +1140,8 @@ fn serve(args: Vec<String>) {
             eprintln!("holon: --root-key {path} is in the data folder {}: a root kept with what it opens protects nothing. Keep it apart (holon key rotate --root --to file:PATH moves it)", dir.display());
             std::process::exit(1);
         }
-        let sealed: Vec<&Path> = [&secrets_arg, &host_key_arg, &deployments_arg].into_iter().filter(|a| a.as_str() != ":memory:").map(|a| Path::new(a.as_str())).collect();
         // Its refusal says what to do itself: moving `keys.json` aside would lose everything.
-        let keys = at_rest::Keyring::open(&keys_path, root_key_arg.as_deref(), &sealed).unwrap_or_else(|e| {
+        let keys = persist::keys_at(&keys_path, root_key_arg.as_deref(), &files).unwrap_or_else(|e| {
             eprintln!("holon: {e}");
             std::process::exit(1);
         });
@@ -1210,25 +1225,10 @@ fn serve(args: Vec<String>) {
     }
     // Every file of the server's own is opened, then the list of flows loaded, before anything is
     // written, sent or started: a start either may refuse has changed nothing (persist.rs `opened`).
-    let files = persist::Files {
-        secrets: &secrets_arg,
-        folders: &folders_arg,
-        databases: &databases_arg,
-        mails: &mails_arg,
-        feeds: &feeds_arg,
-        queues: &queues_arg,
-        host_key: &host_key_arg,
-        accounts: &accounts_arg,
-        flows: &flows_at,
-        deployments: &deployments_at,
-        dotenv: dotenv_arg.clone().map(std::path::PathBuf::from),
-        apart: &own,
-        keys: &keys,
-    };
     // Whether the server before stopped with every line on disk (the third value): after a crash,
     // a run may have been cut off between its commit and its line, and each deployment it left a
     // state says so.
-    let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
+    let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
     let secrets = Arc::new(opened.secrets);
     {
         // References are read again every minute: a value changed or revoked where it is kept

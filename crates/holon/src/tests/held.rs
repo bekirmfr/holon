@@ -788,10 +788,17 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
 /// list of flows at `deployments`: the start's own steps up to its first write
 /// (`persist::opened`, which `main` calls), and the deployments it loaded.
 fn started_in(dir: &Path, deployments: &Place, state: &AppState) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
+    with_files_in(dir, deployments, |files| persist::opened(files, &[], crate::at_rest::keys(), &state.store, &state.policy()).map(|(_, deployments, _)| deployments))
+}
+
+/// Where a server started on `dir` keeps its own files, each under the name it has by default,
+/// its storage folder `store` in it, and the list of flows at `deployments`.
+fn with_files_in<T>(dir: &Path, deployments: &Place, f: impl FnOnce(&persist::Files) -> T) -> T {
     let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
-    let (secrets, folders, databases, mails, feeds, queues, host_key, accounts) =
-        (at("secrets.json"), at("folders.json"), at("databases.json"), at("mails.json"), at("feeds.json"), at("queues.json"), at("host.key"), at("accounts.json"));
+    let (store, secrets, folders, databases, mails, feeds, queues, host_key, accounts) =
+        (at("store"), at("secrets.json"), at("folders.json"), at("databases.json"), at("mails.json"), at("feeds.json"), at("queues.json"), at("host.key"), at("accounts.json"));
     let files = persist::Files {
+        store: &store,
         secrets: &secrets,
         folders: &folders,
         databases: &databases,
@@ -803,10 +810,8 @@ fn started_in(dir: &Path, deployments: &Place, state: &AppState) -> Result<BTree
         flows: &Place::parse(&at("flows.json")),
         deployments,
         dotenv: None,
-        apart: &[],
-        keys: crate::at_rest::keys(),
     };
-    persist::opened(&files, &state.store, &state.policy()).map(|(_, deployments, _)| deployments)
+    f(&files)
 }
 
 /// Every file under `dir`, with what it holds.
@@ -910,6 +915,58 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
     let (said, then) = persist::refused_start(&refused);
     assert!(!said.starts_with(persist::DID_NOT_START) && then.is_some_and(|then| then.contains("fix the file")), "{said} / {then:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** no key file is made in a folder that holds anything kept under one. A start with no
+/// key file, on a data folder holding one file of the server's own, or a storage folder holding
+/// one file (a pack), is refused for the missing key file, and has written nothing: no key file,
+/// no root key, every file as it was. One row per file `at_rest::OWN_FILES` names, and one for
+/// the storage folder, each alone in its folder, through the start's own step
+/// (`persist::keys_at`, which `main` calls). A folder that holds nothing, its storage folder
+/// there and empty included, still gets its key file.
+///
+/// **Why:** only the secrets file, the host key and the list of flows were looked for. With the
+/// key file deleted from a folder holding only the accounts, a new key file was written first,
+/// and the start then blamed "the wrong key file" for the accounts it could no longer open: the
+/// folder was changed, and the refusal pointed away from what had happened.
+///
+/// **Break:** drop a row's arm from `persist::Files::of`, or the storage folder from
+/// `Files::sealed`: that row gets a key file. Or have `Keyring::open` take a folder that is there
+/// for one that holds a file: the new folder with an empty storage folder is refused.
+#[test]
+fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
+    let pack: OwnFile = ("the storage folder", "store/values/packs/one.pack", true);
+    let keys_in = |dir: &Path, root: &Path| {
+        let list = Place::parse(&dir.join("deployments.json").to_string_lossy());
+        with_files_in(dir, &list, |files| persist::keys_at(&dir.join("keys.json"), Some(&format!("file:{}", root.display())), files))
+    };
+    for (_, name, whole) in OWN_FILES.iter().chain([&pack]) {
+        let dir = PathBuf::from(unique_temp_path("no-keys"));
+        let root = PathBuf::from(unique_temp_path("no-keys-root"));
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let held = match whole {
+            true => crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER),
+            false => (crate::at_rest::testing::line_of_missing_key(None) + "
+").into_bytes(),
+        };
+        std::fs::write(&file, held).unwrap();
+        let was = all_of(&dir);
+        let refused = keys_in(&dir, &root).err().unwrap_or_else(|| panic!("{name}: a key file was made over it"));
+        let there = if name.starts_with("store/") { dir.join("store") } else { file.clone() };
+        assert!(refused.contains("keys.json is missing") && refused.contains(&there.display().to_string()), "{name}: refused for something else: {refused}");
+        assert!(!refused.contains("written in clear"), "{name}: {refused}");
+        assert!(all_of(&dir) == was, "{name}: the refused start changed the data folder: now {:?}", all_of(&dir).keys());
+        assert!(!root.exists(), "{name}: a root key was made for a start that was refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    // A folder nothing was ever kept in, its storage folder there and empty: a new key file.
+    let dir = PathBuf::from(unique_temp_path("no-keys"));
+    let root = PathBuf::from(unique_temp_path("no-keys-root"));
+    std::fs::create_dir_all(dir.join("store").join("values")).unwrap();
+    keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}"));
+    assert!(dir.join("keys.json").is_file() && root.is_file(), "a new folder got no key file");
+    let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_file(&root));
 }
 
 /// **Guards:** what the store tells whoever asked for a value it can't open is the same fixed
