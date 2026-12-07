@@ -32,7 +32,7 @@ import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { askText, type TextLinked, type TextNote } from "./TextPane";
 import { valueChip } from "./diagnostics";
 import { compiledParts, holonErrorOf, printedNameKept, printLater, type TextRange } from "./holonText";
-import { andThen, BACKGROUND, CompilerFailed, doneWith, requestChecked, requestCompiled, requestVerdict, stoppedSaid, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
+import { andThen, BACKGROUND, CompilerFailed, doneWith, failedWith, Refused, requestChecked, requestCompiled, requestVerdict, stoppedSaid, Superseded, when, type Compiled, type CompiledOk, type Handle, type Verdict } from "./compiler";
 import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
@@ -265,15 +265,24 @@ export function useTextPane({
       setText((t) => ({ ...t, value, key, synced: value, typed: remembered !== undefined }));
     };
     if (remembered !== undefined) return written(remembered);
-    const h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
+    // What is raised here while the request is made ready (a unit the page no longer holds) is
+    // the editor failing, as below.
+    let h: Handle<string>;
+    try {
+      h = printLater(printedNameKept(flow.name, text.synced), canvasDoc(), ev, undefined, { ...asked(), label: flow.name ? `write ${flow.name} as text` : "write the text" });
+    } catch (e) {
+      h = failedWith<string>(e);
+    }
     when(h, written, (e) => {
-      // The compiler failing says nothing of the canvas: the text it had stays, older than the
-      // canvas now, and locked until it is written (`stale`).
-      if (e instanceof CompilerFailed) {
-        setNotice(null);
-        return setFailedFor({ tab: tabId, key, why: WORDS.staleCode(stoppedSaid(e)) });
-      }
-      written(null, `the canvas can't be written as text yet: ${message(e)}`);
+      // One rule: only the compiler's own refusal of the canvas (`Refused`: it ran, and said this
+      // canvas can't be written as text) empties the pane. Anything else is the editor failing
+      // (the compiler stopped, timed out, or the request could not be made ready on the page)
+      // and says nothing of the canvas: the text it had stays, older than the canvas now, and
+      // locked until it is written (`stale`). Emptied for those, the pane was editable, and what
+      // was typed next replaced the whole canvas (review of 2026-12-08).
+      if (e instanceof Refused) return written(null, `the canvas can't be written as text yet: ${message(e)}`);
+      setNotice(null);
+      setFailedFor({ tab: tabId, key, why: WORDS.staleCode(stoppedSaid(e)) });
     });
     // Let go (another tab, View, the canvas changed again): where the text still differs from
     // its canvas (back on the tab, the next change) it is asked again.

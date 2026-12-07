@@ -80,6 +80,13 @@ export class CompilerFailed extends Error {}
  *  made one. */
 export const stoppedSaid = (e: unknown): string => (e instanceof CompilerFailed ? e.message : WORDS.stopped(e instanceof Error ? e.message : String(e)));
 
+/** The compiler's own answer that what was asked can't be done (a canvas that can't be written
+ *  as text, a text that can't be formatted): said by the compiler that ran, of what it was given.
+ *  Not an error raised on the page while a request was being prepared (a unit the page no longer
+ *  holds): that is the editor failing, and stays a plain error. Who must tell the two apart
+ *  (useTextPane.ts: only a refusal empties the pane) asks for this class, not for an error's words. */
+export class Refused extends Error {}
+
 /** A request dropped because a newer one took its place. */
 export class Superseded extends Error {
   constructor() {
@@ -317,7 +324,7 @@ function workerOf(lane: Lane): Worker {
       // The wasm loaded is another version's (the bridge's `this_compiler`): only a reload mends it.
       else if (OTHER_VERSION.test(said.error)) fail(job, new CompilerFailed(WORDS.otherVersion));
       else if (said.fatal || job.ask.op === "compile" || job.ask.op === "check" || job.ask.op === "whole") fail(job, new CompilerFailed(WORDS.stopped(said.error)));
-      else fail(job, new Error(said.error));
+      else fail(job, new Refused(said.error));
       // A trap leaves the wasm instance as it fell: the next request gets a new one.
       if (!said.ok && said.fatal) end(lane);
       pump(lane);
@@ -469,14 +476,15 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     if (r) return doneWith(r.value as T);
   }
   if (!WORKERS) {
-    // As it was: on this thread, at once. What throws, throws from the promise.
+    // As it was: on this thread, at once. What throws, throws from the promise: the compiler's
+    // own word on what it was given, as the worker's is.
     try {
       const value = direct();
       if (key !== null && keepAs) keepAs(value);
       else if (key !== null) keep(key, value, size, { op: ask.op, flow: opts.flow ?? null, text: textOf(ask) });
       return doneWith(value);
     } catch (e) {
-      return failedWith<T>(e);
+      return failedWith<T>(e instanceof Error && e.constructor === Error ? new Refused(e.message) : e);
     }
   }
   let job = key === null ? undefined : inflight.get(key);
