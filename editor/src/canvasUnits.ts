@@ -38,12 +38,18 @@ const waiting = new WeakMap<Evaluator, CarriedUnits[]>();
  *  meanwhile (a setting changed, typed code taken): its hash is the answer before's. Not more:
  *  each is megabytes on a large flow, and a hash older than that is said to be gone. */
 const KEPT = 2;
+/** The hashes of answers let go unread (pushed out by newer ones): what "the graph changed
+ *  meanwhile" is true of, and nothing else. Hashes only, of the latest answers let go. */
+const letGo = new WeakMap<Evaluator, string[][]>();
+const LET_GO_KEPT = 32;
 
 /** A large canvas's facts arrived with the units made for them off the page (compileWorker.ts's
  *  `facts`): kept as they crossed until one of the hashes they are for is read ({@link unitHeld}). */
 export function unitsCarried(ev: Evaluator, built: CarriedUnits | undefined): void {
   if (!built) return;
-  waiting.set(ev, [...(waiting.get(ev) ?? []), built].slice(-KEPT));
+  const all = [...(waiting.get(ev) ?? []), built];
+  waiting.set(ev, all.slice(-KEPT));
+  if (all.length > KEPT) letGo.set(ev, [...(letGo.get(ev) ?? []), ...all.slice(0, -KEPT).map((b) => b.names)].slice(-LET_GO_KEPT));
   performance.mark("holon:units-carried", { detail: { bytes: built.bytes.byteLength, units: built.count, modules: built.modules?.length ?? 0 } });
 }
 
@@ -91,9 +97,13 @@ export function heldUnit(ev: Evaluator, hash: string): WUnit {
   unitHeld(ev, hash);
   try {
     return ev.get_unit(hash) as WUnit;
-  } catch {
-    // Its units are neither held nor waiting: a hash of a canvas the editor has moved on from.
-    throw new Error(WORDS.unitGone);
+  } catch (e) {
+    // Its units were let go unread for newer ones: a hash of a canvas the editor has moved on
+    // from, and pressing again takes the canvas as it is. Said of that only: a unit missing for
+    // another reason (its units could not be put in, the answer did not carry it) is not the
+    // canvas having changed, and trying again would say the same for ever (review of 2026-12-08).
+    if ((letGo.get(ev) ?? []).some((names) => names.includes(hash))) throw new Error(WORDS.unitGone);
+    throw e;
   }
 }
 

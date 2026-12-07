@@ -116,7 +116,9 @@ describe("a unit named by a large canvas's facts is read on the page from what t
   it("without what the worker sent, the unit is said to be missing: the page does not make it", async () => {
     const { page, facts, hash, madeOnPage } = largeCanvas("hello-api", { carry: false });
     expect(answerLocally(page, facts.endpoints, { method: "GET", url: "/hello/ada", headers: "", body: "" })).toHaveProperty("error");
-    await expect(stageHeld(page, hash)).rejects.toThrow(WORDS.unitGone);
+    // Nothing was let go for a newer answer: it is not said that the graph changed.
+    await expect(stageHeld(page, hash)).rejects.not.toThrow(WORDS.unitGone);
+    await expect(stageHeld(page, hash)).rejects.toThrow();
     expect(madeOnPage()).toBe(0);
   });
 
@@ -162,6 +164,32 @@ describe("a unit named by a large canvas's facts is read on the page from what t
       // The kept answers are untouched: each still reads its own.
       for (const b of later) for (const h of b.named) expect(heldUnit(a.page, h), h).toBeTruthy();
       expect(a.madeOnPage()).toBe(0);
+    });
+  });
+
+  // Guards: "The graph changed while this was being prepared. Try again." is said only when
+  // that is so. Why: every unit not found was answered with it, so units that could not be put
+  // in, or a hash the answer did not carry, said the graph had changed, and trying again said
+  // it for ever (review of 2026-12-08). If it fails: a person is told to try again at something
+  // that trying again cannot mend, and the real fault is hidden.
+  describe("a unit missing for another reason than a newer answer says its own fault", () => {
+    it("units that can't be put in (the bytes spoiled on the way): not 'the graph changed', the first time or the next", async () => {
+      const a = largeCanvas("hello-api", { carry: false });
+      const spoiled = structuredClone(a.built);
+      spoiled.bytes.fill(0xff);
+      unitsCarried(a.page, spoiled);
+      for (const again of [1, 2]) {
+        await expect(stageHeld(a.page, a.hash), `try ${again}`).rejects.not.toThrow(WORDS.unitGone);
+        await expect(stageHeld(a.page, a.hash), `try ${again}`).rejects.toThrow();
+      }
+      expect(answerLocally(a.page, a.facts.endpoints, { method: "GET", url: "/hello/ada", headers: "", body: "" })).not.toMatchObject({ error: WORDS.unitGone });
+      expect(a.madeOnPage()).toBe(0);
+    });
+    it("a hash the answer did not carry: not 'the graph changed'", () => {
+      const a = largeCanvas("hello-api");
+      const never = "0".repeat(64);
+      expect(() => heldUnit(a.page, never)).toThrow();
+      expect(() => heldUnit(a.page, never)).not.toThrow(WORDS.unitGone);
     });
   });
 
