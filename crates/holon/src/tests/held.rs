@@ -820,7 +820,8 @@ fn all_of(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         match entry.path() {
             path if path.is_dir() => found.extend(all_of(&path)),
-            path => drop(found.insert(path.clone(), std::fs::read(&path).unwrap())),
+            // One that can't be read (a lock's file, held) is still one that is there.
+            path => drop(found.insert(path.clone(), std::fs::read(&path).unwrap_or_else(|e| format!("not read: {e}").into_bytes()))),
         }
     }
     found
@@ -958,7 +959,10 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
         let there = if name.starts_with("store/") { dir.join("store") } else { file.clone() };
         assert!(refused.contains("keys.json is missing") && refused.contains(&there.display().to_string()), "{name}: refused for something else: {refused}");
         assert!(!refused.contains("written in clear"), "{name}: {refused}");
-        assert!(all_of(&dir) == was, "{name}: the refused start changed the data folder: now {:?}", all_of(&dir).keys());
+        let now = all_of(&dir);
+        let left: Vec<String> = now.keys().filter(|f| !was.contains_key(*f)).map(|f| f.strip_prefix(&dir).unwrap().display().to_string()).collect();
+        assert!(left.is_empty(), "{name}: the refused start left {left:?} behind in the data folder");
+        assert!(now == was, "{name}: the refused start changed a file of the data folder");
         assert!(!root.exists(), "{name}: a root key was made for a start that was refused");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -973,6 +977,12 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     std::fs::create_dir_all(dir.join("store").join("values")).unwrap();
     drop(keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}")));
     assert!(dir.join("keys.json").is_file() && root.is_file(), "a new folder got no key file");
+    // A root key kept in the folder it opens is refused, and that folder too is left as it was.
+    let inside = PathBuf::from(unique_temp_path("no-keys"));
+    std::fs::create_dir_all(&inside).unwrap();
+    let refused = keys_in(&inside, &inside.join("root.key")).err().expect("a root key in the data folder was taken");
+    assert!(refused.contains("--root-key") && all_of(&inside).is_empty(), "{refused}: left {:?}", all_of(&inside).keys());
+    let _ = std::fs::remove_dir_all(&inside);
     // A folder a server runs on (it holds the lock): a second start is refused there, as before.
     let other = PathBuf::from(unique_temp_path("no-keys"));
     std::fs::create_dir_all(&other).unwrap();

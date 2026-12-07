@@ -1028,15 +1028,15 @@ impl Files<'_> {
 /// them, in its order. With no key file, a new one is made only in a folder that holds nothing
 /// kept under one: none of `at`'s files, and no file in the storage folder ([`Files::sealed`]).
 /// Over any of them a new key file would open none of it, and the start would go on to blame the
-/// wrong file; it is refused instead, and that before the folder's lock is taken, which makes a
-/// file (`keys.lock`): the folder is as it was. Then the lock, held for as long as the server
+/// wrong file; it is refused instead. That, and a root key kept in the folder it opens, are
+/// looked for before the folder's lock is taken, which makes a file (`keys.lock`): a start
+/// refused for either leaves the folder as it was. Then the lock, held for as long as the server
 /// runs (a second server on the folder is refused there), and the keys opened or made.
 pub(crate) fn keys_at(dir: &Path, root: Option<&str>, at: &Files) -> Result<crate::at_rest::Keyring, String> {
     let path = dir.join("keys.json");
     let sealed = at.sealed();
     let sealed: Vec<&Path> = sealed.iter().map(PathBuf::as_path).collect();
     crate::at_rest::Keyring::none_to_make(&path, &sealed)?;
-    crate::at_rest::hold_folder(dir)?;
     // A root key file kept in the folder it opens: a copy of the folder would open itself.
     if let Some(root) = root.and_then(|a| a.strip_prefix("file:"))
         && sealing::inside(Path::new(root), dir)
@@ -1046,6 +1046,7 @@ pub(crate) fn keys_at(dir: &Path, root: Option<&str>, at: &Files) -> Result<crat
             dir.display()
         ));
     }
+    crate::at_rest::hold_folder(dir)?;
     crate::at_rest::Keyring::open(&path, root, &sealed)
 }
 
