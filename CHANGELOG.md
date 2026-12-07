@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.40
+
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
   a message naming the file to fix, while the other flows start as usual. Nothing of it is
   overwritten. The clean-up also no longer deletes a saved state that only its own flow still
