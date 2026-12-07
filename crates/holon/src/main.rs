@@ -1129,19 +1129,9 @@ fn serve(args: Vec<String>) {
         if let Err(e) = holon_host::create_private_dir(&dir) {
             refuse_to_start(format!("the data folder {}: {e}", dir.display()));
         }
-        if let Err(e) = at_rest::hold_folder(&dir) {
-            eprintln!("holon: {e}");
-            std::process::exit(1);
-        }
-        // A root key file kept in the folder it opens: a copy of the folder would open itself.
-        if let Some(path) = root_key_arg.as_deref().and_then(|a| a.strip_prefix("file:"))
-            && sealing::inside(Path::new(path), &dir)
-        {
-            eprintln!("holon: --root-key {path} is in the data folder {}: a root kept with what it opens protects nothing. Keep it apart (holon key rotate --root --to file:PATH moves it)", dir.display());
-            std::process::exit(1);
-        }
-        // Its refusal says what to do itself: moving `keys.json` aside would lose everything.
-        let keys = persist::keys_at(&keys_path, root_key_arg.as_deref(), &files).unwrap_or_else(|e| {
+        // The folder looked at, locked, and its keys opened, in that order (persist.rs). Each
+        // refusal says what to do itself: moving `keys.json` aside would lose everything.
+        let keys = persist::keys_at(&dir, root_key_arg.as_deref(), &files).unwrap_or_else(|e| {
             eprintln!("holon: {e}");
             std::process::exit(1);
         });

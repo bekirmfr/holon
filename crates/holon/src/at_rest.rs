@@ -664,6 +664,34 @@ impl Keyring {
         Keyring::open_as(path, root_arg, &[], true)
     }
 
+    /// Why no `keys.json` may be made at `path`, where there is none: one of `sealed` is there,
+    /// kept under keys this folder no longer has, or written before encryption at rest. It only
+    /// looks: a start asks it before it takes the folder's lock (which makes a file), so that
+    /// one refused for it has changed nothing, and [`Keyring::open`] asks it again.
+    pub(crate) fn none_to_make(path: &Path, sealed: &[&Path]) -> Result<(), String> {
+        if path.exists() {
+            return Ok(());
+        }
+        let Some(there) = sealed.iter().find(|p| holds_a_file(p)) else { return Ok(()) };
+        Err(match sealed.iter().find(|p| written_in_clear(p)) {
+            // Nothing to restore: no keys.json was ever made for it.
+            Some(clear) => format!(
+                "{} is written in clear: a release from before the server sealed its data (0.1.0-rc.35 or earlier) made this \
+                 folder, and this one reads none of it, nor converts it (holon migrate doesn't either). Keep running that \
+                 release on it; or move the folder aside and start over, which leaves its accounts, secrets, state and runs \
+                 behind (what that release kept in the OS key store, holon / secrets-key-<id>, can then be removed)",
+                clear.display()
+            ),
+            None => format!(
+                "{} is missing, and {} is there, sealed under its keys: nothing in the folder opens without it. Restore the \
+                 keys.json that goes with this folder (a backup folder keeps a copy, holon-archive-keys.json); moving the \
+                 folder aside to start over leaves everything in it behind",
+                path.display(),
+                there.display()
+            ),
+        })
+    }
+
     fn open_as(path: &Path, root_arg: Option<&str>, sealed: &[&Path], read_only: bool) -> Result<Keyring, String> {
         let file: Option<KeysFile> = match std::fs::read(path) {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| format!("{} is not a keys file: {e}", path.display()))?),
@@ -674,25 +702,7 @@ impl Keyring {
             if read_only {
                 return Err(format!("{} isn't there: this folder has no keys to read with", path.display()));
             }
-            if let Some(there) = sealed.iter().find(|p| holds_a_file(p)) {
-                return Err(match sealed.iter().find(|p| written_in_clear(p)) {
-                    // Nothing to restore: no keys.json was ever made for it.
-                    Some(clear) => format!(
-                        "{} is written in clear: a release from before the server sealed its data (0.1.0-rc.35 or earlier) made this \
-                         folder, and this one reads none of it, nor converts it (holon migrate doesn't either). Keep running that \
-                         release on it; or move the folder aside and start over, which leaves its accounts, secrets, state and runs \
-                         behind (what that release kept in the OS key store, holon / secrets-key-<id>, can then be removed)",
-                        clear.display()
-                    ),
-                    None => format!(
-                        "{} is missing, and {} is there, sealed under its keys: nothing in the folder opens without it. Restore the \
-                         keys.json that goes with this folder (a backup folder keeps a copy, holon-archive-keys.json); moving the \
-                         folder aside to start over leaves everything in it behind",
-                        path.display(),
-                        there.display()
-                    ),
-                });
-            }
+            Keyring::none_to_make(path, sealed)?;
             return Keyring::create(path, root_arg);
         };
         if file.format != KEYS_FORMAT || file.aead != AEAD {

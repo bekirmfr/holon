@@ -921,9 +921,10 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 /// key file, on a data folder holding one file of the server's own, or a storage folder holding
 /// one file (a pack), is refused for the missing key file, and has written nothing: no key file,
 /// no root key, every file as it was. One row per file `at_rest::OWN_FILES` names, and one for
-/// the storage folder, each alone in its folder, through the start's own step
-/// (`persist::keys_at`, which `main` calls). A folder that holds nothing, its storage folder
-/// there and empty included, still gets its key file.
+/// the storage folder, each alone in its folder, through the start's own steps in their order
+/// (`persist::keys_at`, which `main` calls: the look, the folder's lock, the keys), so not even
+/// the lock's file is made. A folder that holds nothing, its storage folder there and empty
+/// included, still gets its key file; and a folder another server holds is refused at the lock.
 ///
 /// **Why:** only the secrets file, the host key and the list of flows were looked for. With the
 /// key file deleted from a folder holding only the accounts, a new key file was written first,
@@ -932,13 +933,14 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 ///
 /// **Break:** drop a row's arm from `persist::Files::of`, or the storage folder from
 /// `Files::sealed`: that row gets a key file. Or have `Keyring::open` take a folder that is there
-/// for one that holds a file: the new folder with an empty storage folder is refused.
+/// for one that holds a file: the new folder with an empty storage folder is refused. Or take
+/// the lock before the look in `keys_at`: every row finds a `keys.lock` made.
 #[test]
 fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     let pack: OwnFile = ("the storage folder", "store/values/packs/one.pack", true);
     let keys_in = |dir: &Path, root: &Path| {
         let list = Place::parse(&dir.join("deployments.json").to_string_lossy());
-        with_files_in(dir, &list, |files| persist::keys_at(&dir.join("keys.json"), Some(&format!("file:{}", root.display())), files))
+        with_files_in(dir, &list, |files| persist::keys_at(dir, Some(&format!("file:{}", root.display())), files))
     };
     for (_, name, whole) in OWN_FILES.iter().chain([&pack]) {
         let dir = PathBuf::from(unique_temp_path("no-keys"));
@@ -969,8 +971,17 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     let dir = PathBuf::from(unique_temp_path("no-keys"));
     let root = PathBuf::from(unique_temp_path("no-keys-root"));
     std::fs::create_dir_all(dir.join("store").join("values")).unwrap();
-    keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}"));
+    drop(keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}")));
     assert!(dir.join("keys.json").is_file() && root.is_file(), "a new folder got no key file");
+    // A folder a server runs on (it holds the lock): a second start is refused there, as before.
+    let other = PathBuf::from(unique_temp_path("no-keys"));
+    std::fs::create_dir_all(&other).unwrap();
+    let running = crate::at_rest::lock_folder(&other).unwrap();
+    let second = keys_in(&other, &root).err().expect("a second server started on a folder one holds");
+    assert!(second.contains("a server is running"), "{second}");
+    assert!(!other.join("keys.json").exists(), "the second start made a key file");
+    drop(running);
+    let _ = std::fs::remove_dir_all(&other);
     let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_file(&root));
 }
 

@@ -933,6 +933,7 @@ const OUTSIDE: &[(&str, &str)] = &[
     ("lock_folder", "the data folder locked as the server starts, or by holon key rotate --root"),
     ("hold_folder", "the data folder locked as the server starts"),
     ("Keyring::open", "the keyring opened as the server starts, or by a command with no server on the folder"),
+    ("Keyring::none_to_make", "the data folder looked at for what a key file sealed, as the server starts"),
     ("Keyring::open_to_read", "the keyring opened by holon verify, a command"),
     ("Keyring::others_on_root", "holon key rotate --root, a command with no server on the folder"),
     ("Keyring::export_root", "holon key export, a command"),
