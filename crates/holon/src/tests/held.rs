@@ -1042,6 +1042,55 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     let _ = (std::fs::remove_dir_all(&dir), std::fs::remove_file(&root));
 }
 
+/// **Guards:** a list of flows refused for one of its records (one with no name, a name that
+/// comes twice) is refused before anything of any flow is opened: no flow's log is opened, which
+/// writes (what a cut that crashed left aside is taken away, a log past its age is cut back).
+///
+/// **Why:** the records were looked at one by one as each was loaded, so a good flow before the
+/// bad record had its log opened, and cut back, by a start that then refused.
+///
+/// **Break:** check a record's name inside the loop that loads them in `load_deployments`: the
+/// file left aside is gone after the refusal.
+#[test]
+fn a_list_refused_for_one_of_its_records_opens_no_flows_log() {
+    let mut state = test_state();
+    let path = unique_temp_path("names-first");
+    state.deployments_path = path.clone().into();
+    let unit = stage_writer(&state, "k");
+    let body = serde_json::to_vec(&serde_json::json!({ "slug": "writer", "unit": to_hex(&unit), "acknowledge": ["Action(\"put\")", "StateWrite(\"k\")"] })).unwrap();
+    assert_eq!(route(&state, &req("POST", "/deploy", body)).status_code, 200);
+    assert_eq!(put(&state, "writer", "kept").status_code, 200);
+    let list = Path::new(&path);
+    let good: Vec<serde_json::Value> = serde_json::from_str(&crate::at_rest::opened(list, crate::at_rest::role::DEPLOYMENTS)).unwrap();
+    assert_eq!(good.len(), 1, "the one flow deployed");
+    // What a cut that crashed leaves in the flow's folder of sealed segments.
+    let aside = list.with_extension("logs").join("writer.sealed").join("00000000000000000000-00000000000000000000.jsonl.gz.cut-1-1");
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    for (what, bad) in [("a name twice", good[0].clone()), ("no name", serde_json::json!({ "unit": "not-hex" }))] {
+        std::fs::write(&aside, "left aside").unwrap();
+        let records = serde_json::to_vec(&vec![good[0].clone(), bad]).unwrap();
+        crate::at_rest::write_table(list, crate::at_rest::role::DEPLOYMENTS, &records).unwrap();
+        assert!(load_deployments(&Place::parse(&path), &state.store, &state.policy()).is_err(), "{what}: the list was taken");
+        assert!(aside.exists(), "{what}: the flow before the bad record had its log opened by a start that was refused");
+    }
+    // Nor does a log that is itself refused take it away: what refuses writes nothing.
+    let log = list.with_extension("logs").join("writer.jsonl");
+    let lines = std::fs::read(&log).expect("the flow's log");
+    std::fs::remove_file(&log).unwrap();
+    std::fs::create_dir(&log).unwrap();
+    crate::at_rest::write_table(list, crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&good).unwrap()).unwrap();
+    let _ = load_deployments(&Place::parse(&path), &state.store, &state.policy());
+    assert!(aside.exists(), "a log that can't be read: its opening, refused, took away what a cut left aside");
+    std::fs::remove_dir(&log).unwrap();
+    std::fs::write(&log, lines).unwrap();
+    // The control: the same list without the bad record opens the log, which takes it away.
+    crate::at_rest::write_table(list, crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&good).unwrap()).unwrap();
+    load_deployments(&Place::parse(&path), &state.store, &state.policy()).expect("the good list loads");
+    assert!(!aside.exists(), "opening the log no longer takes away what a cut left aside: the rows above prove nothing");
+    let _ = std::fs::remove_dir_all(list.with_extension("logs"));
+    let _ = std::fs::remove_file(list);
+}
+
 /// **Guards:** what the store tells whoever asked for a value it can't open is the same fixed
 /// sentence whatever the reason (`failing::STORE_FAILED`), a key missing included: nothing of the
 /// key, its version, the key file's name or what to do about it. The reason is the admin's

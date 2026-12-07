@@ -2621,6 +2621,10 @@ impl Log {
         // that crashed left aside, removed.
         let dir = sealed_dir(&path);
         let mut segments: Vec<PathBuf> = Vec::new();
+        // What a cut that crashed left aside: taken away once the log has opened, never by one
+        // that is refused, which writes nothing (a start refused for it leaves all as it was).
+        let mut aside: Vec<PathBuf> = Vec::new();
+        let clear = |aside: &[PathBuf]| aside.iter().for_each(|p| drop(std::fs::remove_file(p)));
         // A folder there that can't be listed is noted: its runs are missing from what the log
         // keeps, not gone (`Log::unread`). Where and why are on stderr already (at_rest::disk).
         let listed = holon_host::listed(crate::at_rest::disk::read_dir(&dir)).unwrap_or_else(|e| {
@@ -2635,7 +2639,7 @@ impl Log {
             if name.ends_with(".jsonl.gz") {
                 segments.push(p);
             } else if name.contains(".cut-") {
-                let _ = std::fs::remove_file(&p);
+                aside.push(p);
             }
         }
         segments.sort();
@@ -2676,7 +2680,10 @@ impl Log {
         // empty: its runs would be numbered again from 0, over the ones it holds.
         let bytes = match crate::at_rest::disk::read(&path) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return log.opened(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                clear(&aside);
+                return log.opened();
+            }
             Err(e) => return log.refuse(format!("its file {} can't be read: {e}", path.display())),
         };
         // Bytes that aren't text (damage) are read as the lines around them: such a line doesn't
@@ -2731,6 +2738,7 @@ impl Log {
                 eprintln!("holon: could not write the flow log {path:?} again without the runs sealed already: {e}");
             }
         }
+        clear(&aside);
         log.opened()
     }
 

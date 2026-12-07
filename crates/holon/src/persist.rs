@@ -505,15 +505,20 @@ pub(crate) fn load_deployments(
         }
     };
     let mut said = Vec::new();
-    for raw in records {
-        // A record is held by its name: one with none (or another's) can't be, and a start
-        // without it would let the next save drop it.
+    // A record is held by its name: one with none (or another's) can't be, and a start without
+    // it would let the next save drop it. Every record's name first, before anything of any
+    // flow is opened: opening a flow's log writes (what it holds past its age is cut back).
+    let mut slugs = Vec::with_capacity(records.len());
+    for raw in &records {
         let Some(slug) = raw.get("slug").and_then(|s| s.as_str()).filter(|s| is_valid_slug(s)).map(str::to_string) else {
             return Err(format!("{file:?} holds a deployment's record with no name to hold it by").into());
         };
-        if loaded.contains_key(&slug) {
+        if slugs.contains(&slug) {
             return Err(format!("{file:?} holds two records of deployment {slug:?}").into());
         }
+        slugs.push(slug);
+    }
+    for (slug, raw) in slugs.into_iter().zip(records) {
         match load_one(path, file, store, policy, &slug, &raw) {
             Ok(Some(dep)) => {
                 count(&Shared::ASKED, None);
