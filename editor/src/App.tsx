@@ -339,6 +339,14 @@ function Canvas({
   // what is not an edit of a person's: the code taken, undo, a tab or a mode shown.
   // Why a write was refused, in the lock's own words (the ones shown on the canvas meanwhile).
   const lockSaid = useRef<string>(WORDS.locked);
+  // An action the lock refuses says the lock's own line, in one place whatever was tried (a
+  // drop, tidy, group, ungroup, a wire): where a person looks after acting, not in the deploy's
+  // error box, and never nothing (review of 2026-12-08).
+  const refusedByLock = useCallback(() => {
+    if (!textAhead.current) return false;
+    toast(lockSaid.current);
+    return true;
+  }, [toast]);
   const editNodes = useMemo(() => whenFree(() => textAhead.current, setNodes), [setNodes]);
   const editEdges = useMemo(() => whenFree(() => textAhead.current, setEdges), [setEdges]);
   const editSettings = useMemo(() => whenFree(() => textAhead.current, setSettings), [setSettings]);
@@ -371,7 +379,7 @@ function Canvas({
   // A large canvas is laid out off the page's thread (compiler.ts), and shown once it is.
   const [laying, setLaying] = useState(false);
   const tidyCanvas = useCallback(() => {
-    if (textAhead.current) return;
+    if (refusedByLock()) return;
     const ns = live.current.nodes;
     if (!(BACKGROUND && ns.length > BIG_CANVAS)) {
       const at = tidyPositions(measuredNow(), live.current.edges);
@@ -584,7 +592,7 @@ function Canvas({
     (e: DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       const name = e.dataTransfer.getData(DND_MIME);
-      if (viewing || textAhead.current) return;
+      if (viewing || refusedByLock()) return;
       // A holon from the marketplace, once its manifest is seen (useMarketplace.ts).
       if (name.startsWith(MARKET_PREFIX)) {
         const id = name.slice(MARKET_PREFIX.length);
@@ -593,7 +601,8 @@ function Canvas({
           if (placed === null) return;
           if (typeof placed === "string") return setDeployError(placed);
           // Locked since it was dropped: not placed, and said.
-          setDeployError(editNodes((ns) => ns.concat(placed)) ? "" : lockSaid.current);
+          if (editNodes((ns) => ns.concat(placed))) setDeployError("");
+          else toast(lockSaid.current);
         });
         return;
       }
@@ -798,7 +807,7 @@ function Canvas({
   // Resolved from `sourceHandle`, the same as isValidConnection above — not always the first output.
   const onConnect = useCallback(
     (c: Connection) => {
-      if (viewing || textAhead.current) return;
+      if (viewing || refusedByLock()) return;
       const srcPort = getNode(c.source)?.data.outputs.find((p) => p.name === c.sourceHandle);
       const srcTy = srcPort?.ty ?? null;
       const edge = { ...c, style: { stroke: outputColor(srcTy), strokeWidth: 1.6 } };
@@ -1197,7 +1206,7 @@ function Canvas({
   };
 
   const onProject = useCallback(() => {
-    if (textAhead.current) return;
+    if (refusedByLock()) return;
     const result = projectCanvas(nodes, edges, ev, canvasKey);
     if (result.ok) {
       setProjection(result.projection);
@@ -1213,7 +1222,7 @@ function Canvas({
   // Group the current selection into one placed composite node (P4.3.1). React Flow's own
   // selection (shift-click / drag-box) is already live and already used for delete.
   const onGroup = useCallback(() => {
-    if (textAhead.current) return;
+    if (refusedByLock()) return;
     const selected = nodes.filter((n) => n.selected);
     if (selected.length < 2) return; // mirrors the button's own disabled guard, defensively
     const result = groupSelection(selected, edges, ev, () => idRef.current++);
@@ -1240,6 +1249,7 @@ function Canvas({
 
   // Ungroup a composite: replace it with the nodes inside it, here (canvasOps.expandComposite).
   const ungroup = useCallback((id: string) => {
+    if (refusedByLock()) return;
     const target = live.current.nodes.find((n) => n.id === id);
     if (!target || target.data.body.kind !== "Composite") return;
     const result = expandComposite(target, live.current.edges, ev, () => idRef.current++, knownNames());
@@ -1281,7 +1291,7 @@ function Canvas({
   const nodeActions = useMemo(() => ({ expandComposite: expandNode, ungroup, tie }), [expandNode, ungroup, tie]);
 
   const onExpand = useCallback(() => {
-    if (textAhead.current) return;
+    if (refusedByLock()) return;
     const selected = nodes.filter((n) => n.selected);
     if (selected.length !== 1) return; // mirrors the button's own disabled guard, defensively
     const target = selected[0];
