@@ -6,7 +6,8 @@
 
 import { compile_holon, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_mistakes, holon_usage } from "../wasm/holon_wasm.js";
 import { documentUnits, knownNames, restoreDocument } from "./docUnits";
-import { checkedNow, compiledNow, requestChecked, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
+import { checkedNow, compiledNow, mapped, requestChecked, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
+import { structuralKey } from "./flowDoc";
 import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
@@ -155,9 +156,21 @@ export function printedNameKept(name: string | null, text: string | null): strin
 /** {@link printHolon}, written off the page's thread (compiler.ts). The worker has no units of
  *  its own: the canvas's composites' go with it, as a save carries them. */
 export function printLater(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>, asked: Asked = {}): Handle<string> {
+  // One writing per canvas state, whoever asks: the text is the one written with its lines
+  // (print.rs's `print` is `print_lines`'s text), so both askers share it.
+  if (!bindings) return mapped(printLinesLater(name, doc, ev, asked), (said) => said.text);
   restoreDocument(doc, ev);
-  const named = bindings ? Object.fromEntries(bindings) : null;
-  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), named, () => ev.print_holon(name ?? undefined, doc, knownNames(), named ?? undefined), asked);
+  const named = Object.fromEntries(bindings);
+  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), named, () => ev.print_holon(name ?? undefined, doc, knownNames(), named), { ...asked, state: writtenState(name, doc, named) });
+}
+
+/** What stands for the canvas state a writing is of: everything the printer reads (print.rs
+ *  reads a document's nodes, wires, names and server, and nothing else of it): the nodes and
+ *  wires as `structuralKey` reads them, which is what the code pane already holds a text in
+ *  step by; the document's names and settings; the name; the node names given; the known
+ *  names. The one place that makes it, so no asker can share a writing of another state. */
+function writtenState(name: string | null, doc: Printable, named: Record<string, string> | null): string {
+  return [name ?? "", JSON.stringify(named), JSON.stringify(knownNames()), JSON.stringify([doc.names ?? null, doc.server ?? null]), structuralKey(doc.nodes as { id: string; data: unknown }[], doc.edges as Parameters<typeof structuralKey>[1])].join("\u0000");
 }
 
 /** The canvas with its composites' units, for the worker to print it by. */
@@ -176,7 +189,7 @@ export function withUnits(doc: Printable, ev: Evaluator): unknown {
 /** {@link printHolonLines}, written off the page's thread. */
 export function printLinesLater(name: string | null, doc: Printable, ev: Evaluator, asked: Asked = {}): Handle<{ text: string; lines: Record<string, number> }> {
   restoreDocument(doc, ev);
-  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), null, () => ev.print_holon_lines(name ?? undefined, doc, knownNames(), undefined) as { text: string; lines: Record<string, number> }, { ...asked, lines: true });
+  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), null, () => ev.print_holon_lines(name ?? undefined, doc, knownNames(), undefined) as { text: string; lines: Record<string, number> }, { ...asked, lines: true, state: writtenState(name, doc, null) });
 }
 
 /** A flow document as its text: its settings, its holons (each with its boundary given, so it

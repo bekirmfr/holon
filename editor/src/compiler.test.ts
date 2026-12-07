@@ -26,12 +26,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { check_text, compile_checked, compile_steps, compile_text, compiler_version, initSync, kept_layout_from, make_room } from "../wasm/holon_wasm.js";
+import { Evaluator, check_text, compile_checked, compile_steps, compile_text, compiler_version, initSync, kept_layout_from, make_room } from "../wasm/holon_wasm.js";
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import * as here from "./compiler";
 import type { CompileInput, Compiled, CompiledOk } from "./compiler";
 import type { FlowDocument } from "./server";
-import { samples } from "./samples";
+import { buildSample, samples } from "./samples";
 
 const WASM = readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"));
 initSync({ module: WASM });
@@ -197,6 +197,16 @@ function answerOf(ask: WorkerAsk): unknown {
     if (!c.ok) throw new Error(c.error);
     return kept_layout_from(JSON.parse(ask.canvas), c.unit!, c.doc);
   }
+  if (ask.op === "print") {
+    const ev = new Evaluator();
+    try {
+      return ask.lines ? ev.print_holon_lines(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined) : ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
+    } finally {
+      ev.free();
+    }
+  }
+  // What a graph declares: its answer is not read here, only when it comes.
+  if (ask.op === "facts") return {};
   throw new Error(`not answered here: ${ask.op}`);
 }
 
@@ -460,5 +470,235 @@ describe("with a worker: steps at once, one check per text, and nothing kept bef
     expect(compiler.verdictNow(a)).toBeUndefined();
     expect(compiler.verdictNow(b)).toEqual({ ok: true });
     expect(compiler.verdictNow(c)).toEqual({ ok: true });
+  });
+});
+
+// ── a graph written as code ─────────────────────────────────────────────────────────────────
+// Guards:
+// - a graph state is written as code once, whoever asks and however many (the code pane, the
+//   Inspector's line, the statements view, a save, a deploy; holonText.ts's printLater and
+//   printLinesLater): one request reaches the worker, its answer or the compiler's refusal is
+//   kept for who asks next, and a node moved is the same state;
+// - a state nobody waits on any more is let go (its worker ended), and only then: one asker
+//   leaving does not end what another waits on;
+// - the graph's facts (what replay and deploy read) are answered before a writing that has not
+//   started, and a writing that runs is never put back.
+//
+// Why: seen on a 2,000-node flow, 2026-12-07 (the page's own record, `holon:work`): one change
+// of the graph was written three times over two minutes, each refused alike, and the facts
+// waited 87 seconds behind them, so replay and deploy stood on the old graph meanwhile.
+//
+// If it fails: a large graph is written more than once per change, or its facts wait behind a
+// writing again.
+describe("with a worker: a graph is written as code once per state, and its facts go first", { timeout: LONG }, () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const HELLO = samples().find((s) => s.name === "hello-api")!;
+  type Doc = { nodes: { id: string; data: { name: string; params: { kind: string; name: string; value?: string }[] }; position: { x: number; y: number } }[]; edges: unknown[]; server?: unknown };
+  async function writers() {
+    const { compiler } = await withWorker();
+    const { printLater, printLinesLater } = await import("./holonText");
+    const ev = new Evaluator();
+    const doc = buildSample(HELLO, ev) as unknown as Doc;
+    /** Another graph state: a value of one node changed. */
+    const changed = (d: Doc, to: string): Doc => {
+      let done = false;
+      const nodes = d.nodes.map((n) => {
+        const at = done ? -1 : n.data.params.findIndex((p) => p.kind === "Frozen" && typeof p.value === "string" && p.value.includes("Hello"));
+        if (at < 0) return n;
+        done = true;
+        return { ...n, data: { ...n.data, params: n.data.params.map((p, i) => (i === at ? { ...p, value: p.value!.replace("Hello", to) } : p)) } };
+      });
+      expect(done).toBe(true);
+      return { ...d, nodes };
+    };
+    /** The same state, drawn elsewhere. */
+    const movedTo = (d: Doc): Doc => ({ ...d, nodes: d.nodes.map((n) => ({ ...n, position: { x: n.position.x + 300, y: n.position.y + 90 } })) });
+    const BY = ["code pane", "statements view", "save", "deploy", "code pane: what the graph stood for"];
+    /** The i-th asker: every third wants the lines too (the Inspector), the others the text. */
+    const ask = (d: Doc, i: number) => (i % 3 === 2 ? printLinesLater("hello-api", d as never, ev, { by: "inspector: the node's line" }) : printLater("hello-api", d as never, ev, undefined, { by: BY[i % BY.length] }));
+    const textOf = (v: unknown) => (typeof v === "string" ? v : (v as { text: string }).text);
+    const facts = () => compiler.requestFacts(() => ({}), "8101", [[], [], []], () => ({}), { by: "graph facts" });
+    return { compiler, ev, doc, changed, movedTo, ask, textOf, facts };
+  }
+  const posted = () => FakeWorker.asked.map((a) => a.op);
+  /** The worker that was handed a request of `op`, once it was (a writing starts two tasks
+   *  after it is asked; however long the machine takes to get there). */
+  const started = async (op: WorkerAsk["op"]) => {
+    for (let i = 0; i < 2000; i++) {
+      const w = FakeWorker.all.find((x) => !x.ended && x.waiting[0]?.ask.op === op);
+      if (w) return w;
+      await tick();
+    }
+    throw new Error(`no ${op} reached the worker`);
+  };
+  const answered = async (op: WorkerAsk["op"]) => {
+    (await started(op)).answer();
+    await tick();
+  };
+
+  it.each([1, 2, 7])("%i askers of one graph state: one request, one answer for all, kept for who asks next, and for the graph moved", async (n) => {
+    const { compiler, doc, movedTo, ask, textOf } = await writers();
+    performance.clearMeasures(compiler.WORK);
+    // Some ask before it starts, the rest while it runs.
+    const early = Array.from({ length: Math.ceil(n / 2) }, (_, i) => ask(doc, i));
+    await started("print");
+    const late = Array.from({ length: n - early.length }, (_, i) => ask(doc, early.length + i));
+    expect(count("print")).toBe(1);
+    await answered("print");
+    const said = await Promise.all([...early, ...late].map((h) => h.promise));
+    const text = textOf(said[0]);
+    expect(text).toContain('flow("hello-api"');
+    for (const s of said) expect(textOf(s)).toBe(text);
+    // The page's own record of it: one request, every asker named.
+    const noted = performance.getEntriesByName(compiler.WORK).map((e) => (e as PerformanceMeasure).detail as { op: string; by: string[]; ended: string });
+    expect(noted.filter((d) => d.op === "print")).toHaveLength(1);
+    expect(noted.find((d) => d.op === "print")!.by).toHaveLength(n);
+    expect(noted.find((d) => d.op === "print")!.ended).toBe("answered");
+    // Asked again, by either kind of asker, and for the same graph drawn elsewhere: had at once.
+    for (const d of [doc, movedTo(doc)])
+      for (const i of [0, 2]) {
+        const again = ask(d, i);
+        expect(again.done).toBe(true);
+        expect(textOf(again.value)).toBe(text);
+      }
+    await tick();
+    expect(count("print")).toBe(1);
+  });
+
+  it("a graph the compiler refuses to write is refused once: who asks next is told the same at once", async () => {
+    const { compiler, ev, doc, ask } = await writers();
+    // A graph the compiler refuses to write: the sample with one node taken out, the first such
+    // that the printer itself refuses.
+    const none = doc.nodes
+      .map((gone) => ({ ...doc, nodes: doc.nodes.filter((n) => n !== gone), edges: (doc.edges as { source: string; target: string }[]).filter((e) => e.source !== gone.id && e.target !== gone.id) }))
+      .find((d) => {
+        try {
+          ev.print_holon("hello-api", d, {}, undefined);
+          return false;
+        } catch {
+          return true;
+        }
+      })!;
+    expect(none).toBeDefined();
+    const asks = [ask(none, 0), ask(none, 2), ask(none, 1)];
+    const ends = asks.map((h) => h.promise.then(() => null, (e: unknown) => e));
+    await answered("print");
+    const why = await Promise.all(ends);
+    for (const e of why) expect(e).toBeInstanceOf(compiler.Refused);
+    for (const i of [0, 2]) {
+      const again = ask(none, i);
+      expect(again.done).toBe(true);
+      expect(again.failed).toBe(true);
+      expect(again.error).toBe(why[0]);
+    }
+    await tick();
+    expect(count("print")).toBe(1);
+  });
+
+  it("the compiler failing on a writing says nothing of the graph: it is not kept, and asked again is written", async () => {
+    const { compiler, doc, ask, textOf } = await writers();
+    const first = ask(doc, 0);
+    const end = first.promise.then(() => null, (e: unknown) => e);
+    const w = await started("print");
+    const m = w.waiting.shift()!;
+    w.onmessage?.({ data: { id: m.id, ok: false, error: "unreachable", ms: 1, fatal: true } });
+    expect(await end).toBeInstanceOf(compiler.CompilerFailed);
+    const again = ask(doc, 0);
+    expect(again.done).toBe(false);
+    await answered("print");
+    expect(textOf(await again.promise)).toContain('flow("hello-api"');
+    expect(count("print")).toBe(2);
+  });
+
+  it("a new graph state lets the old one go once nobody waits on it, not before", async () => {
+    const { compiler, doc, changed, ask, textOf } = await writers();
+    const [a, b] = [ask(doc, 0), ask(doc, 2)];
+    const gone = a.promise.then(() => "answered", (e: unknown) => e);
+    const w = await started("print");
+    expect(w.waiting[0].ask.op).toBe("print");
+    // One asker leaves (the Inspector's node is no longer selected): the other still waits.
+    b.release();
+    await tick();
+    expect(w.ended).toBe(false);
+    // The graph changes: the pane lets the old state go and asks for the new one.
+    a.release();
+    const next = ask(changed(doc, "Hi"), 0);
+    expect(w.ended).toBe(true);
+    expect(await gone).toBeInstanceOf(compiler.Superseded);
+    await answered("print");
+    expect(textOf(await next.promise)).toContain("Hi, ");
+    expect(count("print")).toBe(2);
+    // The old state was never answered: asked again, it is written.
+    const again = ask(doc, 0);
+    expect(again.done).toBe(false);
+    again.release();
+  });
+
+  it("a state let go before its writing started never reaches the worker", async () => {
+    const { doc, changed, ask, textOf } = await writers();
+    const states = ["Hi", "Hey", "Yo"].map((to) => changed(doc, to));
+    // Three changes of the graph in a row, as fast as they are made.
+    let h = ask(doc, 0);
+    for (const s of states) {
+      h.release();
+      h = ask(s, 0);
+    }
+    await answered("print");
+    expect(textOf(await h.promise)).toContain("Yo, ");
+    expect(count("print")).toBe(1);
+  });
+
+  it("the graph's facts are asked a task after its writing, and answered first", async () => {
+    const { compiler, doc, ask, facts } = await writers();
+    // As a change of the graph does: the pane's effect asks for the code, and App.tsx asks for
+    // the facts in a task of its own, after.
+    const written = ask(doc, 0);
+    let known: ReturnType<typeof facts> | null = null;
+    compiler.nextTask(() => {
+      known = facts();
+    });
+    await started("facts");
+    expect(posted()).toEqual(["facts"]);
+    await answered("facts");
+    await known!.promise;
+    expect(posted()).toEqual(["facts", "print"]);
+    await answered("print");
+    await written.promise;
+  });
+
+  it("a writing that runs is not put back for the facts; the facts go before a writing that waits", async () => {
+    const { doc, changed, ask, facts } = await writers();
+    const first = ask(doc, 0);
+    const w = await started("print");
+    expect(posted()).toEqual(["print"]);
+    // While it runs: another state's writing is asked (another tab's), then the facts.
+    const second = ask(changed(doc, "Hi"), 1);
+    const known = facts();
+    await tick();
+    expect(w.ended).toBe(false);
+    expect(posted()).toEqual(["print"]);
+    await answered("print");
+    await first.promise;
+    expect(posted()).toEqual(["print", "facts"]);
+    await answered("facts");
+    await known.promise;
+    await answered("print");
+    await second.promise;
+    expect(posted()).toEqual(["print", "facts", "print"]);
+  });
+
+  it("the last four states' answers are kept, not a fifth", async () => {
+    const { doc, changed, ask } = await writers();
+    const states = [doc, ...["Hi", "Hey", "Yo", "Ahoy"].map((to) => changed(doc, to))];
+    for (const s of states) {
+      const h = ask(s, 0);
+      await answered("print");
+      await h.promise;
+    }
+    for (const s of states.slice(1)) expect(ask(s, 0).done).toBe(true);
+    const first = ask(states[0], 0);
+    expect(first.done).toBe(false);
+    first.release();
   });
 });

@@ -78,7 +78,7 @@ function answerOf(ask: WorkerAsk): unknown {
   if (ask.op === "print") {
     const ev = new Evaluator();
     try {
-      return ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
+      return ask.lines ? ev.print_holon_lines(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined) : ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
     } finally {
       ev.free();
     }
@@ -841,13 +841,16 @@ describe("while the canvas is written as text, the text takes no edit", () => {
       await tick(20);
     });
     seen.typeInWindow = false;
-    expect(seen.flow!.text).toBe(before.text);
+    // The very graph the other tab's writing was of: a graph state is written once, whoever
+    // asks, so its code is had at once from what was kept. The key typed in the render before
+    // it is not taken.
+    expect(seen.flow!.text).not.toBe(before.text);
+    expect(seen.flow!.text.value).not.toBe(LOUDER);
+    expect(seen.flow!.text.typed).toBe(false);
     expect(seen.nodes).toBe(to.nodes);
     expect(seen.pane!.locked).toBe(false);
     expect(waitingOps()).not.toContain("compile");
-    expect(seen.pane!.pane.readOnly).toBe(true);
-    // The writing is asked again, behind what the other tab left waiting (one request at a
-    // time reaches the worker), and answered.
+    expect(waitingOps()).not.toContain("print");
     await drain();
     expect(seen.pane!.pane.readOnly).toBe(false);
     expect(seen.nodes).toBe(to.nodes);

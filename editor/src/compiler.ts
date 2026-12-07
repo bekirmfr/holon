@@ -110,6 +110,24 @@ export function failedWith<T>(error: unknown): Handle<T> {
   return { promise, done: true, failed: true, error, release: () => undefined };
 }
 
+/** `h`'s answer read through `f`: the same request (released as `h` is), another shape. */
+export function mapped<T, U>(h: Handle<T>, f: (v: T) => U): Handle<U> {
+  if (h.done) return h.failed ? failedWith<U>(h.error) : doneWith(f(h.value as T));
+  const out: Handle<U> = { promise: h.promise.then(f), done: false, release: h.release };
+  out.promise.then(
+    (v) => {
+      out.done = true;
+      out.value = v;
+    },
+    (e) => {
+      out.done = true;
+      out.failed = true;
+      out.error = e;
+    },
+  );
+  return out;
+}
+
 /** `ok` with the answer, or `bad` with why there is none: in this same tick when it is already
  *  had (so without workers everything goes on as it did), else when it comes. A request dropped
  *  for a newer one calls neither of those, but `gone`: for who would otherwise wait for ever on
@@ -475,7 +493,9 @@ function drop(job: Job) {
   }
   if (lane.running === job) {
     const left = job.predictedMs === null ? null : job.predictedMs - (performance.now() - job.startedAt!);
-    if (job.key !== null && left !== null && left > 0 && left < LET_END_MS) return; // about to end: its result is kept
+    // About to end: its result is kept. Not a writing: nobody waits on it, and none is finished
+    // for a tab that was left.
+    if (job.key !== null && job.ask.op !== "print" && left !== null && left > 0 && left < LET_END_MS) return;
     lane.running = null;
     unwatch(lane);
     end(lane);
@@ -532,15 +552,23 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
     // What is asked for now goes before what is read ahead (an earlier version's canvas): one of
     // those running is put back in line, to start again after.
     // A check running gives way to a compile only: anything else asked is short, and waits.
+    // A canvas being written as text is never put back: it goes first only among what waits.
     const behind = l.running;
-    if (behind && job.priority < behind.priority && (behind.ask.op !== "check" || ask.op === "compile" || ask.op === "whole")) {
+    if (behind && behind.ask.op !== "print" && job.priority < behind.priority && (behind.ask.op !== "check" || ask.op === "compile" || ask.op === "whole")) {
       l.running = null;
       unwatch(l);
       end(l);
       behind.startedAt = null;
       l.queue.push(behind);
     }
-    pump(l);
+    // A writing asked of an idle worker starts two tasks later, not now: what the same change of
+    // the canvas asks a task after it (the canvas's facts, App.tsx) is in line by then, and goes
+    // first. Started at once, the writing held the facts back for as long as it ran (most of a
+    // minute on a very large flow, seen 2026-12-07), and nothing interrupts a writing.
+    if (ask.op === "print" && !l.running) {
+      publish();
+      nextTask(() => nextTask(() => pump(l)));
+    } else pump(l);
   }
   const mine = job;
   let released = false;
@@ -739,16 +767,46 @@ export function requestGraph<G>(text: string, every = false, opts: Asked = {}): 
   return asked<G>("heavy", { op: "graph", text, every }, `graph${SEP}${every ? 1 : 0}${SEP}${text}`, text.length, () => holon_graph(text, every) as G, { label: "statements", priority: BEHIND, ...opts });
 }
 
-/** A canvas written as text. `direct` prints it here, where there are no workers. */
-export function requestPrinted<P = string>(name: string | null, docOf: () => unknown, names: Record<string, string>, bindings: Record<string, string> | null, direct: () => P, opts: Asked & { lines?: boolean } = {}): Handle<P> {
-  if (!WORKERS) return asked<P>("heavy", { op: "print", name, doc: "", names, bindings }, null, 0, direct, opts);
+/** Where a writing stands among what waits: after what a canvas asks for now (its facts, a
+ *  compile), before a check and what is read ahead. */
+const WRITING = 0.25;
+/** The last writings' answers, each under its canvas state: the text, or the compiler's refusal
+ *  (a canvas that can't be written as text takes as long to refuse as to write). A few: a state
+ *  per tab shown lately. */
+const KEEP_WRITINGS = 4;
+const writings = new Map<string, { value: unknown } | { refused: Refused }>();
+function writingKept(key: string, said: { value: unknown } | { refused: Refused }) {
+  writings.delete(key);
+  writings.set(key, said);
+  for (const k of [...writings.keys()].slice(0, -KEEP_WRITINGS)) writings.delete(k);
+}
+
+/** A canvas written as text. `direct` prints it here, where there are no workers.
+ *  `state`: what stands for the canvas state written (holonText.ts's, the one place that makes
+ *  it): every asker of one state shares one request, started once, and its answer or refusal
+ *  is kept, so a state is written once whoever asks and whenever (the code pane, the
+ *  Inspector's line, the statements view, a save, a deploy). Seen without it, 2026-12-07: one
+ *  change of a very large canvas written three times over two minutes, each refused alike.
+ *  The canvas is only written out to be sent (`docOf`, megabytes) by the asker that starts it. */
+export function requestPrinted<P = string>(name: string | null, docOf: () => unknown, names: Record<string, string>, bindings: Record<string, string> | null, direct: () => P, opts: Asked & { lines?: boolean; state?: string } = {}): Handle<P> {
+  const key = opts.state === undefined ? null : `print${SEP}${opts.lines ? 1 : 0}${SEP}${opts.state}`;
+  const had = key === null ? undefined : writings.get(key);
+  if (had) return "refused" in had ? failedWith<P>(had.refused) : doneWith(had.value as P);
+  const asks = { label: "write the text", priority: WRITING, ...opts };
+  const ask = (doc: string, size: number) => {
+    const h = asked<P>("heavy", { op: "print", name, doc, names, bindings, lines: opts.lines }, key, size, direct, asks, key === null ? undefined : (value) => writingKept(key, { value }));
+    if (key !== null) h.promise.catch((e: unknown) => e instanceof Refused && writingKept(key, { refused: e }));
+    return h;
+  };
+  // Without workers, or joining one already asked: the canvas is not written out again.
+  if (!WORKERS || (key !== null && inflight.has(key))) return ask("", 0);
   let json: string;
   try {
     json = JSON.stringify(docOf());
   } catch (e) {
     return failedWith<P>(e);
   }
-  return asked<P>("heavy", { op: "print", name, doc: json, names, bindings, lines: opts.lines }, null, json.length, direct, { label: "write the text", ...opts });
+  return ask(json, json.length);
 }
 
 /** What keeping a canvas sends beside its text (keptFlow.ts's flowToKeep): the code its text
@@ -843,6 +901,7 @@ export function requestCompletions<C>(text: string, offset: number): Handle<C[]>
 
 /** For the tests: forget what is kept. */
 export function forgetCompiled() {
+  writings.clear();
   for (const h of checking.values()) h.release();
   checking.clear();
   results.clear();

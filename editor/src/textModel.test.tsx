@@ -82,7 +82,7 @@ function answerOf(ask: WorkerAsk): unknown {
   if (ask.op === "print") {
     const ev = new Evaluator();
     try {
-      return ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
+      return ask.lines ? ev.print_holon_lines(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined) : ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
     } finally {
       ev.free();
     }
@@ -293,7 +293,14 @@ async function editor(emptyThird = true) {
     // (the compiler answers one request per code, whoever asks). And so is one for the code its
     // graph stood for last, which typed code is laid over: a request that waited in line is
     // posted, and so marked, under whichever tab is shown by then.
-    const forIts = (a: WorkerAsk) => (a.op === "compile" || a.op === "check" || a.op === "whole") && (a.input.text === code || a.input.text === synced);
+    // And a writing of the very graph this tab holds: one state is written once, whoever asks.
+        const { nodes, edges, flow } = seen.all[tab];
+        const itsWriting = (a: WorkerAsk) => {
+          if (a.op !== "print" || (a.name ?? null) !== (flow.name ?? null)) return false;
+          const doc = JSON.parse(a.doc) as { nodes: { id: string; data: unknown }[]; edges: Edge[] };
+          return structuralKey(doc.nodes, doc.edges) === structuralKey(nodes, edges);
+        };
+    const forIts = (a: WorkerAsk) => itsWriting(a) || ((a.op === "compile" || a.op === "check" || a.op === "whole") && (a.input.text === code || a.input.text === synced));
     return (tab === shown && pausing) || live().some((w) => w.waiting[0].tab === tab || forIts(w.waiting[0].ask)) || (tab === shown && compiler.compilerState().waiting > 0);
   };
 
