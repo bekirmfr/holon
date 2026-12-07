@@ -1093,10 +1093,11 @@ pub(crate) struct OwnFiles {
 /// Every file of the server's own but the list of flows, opened: the first thing a start does
 /// with the data folder, so that one of them the server can't read ends the start before anything
 /// of a flow is read. It only reads: nothing is written to the data folder, nothing is sent
-/// (`Accounts::find_provider` is the caller's, later), and no thread is started.
+/// (`Accounts::find_provider` and `SecretStore::resolve_now` are the caller's, later), and no
+/// thread is started.
 fn own_files(at: &Files, apart: &[PathBuf], keys: &Arc<crate::at_rest::Keyring>) -> Result<OwnFiles, crate::at_rest::Unread> {
     let sources = || secret_sources::Sources::new(at.dotenv.clone());
-    let secrets = SecretStore::open(at.secrets, Arc::clone(keys), sources()?)?;
+    let secrets = SecretStore::read(at.secrets, Arc::clone(keys), sources()?)?;
     // The folders an admin bound (folders.rs), and beside them the databases, the mail resources,
     // the feeds and the queues: each one's URL with its login is fetched from the environment and
     // dotenv file a secret's source is.

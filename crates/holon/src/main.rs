@@ -1215,6 +1215,9 @@ fn serve(args: Vec<String>) {
     // a run may have been cut off between its commit and its line, and each deployment it left a
     // state says so.
     let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
+    // The secrets' values read now that nothing can refuse the start: it asks Vault, and may
+    // write a new value's salt to the secrets file.
+    opened.secrets.resolve_now();
     let secrets = Arc::new(opened.secrets);
     {
         // References are read again every minute: a value changed or revoked where it is kept

@@ -562,9 +562,37 @@ impl SecretStore {
         self
     }
 
-    /// The store at `path`, its values sealed under `keys`. A file that exists but doesn't
-    /// parse is an error: starting empty would lose every secret at the next write.
+    /// The store at `path`, its values sealed under `keys`, and every value read ([`read`] then
+    /// [`resolve_now`]). A file that exists but doesn't parse is an error: starting empty would
+    /// lose every secret at the next write.
+    ///
+    /// [`read`]: SecretStore::read
+    /// [`resolve_now`]: SecretStore::resolve_now
+    #[cfg(test)]
     pub(crate) fn open(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
+        let store = SecretStore::read(path, keys, sources)?;
+        store.resolve_now();
+        Ok(store)
+    }
+
+    /// Every value read where it is kept (here, the environment, Vault), and the salt of one
+    /// read for the first time kept: what [`read`] leaves undone. It asks Vault, may add a line
+    /// to the audit (a source that can't be read) and may write the file (a new salt), so a
+    /// start does it only once nothing can refuse it any more (main.rs, after `persist::opened`).
+    ///
+    /// [`read`]: SecretStore::read
+    pub(crate) fn resolve_now(&self) {
+        self.resolve_all(&self.slugs.lock().unwrap());
+        // A value read for the first time (a file from before salts, a reference's new value)
+        // had its salt drawn: it is kept before a run is given it.
+        self.keep_salts();
+    }
+
+    /// The store at `path` as its file has it, no value read yet: nothing is fetched, written
+    /// or added to the audit. [`resolve_now`] reads the values.
+    ///
+    /// [`resolve_now`]: SecretStore::resolve_now
+    pub(crate) fn read(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
         if path == ":memory:" {
             return Ok(SecretStore { keys, ..SecretStore::memory() });
         }
@@ -596,11 +624,7 @@ impl SecretStore {
             for (slug, secrets) in file.deployments {
                 slugs.entry(slug).or_default().secrets = secrets;
             }
-            store.resolve_all(&slugs);
         }
-        // A value read for the first time (a file from before salts, a reference's new value)
-        // had its salt drawn: it is kept before a run is given it.
-        store.keep_salts();
         Ok(store)
     }
 
