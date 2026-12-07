@@ -595,6 +595,180 @@ fn offline(home: &Path, args: &[&str]) -> (bool, String) {
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
 
+/// A stand-in for Vault and for the heads' witness: answers every request with a Vault field, and
+/// counts the requests it got.
+fn counting_http() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            // not a bound: past it the stand-in answers what it has read
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            let body = r#"{"data":{"data":{"signing":"whsec_from_the_vault_stand_in"}}}"#;
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            while stream.read(&mut buf).is_ok_and(|n| n > 0) {}
+        }
+    });
+    (port, asked)
+}
+
+/// Every folder and file under `dir`, each file with what it holds (a folder with none).
+fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = std::collections::BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return found };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.insert(path.clone(), None);
+            found.extend(tree(&path));
+        } else {
+            // One that can't be read (a lock's file, held) is still one that is there.
+            found.insert(path.clone(), Some(std::fs::read(&path).unwrap_or_default()));
+        }
+    }
+    found
+}
+
+/// Guards, against the real server: a start that is refused has changed nothing and asked no
+/// one. Every folder the start was given (its home with the data folder, the storage folder's
+/// place, the root key's folder, the backup folder) holds the same folders and files with the
+/// same bytes after it, and nothing new; and neither Vault nor the heads' witness got a request.
+/// One row per refusal: the key file older than what it must open, the key file gone, a storage
+/// folder that isn't there, a root key kept in the data folder, a folder another server holds,
+/// and a policy file that doesn't parse in a folder no server ran on (no key file made). Each
+/// with a secret whose value changed where it is kept (the environment), a secret kept in Vault,
+/// and `--export-heads` set.
+/// The two known exceptions, not shown here: a folder that had no `keys.lock` gets one, empty
+/// (the lock is taken before the key file is opened; every folder a server ran on has it), and a
+/// data folder that isn't there is made, empty.
+/// Why: the refusals say "nothing was started and nothing was changed", while steps before or
+/// inside the reading wrote and sent: a secret's new value had its salt written to the secrets
+/// file, Vault was asked, the storage folder was made, the heads' sender started.
+/// If it fails: something a start does before `persist::opened` returns writes, creates or
+/// sends. It waits until after, where `main` does the rest (the row's name and the file say
+/// which).
+#[test]
+fn a_refused_start_changes_nothing_and_asks_no_one() {
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("holon-refused-{}-{stamp}", std::process::id()));
+    let said_at = std::env::temp_dir().join(format!("holon-refused-{}-{stamp}.err", std::process::id()));
+    let (home, backup, texts, roots) = (base.join("home"), base.join("backup"), base.join("texts"), base.join("roots"));
+    for d in [&home, &backup, &texts, &roots] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let data = home.join("data");
+    let root = format!("file:{}", roots.join("root.key").display());
+    let (stand_in, asked) = counting_http();
+    let witness = format!("http://127.0.0.1:{stand_in}/heads");
+    // `holon serve` on `home` with `more` arguments, the secret's value in the environment `pay`.
+    let start = |home: &Path, root: &str, more: &[&str], pay: &str, port: u16, stderr: Stdio| {
+        Command::new(HOLON)
+            .args(["serve", "--at", &format!("127.0.0.1:{port}"), "--root-key", root, "--export-heads", &witness])
+            .args(more)
+            .env("HOLON_HOME", home)
+            .env("HOLON_SECRET_PAY", pay)
+            .env("VAULT_ADDR", format!("http://127.0.0.1:{stand_in}"))
+            .env("VAULT_TOKEN", "t0ken-of-the-stand-in")
+            .env_remove("HOLON_DATA")
+            .env_remove("HOLON_RUN_DIR")
+            .stdout(Stdio::null())
+            .stderr(stderr)
+            .spawn()
+            .expect("holon serve starts")
+    };
+    let port = free_port();
+    let child = start(&home, &root, &[], "the-first-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+    let mut server = Server { child, dirs: vec![base.clone()], port, home: home.clone() };
+    answering(&mut server.child, port, &said_at);
+    server.holon(&["policy", "--backup", &backup.display().to_string()]);
+    let flow_port = free_port();
+    let file = texts.join("pay.holon.ts");
+    std::fs::write(&file, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"pay\", {{ port: {flow_port} }})\n\nroute.post(\"/bump\", () => {{\n  state.n = (state.n ?? 0) + 1\n  return state.n\n}})\n")).unwrap();
+    server.holon(&["deploy", &file.display().to_string(), "--approve"]);
+    server.holon(&["secret", "set", "pay", "api", "--from", "env:HOLON_SECRET_PAY"]);
+    server.holon(&["secret", "set", "pay", "signing", "--from", "vault:secret/pay#signing"]);
+    until("pay answers", 60, || status(&post(flow_port, "/bump", "{}")) == 200);
+    for _ in 0..5 {
+        assert_eq!(status(&post(flow_port, "/bump", "{}")), 200);
+    }
+    // The key file as it is now, then the server's key rotated and the accounts written again
+    // under the new one: the older key file can't open them.
+    let older = std::fs::read(data.join("keys.json")).unwrap();
+    server.holon(&["key", "rotate", "server"]);
+    server.holon(&["people", "add", "robot", "--agent"]);
+    server.stop();
+    let right = std::fs::read(data.join("keys.json")).unwrap();
+    assert_ne!(older, right, "the key file changed with the rotation");
+
+    // A start that must be refused: how it ended, what it said, and whether anything changed.
+    let mut wrong = Vec::new();
+    let mut refused = |row: &str, home: &Path, root: &str, more: &[&str], says: &str, watched: &[&Path]| {
+        let was: Vec<_> = watched.iter().map(|d| tree(d)).collect();
+        asked.store(0, std::sync::atomic::Ordering::SeqCst);
+        let mut child = start(home, root, more, "the-second-value-of-pay", free_port(), Stdio::from(std::fs::File::create(&said_at).unwrap()));
+        // A start that is refused ends at once; one that isn't goes on serving.
+        let by = Instant::now() + Duration::from_secs(30);
+        while child.try_wait().unwrap().is_none() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = std::fs::read_to_string(&said_at).unwrap_or_default();
+        if ended.is_none_or(|status| status.success()) || !said.contains(says) {
+            wrong.push(format!("{row}: not refused with {says:?}: {said}"));
+        }
+        for (dir, was) in watched.iter().zip(was) {
+            let now = tree(dir);
+            let new: Vec<String> = now.keys().filter(|p| !was.contains_key(*p)).map(|p| p.display().to_string()).collect();
+            let gone: Vec<String> = was.keys().filter(|p| !now.contains_key(*p)).map(|p| p.display().to_string()).collect();
+            let changed: Vec<String> = was.iter().filter(|(p, held)| now.get(*p).is_some_and(|n| n != *held)).map(|(p, _)| p.display().to_string()).collect();
+            if !(new.is_empty() && gone.is_empty() && changed.is_empty()) {
+                wrong.push(format!("{row}: the start changed what it was given: new {new:?}, gone {gone:?}, rewritten {changed:?}"));
+            }
+        }
+        let requests = asked.load(std::sync::atomic::Ordering::SeqCst);
+        if requests != 0 {
+            wrong.push(format!("{row}: Vault or the witness got {requests} request(s)"));
+        }
+    };
+    let keys = data.join("keys.json");
+    std::fs::write(&keys, &older).unwrap();
+    refused("the key file older than the accounts", &home, &root, &[], "The server did not start: it was started with the wrong key file", &[&base]);
+    std::fs::remove_file(&keys).unwrap();
+    refused("the key file gone", &home, &root, &[], "keys.json is missing", &[&base]);
+    std::fs::write(&keys, &right).unwrap();
+    let nowhere = base.join("nowhere").join("store");
+    refused("a storage folder that isn't there", &home, &root, &["--store", &nowhere.display().to_string()], "The server did not start: it was started in the wrong storage folder", &[&base]);
+    let inside = format!("file:{}", data.join("root.key").display());
+    refused("a root key in the data folder", &home, &inside, &[], "--root-key", &[&base]);
+    {
+        let lock = std::fs::File::options().read(true).write(true).open(data.join("keys.lock")).unwrap();
+        lock.try_lock().expect("the folder's lock is free once its server stopped");
+        refused("a folder another server holds", &home, &root, &[], "a server is running", &[&base]);
+    }
+    // A folder no server ran on, its policy file not one: refused before a key file is made.
+    let (new_home, new_roots) = (base.join("new-home"), base.join("new-roots"));
+    std::fs::create_dir_all(new_home.join("data")).unwrap();
+    std::fs::create_dir_all(&new_roots).unwrap();
+    std::fs::write(new_home.join("data").join("holon.toml"), "this is = not [a policy\n").unwrap();
+    refused("a policy file that doesn't parse, in a new folder", &new_home, &format!("file:{}", new_roots.join("root.key").display()), &[], "holon.toml", &[&base]);
+    let _ = std::fs::remove_file(&said_at);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Guards, against the real server: a deployment's data key rotated, its chain still checks
 /// across the two versions; its keys forgotten with `holon remove --forget`, its kept records say
 /// so, and the old root (rotated in place) opens nothing of the folder; the root rotated with
