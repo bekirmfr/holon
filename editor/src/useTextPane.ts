@@ -257,7 +257,11 @@ export function useTextPane({
     const remembered = typedTexts.current.get(key);
     const before = text.typed ? text.value : null;
     setFailedFor((f) => (f?.tab === tabId ? null : f));
+    const at = stay;
     const written = (value: string | null, why = "") => {
+      // Answered after another tab was shown, before this effect was let go (effects run a
+      // moment after the tab is drawn): not that tab's.
+      if (stayNow.current !== at) return;
       const dropped = before !== null && value !== null && remembered === undefined ? commentCount(before) - commentCount(value) : 0;
       const word = value === null ? why : dropped > 0 ? `The canvas change wrote the text again: ${dropped === 1 ? "a comment was" : `${dropped} comments were`} dropped. Undo brings ${dropped === 1 ? "it" : "them"} back.` : "";
       setNotice(word ? { tab: tabId, text: word } : null);
@@ -281,6 +285,7 @@ export function useTextPane({
       // locked until it is written (`stale`). Emptied for those, the pane was editable, and what
       // was typed next replaced the whole canvas (review of 2026-12-08).
       if (e instanceof Refused) return written(null, `the canvas can't be written as text yet: ${message(e)}`);
+      if (stayNow.current !== at) return;
       setNotice(null);
       setFailedFor({ tab: tabId, key, why: WORDS.staleCode(stoppedSaid(e)) });
     });
@@ -367,7 +372,11 @@ export function useTextPane({
       compiling.current = h;
       // Still the text asked last, and nothing typed since (a key typed makes an answer to an
       // earlier text late at once, before its own compile is asked after the pause).
-      const mine = () => compiling.current === h && newest.current === typed;
+      // And still the stay it was asked in: an answer that arrives after another tab is drawn and
+      // before the effect that lets this request go has run (effects run a moment later; a tab
+      // shown by a flow that finished loading, not by a click) is not that tab's, even where it
+      // holds the very same text (review of 2026-12-08).
+      const mine = () => compiling.current === h && newest.current === typed && stayNow.current === at;
       setJob({ stay: at, code: typed, stage: "compiling", said: "" });
       const refused = (why: string) => {
         if (!mine()) return;
