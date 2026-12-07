@@ -137,8 +137,12 @@ function probeOf(useTextPane: typeof UseTextPane) {
     // Every render of every row: a text that is another canvas's than the one drawn, with
     // nothing typed waiting, is read only in that very render. And where a row asks for it
     // (`typeInWindow`), a key is typed right then, before any effect of the pane has run: the
-    // window a flag set by an effect left open (review of 2026-12-08).
-    const older = !viewing && flow.text.open && flow.text.key !== syncKeyOf(nodes, edges, flow.settings, flow.name) && !seen.pane.locked;
+    // window a flag set by an effect left open (review of 2026-12-08). Told from what the tab
+    // holds alone, not from the pane's own `locked`: with the code's own rule copied here, a
+    // render the code got wrong was a render this skipped (the review after it; the class is held
+    // over any sequence of events by textModel.test.tsx).
+    const t = flow.text;
+    const older = !viewing && t.open && t.key !== syncKeyOf(nodes, edges, flow.settings, flow.name) && !(t.typed && t.value !== null && t.value !== (t.synced ?? ""));
     if (older && !seen.pane.pane.readOnly) seen.unguarded.push(`tab ${tabId}: an older text was editable`);
     useLayoutEffect(() => {
       if (older && seen.typeInWindow) seen.pane!.pane.onEdit(LOUDER, false);
@@ -1171,7 +1175,9 @@ describe("an answer for a text the pane no longer holds leaves nothing waiting",
       if (at === "its verdict") expect(await answer("compile")).toBe(true);
       // The pane's text is the taken one again, by no edit (as a writing that got through would).
       act(() => seen.setFlow!((m) => ({ ...m, text: { ...m.text, value: before } })));
-      expect(seen.pane!.locked).toBe(true);
+      // The pane holds the code taken last and nothing typed: the canvas is free from that
+      // render, whatever is still in flight (the lock is read from what the pane holds).
+      expect(seen.pane!.locked).toBe(false);
       await drain();
       expect(seen.pane!.locked).toBe(false);
       expect(seen.pane!.behind).toBe(false);

@@ -344,7 +344,6 @@ function Canvas({
   const editSettings = useMemo(() => whenFree(() => textAhead.current, setSettings), [setSettings]);
   const onNodesLooked = useCallback((cs: NodeChange<PrimitiveNodeType>[]) => onNodesChange(textAhead.current ? lookingOnly(cs) : cs), [onNodesChange]);
   const onEdgesLooked = useCallback((cs: EdgeChange<Edge>[]) => onEdgesChange(textAhead.current ? lookingOnly(cs) : cs), [onEdgesChange]);
-  const [candidate, setCandidate] = useState<{ nodes: PrimitiveNodeType[]; edges: Edge[] } | null>(null);
   const { history, restoring, histVersion, bump, undo, redo } = useCanvasHistory(
     nodes,
     edges,
@@ -457,6 +456,13 @@ function Canvas({
     choose: dialog.choose,
     save: () => saveNow.current(),
   });
+  // Kept with the tab it was drawn for, and read as that tab's or nothing: a tab just shown
+  // never draws the steps of the tab left (they are cleared by an effect, a render later).
+  const [drawnFor, setDrawnFor] = useState<{ tab: typeof activeId; nodes: PrimitiveNodeType[]; edges: Edge[] } | null>(null);
+  const shownTab = useRef(activeId);
+  shownTab.current = activeId;
+  const setCandidate = useCallback((d: { nodes: PrimitiveNodeType[]; edges: Edge[] } | null) => setDrawnFor(d && { tab: shownTab.current, ...d }), []);
+  const candidate = drawnFor !== null && drawnFor.tab === activeId ? drawnFor : null;
   const tabFromDocument = useCallback((name: string | null, doc: FlowDocument, saved: boolean, savedAt: number | null = null) => tabFromDoc(name, doc, saved, ev, savedAt), [ev]);
   // What the work area shows: the page asked for; in the editor, its Home tab when asked for or
   // with no flow open.
