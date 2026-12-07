@@ -432,7 +432,8 @@ export function CompositeOverlay({
   editable: boolean;
   ops: OverlayOps;
   onFrames: (update: (frames: OverlayFrame[]) => OverlayFrame[]) => void;
-  onApply: (nodeId: string, frozen: FrozenOk, renames: Renames) => void;
+  /** True once it is in the flow; else why it is not (the changes stay to be applied). */
+  onApply: (nodeId: string, frozen: FrozenOk, renames: Renames) => true | string;
   onClose: () => void;
 }) {
   const dialog = useOptionalDialog();
@@ -464,7 +465,9 @@ export function CompositeOverlay({
     if (typeof folded === "string") return setMsg(folded);
     const frozen = ops.freeze(folded[0]);
     if (!frozen.ok) return setMsg(`${folded[0].title}: ${frozen.message}`);
-    onApply(folded[0].nodeId, frozen, boundaryRenames(folded[0]));
+    // Not in the flow (it is locked): said, and nothing here counts as applied.
+    const applied = onApply(folded[0].nodeId, frozen, boundaryRenames(folded[0]));
+    if (applied !== true) return setMsg(applied);
     setMsg(`applied: "${frames[0].title}" in the flow is its new version (undo takes it back)`);
     onFrames(() => [{ ...settleBoundary(folded[0], frozen), dirty: false }, ...folded.slice(1)]);
   };

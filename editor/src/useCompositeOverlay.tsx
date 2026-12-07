@@ -17,6 +17,24 @@ import type { LogEntry } from "./server";
 
 type Box = { left: number; top: number; width: number; height: number };
 
+/** A composite in the flow replaced by its new version. False, with nothing written and nothing
+ *  said, when the flow refused the write (it is locked): the caller says why, and the changes
+ *  stay to be applied. */
+export function applyVersion(
+  flow: { nodes: PrimitiveNodeType[]; edges: Edge[] },
+  id: string,
+  frozen: FrozenOk,
+  renames: Renames,
+  to: { setNodes: (ns: PrimitiveNodeType[]) => boolean; setEdges: (es: Edge[]) => boolean; onMessage: (m: string) => void },
+): boolean {
+  const done = replaceComposite(flow.nodes, flow.edges, id, frozen, renames);
+  if (!to.setNodes(done.nodes)) return false;
+  to.setEdges(done.edges);
+  const name = flow.nodes.find((n) => n.id === id)?.data.name ?? "composite";
+  to.onMessage(`"${name}" is a new version${done.dropped.length ? `; ${done.dropped.length} wire(s) to ports it no longer has removed` : ""}`);
+  return true;
+}
+
 export function useCompositeOverlay({
   live,
   ev,
@@ -28,6 +46,7 @@ export function useCompositeOverlay({
   closeOn,
   setNodes,
   setEdges,
+  refused,
   onMessage,
   onError,
 }: {
@@ -43,8 +62,11 @@ export function useCompositeOverlay({
   run: { selectedRun: LogEntry | null; viewTrace: Record<string, string[]> | undefined };
   /** Closes it when it changes (the active tab). */
   closeOn: unknown;
-  setNodes: (ns: PrimitiveNodeType[]) => void;
-  setEdges: (es: Edge[]) => void;
+  /** The flow's writers; false when the write was refused (the canvas is locked: lockedGraph.ts). */
+  setNodes: (ns: PrimitiveNodeType[]) => boolean;
+  setEdges: (es: Edge[]) => boolean;
+  /** Why a write was refused, in the lock's own words. */
+  refused: () => string;
   /** Said once a new version is applied. */
   onMessage: (m: string) => void;
   /** Why a composite can't be opened. */
@@ -82,14 +104,8 @@ export function useCompositeOverlay({
   // Apply: the composite in the flow replaced by its new version; wires follow renamed ports,
   // and wires to ports it no longer has are removed, saying so. The flow's undo takes it back.
   const apply = useCallback(
-    (id: string, frozen: FrozenOk, renames: Renames) => {
-      const done = replaceComposite(live.current.nodes, live.current.edges, id, frozen, renames);
-      setNodes(done.nodes);
-      setEdges(done.edges);
-      const name = live.current.nodes.find((n) => n.id === id)?.data.name ?? "composite";
-      onMessage(`"${name}" is a new version${done.dropped.length ? `; ${done.dropped.length} wire(s) to ports it no longer has removed` : ""}`);
-    },
-    [live, setNodes, setEdges, onMessage],
+    (id: string, frozen: FrozenOk, renames: Renames) => applyVersion(live.current, id, frozen, renames, { setNodes, setEdges, onMessage }) || refused(),
+    [live, setNodes, setEdges, onMessage, refused],
   );
   const expand = useCallback(
     (id: string) => {

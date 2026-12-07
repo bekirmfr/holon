@@ -16,13 +16,16 @@
 //   keep no focus and take no key.
 
 /** The parts of the page that edit the graph. styles.css names the same ones (a test says so). */
+// The flow's own graph and the panes that write to it, and no more: a graph drawn on a page
+// laid over the editor (a review in Approvals, a flow's page) is another flow's and stays as it
+// was, and the Inspector only reads (review of 2026-12-08). A composite's window is inside the
+// flow's graph and is held with it: what is changed there could not be applied meanwhile.
 export const LOCKED_PARTS = [
-  ".react-flow__node",
-  ".react-flow__edge",
-  ".react-flow__handle",
+  ".hl-canvas__flow .react-flow__node",
+  ".hl-canvas__flow .react-flow__edge",
+  ".hl-canvas__flow .react-flow__handle",
   ".hl-canvas__flow .react-flow__panel.bottom.right",
   ".hl-palette",
-  ".hl-inspector",
   ".hl-settings",
 ];
 
@@ -34,10 +37,13 @@ export function lookingOnly<C extends { type: string }>(changes: C[]): C[] {
   return changes.filter((c) => LOOKING.includes(c.type));
 }
 
-/** `write`, refused while `locked()`. */
-export function whenFree<A extends unknown[]>(locked: () => boolean, write: (...args: A) => void): (...args: A) => void {
+/** `write`, refused while `locked()`. Answers whether it wrote: a caller that goes on to say
+ *  the thing is done (a message, a mark that nothing is left to apply) says so only on true. */
+export function whenFree<A extends unknown[]>(locked: () => boolean, write: (...args: A) => void): (...args: A) => boolean {
   return (...args) => {
-    if (!locked()) write(...args);
+    if (locked()) return false;
+    write(...args);
+    return true;
   };
 }
 

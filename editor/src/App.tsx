@@ -337,6 +337,8 @@ function Canvas({
   // A locked graph takes no edit by any route (lockedGraph.ts): the page's own writes to the
   // nodes and wires go through these, which refuse while it is locked. The plain setters are for
   // what is not an edit of a person's: the code taken, undo, a tab or a mode shown.
+  // Why a write was refused, in the lock's own words (the ones shown on the canvas meanwhile).
+  const lockSaid = useRef<string>(WORDS.locked);
   const editNodes = useMemo(() => whenFree(() => textAhead.current, setNodes), [setNodes]);
   const editEdges = useMemo(() => whenFree(() => textAhead.current, setEdges), [setEdges]);
   const editSettings = useMemo(() => whenFree(() => textAhead.current, setSettings), [setSettings]);
@@ -379,7 +381,8 @@ function Canvas({
     }
     when(requestTidied(measuredNow(), live.current.edges), (at) => {
       // Laid out for the canvas as it was: one changed meanwhile keeps its places.
-      if (live.current.nodes === ns) editNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+      // Locked since it was asked: not laid out, and said.
+      if (live.current.nodes === ns && !editNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })))) toast(lockSaid.current);
     });
   }, [setNodes, measuredNow]);
   // The text a save keeps with the flow (the pane's, as typed, while it stands for the canvas).
@@ -583,8 +586,8 @@ function Canvas({
         market.place(id, `market-${idRef.current++}`, position).then((placed) => {
           if (placed === null) return;
           if (typeof placed === "string") return setDeployError(placed);
-          setDeployError("");
-          editNodes((ns) => ns.concat(placed));
+          // Locked since it was dropped: not placed, and said.
+          setDeployError(editNodes((ns) => ns.concat(placed)) ? "" : lockSaid.current);
         });
         return;
       }
@@ -1258,6 +1261,7 @@ function Canvas({
     closeOn: activeId,
     setNodes: editNodes,
     setEdges: editEdges,
+    refused: () => lockSaid.current,
     onMessage: toast,
     onError: setProjError,
   });
@@ -1415,6 +1419,7 @@ function Canvas({
   const viewSource = viewing !== null && viewDoc.current ? sourceOf(flowName, viewDoc.current) : null;
   const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, viewSource, tabId: activeId, onCandidate: setCandidate, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
   textAhead.current = textPane.locked;
+  lockSaid.current = textPane.held === "mistake" ? WORDS.heldMistake : textPane.held === "failed" ? WORDS.heldFailed : WORDS.locked;
   // The canvas's handlers, the same functions from one render to the next: a new one each render
   // went to each of its nodes, and every render of the editor drew all of them again (0.15 to
   // 0.8 s a time on a 2,000-node flow; in View runs, live, twice for each new run, 2026-11-20).

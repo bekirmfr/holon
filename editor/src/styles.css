@@ -1895,12 +1895,11 @@ td .hl-flow__button, .hl-flows__do .hl-flow__button, .hl-flow__section > h2 .hl-
 /* The canvas while it shows an earlier text than the pane holds. */
 /* What is typed in the text is ahead of the canvas (useTextPane.ts): until it is taken or refused
    the canvas is looked at, panned and zoomed, not edited, and neither is the flow from its panels. */
-.hl-work--text-ahead .react-flow__node,
-.hl-work--text-ahead .react-flow__edge,
-.hl-work--text-ahead .react-flow__handle,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__node,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__edge,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__handle,
 .hl-work--text-ahead .hl-canvas__flow .react-flow__panel.bottom.right,
 .hl-work--text-ahead .hl-palette,
-.hl-work--text-ahead .hl-inspector,
 .hl-work--text-ahead .hl-settings { pointer-events: none !important; }
 /* !important: React Flow writes pointer-events on each node itself (inline), so without it a
    node's own fields still took a click and what was typed there (seen live, 2026-12-05). */

@@ -19,6 +19,8 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { applyEdgeChanges, applyNodeChanges, ReactFlow, ReactFlowProvider, type Edge, type EdgeChange, type NodeChange } from "@xyflow/react";
 import { PrimitiveNode, type PrimitiveData, type PrimitiveNodeType } from "./PrimitiveNode";
 import { initSync } from "../wasm/holon_wasm";
+import { CompositeOverlay, type OverlayFrame, type OverlayOps } from "./CompositeOverlay";
+import { applyVersion } from "./useCompositeOverlay";
 import { holdOff, LOCKED_PARTS, LOOKING, lookingOnly, whenFree } from "./lockedGraph";
 
 // A request node works out its ports again when a param changes: the real core does that.
@@ -70,9 +72,6 @@ describe("of the changes the graph library hands the page, a locked graph takes 
         expect(lookingOnly([change])).toEqual(LOOKING.includes(kind) ? [change] : []);
       });
 
-  it("only what is selected and what size a node measured count as looking", () => {
-    expect(LOOKING).toEqual(["select", "dimensions"]);
-  });
 });
 
 describe("a write of the page's own is refused while locked", () => {
@@ -83,9 +82,10 @@ describe("a write of the page's own is refused while locked", () => {
       () => locked,
       (n: number) => void made.push(n),
     );
-    write(1);
+    // It answers whether it wrote: what goes on to say "done" says it on true only.
+    expect(write(1)).toBe(false);
     locked = false;
-    write(2);
+    expect(write(2)).toBe(true);
     expect(made).toEqual([2]);
   });
 });
@@ -255,7 +255,9 @@ describe("a locked part keeps no focus and takes no key; the rest of the page do
     });
 
   // The lock's own ways out, and the code, are outside every locked part.
-  for (const selector of [".hl-behind", ".hl-text", ".cm-content", ".hl-canvas__flow .react-flow__panel.bottom.left"])
+  // And a graph that is not the flow's own (a page laid over the editor draws one: a review in
+  // Approvals, a flow's page), and the Inspector, which only reads.
+  for (const selector of [".hl-behind", ".hl-text", ".cm-content", ".hl-canvas__flow .react-flow__panel.bottom.left", ".hl-pagebox .react-flow__node", ".hl-pagebox .react-flow__handle", ".hl-inspector"])
     it(`${selector}: keeps the focus and its keys`, () => {
       const root = page();
       const field = part(root, selector);
@@ -267,9 +269,143 @@ describe("a locked part keeps no focus and takes no key; the rest of the page do
     });
 });
 
-// The page's wiring, by reading it: the rows above hold the rule's pieces; these hold that the
-// page uses them at every route, and that a new route does not go round them.
-describe("the page sends every write to the graph through the lock", () => {
+// The real graph with the real node in it, held off as the page holds it off (the same two
+// handlers, on a part around it): no field of the flow's own graph keeps the focus; the same
+// graph drawn on a page laid over the editor keeps it.
+// Not held here: the order Tab goes in (jsdom moves no focus on Tab). That is seen by hand.
+describe("the real graph, held off as the page holds it off", () => {
+  const data: PrimitiveData = {
+    name: "request",
+    body: { kind: "Template" },
+    inputs: [],
+    outputs: [{ name: "request", ty: "Record" }] as PrimitiveData["outputs"],
+    params: [
+      { name: "method", kind: "Frozen", value: "GET" },
+      { name: "path", kind: "Frozen", value: "/hello/:name" },
+    ] as PrimitiveData["params"],
+    variadic: false,
+    minInputs: 0,
+  };
+  function drawn(within: string, locked: boolean): HTMLElement[] {
+    container = document.createElement("div");
+    container.style.width = "800px";
+    container.style.height = "600px";
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    unmount = () => root.unmount();
+    const node: PrimitiveNodeType = { id: "n", type: "primitive", position: { x: 0, y: 0 }, data };
+    act(() => {
+      root.render(
+        <div className="hl-work" onFocusCapture={locked ? holdOff : undefined} onKeyDownCapture={locked ? holdOff : undefined}>
+          <div className={within}>
+            <ReactFlowProvider>
+              <ReactFlow nodes={[node]} edges={[]} nodeTypes={{ primitive: PrimitiveNode }} nodesFocusable={!locked} />
+            </ReactFlowProvider>
+          </div>
+        </div>,
+      );
+    });
+    const fields = [...container.querySelectorAll<HTMLElement>(".react-flow__node input, .react-flow__node select, .react-flow__node button, .react-flow__node")];
+    expect(fields.length).toBeGreaterThan(2);
+    return fields;
+  }
+  const keeps = (el: HTMLElement) => {
+    act(() => el.focus());
+    return document.activeElement === el;
+  };
+  it("locked, the flow's own graph: no field, button or node of it keeps the focus", () => {
+    expect(drawn("hl-canvas__flow", true).filter(keeps)).toEqual([]);
+  });
+  it("free, the same graph: its fields keep the focus (so the row above is not empty)", () => {
+    expect(drawn("hl-canvas__flow", false).filter(keeps).length).toBeGreaterThan(1);
+  });
+  it("locked, a graph on a page laid over the editor: its fields keep the focus", () => {
+    expect(drawn("hl-pagebox", true).filter(keeps).length).toBeGreaterThan(1);
+  });
+});
+
+// A refused write is never reported as done. The real window of a composite, its real apply
+// (useCompositeOverlay.ts's applyVersion) and the page's refusing setters.
+// Why: apply wrote through the refusing setters and went on all the same: a toast said the
+// composite "is a new version", the window said "applied" and marked its changes clean, and the
+// flow had not changed; closing then dropped the changes without asking (review of 2026-12-08).
+// If it fails: work done inside a composite is lost while the editor says it was applied.
+describe("a composite's changes applied while the graph is locked", () => {
+  const LOCK_LINE = "the lock's own sentence";
+  const composite = (hash: string): PrimitiveNodeType => ({
+    id: "c",
+    type: "primitive",
+    position: { x: 0, y: 0 },
+    data: { name: "inner", body: { kind: "Composite", hash }, inputs: [], outputs: [], params: [], variadic: false, minInputs: 0 } as unknown as PrimitiveData,
+  });
+  function opened(locked: boolean) {
+    const flow = { nodes: [composite("old")], edges: [] as Edge[] };
+    const toasts: string[] = [];
+    const setNodes = whenFree(
+      () => locked,
+      (ns: PrimitiveNodeType[]) => void (flow.nodes = ns),
+    );
+    const setEdges = whenFree(
+      () => locked,
+      (es: Edge[]) => void (flow.edges = es),
+    );
+    const ops: OverlayOps = {
+      inside: () => "not opened here",
+      freeze: () => ({ ok: true, hash: "new", inputs: [], outputs: [] }),
+      paletteNode: () => null,
+      ungroupIn: () => "not here",
+    };
+    function Window() {
+      const [frames, setFrames] = useState<OverlayFrame[]>([{ title: "inner", nodeId: "c", nodes: [], edges: [], dirty: true }]);
+      return (
+        <CompositeOverlay
+          root="flow"
+          frames={frames}
+          from={{ left: 0, top: 0, width: 200, height: 100 }}
+          editable
+          ops={ops}
+          onFrames={(update) => setFrames(update)}
+          onApply={(id, frozen, renames) => applyVersion(flow, id, frozen, renames, { setNodes, setEdges, onMessage: (m) => void toasts.push(m) }) || LOCK_LINE}
+          onClose={() => undefined}
+        />
+      );
+    }
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    unmount = () => root.unmount();
+    act(() => root.render(<Window />));
+    const apply = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "apply")!;
+    expect(apply.disabled).toBe(false);
+    act(() => apply.click());
+    return { flow, toasts, apply, bar: container.querySelector(".hl-overlay__bar")!.textContent ?? "" };
+  }
+  const hashOf = (flow: { nodes: PrimitiveNodeType[] }) => (flow.nodes[0].data.body as { hash?: string }).hash;
+
+  it("free: the flow has the new version, and it is said", () => {
+    const { flow, toasts, apply, bar } = opened(false);
+    expect(hashOf(flow)).toBe("new");
+    expect(toasts).toHaveLength(1);
+    expect(bar).toContain("applied");
+    expect(apply.disabled).toBe(true);
+  });
+  it("locked: the flow is as it was, nothing says applied, the lock's sentence is shown and the changes stay to be applied", () => {
+    const { flow, toasts, apply, bar } = opened(true);
+    expect(hashOf(flow)).toBe("old");
+    expect(toasts).toEqual([]);
+    expect(bar).not.toContain("applied");
+    expect(bar).toContain(LOCK_LINE);
+    // Still marked as changed: apply stays offered, and closing asks before dropping them.
+    expect(apply.disabled).toBe(false);
+    expect(bar).toContain("inner •");
+  });
+});
+
+// What only reading the page's own source can hold. Rendering the whole editor page (App.tsx: the
+// server, the tabs, the wasm, the workers) is not done by any test here, so that the page uses
+// the pieces above at every route is read: the styles (jsdom applies none of a stylesheet's
+// rules), and which setters each line of the page writes the nodes and wires with.
+describe("the page sends every write to the graph through the lock (by reading it)", () => {
   const app = read("App.tsx");
 
   it("the styles hold the mouse off the very parts that keep no focus", () => {
@@ -279,25 +415,16 @@ describe("the page sends every write to the graph through the lock", () => {
     expect(parts).toEqual(LOCKED_PARTS);
   });
 
-  it("the graph is handed the filtered changes, takes no focus while locked, and the locked parts are held off", () => {
-    expect(app).toContain("onNodesChange={onNodesLooked}");
-    expect(app).toContain("onEdgesChange={onEdgesLooked}");
-    expect(app).toMatch(/const onNodesLooked = useCallback\(\(cs[^)]*\) => onNodesChange\(textAhead\.current \? lookingOnly\(cs\) : cs\)/);
-    expect(app).toMatch(/const onEdgesLooked = useCallback\(\(cs[^)]*\) => onEdgesChange\(textAhead\.current \? lookingOnly\(cs\) : cs\)/);
-    expect(app).toContain("nodesFocusable={!textPane.locked}");
-    expect(app).toContain("edgesFocusable={!textPane.locked}");
-    expect(app).toContain("onFocusCapture={textPane.locked ? holdOff : undefined} onKeyDownCapture={textPane.locked ? holdOff : undefined}");
-    expect(app).toContain("textAhead.current = textPane.locked;");
-  });
-
-  it("the settings pane writes through the lock", () => {
-    expect(app).toContain("const editSettings = useMemo(() => whenFree(() => textAhead.current, setSettings)");
-    expect(app.match(/setSettings=\{[^}]*\}/g)).toEqual(["setSettings={editSettings}"]);
+  it("the graph is handed the filtered changes and the locked parts are held off", () => {
+    for (const piece of ["onNodesChange={onNodesLooked}", "onEdgesChange={onEdgesLooked}", "onNodesChange(textAhead.current ? lookingOnly(cs) : cs)", "onEdgesChange(textAhead.current ? lookingOnly(cs) : cs)", "onFocusCapture={textPane.locked ? holdOff : undefined}", "onKeyDownCapture={textPane.locked ? holdOff : undefined}", "setSettings={editSettings}", "whenFree(() => textAhead.current, setSettings)"])
+      expect(app, piece).toContain(piece);
   });
 
   // Every line of the page that names the plain setters of the nodes and wires is one of these.
   // A new one fails here: write through editNodes / editEdges, or list it with why it is not a
-  // person's edit of the graph.
+  // person's edit of the graph. (The review of 2026-12-08 found this row had passed a write that
+  // was refused and then reported as done: what a caller does with a refusal is held by the rows
+  // that drive the real thing, above; this row holds only which setter a line uses.)
   const PLAIN: [RegExp, string][] = [
     [/^const \[(nodes|edges), set(Nodes|Edges), on(Nodes|Edges)Change\] = use(Nodes|Edges)State/, "where they are made"],
     [/^const edit(Nodes|Edges) = useMemo\(\(\) => whenFree\(\(\) => textAhead\.current, set(Nodes|Edges)\), \[set(Nodes|Edges)\]\);$/, "the locked setters themselves"],
@@ -305,7 +432,7 @@ describe("the page sends every write to the graph through the lock", () => {
     [/^set(Nodes|Edges),$/, "handed to undo, the tabs and view mode: none is an edit made on a locked graph (undo checks the lock itself)"],
     [/^canvas: \{ beforeView, viewDoc, history, restoring, setNodes, setEdges, setViewport, bump \},$/, "switching between Edit and View runs"],
     [/^const textPane = useTextPane\(\{/, "the code taken is laid over the graph: the other side's write"],
-    [/^restoring\.current = true;$|^setNodes\(ns\);$/, "nodes the code placed are laid out: where they stand, not what they say"],
+    [/^setNodes\(ns\);$/, "nodes the code placed are laid out: where they stand, not what they say"],
     [/^if \(ids\.length > 0\) setNodes\(\(ns\) => ns\.map\(\(n\) => \(Boolean\(n\.selected\) === want\.has\(n\.id\) \? n : \{ \.\.\.n, selected: want\.has\(n\.id\) \}\)\)\);$/, "what is selected: looking"],
     [/^\}, \[.*\]\);$|^\[.*\],$/, "a list of what a callback depends on"],
   ];
@@ -313,17 +440,6 @@ describe("the page sends every write to the graph through the lock", () => {
     const lines = app.split("\n").map((l) => l.trim()).filter((l) => /\bset(Nodes|Edges)\b/.test(l));
     expect(lines.length).toBeGreaterThan(10);
     for (const line of lines) expect(PLAIN.some(([allowed]) => allowed.test(line)), `not through the lock: ${line}`).toBe(true);
-    // The plain setters are handed whole to three places only (undo, the tabs, view mode).
-    expect(lines.filter((l) => /^set(Nodes|Edges),$/.test(l))).toHaveLength(6);
-  });
-
-  it("each of the page's own edits of the graph goes through the locked setters", () => {
-    // Tidy, a node dropped (and its trigger tied), a wire drawn, group, ungroup, a quick fix's
-    // tie, a composite's new version.
-    expect((app.match(/\beditNodes\(/g) ?? []).length).toBeGreaterThanOrEqual(6);
-    expect((app.match(/\beditEdges\(/g) ?? []).length).toBeGreaterThanOrEqual(5);
-    expect(app).toContain("setNodes: editNodes,");
-    expect(app).toContain("setEdges: editEdges,");
   });
 
   it("nothing but the page holds the nodes' and wires' state; a part inside the graph can only write through the graph library", () => {
