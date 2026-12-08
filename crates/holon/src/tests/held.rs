@@ -334,6 +334,9 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         for dep in state.deployments.lock().unwrap().values() {
             dep.log.sync().unwrap();
         }
+        // As a server stopping leaves it: the values its runs put each in its own file, no journal
+        // to replay (holon-host's journal.rs), so the damage below is what the next start finds.
+        state.store.settle_journal().unwrap();
 
         let names = damage(&state, &dir, "broken");
         let (files, kept) = (its_files(&state, "broken"), record(&state, "broken"));

@@ -221,20 +221,46 @@ type DynStore = Box<dyn Store + Send>;
 /// the values put lately, for a sweep to spare (sweep.rs); the fourth keeps
 /// the closures runs have loaded (units.rs's `FlowCache`); the fifth the values runs have read
 /// from disk (units.rs's `ValueCache`).
+/// The sixth says whether this handle puts its values as a run's (`batching`): kept on disk once
+/// `end_batch` returns, all with one sync (holon-host's journal.rs).
 #[derive(Clone)]
-struct SharedStore(Arc<Mutex<DynStore>>, Arc<calls::Hub>, Arc<sweep::Puts>, Arc<units::FlowCache>, Arc<units::ValueCache>);
+struct SharedStore(Arc<Mutex<DynStore>>, Arc<calls::Hub>, Arc<sweep::Puts>, Arc<units::FlowCache>, Arc<units::ValueCache>, bool);
 
 impl SharedStore {
     /// A handle onto `backend`, which no run can yet reach the other deployments through: the
     /// server connects that once its table of deployments exists (`calls::Hub::connect`).
     fn new(backend: DynStore) -> SharedStore {
         // In memory already: nothing to keep beside it.
-        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::default(), Arc::default(), Arc::new(units::ValueCache::with_budget(0)))
+        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::default(), Arc::default(), Arc::new(units::ValueCache::with_budget(0)), false)
     }
 
     /// The same onto a `FileStore` keeping its values in `values`, which a sweep may clear.
     fn on_disk(backend: DynStore, values: PathBuf) -> SharedStore {
-        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::new(sweep::Puts::at(values, at_rest::store())), Arc::default(), Arc::default())
+        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::new(sweep::Puts::at(values, at_rest::store())), Arc::default(), Arc::default(), false)
+    }
+}
+
+impl SharedStore {
+    /// A handle putting its values as one run's: none kept on disk until `end_batch` (a run's
+    /// commit, firing.rs's keep_state, before its state head is written).
+    fn batching(&self) -> SharedStore {
+        SharedStore(Arc::clone(&self.0), Arc::clone(&self.1), Arc::clone(&self.2), Arc::clone(&self.3), Arc::clone(&self.4), true)
+    }
+    /// Keep on disk every value put as a run's so far.
+    fn end_batch(&self) -> Result<(), holon_host::StoreError> {
+        self.0.lock().unwrap().commit_batch()
+    }
+    /// Empty the store's journal (holon-host's journal.rs): the segment being written closed under
+    /// the store's lock, then every value its segments list synced to its own file with no lock
+    /// held. Every two seconds, before a sweep (which packs and removes value files: none left in
+    /// a journal to replay), and as the server stops.
+    fn settle_journal(&self) -> Result<(), String> {
+        let settle = {
+            let mut store = self.0.lock().unwrap();
+            store.close_journal().map_err(|e| format!("{e:?}"))?;
+            store.journal_settle()
+        };
+        settle.map_or(Ok(()), |s| s.settle().map(|_| ()).map_err(|e| e.to_string()))
     }
 }
 
@@ -247,9 +273,15 @@ impl Store for SharedStore {
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
         let mut store = self.0.lock().unwrap();
-        let hash = store.put_value(value)?;
+        let hash = if self.5 { store.put_value_batched(value)? } else { store.put_value(value)? };
         self.2.put(hash);
         Ok(hash)
+    }
+    fn close_journal(&mut self) -> Result<(), StoreError> {
+        self.0.lock().unwrap().close_journal()
+    }
+    fn journal_settle(&self) -> Option<holon_host::journal::Settle> {
+        self.0.lock().unwrap().journal_settle()
     }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         // A value is its hash's forever, so one read from disk once is the same one kept.
@@ -1190,7 +1222,16 @@ fn serve(args: Vec<String>) {
             .unwrap_or_else(|e| panic!("could not open store at {store_arg:?}: {e}"));
         println!("holon: file store at {store_arg:?}");
         let values = store.values_dir();
-        SharedStore::on_disk(Box::new(store), values)
+        let store = SharedStore::on_disk(Box::new(store), values);
+        // The values runs put, synced in the background so their journal's segments go.
+        let settling = store.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if let Err(e) = settling.settle_journal() {
+                eprintln!("holon: the store's journal: the values it lists couldn't be synced, it is kept and tried again: {e}");
+            }
+        });
+        store
     };
     if let Some(v) = flow_cache {
         match verify::budget_of(&v) {
@@ -1459,6 +1500,10 @@ fn serve(args: Vec<String>) {
         stopping::within_text(stop_within)
     );
     let drained = stopping::drain(&stopping::DOOR, Duration::from_secs(5), stop_within, |left| println!("holon: stopping: {left} run(s) still going on"));
+    // The values its runs put, each synced to its own file, so the next start has none to replay.
+    if let Err(e) = state.store.settle_journal() {
+        eprintln!("holon: stopping: the store's journal couldn't be emptied, the next start replays it: {e}");
+    }
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the
         // next start takes the runs cut off as a crash's (stopping.rs).

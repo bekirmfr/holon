@@ -225,6 +225,11 @@ route.get("/done/:token", () => "done", {{ resumes: "done" }})
         let name = f.file_name().unwrap().to_string_lossy();
         if f.extension().is_some_and(|e| e == "pack") {
             assert!(bytes.starts_with(b"HOLONPK2"), "{} not a sealed pack", f.display());
+        } else if f.extension().is_some_and(|e| e == "journal") {
+            // The values runs put lately (holon-host's journal.rs): each record sealed whole.
+            assert!(bytes.starts_with(b"HOLONJ1\n"), "{} not a journal", f.display());
+            let records = holon_host::journal::records(&bytes[8..]);
+            assert!(!records.is_empty() && records.iter().all(|r| r.starts_with(b"HLA1")), "{} holds a record not sealed", f.display());
         } else {
             assert!(name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()), "{} not named by a keyed hash", f.display());
             assert!(bytes.starts_with(b"HLA1"), "{} not sealed", f.display());

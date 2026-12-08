@@ -431,7 +431,7 @@ fn fire_run(
                     // Its databases' writes first, each in a transaction that checks what it read
                     // there; the rest lands while those are open.
                     let landed = databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
-                        commit(&mut live, store, staged, &a.run.performed)
+                        commit(&mut live, &store.batching(), staged, &a.run.performed)
                     });
                     let done = match landed {
                         databases::Commit::Done(mut failed, db) => {
@@ -517,7 +517,7 @@ fn fire_run(
     match commit_held {
         Ok(_held) if still_as_read(a.start.as_ref().expect("a stateful run's start"), &live, &a.run.reads, permit, store, waits.folders.as_ref(), is_pinned) => {
             match databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
-                commit(&mut live, store, staged, &a.run.performed)
+                commit(&mut live, &store.batching(), staged, &a.run.performed)
             }) {
                 databases::Commit::Done(mut failed, db) => {
                     failed.extend(db.into_iter().map(|e| (Unwritten::Database, e)));
@@ -747,7 +747,11 @@ fn count_commit(cell: &claims::StateCell, run: &mut FiredRun) {
 /// R26), and a restore to it says its snapshot isn't in the store.
 fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store: &SharedStore) {
     let changed = run.start_state.as_ref().is_some_and(|start| changed_from(start, live));
-    match cell.save(live, store) {
+    // Its values (the run's commit's, and the snapshot's) are put as a run's, then kept on disk
+    // with one sync before the head names them (holon-host's journal.rs).
+    let batch = store.batching();
+    let saved = cell.save(live, &batch).and_then(|hex| batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")));
+    match saved {
         Ok(hex) => {
             if changed && let Err(e) = cell.write_head(&hex) {
                 not_all_written(run, vec![(Unwritten::State, format!("the state it left: {e}"))]);

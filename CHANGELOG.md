@@ -52,6 +52,17 @@
   the whole file in memory; now only what is shown is held, so a long list costs no more memory
   to show than a short one. Who notices: servers with a long activity list.
 
+- **A flow that writes answers about twice as fast on Windows.** Each value a run kept was written
+  as a file of its own and forced to disk before the run answered: about 30 of them for a run
+  that changes a few entries, each costing about 7 ms on Windows. holon-hq's task actions spent
+  280 of their 384 ms there. Now a run's values are written without forcing each, also appended
+  to one journal file, and that file is forced once before the run's state is saved; the files
+  themselves are forced in the background a few seconds later, and the journal emptied. After a
+  crash, the server writes back from the journal any value whose file didn't reach the disk,
+  before it reads anything. The same task action now answers in about 0.24 s instead of 0.43.
+  Nothing a flow keeps can be lost that couldn't before, and the journal is sealed like the rest
+  of the store. Who notices: anyone whose flows write, most on Windows; Linux syncs were cheaper.
+
 ## 0.1.0-rc.40
 
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
