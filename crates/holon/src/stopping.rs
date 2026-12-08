@@ -171,25 +171,54 @@ pub(crate) fn mark_stopped(at: &Place) -> std::io::Result<()> {
     crate::sealing::write_private(&mark, b"stopped with every run's line on disk\n")
 }
 
-/// Whether the server before this one stopped cleanly ([`mark_stopped`]), its mark taken away
-/// (and the folder synced) so that this one, ending without leaving one, isn't taken to have. A
-/// first start (no deployments file) has nothing to have cut off. A mark that can't be taken away is
-/// said, and this start taken as clean: the next start after a crash then takes it so too.
-pub(crate) fn stopped_cleanly(at: &Place) -> bool {
-    let (Some(deployments), Some(mark)) = (at.at(), mark_for(at)) else { return true };
-    match std::fs::remove_file(&mark) {
-        Ok(()) => {
-            if let Err(e) = holon_host::sync_dir_of(&mark) {
-                eprintln!("holon: the mark of the last stop, taken away, may be back after a power loss ({e})");
-            }
-            true
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => !deployments.exists(),
-        Err(e) => {
-            eprintln!("holon: the mark of the last stop can't be taken away ({}: {e}): a crash before the next stop will read as a stop", mark.display());
-            true
+/// Whether the server before this one stopped cleanly ([`mark_stopped`]), as a start reads it with
+/// its other files: the mark looked at, not yet taken away ([`StopMark::take_away`], once nothing
+/// can refuse the start, so a start refused after reading it leaves it). A first start (no
+/// deployments file) has nothing to have cut off. A mark that can't be looked at is taken as
+/// there: taking it away then says why it can't be.
+pub(crate) struct StopMark {
+    cleanly: bool,
+    mark: Option<std::path::PathBuf>,
+}
+
+impl StopMark {
+    /// The mark of the stop before the start of the server whose deployments file is `at`.
+    pub(crate) fn read(at: &Place) -> StopMark {
+        let (Some(deployments), Some(mark)) = (at.at(), mark_for(at)) else { return StopMark { cleanly: true, mark: None } };
+        match std::fs::symlink_metadata(&mark) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => StopMark { cleanly: !deployments.exists(), mark: None },
+            _ => StopMark { cleanly: true, mark: Some(mark) },
         }
     }
+
+    /// Whether the server before stopped with every line on disk.
+    pub(crate) fn cleanly(&self) -> bool {
+        self.cleanly
+    }
+
+    /// The mark taken away (and the folder synced) so that this start, ending without leaving
+    /// one, isn't taken to have stopped cleanly. One that can't be is said, and this start taken
+    /// as clean: the next start after a crash then takes it so too.
+    pub(crate) fn take_away(&self) {
+        let Some(mark) = &self.mark else { return };
+        match std::fs::remove_file(mark) {
+            Ok(()) => {
+                if let Err(e) = holon_host::sync_dir_of(mark) {
+                    eprintln!("holon: the mark of the last stop, taken away, may be back after a power loss ({e})");
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("holon: the mark of the last stop can't be taken away ({}: {e}): a crash before the next stop will read as a stop", mark.display()),
+        }
+    }
+}
+
+/// [`StopMark::read`], then taken away: what a start does with it, in one step.
+#[cfg(test)]
+pub(crate) fn stopped_cleanly(at: &Place) -> bool {
+    let mark = StopMark::read(at);
+    mark.take_away();
+    mark.cleanly()
 }
 
 #[cfg(unix)]

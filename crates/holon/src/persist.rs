@@ -796,7 +796,9 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
             return Err(Problem::found(format!("its events can't be read ({why})"), Own::Changes, at, events.refused_for_a_key()));
         }
-        let mut log = Log::for_deployment(path, &record.slug);
+        // Opened as a start opens it: what it would write is held until nothing can refuse the
+        // start (`settle_logs`).
+        let mut log = Log::for_deployment_held(path, &record.slug);
         if let Some(why) = log.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| format!("{} (with its folder of sealed segments, {})", f.display(), f.with_extension("sealed").display()));
             return Err(Problem::found(format!("its run log can't be read ({why})"), Own::Runs, at, log.is_refused_for_a_key()));
@@ -805,7 +807,8 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Writing what it lets go of to the backup from its first run, as a new deployment's does
         // (deploy.rs), not only from the housekeeping's first look; and before its retention,
         // which cuts back a file past its age at once: set after, the aged runs a restart found
-        // were let go of with no backup written (release audit R46).
+        // were let go of with no backup written (release audit R46). The cut on disk waits with
+        // the log's other writes (`settle_logs`); what it keeps is pruned in memory at once.
         log.set_backup(policy.storage.backup.dir().cloned().map(|dir| (dir.into(), false)));
         log.retain(permit.log.keep_runs as usize, permit.log.max_age_ms());
         if !log.breaks().is_empty() {
@@ -1093,8 +1096,9 @@ pub(crate) struct OwnFiles {
     pub(crate) flows: BTreeMap<String, FlowRecord>,
     pub(crate) proposals: proposals::Proposals,
     pub(crate) accounts: accounts::Accounts,
-    /// Whether there is no host key yet (`durable::make_host_key`).
-    no_host_key: bool,
+    /// Whether there is no host key yet (`durable::make_host_key`, once nothing can refuse the
+    /// start).
+    pub(crate) no_host_key: bool,
 }
 
 /// Every file of the server's own but the list of flows, opened: the first thing a start does
@@ -1124,9 +1128,9 @@ fn own_files(at: &Files, apart: &[PathBuf], keys: &Arc<crate::at_rest::Keyring>)
 /// The start's steps on the data folder up to the first write, in their order: the server's own
 /// files are opened ([`own_files`]), then the list of flows is loaded with each flow's files
 /// ([`load_deployments`]). Either may refuse the start, and has then written nothing: "nothing was
-/// changed" is true of every refusal. Only once neither can any more is the host key made, where
-/// there is none, and the mark of the last stop taken away (whether it was there, the third
-/// value: `stopping::stopped_cleanly`).
+/// changed" is true of every refusal. It only reads: what the start must then write (the host key
+/// where there is none, each flow's log mended and cut back, the mark of the last stop taken away:
+/// the third value) is the caller's, once nothing can refuse the start (main.rs).
 ///
 /// `apart` is what no folder or database an admin bound may be, or hold (folders.rs).
 pub(crate) fn opened(
@@ -1135,11 +1139,17 @@ pub(crate) fn opened(
     keys: &Arc<crate::at_rest::Keyring>,
     store: &SharedStore,
     policy: &Policy,
-) -> Result<(OwnFiles, BTreeMap<String, Deployment>, bool), crate::at_rest::Unread> {
+) -> Result<(OwnFiles, BTreeMap<String, Deployment>, stopping::StopMark), crate::at_rest::Unread> {
     let own = own_files(at, apart, keys)?;
     let deployments = load_deployments(at.deployments, store, policy)?;
-    if own.no_host_key {
-        durable::make_host_key(at.host_key, keys)?;
+    Ok((own, deployments, stopping::StopMark::read(at.deployments)))
+}
+
+/// What opening each flow's log held back ([`Log::for_deployment_held`]), done: its file mended
+/// and cut back for its age. Once nothing can refuse the start, and after the heads' sender
+/// starts, so the witness is told of a trim. One that can't be done is said, and the start goes on.
+pub(crate) fn settle_logs(deployments: &BTreeMap<String, Deployment>) {
+    for dep in deployments.values() {
+        dep.log.with(Log::settle);
     }
-    Ok((own, deployments, stopping::stopped_cleanly(at.deployments)))
 }

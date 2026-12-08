@@ -718,12 +718,14 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     // rotation cut short (staged under a root never kept), undone as the key file opens.
     let listed = roots.join("root.key.keyrings");
     assert!(listed.exists(), "the first start listed its key file beside the root key");
+    let list_was = std::fs::read(&listed).unwrap();
     std::fs::remove_file(&listed).unwrap();
     let staged = |bytes: &[u8]| {
         let mut file: serde_json::Value = serde_json::from_slice(bytes).unwrap();
         file["next"] = serde_json::json!({ "root_check": "a-root-never-kept", "scopes": {} });
         serde_json::to_vec(&file).unwrap()
     };
+    let right_whole = right.clone();
     let (older, right) = (staged(&older), staged(&right));
     // A queue of heads for the witness past its bound: the sender cuts it as it starts, and
     // writes it again.
@@ -779,6 +781,22 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         lock.try_lock().expect("the folder's lock is free once its server stopped");
         refused("a folder another server holds", &home, &root, &[], "a server is running", &[&base]);
     }
+    // Refused after the list of flows loaded, by one of the writes a start then makes: the host
+    // key, there being none where it is to be kept, can't be written. A flow's log, opened as the
+    // list loads, holds what a cut that crashed left aside, and the last stop left its mark:
+    // both as they were. The key file and the list beside the root as a start found them, so
+    // the writes before the host key's have nothing to write (what they wrote would be the
+    // stated exception: a start that can't write stops with what it wrote before).
+    std::fs::write(&keys, &right_whole).unwrap();
+    std::fs::write(&listed, &list_was).unwrap();
+    let aside = data.join("deployments.logs").join("pay.sealed").join("00000000000000000000-00000000000000000000.jsonl.gz.cut-1-1");
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::write(&aside, "left aside").unwrap();
+    std::fs::write(data.join("deployments.stopped"), "stopped with every run's line on disk\n").unwrap();
+    let blocked = base.join("not-a-folder");
+    std::fs::write(&blocked, "a file where a folder would be").unwrap();
+    let host_key = blocked.join("host.key").display().to_string();
+    refused("the host key can't be written, after the flows loaded", &home, &root, &["--host-key", &host_key], "could not write", &[&base]);
     // A folder no server ran on, its policy file not one: refused before a key file is made.
     let (new_home, new_roots) = (base.join("new-home"), base.join("new-roots"));
     std::fs::create_dir_all(new_home.join("data")).unwrap();

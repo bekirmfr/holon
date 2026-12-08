@@ -1106,10 +1106,13 @@ fn a_list_refused_for_one_of_its_records_opens_no_flows_log() {
     assert!(aside.exists(), "a log that can't be read: its opening, refused, took away what a cut left aside");
     std::fs::remove_dir(&log).unwrap();
     std::fs::write(&log, lines).unwrap();
-    // The control: the same list without the bad record opens the log, which takes it away.
+    // The control: the same list without the bad record opens the log, and the start, once
+    // nothing can refuse it, takes it away; not before.
     crate::at_rest::write_table(list, crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&good).unwrap()).unwrap();
-    load_deployments(&Place::parse(&path), &state.store, &state.policy()).expect("the good list loads");
-    assert!(!aside.exists(), "opening the log no longer takes away what a cut left aside: the rows above prove nothing");
+    let loaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).expect("the good list loads");
+    assert!(aside.exists(), "taken away as the log opened, before nothing could refuse the start");
+    crate::persist::settle_logs(&loaded);
+    assert!(!aside.exists(), "a settled start no longer takes away what a cut left aside: the rows above prove nothing");
     let _ = std::fs::remove_dir_all(list.with_extension("logs"));
     let _ = std::fs::remove_file(list);
 }

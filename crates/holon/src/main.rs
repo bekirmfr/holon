@@ -1214,11 +1214,15 @@ fn serve(args: Vec<String>) {
     // Whether the server before stopped with every line on disk (the third value): after a crash,
     // a run may have been cut off between its commit and its line, and each deployment it left a
     // state says so.
-    let (opened, mut initial_deployments, stopped_cleanly) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
-    // Nothing can refuse the start any more: what it had to write, send or start waited for
-    // this. The storage folder, made if it isn't there; what the key file's opening held back;
-    // the heads' sender; the secrets' values, which
-    // asks Vault and may write a new value's salt to the secrets file.
+    let (opened, mut initial_deployments, stop_mark) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
+    // Nothing read can refuse the start any more: what it had to write, send or start waited for
+    // this, and is done here, in this order. The three writes that can fail first, each ending
+    // the start if it does (a full disk, no rights): the storage folder, made if it isn't there;
+    // what the key file's opening held back; the host key, where there is none (sealed under the
+    // keys, so after them). Then the heads' sender; each flow's log mended and cut back for its
+    // age (after the sender, so the witness is told of the trim); the mark of the last stop
+    // taken away, last, so a start that failed to write leaves a clean stop read as one; and
+    // the secrets' values, which asks Vault and may write a new value's salt to the secrets file.
     if store_arg != ":memory:"
         && let Err(e) = holon_host::create_private_dir(Path::new(&store_arg))
     {
@@ -1229,6 +1233,11 @@ fn serve(args: Vec<String>) {
         eprintln!("holon: {e}");
         std::process::exit(1);
     }
+    if opened.no_host_key
+        && let Err(e) = durable::make_host_key(&host_key_arg, &keys)
+    {
+        refuse_to_start(e);
+    }
     if let Some(url) = &export_heads {
         // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.
         let token = std::env::var("HOLON_EXPORT_HEADS_TOKEN").ok();
@@ -1238,6 +1247,8 @@ fn serve(args: Vec<String>) {
         }
         println!("holon: each run's head goes to the witness at {url}");
     }
+    persist::settle_logs(&initial_deployments);
+    stop_mark.take_away();
     opened.secrets.resolve_now();
     let secrets = Arc::new(opened.secrets);
     {
@@ -1255,7 +1266,7 @@ fn serve(args: Vec<String>) {
     let folders = opened.folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
     // The texts of files runs read are kept beside the content store (blobs.rs).
     let folders = Arc::new(if store_arg == ":memory:" { folders } else { folders.with_blobs(blobs::Blobs::at(Path::new(&store_arg).join("blobs"))) });
-    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stopped_cleanly);
+    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stop_mark.cleanly());
     let flows = Mutex::new(opened.flows);
     let proposals = opened.proposals;
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));
