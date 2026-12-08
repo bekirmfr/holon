@@ -667,6 +667,18 @@ describe("more faults found by reading, as events", () => {
     }
   });
 
+  // OWED (found 2026-12-07 while writing the row above; not fixed in that order): a flow named
+  // three times while its typed code is worked on, and the pane says "Updating the code…" while
+  // no writing of this tab's graph under its name is in flight. Fails with and without the
+  // writing shared per state (bac48ccd). `it.fails`: it passes while the fault is there, and
+  // fails (to be turned into an `it`) once it is fixed.
+  it.fails("OWED: a flow named three times while its typed code is worked on: the pane says it updates the code only while it does", async () => {
+    const a = (n: number): Event => ({ do: "answer", n });
+    const rn: Event = { do: "rename" };
+    const m = await editor();
+    await m.play([{ do: "settle" }, { do: "type", text: "louder" }, { do: "pause" }, rn, a(0), rn, a(0), rn, { do: "settle" }], "owed, three namings", true);
+  });
+
   it("a pane emptied because its graph can't be written as code still says why after another tab", async () => {
     const m = await editor();
     await m.play([{ do: "settle" }, { do: "graph", n: 2 }, { do: "settle" }], "review 6, finding 4");
