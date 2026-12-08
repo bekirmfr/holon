@@ -185,7 +185,7 @@ class FakeWorker {
     try {
       this.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: FakeWorker.build } });
     } catch (e) {
-      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: FakeWorker.build } });
+      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: FakeWorker.build, verdict: m.ask.op === "print" && e instanceof Error && e.constructor === Error } });
     }
     return true;
   }
@@ -688,6 +688,58 @@ describe("with a worker: a graph is written as code once per state, and its fact
     await answered("print");
     await second.promise;
     expect(posted()).toEqual(["print", "facts", "print"]);
+  });
+
+  it("a refusal that is not the printer's verdict on the canvas is not kept: asked again, it is written", async () => {
+    const { compiler, doc, ask, textOf } = await writers();
+    const first = ask(doc, 0);
+    const end = first.promise.then(() => null, (e: unknown) => e);
+    const w = await started("print");
+    const m = w.waiting.shift()!;
+    // As compileWorker.ts says a RangeError (no verdict): not fatal, not the printer's.
+    w.onmessage?.({ data: { id: m.id, ok: false, error: "Invalid string length", ms: 1 } });
+    const why = await end;
+    expect(why).toBeInstanceOf(compiler.Refused);
+    expect((why as InstanceType<typeof compiler.Refused>).verdict).toBe(false);
+    const again = ask(doc, 0);
+    expect(again.done).toBe(false);
+    await answered("print");
+    expect(textOf(await again.promise)).toContain('flow("hello-api"');
+  });
+
+  it("another build answering forgets the kept writings", async () => {
+    const { doc, ask, facts } = await writers();
+    const h = ask(doc, 0);
+    await answered("print");
+    await h.promise;
+    expect(ask(doc, 0).done).toBe(true);
+    // The worker started again runs another wasm (a server upgraded under the open page).
+    FakeWorker.build = "two";
+    const known = facts();
+    await answered("facts");
+    await known.promise;
+    const again = ask(doc, 0);
+    expect(again.done).toBe(false);
+    again.release();
+  });
+
+  it("the writing used last is kept longest: a state asked again outlives one asked since", async () => {
+    const { doc, changed, ask } = await writers();
+    const states = [doc, ...["Hi", "Hey", "Yo", "Ahoy"].map((to) => changed(doc, to))];
+    for (const s of states.slice(0, 4)) {
+      const h = ask(s, 0);
+      await answered("print");
+      await h.promise;
+    }
+    // The first asked again (a tab shown again), then a fifth state written.
+    expect(ask(states[0], 0).done).toBe(true);
+    const h = ask(states[4], 0);
+    await answered("print");
+    await h.promise;
+    expect(ask(states[0], 0).done).toBe(true);
+    const second = ask(states[1], 0);
+    expect(second.done).toBe(false);
+    second.release();
   });
 
   it("the last four states' answers are kept, not a fifth", async () => {

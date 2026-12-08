@@ -100,7 +100,7 @@ function says(w: FakeWorker, fail: boolean) {
   try {
     w.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: "one" } });
   } catch (e) {
-    w.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: "one" } });
+    w.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: "one", verdict: m.ask.op === "print" && e instanceof Error && e.constructor === Error } });
   }
 }
 /** The n-th worker with something waiting answers it, or fails on it. */

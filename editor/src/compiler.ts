@@ -85,7 +85,16 @@ export const stoppedSaid = (e: unknown): string => (e instanceof CompilerFailed 
  *  Not an error raised on the page while a request was being prepared (a unit the page no longer
  *  holds): that is the editor failing, and stays a plain error. Who must tell the two apart
  *  (useTextPane.ts: only a refusal empties the pane) asks for this class, not for an error's words. */
-export class Refused extends Error {}
+export class Refused extends Error {
+  /** `verdict`: the printer's (or compiler's) own refusal of what it was given, the same every
+   *  time it is given it; not something else thrown on the way (compileWorker.ts says which). */
+  constructor(
+    message: string,
+    readonly verdict = false,
+  ) {
+    super(message);
+  }
+}
 
 /** A request dropped because a newer one took its place. */
 export class Superseded extends Error {
@@ -349,7 +358,7 @@ function workerOf(lane: Lane): Worker {
       // The wasm loaded is another version's (the bridge's `this_compiler`): only a reload mends it.
       else if (OTHER_VERSION.test(said.error)) fail(job, new CompilerFailed(WORDS.otherVersion));
       else if (said.fatal || job.ask.op === "compile" || job.ask.op === "check" || job.ask.op === "whole") fail(job, new CompilerFailed(WORDS.stopped(said.error)));
-      else fail(job, new Refused(said.error));
+      else fail(job, new Refused(said.error, said.verdict === true));
       // A trap leaves the wasm instance as it fell: the next request gets a new one.
       if (!said.ok && said.fatal) end(lane);
       pump(lane);
@@ -413,6 +422,7 @@ function answeredBy(build: string | undefined) {
   if (keptOf !== null) {
     results.clear();
     layoutsOf.clear();
+    writings.clear();
   }
   keptOf = build;
 }
@@ -528,7 +538,7 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
       else if (key !== null) keep(key, value, size, { op: ask.op, flow: opts.flow ?? null, text: textOf(ask) });
       return doneWith(value);
     } catch (e) {
-      return failedWith<T>(e instanceof Error && e.constructor === Error ? new Refused(e.message) : e);
+      return failedWith<T>(e instanceof Error && e.constructor === Error ? new Refused(e.message, true) : e);
     }
   }
   let job = key === null ? undefined : inflight.get(key);
@@ -770,9 +780,11 @@ export function requestGraph<G>(text: string, every = false, opts: Asked = {}): 
 /** Where a writing stands among what waits: after what a canvas asks for now (its facts, a
  *  compile), before a check and what is read ahead. */
 const WRITING = 0.25;
-/** The last writings' answers, each under its canvas state: the text, or the compiler's refusal
- *  (a canvas that can't be written as text takes as long to refuse as to write). A few: a state
- *  per tab shown lately. */
+/** The last writings' answers, each under its canvas state's key (a 32-character digest:
+ *  holonText.ts's writtenState): the text, or the printer's refusal when it is its verdict on
+ *  that state (a canvas that can't be written as text takes as long to refuse as to write). A
+ *  few: a state per tab shown lately, the one used longest ago let go first. What it holds is
+ *  the texts (each the size of the flow's code) and their lines. */
 const KEEP_WRITINGS = 4;
 const writings = new Map<string, { value: unknown } | { refused: Refused }>();
 function writingKept(key: string, said: { value: unknown } | { refused: Refused }) {
@@ -791,11 +803,16 @@ function writingKept(key: string, said: { value: unknown } | { refused: Refused 
 export function requestPrinted<P = string>(name: string | null, docOf: () => unknown, names: Record<string, string>, bindings: Record<string, string> | null, direct: () => P, opts: Asked & { lines?: boolean; state?: string } = {}): Handle<P> {
   const key = opts.state === undefined ? null : `print${SEP}${opts.lines ? 1 : 0}${SEP}${opts.state}`;
   const had = key === null ? undefined : writings.get(key);
-  if (had) return "refused" in had ? failedWith<P>(had.refused) : doneWith(had.value as P);
+  if (had) {
+    // Used now: the last to be let go.
+    writings.delete(key!);
+    writings.set(key!, had);
+    return "refused" in had ? failedWith<P>(had.refused) : doneWith(had.value as P);
+  }
   const asks = { label: "write the text", priority: WRITING, ...opts };
   const ask = (doc: string, size: number) => {
     const h = asked<P>("heavy", { op: "print", name, doc, names, bindings, lines: opts.lines }, key, size, direct, asks, key === null ? undefined : (value) => writingKept(key, { value }));
-    if (key !== null) h.promise.catch((e: unknown) => e instanceof Refused && writingKept(key, { refused: e }));
+    if (key !== null) h.promise.catch((e: unknown) => e instanceof Refused && e.verdict && writingKept(key, { refused: e }));
     return h;
   };
   // Without workers, or joining one already asked: the canvas is not written out again.
