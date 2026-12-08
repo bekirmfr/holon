@@ -12,24 +12,34 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 /// The server's own sealing, counting the unit files it seals (each about to be written), the
 /// unit files it opens (each just read from disk), and the folders the store is about to sync
-/// (the one path it asks about that is a folder); while `spoils` is set, each unit it seals is
-/// spoilt.
+/// (the one path it asks about that is a folder). While `spoils` is set, each unit it seals is
+/// spoilt: its sealed bytes (`SEALED`: the file doesn't open), what it seals (`GARBLED`: the file
+/// opens to bytes that aren't a unit), or which unit (`OTHER`: the file opens to `other`, another
+/// unit). Flipping a byte of what it seals isn't one: an encoding may read back as the same unit.
 #[derive(Default)]
 struct Counted {
     inner: Option<Arc<dyn holon_host::AtRest>>,
     sealed: AtomicUsize,
     opened: AtomicUsize,
     synced: AtomicUsize,
-    spoils: AtomicBool,
+    spoils: AtomicU8,
+    other: Vec<u8>,
 }
+
+const SEALED: u8 = 1;
+const GARBLED: u8 = 2;
+const OTHER: u8 = 3;
 
 impl Counted {
     fn new() -> Arc<Counted> {
-        Arc::new(Counted { inner: Some(crate::at_rest::store()), ..Counted::default() })
+        Counted::with_other(Vec::new())
+    }
+    fn with_other(other: Vec<u8>) -> Arc<Counted> {
+        Arc::new(Counted { inner: Some(crate::at_rest::store()), other, ..Counted::default() })
     }
     fn inner(&self) -> &dyn holon_host::AtRest {
         self.inner.as_deref().unwrap()
@@ -44,11 +54,19 @@ impl holon_host::AtRest for Counted {
     fn seal(&self, role: &'static str, plain: &[u8]) -> std::io::Result<Vec<u8>> {
         if role == holon_host::role::UNIT {
             self.sealed.fetch_add(1, Ordering::SeqCst);
-            if self.spoils.load(Ordering::SeqCst) {
-                let mut sealed = self.inner().seal(role, plain)?;
-                let middle = sealed.len() / 2;
-                sealed[middle] ^= 0xff;
-                return Ok(sealed);
+            let flip = |bytes: &mut Vec<u8>| {
+                let middle = bytes.len() / 2;
+                bytes[middle] ^= 0xff;
+            };
+            match self.spoils.load(Ordering::SeqCst) {
+                SEALED => {
+                    let mut sealed = self.inner().seal(role, plain)?;
+                    flip(&mut sealed);
+                    return Ok(sealed);
+                }
+                GARBLED => return self.inner().seal(role, b"not a unit"),
+                OTHER => return self.inner().seal(role, &self.other),
+                _ => {}
             }
         }
         self.inner().seal(role, plain)
@@ -316,9 +334,9 @@ const DAMAGES: &[Damage] = &[
 /// on the server that deployed it (which holds the flow in memory, and would run it on whatever
 /// the folder holds) as on one started after the damage (which reads it): `FileStore::put` reads
 /// a file there back and checks it as the unit, as any read does. And when the file written again
-/// still doesn't read back (a disk that damages what it writes), the deploy is refused, never
-/// answered as done; the server that deployed the flow runs on the version it holds, and the
-/// next start doesn't load it.
+/// still doesn't read back (a disk that damages what it writes), the deploy is refused in the
+/// store's words, naming no hash, and the file named to the admin; the server that deployed the
+/// flow runs on the version it holds, and the next start doesn't load it.
 ///
 /// **Why:** `put` doesn't write a unit whose file is there and whole: a redeploy no longer
 /// rewrites every unit, and so no longer mends a damaged one by the way. The owner's rule: check
@@ -327,13 +345,16 @@ const DAMAGES: &[Damage] = &[
 /// **Break:** have `FileStore::put` take a file there as whole without reading it (`path.exists()`
 /// for its first `get`): on the server that deployed it, a deploy over a damaged file says it
 /// worked and the file stays damaged. Or take its read after the write out: with writes spoilt,
-/// the deploy says it worked.
+/// the deploy says it worked. Or return a read-back's `Corrupt` or `Decode` as it is: the answer
+/// says the hashes, and the admin isn't told which file.
 #[test]
 fn a_deploy_over_a_damaged_unit_file_mends_it_or_says_it_cannot() {
     let dir = unique_temp_path("damaged-units");
     let text = "import { flow, route } from \"holon\"\n\nflow(\"mended\", { port: 8197 })\n\nroute.get(\"/hit/:name\", (req) => [req.params.name, \"hit\"].map((w) => w.toUpperCase()).join(\" \"))\n";
     let runs = |state: &AppState| data_call(state, "mended", "GET", "/hit/ann", "");
-    let counted = Counted::new();
+    // Another unit, of another flow: what a file spoilt as `OTHER` opens to.
+    let other = holon_author::agent::plan(&text.replace("hit", "missed")).unwrap().units.into_iter().last().unwrap();
+    let counted = Counted::with_other(other);
     let server_on = || test_state_with(store_at(&dir, Arc::clone(&counted) as Arc<dyn holon_host::AtRest>));
     let state = server_on();
     let acknowledge = asked_for(&state, "mended", text);
@@ -374,25 +395,51 @@ fn a_deploy_over_a_damaged_unit_file_mends_it_or_says_it_cannot() {
                 assert!(whole_on_disk(), "{row}: the deploy said it worked, and the storage folder doesn't hold the flow whole: the next start pauses it");
                 rows += 1;
 
-                // The same damage, with what is written again spoilt: refused, and saying so.
-                damage(file);
-                counted.spoils.store(true, Ordering::SeqCst);
-                let answer = deploy_of(server, "mended", text, &acknowledge);
-                counted.spoils.store(false, Ordering::SeqCst);
-                let (status, said) = (answer.status_code, String::from_utf8_lossy(&body_bytes(answer)).into_owned());
-                assert!(status >= 400 && !said.trim().is_empty(), "{row}, written again damaged: answered {status} {said:?}");
-                assert!(!whole_on_disk(), "{row}, written again damaged: the next start would load it");
-                if !started_after {
-                    let ran = runs(server);
-                    assert_eq!((ran.0, ran.1.as_str()), (200, "ANN HIT"), "{row}, written again damaged: the version it ran is no longer running");
-                }
-                if *what == "bytes changed" && file == &files[0] {
-                    println!("refused when a mend fails, {}: {status} {said}", if started_after { "a server started after" } else { "the server that deployed it" });
+                // The same damage, with what is written again spoilt (its file doesn't open, or
+                // opens to other bytes): refused, in the words of any failure of the store's own
+                // files, never its hashes, and the file named to the admin alone (`Failed`).
+                for spoil in [SEALED, GARBLED, OTHER] {
+                    let row = format!("{row}, written again {}", ["", "unopenable", "as no unit", "as another unit"][usize::from(spoil)]);
+                    // From the whole file each time: a damage done over the last round's spoilt
+                    // write could undo it (a byte flipped back).
+                    std::fs::write(file, &whole).unwrap();
+                    damage(file);
+                    counted.spoils.store(spoil, Ordering::SeqCst);
+                    let answer = deploy_of(server, "mended", text, &acknowledge);
+                    counted.spoils.store(0, Ordering::SeqCst);
+                    let (status, said) = (answer.status_code, String::from_utf8_lossy(&body_bytes(answer)).into_owned());
+                    assert_eq!(status, 500, "{row}: {said}");
+                    assert!(said.contains(crate::failing::STORE_FAILED), "{row}: not in the store's words: {said}");
+                    let raw = units.iter().any(|u| said.contains(&to_hex(u))) || ["Corrupt", "Decode", "key", "["].iter().any(|w| said.contains(w));
+                    assert!(!raw && !said.contains(&dir), "{row}: says a hash, a raw error or a place: {said}");
+                    assert!(!whole_on_disk(), "{row}: the next start would load it");
+                    if !started_after {
+                        let ran = runs(server);
+                        assert_eq!((ran.0, ran.1.as_str()), (200, "ANN HIT"), "{row}: the version it ran is no longer running");
+                    }
+                    if *what == "bytes changed" && file == &files[0] && !started_after {
+                        println!("refused when a mend fails ({row}): {status} {said}");
+                    }
                 }
                 std::fs::write(file, &whole).unwrap();
             }
         }
     }
     assert_eq!(rows, files.len() * DAMAGES.len() * 2);
+
+    // What the admin reads of a mend that failed names the file, as for every failure of a file
+    // of the store's (`AtRest::failed`), whichever way it failed.
+    let mut disk = FileStore::new(&dir, Arc::clone(&counted) as Arc<dyn holon_host::AtRest>).unwrap();
+    let unit = decode_preimage(&plan.units[0]).unwrap();
+    let file = Path::new(&dir).join(crate::at_rest::keys().name(&hash_unit(&unit).unwrap()));
+    for spoil in [SEALED, GARBLED, OTHER] {
+        std::fs::write(&file, b"damaged").unwrap();
+        counted.spoils.store(spoil, Ordering::SeqCst);
+        let failed = disk.put(&unit);
+        counted.spoils.store(0, Ordering::SeqCst);
+        let Err(holon_host::StoreError::Io(e)) = failed else { panic!("spoilt {spoil}: {failed:?}") };
+        let why = crate::failing::Failed::in_io(&e).map(|f| f.for_the_admin().to_string()).unwrap_or_else(|| panic!("spoilt {spoil}: not the store's own failure: {e}"));
+        assert!(why.contains(&file.display().to_string()), "spoilt {spoil}: the admin isn't told which file: {why}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

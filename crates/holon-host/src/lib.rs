@@ -1077,10 +1077,13 @@ impl Store for FileStore {
         if !matches!(self.get(&key), Ok(Some(_))) {
             let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
             write_atomically(&path, &sealed).map_err(failed)?;
-            // The read's own error (passed through `failed` there), or none at all.
+            // Every way it doesn't read back said as the store's own failure of this file: a read's
+            // error passed through `failed` there already, a file that opens to another unit or
+            // none (Corrupt, Decode) through it here, never as the raw hashes.
             match self.get(&key) {
                 Ok(Some(_)) => {}
-                Err(e) => return Err(e),
+                Err(StoreError::Io(e)) => return Err(StoreError::Io(e)),
+                Err(e) => return Err(failed(io::Error::other(format!("written, it doesn't read back as the unit {}: {e:?}", holon_core::hex(key))))),
                 Ok(None) => return Err(failed(io::Error::other("written, it isn't there"))),
             }
         }
