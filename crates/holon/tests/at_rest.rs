@@ -649,7 +649,9 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
 /// folder that isn't there, a root key kept in the data folder, a folder another server holds,
 /// and a policy file that doesn't parse in a folder no server ran on (no key file made). Each
 /// with a secret whose value changed where it is kept (the environment), a secret kept in Vault,
-/// and `--export-heads` set.
+/// and `--export-heads` set; and with what the key file's opening and the heads' sender would
+/// write at once: the root key's list of key files without this one, a key file holding a root
+/// rotation cut short, and a queue of heads past its bound.
 /// The two known exceptions, not shown here: a folder that had no `keys.lock` gets one, empty
 /// (the lock is taken before the key file is opened; every folder a server ran on has it), and a
 /// data folder that isn't there is made, empty.
@@ -711,6 +713,24 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     server.stop();
     let right = std::fs::read(data.join("keys.json")).unwrap();
     assert_ne!(older, right, "the key file changed with the rotation");
+    // What the key file's opening would write, held until nothing can refuse the start: the list
+    // of key files kept beside the root key, made again where this one isn't on it; and a root
+    // rotation cut short (staged under a root never kept), undone as the key file opens.
+    let listed = roots.join("root.key.keyrings");
+    assert!(listed.exists(), "the first start listed its key file beside the root key");
+    std::fs::remove_file(&listed).unwrap();
+    let staged = |bytes: &[u8]| {
+        let mut file: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        file["next"] = serde_json::json!({ "root_check": "a-root-never-kept", "scopes": {} });
+        serde_json::to_vec(&file).unwrap()
+    };
+    let (older, right) = (staged(&older), staged(&right));
+    // A queue of heads for the witness past its bound: the sender cuts it as it starts, and
+    // writes it again.
+    let heads = data.join("deployments.heads");
+    std::fs::create_dir_all(&heads).unwrap();
+    let queue: String = (0..=10_000u64).map(|seq| format!("{}\n", serde_json::json!({ "deployment": "pay", "kind": "run", "seq": seq, "head": format!("{seq:064x}"), "at_ms": 1 }))).collect();
+    std::fs::write(heads.join("pending.jsonl"), queue).unwrap();
 
     // A start that must be refused: how it ended, what it said, and whether anything changed.
     let mut wrong = Vec::new();
