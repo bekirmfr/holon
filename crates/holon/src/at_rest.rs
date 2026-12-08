@@ -1996,11 +1996,16 @@ fn holds_a_file(path: &Path) -> bool {
 }
 
 /// Whether `is(file, its length)` holds of the file at `path`, or of one anywhere in the folder
-/// there. A link (or a junction) is not followed, so no walk goes round: it, a folder that
-/// can't be listed and an entry that can't be read each count as `unknown` says. Nothing there:
-/// false.
+/// there. `path` itself is followed if it is a link (or a junction): it is where the admin said
+/// the file or folder is, and a link to nothing is nothing there. A link inside is not followed,
+/// so no walk goes round: it, a folder that can't be listed and an entry that can't be read
+/// each count as `unknown` says. Nothing there: false.
 fn walk(path: &Path, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
-    let meta = match std::fs::symlink_metadata(path) {
+    walk_from(path, std::fs::metadata(path), is, unknown)
+}
+
+fn walk_from(path: &Path, meta: std::io::Result<std::fs::Metadata>, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
+    let meta = match meta {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
         Err(_) => return unknown,
@@ -2012,7 +2017,7 @@ fn walk(path: &Path, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
         return is(path, meta.len());
     }
     match disk::read_dir(path) {
-        Ok(entries) => entries.into_iter().any(|entry| entry.map_or(unknown, |entry| walk(&entry.path(), is, unknown))),
+        Ok(entries) => entries.into_iter().any(|entry| entry.map_or(unknown, |entry| walk_from(&entry.path(), std::fs::symlink_metadata(entry.path()), is, unknown))),
         Err(_) => unknown,
     }
 }

@@ -939,7 +939,8 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 /// for one that holds a file: the new folder with an empty storage folder is refused. Or take
 /// the lock before the look in `keys_at`: every row finds a `keys.lock` made. Or count an empty
 /// file in `at_rest::holds_a_file`: the new folder is refused. Or have `written_in_clear` look at
-/// a file only: the old release's folder is told to put back a key file it never had.
+/// a file only: the old release's folder is told to put back a key file it never had. Or look
+/// at the storage folder itself without following it: the one given as a link is refused.
 #[test]
 fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     // What is kept under a key that isn't a file of the server's own: a flow's, the activity,
@@ -1012,7 +1013,29 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     let refused = keys_in(&old, &root).err().expect("a key file was made over a folder written in clear");
     assert!(refused.contains("written in clear") && !refused.contains("is missing"), "{refused}");
     let _ = std::fs::remove_dir_all(&old);
-    // A link is something there, and is not followed: one that leads back up ends the look.
+    // The storage folder given as a link (or a junction) to an empty folder elsewhere, or to
+    // nothing: the link is where the admin keeps it, and is followed: a new folder all the same.
+    let link = |at: &Path, to: &Path| {
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(at).arg(to).output().is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(to, at).is_ok();
+        assert!(made, "the link {} was made", at.display());
+    };
+    for gone in [false, true] {
+        let (fresh, elsewhere) = (PathBuf::from(unique_temp_path("no-keys")), PathBuf::from(unique_temp_path("no-keys-store")));
+        std::fs::create_dir_all(&fresh).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        link(&fresh.join("store"), &elsewhere);
+        if gone {
+            std::fs::remove_dir(&elsewhere).unwrap();
+        }
+        drop(keys_in(&fresh, &PathBuf::from(unique_temp_path("no-keys-root"))).unwrap_or_else(|e| panic!("a new folder whose storage folder is a link (to nothing: {gone}) was refused: {e}")));
+        let _ = std::fs::remove_dir(fresh.join("store"));
+        let _ = std::fs::remove_dir_all(&fresh);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+    // A link inside is something there, and is not followed: one that leads back up ends the look.
     let looped = PathBuf::from(unique_temp_path("no-keys"));
     std::fs::create_dir_all(looped.join("store")).unwrap();
     #[cfg(windows)]
