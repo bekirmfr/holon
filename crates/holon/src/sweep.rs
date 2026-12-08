@@ -259,7 +259,7 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
     // doesn't stop it: a value written back so is a copy of one packed, or one nothing names (the
     // next sweep's), never a wrong one.
     if !dry_run && let Err(e) = store.settle_journal() {
-        eprintln!("holon: the store's journal couldn't be emptied before the sweep: {e}");
+        eprintln!("holon: before the store's clean-up, values runs kept couldn't all be written to disk in their own files; the clean-up goes on, and they stay in the journal: {e}");
     }
     // The values there are now: one put after this isn't a candidate, whoever names it. Each by
     // the name it is kept under, a keyed hash of its hash (at_rest.rs, §5.4), which says nothing

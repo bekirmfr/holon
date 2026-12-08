@@ -21,6 +21,13 @@ server does when the disk is full, and places to send old runs before they are l
 - **Retention**: each log keeps its newest 500 runs by default (`--keep-runs`), or what its flow's
   `keep` line and the deploy settings say, approved past the host's default; its file holds up to
   twice that. A run cut by retention is gone; the witness hears a `trim`.
+- **The journal** (`holon-host/src/journal.rs`, `values/journal/`): a run's values are written to
+  their own files without a sync and appended to a journal segment, synced once before the run's
+  state head names them; a background thread every two seconds, a sweep before it starts, and a
+  stop sync the files the closed segments list, then remove them. A start writes back from the
+  segments what a crash lost, and refuses to open on one it can't read (kept for a person to
+  look at). A put that finds a value's file there reads it back first: one not whole is written
+  again. A segment holds up to 1 MB (`journal::SEGMENT`).
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses
   one itself when a grant it needs is revoked, and the timeline says so ("by the host").

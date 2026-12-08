@@ -367,8 +367,8 @@ for the length of an fsync.
 written without a sync and appended to the store's journal, one `sync_data` of the journal
 before the state head is written, the files synced in the background seconds later (about
 1.7 ms each then, against 7.5 ms on the run's path on Windows) and the journal emptied; a start
-writes back from the journal what a crash lost. Measured on holon-hq's `/add` (about 30 values a
-run): 384 ms to 224, the values' share from 280 ms to 110.
+writes back from the journal what a crash lost. Measured on a flow adding an entry to a
+collection (about 30 values a run): 384 ms to 224, the values' share from 280 ms to 110.
 
 ### 2.5 Two queues in a row
 

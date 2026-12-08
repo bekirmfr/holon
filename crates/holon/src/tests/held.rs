@@ -1582,3 +1582,34 @@ fn what_cant_be_read_of_the_records_goes_only_to_whom_it_may() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** a run's state head is written only once the journal holding the run's values is
+/// on disk (firing.rs's keep_state: `end_batch` before `write_head`): with the journal unwritable,
+/// the run's change isn't kept and the head still names the state before it; writable again, the
+/// next run's change is kept.
+///
+/// **Why:** a head written before the journal's sync would name values a power loss can take
+/// (their files are written without a sync of their own, holon-host's journal.rs).
+///
+/// **Break:** write the head when `end_batch` fails, or before it.
+#[test]
+fn a_runs_state_head_waits_for_its_values_journal() {
+    let dir = unique_temp_path("journal-order");
+    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow("order"));
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+    let head = || persist::read_state_head(&persist::state_head_for(&state.deployments_path, &slug).unwrap()).unwrap();
+    let before = head();
+    assert!(before.is_some(), "the first run's state has a head");
+    // The journal's folder replaced by a file: its next segment can't be made.
+    state.store.settle_journal().unwrap();
+    let journal = Path::new(&dir).join("values").join("journal");
+    let _ = std::fs::remove_dir_all(&journal);
+    std::fs::write(&journal, b"in the way").unwrap();
+    data_call(&state, &slug, "GET", "/hit", "");
+    assert_eq!(head(), before, "no head names values not yet on disk");
+    std::fs::remove_file(&journal).unwrap();
+    data_call(&state, &slug, "GET", "/hit", "");
+    let after = head();
+    assert!(after.is_some() && after != before, "the journal writable again, the change is kept");
+}

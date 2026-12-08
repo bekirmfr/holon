@@ -1886,6 +1886,8 @@ const HOST_OUTSIDE: &[(&str, &str, &str)] = &[
     ("lib.rs", "sync_dir", "a folder opened to sync its names to disk after a write: nothing of it read"),
     ("packs.rs", "Packs::open", "the packs listed once, as the store opens (the server's start, or the store sweep's first look): never on a request; failed then, the store would go without its packs for the rest of the process"),
     ("packs.rs", "read_index", "a pack's index, read once as the store opens, with the listing"),
+    ("journal.rs", "segments", "the journal's segments listed once, as the store opens, to replay them: never on a request"),
+    ("journal.rs", "sync_recent", "the values folder listed once, as the store opens, to sync what was written in the last minutes: never on a request"),
 ];
 
 /// Guards: holon-host's store asks the data folder's hook (AtRest::data_folder) before each read
@@ -1901,7 +1903,7 @@ fn every_read_of_the_store_asks_the_hook() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../holon-host/src");
     let mut wrong = Vec::new();
     let mut asked = 0;
-    for file in ["lib.rs", "packs.rs"] {
+    for file in ["lib.rs", "packs.rs", "journal.rs"] {
         let (fns, _) = at_rest_fns(&std::fs::read_to_string(src.join(file)).unwrap());
         for f in fns.iter().filter(|f| readers_in(&f.body) > 0) {
             let outside = HOST_OUTSIDE.iter().any(|(at, name, _)| *at == file && *name == f.name);

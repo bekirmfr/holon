@@ -54,14 +54,17 @@
 
 - **A flow that writes answers about twice as fast on Windows.** Each value a run kept was written
   as a file of its own and forced to disk before the run answered: about 30 of them for a run
-  that changes a few entries, each costing about 7 ms on Windows. holon-hq's task actions spent
-  280 of their 384 ms there. Now a run's values are written without forcing each, also appended
-  to one journal file, and that file is forced once before the run's state is saved; the files
-  themselves are forced in the background a few seconds later, and the journal emptied. After a
-  crash, the server writes back from the journal any value whose file didn't reach the disk,
-  before it reads anything. The same task action now answers in about 0.24 s instead of 0.43.
-  Nothing a flow keeps can be lost that couldn't before, and the journal is sealed like the rest
-  of the store. Who notices: anyone whose flows write, most on Windows; Linux syncs were cheaper.
+  that changes a few entries in a collection, each costing about 7 ms on Windows, most of the
+  run's time. Now a run's values are written without forcing each, and also added to one journal
+  file, which is forced to disk once before the run's state is saved; the files themselves are
+  forced in the background a few seconds later, and the journal emptied. A run still answers only
+  once what it saved is on disk. After a crash, the server writes back from the journal any value
+  whose file didn't reach the disk, before it reads anything; a journal file it can't read (as
+  when started with other keys) stops it starting, and says which file, rather than being thrown
+  away. A value file found damaged when the same value is saved again is now written again. A
+  flow adding an entry to a collection answered in about 0.24 s instead of 0.43 on the machine
+  measured. The journal is sealed like the rest of the store. Who notices: anyone whose flows
+  write, most on Windows; Linux syncs were cheaper.
 
 ## 0.1.0-rc.40
 

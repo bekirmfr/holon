@@ -277,6 +277,14 @@ impl Store for SharedStore {
         self.2.put(hash);
         Ok(hash)
     }
+    fn put_value_batched(&mut self, value: &Value) -> Result<Hash, StoreError> {
+        let hash = self.0.lock().unwrap().put_value_batched(value)?;
+        self.2.put(hash);
+        Ok(hash)
+    }
+    fn commit_batch(&mut self) -> Result<(), StoreError> {
+        self.0.lock().unwrap().commit_batch()
+    }
     fn close_journal(&mut self) -> Result<(), StoreError> {
         self.0.lock().unwrap().close_journal()
     }
@@ -1228,7 +1236,7 @@ fn serve(args: Vec<String>) {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if let Err(e) = settling.settle_journal() {
-                eprintln!("holon: the store's journal: the values it lists couldn't be synced, it is kept and tried again: {e}");
+                eprintln!("holon: values runs kept couldn't all be written to disk in their own files yet; trying again in a moment: {e}");
             }
         });
         store
@@ -1502,7 +1510,7 @@ fn serve(args: Vec<String>) {
     let drained = stopping::drain(&stopping::DOOR, Duration::from_secs(5), stop_within, |left| println!("holon: stopping: {left} run(s) still going on"));
     // The values its runs put, each synced to its own file, so the next start has none to replay.
     if let Err(e) = state.store.settle_journal() {
-        eprintln!("holon: stopping: the store's journal couldn't be emptied, the next start replays it: {e}");
+        eprintln!("holon: stopping: values runs kept couldn't all be written to disk in their own files; the next start writes them from the journal: {e}");
     }
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the
