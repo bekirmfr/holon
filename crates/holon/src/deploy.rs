@@ -508,7 +508,8 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         return err(404, "no unit stored at that hash — stage or publish it first");
     };
-    let kinds_of_steps = crate::units::kinds_of_steps(store, unit_hash);
+    // From the closure just loaded: the store has no more to say of them, and takes as long again.
+    let kinds_of_steps = resolver.kinds_of_steps();
 
     // A flow is a server declaration: its routes answered on its own port (the data plane), its
     // clocks, file handlers and actions run by the host. A unit that isn't one, or a server with

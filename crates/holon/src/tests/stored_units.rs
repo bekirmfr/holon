@@ -1,6 +1,7 @@
 //! What a deploy does with the units of its text in the storage folder: a unit already there is
-//! left as it is (`FileStore::put`), and a unit file damaged on disk never ends in a deploy that
-//! says it worked for a flow that can't run.
+//! left as it is (`FileStore::put`), a deploy of a text deployed before writes no unit and reads
+//! none from disk (`deploy::deploy` takes its kinds of steps from the closure it loaded), and a
+//! unit file damaged on disk never ends in a deploy that says it worked for a flow that can't run.
 //!
 //! Measured on 2026-12-07: a flow of 2,238 units took about 115 s to deploy and 6 s to compile.
 //! Every deploy wrote each unit twice (the preview, then the deploy), each write synced on its
@@ -10,6 +11,45 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The server's own sealing, counting the unit files it seals (each about to be written) and the
+/// unit files it opens (each just read from disk).
+struct Counted {
+    inner: Arc<dyn holon_host::AtRest>,
+    sealed: AtomicUsize,
+    opened: AtomicUsize,
+}
+
+impl Counted {
+    fn now(&self) -> (usize, usize) {
+        (self.sealed.load(Ordering::SeqCst), self.opened.load(Ordering::SeqCst))
+    }
+}
+
+impl holon_host::AtRest for Counted {
+    fn seal(&self, role: &'static str, plain: &[u8]) -> std::io::Result<Vec<u8>> {
+        if role == holon_host::role::UNIT {
+            self.sealed.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.seal(role, plain)
+    }
+    fn open(&self, role: &'static str, sealed: &[u8]) -> std::io::Result<Vec<u8>> {
+        if role == holon_host::role::UNIT {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.open(role, sealed)
+    }
+    fn name(&self, hash: &Hash) -> String {
+        self.inner.name(hash)
+    }
+    fn data_folder(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.data_folder(path)
+    }
+    fn failed(&self, path: &Path, e: std::io::Error) -> std::io::Error {
+        self.inner.failed(path, e)
+    }
+}
 
 /// The store at `dir`, opened anew as a server starting opens it: nothing read before is held.
 fn store_at(dir: &str, at_rest: Arc<dyn holon_host::AtRest>) -> SharedStore {
@@ -93,6 +133,92 @@ fn deploy_of(state: &AppState, slug: &str, text: &str, acknowledge: &[String]) -
 fn asked_for(state: &AppState, slug: &str, text: &str) -> Vec<String> {
     let preview = body_json(route(state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": slug, "text": text })).unwrap())));
     serde_json::from_value(preview["needs_approval"].clone()).unwrap_or_default()
+}
+
+/// **Guards:** a deploy of a text whose units are in the storage folder writes no unit
+/// (`FileStore::put`), and reads none from disk once its closure is in memory: `deploy::deploy`
+/// takes its kinds of steps from the closure it loaded (`Loaded::kinds_of_steps`), not from the
+/// store again. The first deploy of a text reads each unit it wrote at most once.
+///
+/// **Why:** a repeat deploy costs the compile, not the store. On the flow measured, the store
+/// took about 100 s of a 115 s deploy: two passes of writes, a pass of reads for the closure and
+/// another for the kinds of steps.
+///
+/// **Break:** take the `exists` test out of `FileStore::put` (the second round seals every unit
+/// and their files change); or have `deploy::deploy` call `units::kinds_of_steps(store, …)` again
+/// (the first round opens each unit twice, the second opens every unit).
+#[test]
+fn a_repeat_deploy_writes_no_unit_and_reads_none_from_disk() {
+    let dir = unique_temp_path("repeat-deploy");
+    let counted = Arc::new(Counted { inner: crate::at_rest::store(), sealed: AtomicUsize::new(0), opened: AtomicUsize::new(0) });
+    let state = test_state_with(store_at(&dir, Arc::clone(&counted) as Arc<dyn holon_host::AtRest>));
+    // Room for every sample's closure: one let go of is read from disk again, rightly.
+    state.store.3.set_budget(1 << 30);
+    // Every fourth sample: each is compiled four times here, and its units written with a sync each.
+    let samples: Vec<_> = holon_author::samples::samples().iter().step_by(4).collect();
+
+    // Each sample previewed and deployed, as `holon deploy` and the editor do. Not every sample
+    // deploys on this server (one asks for a folder or a secret it doesn't have): a deploy refused
+    // for that has put its units and loaded its closure all the same.
+    let mut asked: Vec<Vec<String>> = Vec::new();
+    let mut deployed = 0;
+    for sample in &samples {
+        let was = counted.now();
+        let acknowledge = asked_for(&state, sample.name, sample.text);
+        deployed += usize::from(deploy_of(&state, sample.name, sample.text, &acknowledge).status_code == 200);
+        asked.push(acknowledge);
+        let (sealed, opened) = counted.now();
+        assert!(opened - was.1 <= sealed - was.0, "{}: its first deploy wrote {} units and read {} from disk: a unit was read more than once", sample.name, sealed - was.0, opened - was.1);
+    }
+    assert!(deployed * 2 > samples.len(), "only {deployed} of {} samples deployed: the repeat below shows little", samples.len());
+    let (sealed, _) = counted.now();
+    assert!(sealed > 100, "only {sealed} units written for the samples");
+
+    // The same again: nothing of the store's is written, nothing of it is read.
+    let (files, was) = (unit_files(&dir), counted.now());
+    assert_eq!(files.len(), sealed, "a unit written twice, or one not a file of its own");
+    for (sample, acknowledge) in samples.iter().zip(&asked) {
+        asked_for(&state, sample.name, sample.text);
+        deploy_of(&state, sample.name, sample.text, acknowledge);
+        let now = counted.now();
+        assert_eq!((now.0 - was.0, now.1 - was.1), (0, 0), "{}: deployed again, it wrote and read this many units", sample.name);
+    }
+    assert!(unit_files(&dir) == files, "deployed again, a unit's file was written again");
+    println!("repeat deploys: {} samples, {deployed} deployed, {sealed} units written once", samples.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** `Loaded::kinds_of_steps` (the kinds of step a loaded closure holds, which a deploy
+/// keeps) says what `units::kinds_of_steps` reads from the store (which a start keeps for a flow
+/// whose closure doesn't load), on every sample, and on a closure with a unit missing.
+///
+/// **Why:** a later check compares a deployment's kinds of steps with another build's, flow by
+/// flow: the two ways to list them must not differ, or a flow deployed and the same flow after a
+/// restart would be told apart.
+///
+/// **Break:** leave modules out of `Loaded::kinds_of_steps`: every sample with a js step differs.
+#[test]
+fn the_kinds_of_steps_of_a_loaded_closure_are_the_stores() {
+    let state = test_state();
+    let mut kinds_seen = BTreeSet::new();
+    for sample in holon_author::samples::samples() {
+        let unit = stage_text(&state, sample.text);
+        let loaded = closure(&state.store, unit).unwrap();
+        let kinds = loaded.kinds_of_steps();
+        assert_eq!(kinds, crate::units::kinds_of_steps(&state.store, unit), "{}", sample.name);
+        assert!(!kinds.is_empty(), "{}: no kind of step", sample.name);
+        kinds_seen.extend(kinds);
+    }
+    assert!(kinds_seen.contains("module") && kinds_seen.len() > 20, "the samples no longer span the kinds: {kinds_seen:?}");
+    // A closure with a unit the store doesn't have: both leave it out.
+    let plan = holon_author::agent::plan(holon_author::samples::samples()[0].text).unwrap();
+    let partial = test_state();
+    for u in plan.units.iter().skip(1) {
+        assert_eq!(route(&partial, &req("POST", "/unit", u.clone())).status_code, 200);
+    }
+    let root = parse_hash(&plan.unit).unwrap();
+    let loaded = closure(&partial.store, root).unwrap();
+    assert_eq!(loaded.kinds_of_steps(), crate::units::kinds_of_steps(&partial.store, root));
 }
 
 /// Whether a deploy that says it worked leaves the flow whole in the storage folder on the server

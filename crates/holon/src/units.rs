@@ -89,6 +89,29 @@ impl Loaded {
     }
 }
 
+impl Loaded {
+    /// The kinds of step it holds, as [`kinds_of_steps`] reads them from the store: every unit of
+    /// it is one its root reaches, and was checked against its hash as it was read. What a deploy
+    /// keeps: it has just loaded the closure, and reading each unit from the store again took as
+    /// long as loading it (28 s for a flow of 2,238 units).
+    pub(crate) fn kinds_of_steps(&self) -> Vec<String> {
+        kinds(self.0.units.values().map(|u| u.as_ref()))
+    }
+}
+
+/// The kinds of step among `units`: each leaf by its catalog name, and `module` for a module,
+/// sorted, once each.
+fn kinds<'a>(units: impl Iterator<Item = &'a Unit>) -> Vec<String> {
+    let kinds: std::collections::BTreeSet<&str> = units
+        .filter_map(|unit| match &unit.body {
+            UnitBody::Primitive { name } => Some(name.as_str()),
+            UnitBody::Module { .. } => Some("module"),
+            UnitBody::Composite { .. } => None,
+        })
+        .collect();
+    kinds.into_iter().map(String::from).collect()
+}
+
 impl Resolver for Loaded {
     fn resolve(&self, hash: &Hash) -> Option<&Unit> {
         self.0.units.get(hash).map(|u| u.as_ref())
@@ -139,12 +162,15 @@ pub(crate) fn closure(store: &SharedStore, root: Hash) -> Result<Loaded, Closure
 }
 
 /// The kinds of step `root`'s units hold, as the store keeps them, whether or not this server runs
-/// them (a deployment paused because `validate` refuses one of its units is walked too): each leaf
-/// by its catalog name, and `module` for a module, sorted, once each. A unit the store doesn't
-/// have, or past [`MAX_CLOSURE_UNITS`], adds nothing. What a later check compares with another
-/// build's step shapes (`holon_core::step_shapes`), flow by flow.
+/// them: each leaf by its catalog name, and `module` for a module, sorted, once each. A unit the
+/// store doesn't have, or past [`MAX_CLOSURE_UNITS`], adds nothing. What a later check compares
+/// with another build's step shapes (`holon_core::step_shapes`), flow by flow.
+///
+/// For a flow whose closure didn't load: a start walks a deployment paused because `validate`
+/// refuses one of its units too (persist.rs). One whose closure loaded says them itself, without
+/// the store ([`Loaded::kinds_of_steps`]).
 pub(crate) fn kinds_of_steps(store: &SharedStore, root: Hash) -> Vec<String> {
-    let mut kinds = std::collections::BTreeSet::new();
+    let mut units = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut queue = vec![root];
     while let Some(h) = queue.pop() {
@@ -152,18 +178,10 @@ pub(crate) fn kinds_of_steps(store: &SharedStore, root: Hash) -> Vec<String> {
             continue;
         }
         let Ok(Some(unit)) = store.get(&h) else { continue };
-        match &unit.body {
-            UnitBody::Primitive { name } => {
-                kinds.insert(name.clone());
-            }
-            UnitBody::Module { .. } => {
-                kinds.insert("module".to_string());
-            }
-            UnitBody::Composite { .. } => {}
-        }
         queue.extend(holon_core::child_refs(&unit));
+        units.push(unit);
     }
-    kinds.into_iter().collect()
+    kinds(units.iter())
 }
 
 /// Walk and fetch `root`'s closure, taking each unit the cache already holds from memory and the

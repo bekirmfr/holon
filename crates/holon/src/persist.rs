@@ -953,8 +953,10 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // A unit this server doesn't run (core's `validate` refuses it: deployed before a rule it
         // breaks) isn't served: it is loaded paused, saying why, with no handler, its record, runs
         // and state kept as they are, until a person deploys it again (`unrunnable`).
-        let (server, caps, file_triggers, unrunnable) = match closure(store, unit_hash) {
-            Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why)),
+        // Its kinds of steps with them: a closure that loaded says its own, and one `validate`
+        // refuses, which never loads, is walked in the store.
+        let (server, caps, file_triggers, unrunnable, kinds_of_steps) = match closure(store, unit_hash) {
+            Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why), crate::units::kinds_of_steps(store, unit_hash)),
             Err(crate::units::Closure::Store(e)) if crate::at_rest::key_missing_in_store(&e) => {
                 return Err(Problem::for_a_key(format!("its code can't be read from the storage folder ({e:?})")));
             }
@@ -974,7 +976,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                     }
                     Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})")).fixed_by(format!("repair {}", in_store()))),
                 };
-                (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None)
+                (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None, resolver.kinds_of_steps())
             }
         };
         let arrivals = Arc::new(arrivals::Watch::open(path, slug, &caps, file_triggers));
@@ -1171,7 +1173,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 error_count: record.error_count,
                 tallies: record.tallies,
                 counts_changed: false,
-                kinds_of_steps: crate::units::kinds_of_steps(store, unit_hash),
+                kinds_of_steps,
                 deployed_at,
                 agents_propose_off: record.agents_propose_off,
                 agents_deploy_at_once: record.agents_deploy_at_once,
