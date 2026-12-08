@@ -86,10 +86,13 @@ function written(data: unknown): string {
   return s;
 }
 
-/** MurmurHash3's x86 128-bit function, seed 0, over a string's UTF-16 code units (two to a
- *  32-bit word, the first in the low half): 32 hex characters. Not a cryptographic hash: two
+/** MurmurHash3's x86 128-bit function, seed 0, over a string's UTF-16 code units taken as
+ *  little-endian bytes (two to a 32-bit word, the first in the low half): 32 hex characters
+ *  (h1 to h4). Checked against the function's published check value (flowDoc.test.ts). Two
  *  different strings come out alike by accident with a chance of about 1 in 2^128 per pair
- *  (about 3 in 10^39), and nothing here is chosen by someone who would aim for a clash. */
+ *  (about 3 in 10^39). It is not a cryptographic hash: someone who meant to could make a flow
+ *  whose key is another flow's on the same page (a flow imported from them, say), and then a
+ *  save or deploy of one could be handed the other's code. */
 export function digest128(s: string): string {
   const c1 = 0x239b961b;
   const c2 = 0xab0e9789;

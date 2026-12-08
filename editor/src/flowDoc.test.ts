@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { closureOf, documentKey, fromHex, structuralKey, toHex } from "./flowDoc";
+import { closureOf, digest128, documentKey, fromHex, structuralKey, toHex } from "./flowDoc";
 import type { WUnit } from "./holon";
 
 const prim = (name: string, params: WUnit["params"] = []): WUnit => ({
@@ -92,5 +92,97 @@ describe("hex", () => {
   it("rejects malformed input", () => {
     expect(() => fromHex("abc")).toThrow();
     expect(() => fromHex("zz")).toThrow();
+  });
+});
+
+// ── digest128 ─────────────────────────────────────────────────────────────────────────────────
+// Guards: digest128 is MurmurHash3's x86 128-bit function, as its comment says (and so its
+// chance of an accidental clash): a reference written from the function's description, over
+// bytes with any seed, gives the published check value (SMHasher's verification: every key of
+// 0 to 255 bytes, seeded 256 - length, hashed again whole; 0xB3ECE62A for x86_128), and
+// digest128 of a string is that reference over the string's UTF-16 bytes, at every tail length.
+// If it fails: the key is not the hash it says it is, and its stated chance of a clash is not
+// known.
+describe("digest128 is MurmurHash3 x86_128", () => {
+  function reference(key: Uint8Array, seed: number): number[] {
+    const c1 = 0x239b961b;
+    const c2 = 0xab0e9789;
+    const c3 = 0x38b34ae5;
+    const c4 = 0xa1e38b93;
+    const rotl = (x: number, r: number) => (x << r) | (x >>> (32 - r));
+    const at = (i: number) => key[i] | (key[i + 1] << 8) | (key[i + 2] << 16) | (key[i + 3] << 24);
+    let [h1, h2, h3, h4] = [seed | 0, seed | 0, seed | 0, seed | 0];
+    const len = key.length;
+    const nblocks = len >>> 4;
+    for (let b = 0; b < nblocks; b++) {
+      let k1 = at(b * 16);
+      let k2 = at(b * 16 + 4);
+      let k3 = at(b * 16 + 8);
+      let k4 = at(b * 16 + 12);
+      k1 = Math.imul(rotl(Math.imul(k1, c1), 15), c2);
+      h1 ^= k1;
+      h1 = (Math.imul(rotl(h1, 19) + h2, 5) + 0x561ccd1b) | 0;
+      k2 = Math.imul(rotl(Math.imul(k2, c2), 16), c3);
+      h2 ^= k2;
+      h2 = (Math.imul(rotl(h2, 17) + h3, 5) + 0x0bcaa747) | 0;
+      k3 = Math.imul(rotl(Math.imul(k3, c3), 17), c4);
+      h3 ^= k3;
+      h3 = (Math.imul(rotl(h3, 15) + h4, 5) + 0x96cd1c35) | 0;
+      k4 = Math.imul(rotl(Math.imul(k4, c4), 18), c1);
+      h4 ^= k4;
+      h4 = (Math.imul(rotl(h4, 13) + h1, 5) + 0x32ac3b17) | 0;
+    }
+    const t = nblocks * 16;
+    const rest = len & 15;
+    const tail = (from: number, to: number) => {
+      let k = 0;
+      for (let i = Math.min(to, rest) - 1; i >= from; i--) k = (k << 8) | key[t + i];
+      return k;
+    };
+    if (rest > 12) h4 ^= Math.imul(rotl(Math.imul(tail(12, 16), c4), 18), c1);
+    if (rest > 8) h3 ^= Math.imul(rotl(Math.imul(tail(8, 12), c3), 17), c4);
+    if (rest > 4) h2 ^= Math.imul(rotl(Math.imul(tail(4, 8), c2), 16), c3);
+    if (rest > 0) h1 ^= Math.imul(rotl(Math.imul(tail(0, 4), c1), 15), c2);
+    h1 ^= len;
+    h2 ^= len;
+    h3 ^= len;
+    h4 ^= len;
+    h1 = (h1 + h2 + h3 + h4) | 0;
+    h2 = (h2 + h1) | 0;
+    h3 = (h3 + h1) | 0;
+    h4 = (h4 + h1) | 0;
+    const fmix = (h: number) => {
+      h ^= h >>> 16;
+      h = Math.imul(h, 0x85ebca6b);
+      h ^= h >>> 13;
+      h = Math.imul(h, 0xc2b2ae35);
+      return h ^ (h >>> 16);
+    };
+    [h1, h2, h3, h4] = [fmix(h1), fmix(h2), fmix(h3), fmix(h4)];
+    h1 = (h1 + h2 + h3 + h4) | 0;
+    h2 = (h2 + h1) | 0;
+    h3 = (h3 + h1) | 0;
+    h4 = (h4 + h1) | 0;
+    return [h1 >>> 0, h2 >>> 0, h3 >>> 0, h4 >>> 0];
+  }
+  const bytesOf = (hs: number[]) => hs.flatMap((h) => [h & 255, (h >>> 8) & 255, (h >>> 16) & 255, h >>> 24]);
+
+  it("the reference gives the published check value", () => {
+    const hashes: number[] = [];
+    const key = Uint8Array.from({ length: 256 }, (_, i) => i);
+    for (let i = 0; i < 256; i++) hashes.push(...bytesOf(reference(key.subarray(0, i), 256 - i)));
+    expect(reference(Uint8Array.from(hashes), 0)[0]).toBe(0xb3ece62a);
+  });
+
+  it("digest128 is the reference over a string's UTF-16 bytes, at every length to 40 code units", () => {
+    // Code units below 256 and above (a high byte), so both halves of each word are read.
+    const units = Array.from({ length: 40 }, (_, i) => (i % 3 === 0 ? 0x4e00 + i * 37 : 32 + ((i * 53) % 90)));
+    for (let n = 0; n <= 40; n++) {
+      const s = String.fromCharCode(...units.slice(0, n));
+      const bytes = Uint8Array.from(units.slice(0, n).flatMap((u) => [u & 255, u >>> 8]));
+      const want = reference(bytes, 0).map((h) => h.toString(16).padStart(8, "0")).join("");
+      expect(digest128(s), `${n} code units`).toBe(want);
+    }
+    expect(digest128("")).toBe("0".repeat(32));
   });
 });
