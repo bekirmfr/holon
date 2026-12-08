@@ -329,14 +329,19 @@ const DAMAGES: &[Damage] = &[
     ("removed", |file| std::fs::remove_file(file).unwrap()),
 ];
 
-/// **Guards:** a deploy over a unit file damaged on disk (bytes changed, cut short, emptied,
-/// removed) writes it again, and says it worked only with the flow whole in the storage folder,
-/// on the server that deployed it (which holds the flow in memory, and would run it on whatever
-/// the folder holds) as on one started after the damage (which reads it): `FileStore::put` reads
-/// a file there back and checks it as the unit, as any read does. And when the file written again
-/// still doesn't read back (a disk that damages what it writes), the deploy is refused in the
-/// store's words, naming no hash, and the file named to the admin; the server that deployed the
-/// flow runs on the version it holds, and the next start doesn't load it.
+/// **Guards:** a deploy of a flow's text over a unit file damaged on disk (bytes changed, cut
+/// short, emptied, removed) writes it again, and says it worked only with the flow whole in the
+/// storage folder, on the server that deployed it (which holds the flow in memory, and would run
+/// it on whatever the folder holds) as on one started after the damage (which reads it):
+/// `FileStore::put` reads a file there back and checks it as the unit, as any read does. And when
+/// the file written again doesn't read back as the unit (here its writing is spoilt: what the
+/// read straight after a write catches, most likely from the system's cache, not a disk that
+/// damages what it keeps later), the deploy is refused in the store's words, naming no hash, and
+/// the file named to the admin; the server that deployed the flow runs on the version it holds,
+/// and the next start doesn't load it.
+///
+/// Only a deploy of a text puts its units (`deploy::compiled`): a restore, which deploys a
+/// version's unit again, puts none, and with the closure in memory proves nothing of the folder.
 ///
 /// **Why:** `put` doesn't write a unit whose file is there and whole: a redeploy no longer
 /// rewrites every unit, and so no longer mends a damaged one by the way. The owner's rule: check

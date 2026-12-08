@@ -1071,9 +1071,11 @@ impl Store for FileStore {
         // is left (a deploy puts every unit of its text, each write synced on its own, and most
         // are there already; a read of a settled file costs a tenth of a millisecond, a write ten).
         // One that doesn't (changed, cut short, emptied since), or none, is written, and read back
-        // once: still not this unit, the put fails, so no deploy says it worked over a unit the
-        // storage folder doesn't hold whole. Without that, a server holding the flow in memory
-        // would run it on, and the next start find the file damaged or gone.
+        // once: still not this unit, the put fails. That read is most likely answered from the
+        // system's cache of what was just written: it catches what was written wrong (a seal
+        // that spoils its bytes, a file put in its place meanwhile), not a disk that damages
+        // what it keeps, which only a later read finds. Without the first read, a server holding
+        // the flow in memory would run it on over a damaged file, and the next start find it.
         if !matches!(self.get(&key), Ok(Some(_))) {
             let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
             write_atomically(&path, &sealed).map_err(failed)?;
