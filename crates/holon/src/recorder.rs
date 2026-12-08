@@ -4173,6 +4173,10 @@ mod tests {
     ///
     /// **Break:** drop the hold in `cut_back_if_aged`: the file is cut and the trim told as the
     /// retention is set.
+    ///
+    /// Held here alone, not by the real-start test (`tests/at_rest.rs`): a log's age limit is in
+    /// whole days and its lines are sealed, so that test can't give the server a run a day old
+    /// without moving its clock.
     #[test]
     fn a_log_a_start_opens_is_cut_back_and_tells_the_trim_only_when_it_settles() {
         const DAY: u64 = 24 * 3600 * 1000;

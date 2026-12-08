@@ -576,17 +576,45 @@ fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPa
     }
 }
 
-/// What a start is refused with when a file of the server's own (`what`, at `file`) is whole
-/// under a key the key file doesn't have: the wrong key file's refusal ([`not_started`]), said
-/// of that file. The one place it is worded, whichever file it is.
-fn not_opened(what: &str, file: &std::path::Path) -> String {
-    let mut what = what.to_string();
-    what[..1].make_ascii_uppercase();
+/// What a start is refused with when a file of the server's own (`what`, at `file`), or a
+/// `part` of it, is under a key the key file doesn't have: the wrong key file's refusal
+/// ([`not_started`]), said of that file or part. The one place it is worded, whichever it is.
+fn not_opened(what: &str, file: &std::path::Path, part: Option<&crate::at_rest::Part>) -> String {
+    let keys = crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string());
+    let which = match part {
+        Some((owner, name)) => {
+            let mut part = crate::secrets::whose(owner, name);
+            part[..1].make_ascii_uppercase();
+            format!("{part} is kept in {what} ({}) under a key this key file ({keys}) doesn't have", file.display())
+        }
+        None => {
+            let mut what = what.to_string();
+            what[..1].make_ascii_uppercase();
+            format!("{what} ({}) can't be opened with {keys}", file.display())
+        }
+    };
     format!(
-        "{WRONG_KEYS}. {what} ({}) can't be opened with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
-        file.display(),
-        crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string()),
+        "{WRONG_KEYS}. {which}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
         crate::at_rest::BACKUP_KEYS
+    )
+}
+
+/// What a start is refused with when a secret (`owner`'s `name`) kept in a file of the server's
+/// own (`what`, at `file`) doesn't open under a key the key file has: it was changed, or sealed
+/// by another copy of the keys. The file is never said to be moved aside, which would lose every
+/// other secret in it: the way out is the key file it was sealed with, or that one secret removed
+/// with the server stopped (`secrets::remove_stopped_command`), the rest kept.
+fn part_not_opened((owner, name): &crate::at_rest::Part, what: &str, file: &std::path::Path) -> String {
+    let keys = crate::at_rest::keys();
+    let key_file = keys.file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string());
+    let data = keys.file().and_then(std::path::Path::parent).or(file.parent()).unwrap_or(std::path::Path::new("."));
+    // The root named only where it isn't where the folder's would be looked for by default.
+    let root = keys.source().filter(|s| crate::sealing::KeySource::parse(None, &keys.key_id()).ok().as_ref() != Some(s)).map(|s| s.arg());
+    let command = crate::secrets::remove_stopped_command(owner, name, data, file, root.as_deref());
+    format!(
+        "The server did not start: {} can't be opened. It is in {what} ({}) under a key this key file ({key_file}) has, but it doesn't open with it: it was changed, or sealed by another copy of this folder's keys. Nothing was started and nothing was changed. If you have the key file it was sealed with, put that back and start it again. If not, remove that one secret with the server stopped: {command}. Then start the server and set it again. Every other secret is kept.",
+        crate::secrets::whose(owner, name),
+        file.display()
     )
 }
 
@@ -597,8 +625,11 @@ fn not_opened(what: &str, file: &std::path::Path) -> String {
 /// refusal, and one for what the server holds for all its flows (`Unread::whole`), opens with
 /// "The server did not start:" and says what to do: no line follows it.
 pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, Option<&'static str>) {
-    if let Some((what, file)) = e.under_a_key_missing() {
-        return (not_opened(what, file), None);
+    if let Some((what, file, part)) = e.under_a_key_missing() {
+        return (not_opened(what, file, part), None);
+    }
+    if let Some((what, file, Some(part))) = e.in_file() {
+        return (part_not_opened(part, what, file), None);
     }
     (e.said.clone(), (!e.whole).then_some("refusing to start rather than overwrite it — fix the file or move it aside"))
 }

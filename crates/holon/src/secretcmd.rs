@@ -13,10 +13,12 @@ const USAGE: &str = "usage: holon secret list <slug>
        holon secret set <slug> <name> [--from env:HOLON_SECRET_X | --from vault:PATH#FIELD]
        holon secret rollback <slug> <name> --to VERSION [--dry-run]
        holon secret remove <slug> <name>
+       holon secret remove <slug> <name> --data DIR [--secrets FILE] [--root-key SOURCE]
        holon secret bind <name> [--from SOURCE] [--to HOST,…]
        holon secret cap <name> --to HOST,… | --anywhere
        holon secret bound
        holon secret unbind <name>
+       holon secret unbind <name> --data DIR [--secrets FILE] [--root-key SOURCE]
        holon secret env
        (each with [--json] [--server PORT|URL])
 
@@ -34,6 +36,10 @@ const USAGE: &str = "usage: holon secret list <slug>
     --to VERSION           the version to bring back (history lists them)
     --dry-run              say which values (by fingerprint) it would swap, changing nothing
   remove <slug> <name>     forget it, every version
+    --data DIR             with the server stopped, from the secrets file in DIR: for a secret
+                           whose value can't be opened, which stops the server starting (the
+                           start names it). Every version of it is gone; every other secret is
+                           kept. --secrets and --root-key as the server was started with them
   env                      the HOLON_SECRET_* names the server can read
 
   The server's own, read by each deployment that reads one of that name and has none of its own
@@ -46,6 +52,7 @@ const USAGE: &str = "usage: holon secret list <slug>
                            flows' approvals show)
   bound                    the server's secrets, and where each may go
   unbind <name>            remove one, every version
+    --data DIR             with the server stopped, as remove --data does
 
   --json                   print what the server answers, as JSON
   --server PORT|URL        which holon server to ask (see below)
@@ -63,7 +70,7 @@ examples:
 pub(crate) fn cli(args: &[String]) -> i32 {
     const WHO: &str = "holon secret";
     let usage = format!("{USAGE}\n{SIGN_IN}");
-    let args = match cmdline::parse(WHO, &usage, args, &["--from", "--to"], &["--dry-run", "--json", "--anywhere"]) {
+    let args = match cmdline::parse(WHO, &usage, args, &["--from", "--to", "--data", "--secrets", "--root-key"], &["--dry-run", "--json", "--anywhere"]) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -130,6 +137,8 @@ pub(crate) fn cli(args: &[String]) -> i32 {
                 Err(code) => code,
             }
         }
+        (Some("unbind"), Some(name), None) if args.value("--data").is_some() => removed_stopped(WHO, &args, crate::secrets::SERVER, name),
+        (Some("remove"), Some(slug), Some(name)) if args.value("--data").is_some() => removed_stopped(WHO, &args, slug, name),
         (Some("unbind"), Some(name), None) => match cmdline::json(WHO, &args, "DELETE", &format!("/admin/secrets/{}", seg(name)), None) {
             Ok(_) => {
                 println!("{name}: the server's removed, every version");
@@ -167,6 +176,47 @@ pub(crate) fn cli(args: &[String]) -> i32 {
         _ => {
             eprintln!("{usage}");
             2
+        }
+    }
+}
+
+/// `remove <slug> <name> --data DIR` (`unbind <name> --data DIR`, the server's): with the server
+/// stopped and the folder locked, that one secret removed from the secrets file, every version,
+/// every other kept (secrets.rs `remove_stopped`). Nothing of a value is read out or printed.
+fn removed_stopped(who: &str, args: &cmdline::Args, owner: &str, name: &str) -> i32 {
+    let data = std::path::PathBuf::from(args.value("--data").unwrap_or_default());
+    let _held = match crate::at_rest::lock_folder(&data) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            return 1;
+        }
+    };
+    let keys = match crate::verify::keys_to_change(Some(&data.display().to_string()), args.value("--root-key")) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            return 1;
+        }
+    };
+    let file = args.value("--secrets").map_or_else(|| data.join("secrets.json"), std::path::PathBuf::from);
+    match crate::secrets::remove_stopped(&file.display().to_string(), keys, owner, name) {
+        Ok(removed) => {
+            let set = if owner == crate::secrets::SERVER { format!("holon secret bind {name}") } else { format!("holon secret set {owner} {name}") };
+            println!("{} is removed from {}, every version ({}); every other secret is kept", crate::secrets::whose(owner, name), file.display(), removed.versions);
+            println!("its value is gone: start the server, then set it again ({set})");
+            if removed.salts_dropped > 0 {
+                println!("{} of its salts couldn't be opened either and went with it: a salt that doesn't open can't check any run's record", removed.salts_dropped);
+            }
+            match removed.noted {
+                Ok(()) => println!("the secrets' change history notes it"),
+                Err(e) => eprintln!("{who}: the secrets' change history couldn't note it: {e}"),
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            1
         }
     }
 }
