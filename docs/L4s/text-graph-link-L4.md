@@ -14,8 +14,8 @@ the build differs from the plan, the decision says so (*Built:*). Builds on the 
 - **Every node has a span.** Lowering records where each node it makes is written
   (`Lowered.spans`, node id → `Span`, in `lang/lower.rs`), nodes inside holon bodies included.
 - **The bridge passes a line, not a range.** `compile_holon` turns the spans into the start line
-  of each node (`lines`), and `print_holon_lines` gives the line each top-level node is printed
-  on; the printer knows lines only (each printed line carries the ids written on it).
+  of each node (`lines`), and `print_holon`, asked for lines, gives the line each top-level node
+  is printed on; the printer knows lines only (each printed line carries the ids written on it).
 - **Selection is linked by line, in edit mode only.** A node selected on the canvas marks its
   line in the text, and the cursor on a line selects every node written on it
   (`useTextPane.ts`, `lines` and `onCursorLine`). On `respond { signature: hmac_sha256(…),
