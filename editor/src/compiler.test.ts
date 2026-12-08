@@ -32,6 +32,8 @@ import * as here from "./compiler";
 import type { CompileInput, Compiled, CompiledOk } from "./compiler";
 import type { FlowDocument } from "./server";
 import { buildSample, samples } from "./samples";
+import { knownNames } from "./docUnits";
+import { writtenState } from "./holonText";
 
 const WASM = readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"));
 initSync({ module: WASM });
@@ -700,5 +702,61 @@ describe("with a worker: a graph is written as code once per state, and its fact
     const first = ask(states[0], 0);
     expect(first.done).toBe(false);
     first.release();
+  });
+});
+
+// ── a writing's key ─────────────────────────────────────────────────────────────────────────
+// Guards: two canvases with the same key are written as the same code (the safety direction of
+// sharing one writing per key: a save or a deploy handed the kept code of a key gets this
+// canvas's code). Over every sample, as built and changed in the ways a canvas changes without
+// its code meaning another thing or with it: its node list or wire list in another order (a
+// paste, an undo, a group, code moved in the pane), its nodes moved, the canvas's own fields on
+// nodes and wires (selected, measured), another port, another flow name, its names of holons.
+// Each canvas is written by the printer itself, here; every pair with one key must agree.
+// If it fails: the key leaves out something the printer reads, and an asker can be handed the
+// code of another canvas.
+describe("a writing's key: the same key, the same code", () => {
+  type D = { nodes: { id: string; position: { x: number; y: number }; [k: string]: unknown }[]; edges: Record<string, unknown>[]; server?: { port: string }; names?: Record<string, string> };
+  it("over every sample and the ways its canvas changes", { timeout: 4 * LONG }, async () => {
+    const ev = new Evaluator();
+    const wrong: string[] = [];
+    let shared = 0;
+    for (const s of samples()) {
+      // The runner's own messages are answered between samples.
+      await new Promise((r) => setImmediate(r));
+      const doc = buildSample(s, ev) as unknown as D;
+      const moved = (d: D): D => ({ ...d, nodes: d.nodes.map((n) => ({ ...n, position: { x: n.position.x + 300, y: n.position.y + 90 } })) });
+      const variants: [string, string, D][] = [
+        ["as built", s.name, doc],
+        ["nodes in the other order", s.name, { ...doc, nodes: [...doc.nodes].reverse() }],
+        ["wires in the other order", s.name, { ...doc, edges: [...doc.edges].reverse() }],
+        ["both lists in the other order", s.name, { ...doc, nodes: [...doc.nodes].reverse(), edges: [...doc.edges].reverse() }],
+        ["moved", s.name, moved(doc)],
+        ["moved, nodes in the other order", s.name, moved({ ...doc, nodes: [...doc.nodes].reverse() })],
+        ["the canvas's own fields", s.name, { ...doc, nodes: doc.nodes.map((n) => ({ ...n, selected: true, dragging: false, measured: { width: 120, height: 40 } })), edges: doc.edges.map((e) => ({ ...e, selected: true, animated: false })) }],
+        ["another port", s.name, { ...doc, server: { ...(doc.server ?? {}), port: doc.server?.port === "9999" ? "9998" : "9999" } }],
+        ["another name", `${s.name}-2`, doc],
+        ["its holons named otherwise", s.name, { ...doc, names: Object.fromEntries(Object.entries(doc.names ?? {}).map(([h, n]) => [h, `${n}_2`])) }],
+      ];
+      const by = new Map<string, { how: string; text: string }>();
+      for (const [how, name, d] of variants) {
+        const key = writtenState(name, d as never, null);
+        let text: string;
+        try {
+          text = ev.print_holon(name, d, knownNames(), undefined);
+        } catch (e) {
+          text = `refused: ${(e as Error).message}`;
+        }
+        const had = by.get(key);
+        if (had === undefined) by.set(key, { how, text });
+        else {
+          shared++;
+          if (had.text !== text) wrong.push(`${s.name}: "${how}" has the key of "${had.how}" and is written otherwise`);
+        }
+      }
+    }
+    // The test is about something: some variants share a key (a move, the canvas's own fields).
+    expect(shared).toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
   });
 });

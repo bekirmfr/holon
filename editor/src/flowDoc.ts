@@ -86,6 +86,115 @@ function written(data: unknown): string {
   return s;
 }
 
+/** MurmurHash3's x86 128-bit function, seed 0, over a string's UTF-16 code units (two to a
+ *  32-bit word, the first in the low half): 32 hex characters. Not a cryptographic hash: two
+ *  different strings come out alike by accident with a chance of about 1 in 2^128 per pair
+ *  (about 3 in 10^39), and nothing here is chosen by someone who would aim for a clash. */
+export function digest128(s: string): string {
+  const c1 = 0x239b961b;
+  const c2 = 0xab0e9789;
+  const c3 = 0x38b34ae5;
+  const c4 = 0xa1e38b93;
+  const rotl = (x: number, r: number) => (x << r) | (x >>> (32 - r));
+  const word = (i: number) => (i < s.length ? s.charCodeAt(i) : 0) | ((i + 1 < s.length ? s.charCodeAt(i + 1) : 0) << 16);
+  let h1 = 0;
+  let h2 = 0;
+  let h3 = 0;
+  let h4 = 0;
+  const blocks = s.length >>> 3;
+  for (let b = 0; b < blocks; b++) {
+    const i = b * 8;
+    let k1 = s.charCodeAt(i) | (s.charCodeAt(i + 1) << 16);
+    let k2 = s.charCodeAt(i + 2) | (s.charCodeAt(i + 3) << 16);
+    let k3 = s.charCodeAt(i + 4) | (s.charCodeAt(i + 5) << 16);
+    let k4 = s.charCodeAt(i + 6) | (s.charCodeAt(i + 7) << 16);
+    k1 = Math.imul(rotl(Math.imul(k1, c1), 15), c2);
+    h1 ^= k1;
+    h1 = rotl(h1, 19);
+    h1 = (h1 + h2) | 0;
+    h1 = (Math.imul(h1, 5) + 0x561ccd1b) | 0;
+    k2 = Math.imul(rotl(Math.imul(k2, c2), 16), c3);
+    h2 ^= k2;
+    h2 = rotl(h2, 17);
+    h2 = (h2 + h3) | 0;
+    h2 = (Math.imul(h2, 5) + 0x0bcaa747) | 0;
+    k3 = Math.imul(rotl(Math.imul(k3, c3), 17), c4);
+    h3 ^= k3;
+    h3 = rotl(h3, 15);
+    h3 = (h3 + h4) | 0;
+    h3 = (Math.imul(h3, 5) + 0x96cd1c35) | 0;
+    k4 = Math.imul(rotl(Math.imul(k4, c4), 18), c1);
+    h4 ^= k4;
+    h4 = rotl(h4, 13);
+    h4 = (h4 + h1) | 0;
+    h4 = (Math.imul(h4, 5) + 0x32ac3b17) | 0;
+  }
+  // The tail: up to seven code units (fourteen bytes), in up to four words.
+  const t = blocks * 8;
+  const left = s.length - t;
+  if (left > 6) h4 ^= Math.imul(rotl(Math.imul(word(t + 6), c4), 18), c1);
+  if (left > 4) h3 ^= Math.imul(rotl(Math.imul(word(t + 4), c3), 17), c4);
+  if (left > 2) h2 ^= Math.imul(rotl(Math.imul(word(t + 2), c2), 16), c3);
+  if (left > 0) h1 ^= Math.imul(rotl(Math.imul(word(t), c1), 15), c2);
+  const bytes = s.length * 2;
+  h1 ^= bytes;
+  h2 ^= bytes;
+  h3 ^= bytes;
+  h4 ^= bytes;
+  h1 = (h1 + h2 + h3 + h4) | 0;
+  h2 = (h2 + h1) | 0;
+  h3 = (h3 + h1) | 0;
+  h4 = (h4 + h1) | 0;
+  const fmix = (h: number) => {
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    return h ^ (h >>> 16);
+  };
+  h1 = fmix(h1);
+  h2 = fmix(h2);
+  h3 = fmix(h3);
+  h4 = fmix(h4);
+  h1 = (h1 + h2 + h3 + h4) | 0;
+  h2 = (h2 + h1) | 0;
+  h3 = (h3 + h1) | 0;
+  h4 = (h4 + h1) | 0;
+  return [h1, h2, h3, h4].map((h) => (h >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+/** Each node's data digested once, for as long as the node keeps that data object (data is
+ *  never changed in place: a change makes a new object, as `written` already counts on). */
+const digestOfData = new WeakMap<object, string>();
+function dataDigest(data: unknown): string {
+  if (typeof data !== "object" || data === null) return digest128(JSON.stringify(data) ?? "null");
+  let d = digestOfData.get(data);
+  if (d === undefined) {
+    // The string the canvas's key holds already, else written for this once and not kept.
+    d = digest128(writtenOf.get(data) ?? JSON.stringify(data) ?? "null");
+    digestOfData.set(data, d);
+  }
+  return d;
+}
+
+/** A writing's key (holonText.ts's writtenState says what goes in it and why): `rest` (the
+ *  name, settings and names, as one JSON text), then the nodes in the list's order (each id and
+ *  its data's digest), then the wires in the list's order (ends and handles), digested as one.
+ *  One pass over the lists: a node's data is digested again only when it changed. */
+export function writingKey(
+  rest: string,
+  nodes: { id: string; data: unknown }[],
+  edges: { source: string; sourceHandle?: string | null; target: string; targetHandle?: string | null }[],
+): string {
+  const parts: string[] = [rest];
+  for (const n of nodes) parts.push(JSON.stringify(n.id) + dataDigest(n.data));
+  // Between the two lists: no node's part is empty.
+  parts.push("");
+  for (const e of edges) parts.push(JSON.stringify([e.source, e.sourceHandle ?? null, e.target, e.targetHandle ?? null]));
+  // JSON escapes every control character, so the separator is in no part.
+  return digest128(parts.join("\u0000"));
+}
+
 // What saving a flow would record: the structure plus each node's position. Selection, drag
 // state and React Flow's own measurements are left out, so only a real change marks the canvas
 // as unsaved.

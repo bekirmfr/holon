@@ -7,7 +7,7 @@
 import { compile_holon, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_mistakes, holon_usage } from "../wasm/holon_wasm.js";
 import { documentUnits, knownNames, restoreDocument } from "./docUnits";
 import { checkedNow, compiledNow, mapped, requestChecked, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
-import { structuralKey } from "./flowDoc";
+import { writingKey } from "./flowDoc";
 import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
@@ -164,13 +164,31 @@ export function printLater(name: string | null, doc: Printable, ev: Evaluator, b
   return requestPrinted(name, () => withUnits(doc, ev), knownNames(), named, () => ev.print_holon(name ?? undefined, doc, knownNames(), named), { ...asked, state: writtenState(name, doc, named) });
 }
 
-/** What stands for the canvas state a writing is of: everything the printer reads (print.rs
- *  reads a document's nodes, wires, names and server, and nothing else of it): the nodes and
- *  wires as `structuralKey` reads them, which is what the code pane already holds a text in
- *  step by; the document's names and settings; the name; the node names given; the known
- *  names. The one place that makes it, so no asker can share a writing of another state. */
-function writtenState(name: string | null, doc: Printable, named: Record<string, string> | null): string {
-  return [name ?? "", JSON.stringify(named), JSON.stringify(knownNames()), JSON.stringify([doc.names ?? null, doc.server ?? null]), structuralKey(doc.nodes as { id: string; data: unknown }[], doc.edges as Parameters<typeof structuralKey>[1])].join("\u0000");
+/** The key a writing of a canvas is kept and shared under: everything the printer reads, and
+ *  nothing else (traced 2026-12-08 through print.rs's print_lines, read_back, same_actions,
+ *  same_flow, routes.rs and flow.rs):
+ *  - the flow's name (none and "" alike), the node names given, the names known on the page;
+ *  - the document's names of holons (merged into the known ones: text.rs's restore);
+ *  - of the settings: the port, the optional consents, the limits, browsers, tags, taint and
+ *    never_keep. All of `limits` (the printer reads most of them; its list is the server's
+ *    LIMIT_NAMES, not copied here, so a name it skips costs a writing shared less, never a
+ *    wrong one);
+ *  - the nodes in the list's order (handlers are written in the order of their first node:
+ *    print.rs `first`; statements' ties) with each node's id and data;
+ *  - the wires in the list's order (a block's wires by their place in the list; the last wire
+ *    into an input, the first out of one), each by its ends and handles.
+ *  Not in it, not read: positions, a node's type and own fields (selected, measured), a wire's
+ *  id and own fields, the viewport. Not in it, and covered otherwise: the units carried (each
+ *  named by its hash in a node's data, and a canvas whose units the page lacks is never sent:
+ *  withUnits throws first); the modules and the printer itself, which are the build's
+ *  (compiler.ts forgets what is kept when another build answers).
+ *  A digest (flowDoc.ts's writingKey, 128 bits): two states alike by accident hand one the
+ *  other's code, in a save or a deploy too; the chance is about 1 in 2^128 a pair. */
+export function writtenState(name: string | null, doc: Printable, named: Record<string, string> | null): string {
+  const s = doc.server;
+  const settings = s === undefined ? null : [s.port, s.requirements?.optional ?? null, s.requirements?.limits ?? null, s.browsers ?? null, s.tags ?? null, s.taint ?? null, s.never_keep ?? null];
+  const rest = JSON.stringify([name || "", named, knownNames(), doc.names ?? null, settings]);
+  return writingKey(rest, doc.nodes as { id: string; data: unknown }[], doc.edges as Parameters<typeof writingKey>[2]);
 }
 
 /** The canvas with its composites' units, for the worker to print it by. */
