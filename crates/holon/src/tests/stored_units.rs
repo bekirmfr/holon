@@ -240,6 +240,50 @@ fn the_kinds_of_steps_of_a_loaded_closure_are_the_stores() {
     assert_eq!(loaded.kinds_of_steps(), crate::units::kinds_of_steps(&partial.store, root));
 }
 
+/// **Guards:** what a deployment keeps as its kinds of steps (`Deployment::kinds_of_steps`, shown
+/// as its `steps`) is what `units::kinds_of_steps` reads from the store for its unit: as a deploy
+/// keeps them (`deploy::deploy`, from the closure it loaded) and as a start keeps them again
+/// (`persist::load_one`), on every sample this server deploys.
+///
+/// **Why:** a later check compares a deployment's kinds of steps with another build's, flow by
+/// flow; a deploy or a start that kept none, or others, would pass every flow or none.
+///
+/// **Break:** have `deploy::deploy` keep `Vec::new()` for them (every deploy differs), or
+/// `persist::load_one` (every start differs).
+#[test]
+fn a_deployment_keeps_the_kinds_of_steps_its_unit_holds_deployed_and_started() {
+    let at = unique_temp_path("kinds-kept");
+    let state = test_state_at(Place::parse(&format!("{at}.deployments.json")));
+    let mut deployed = BTreeMap::new();
+    for sample in holon_author::samples::samples() {
+        let acknowledge = asked_for(&state, sample.name, sample.text);
+        if deploy_of(&state, sample.name, sample.text, &acknowledge).status_code == 200 {
+            let unit = parse_hash(&holon_author::agent::plan(sample.text).unwrap().unit).unwrap();
+            deployed.insert(sample.name.to_string(), crate::units::kinds_of_steps(&state.store, unit));
+        }
+    }
+    assert!(deployed.len() > 40, "only {} samples deployed", deployed.len());
+    let kept = |table: &BTreeMap<String, Deployment>| table.iter().filter(|(slug, _)| deployed.contains_key(*slug)).map(|(slug, dep)| (slug.clone(), dep.kinds_of_steps.clone())).collect::<BTreeMap<_, _>>();
+    assert_eq!(kept(&state.deployments.lock().unwrap()), deployed, "as deployed");
+    let listed = body_json(route(&state, &req("GET", "/deployments", vec![])));
+    let listed = listed["deployments"].as_array().unwrap();
+    assert_eq!(listed.iter().filter(|d| deployed.contains_key(d["slug"].as_str().unwrap_or_default())).count(), deployed.len(), "the list leaves one out");
+    for d in listed.iter().filter(|d| deployed.contains_key(d["slug"].as_str().unwrap_or_default())) {
+        let steps: Vec<String> = serde_json::from_value(d["steps"].clone()).unwrap();
+        assert_eq!(&steps, &deployed[d["slug"].as_str().unwrap()], "{}: as listed", d["slug"]);
+    }
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
+    let started = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    assert_eq!(kept(&started), deployed, "as a start loads them");
+    let path = state.deployments_path.at().unwrap().to_path_buf();
+    drop(started);
+    drop(state);
+    let _ = std::fs::remove_file(&path);
+    for folder in ["logs", "state", "arrivals"] {
+        let _ = std::fs::remove_dir_all(path.with_extension(folder));
+    }
+}
+
 /// A kind of damage to a file.
 type Damage = (&'static str, fn(&Path));
 
