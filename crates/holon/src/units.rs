@@ -99,16 +99,19 @@ impl Loaded {
     }
 }
 
-/// The kinds of step among `units`: each leaf by its catalog name, and `module` for a module,
-/// sorted, once each.
+/// The kind of step `unit` is: a leaf by its catalog name, `module` for a module, none for a
+/// composite.
+fn kind(unit: &Unit) -> Option<&str> {
+    match &unit.body {
+        UnitBody::Primitive { name } => Some(name),
+        UnitBody::Module { .. } => Some("module"),
+        UnitBody::Composite { .. } => None,
+    }
+}
+
+/// The kinds of step among `units`, sorted, once each.
 fn kinds<'a>(units: impl Iterator<Item = &'a Unit>) -> Vec<String> {
-    let kinds: std::collections::BTreeSet<&str> = units
-        .filter_map(|unit| match &unit.body {
-            UnitBody::Primitive { name } => Some(name.as_str()),
-            UnitBody::Module { .. } => Some("module"),
-            UnitBody::Composite { .. } => None,
-        })
-        .collect();
+    let kinds: std::collections::BTreeSet<&str> = units.filter_map(kind).collect();
     kinds.into_iter().map(String::from).collect()
 }
 
@@ -170,7 +173,8 @@ pub(crate) fn closure(store: &SharedStore, root: Hash) -> Result<Loaded, Closure
 /// refuses one of its units too (persist.rs). One whose closure loaded says them itself, without
 /// the store ([`Loaded::kinds_of_steps`]).
 pub(crate) fn kinds_of_steps(store: &SharedStore, root: Hash) -> Vec<String> {
-    let mut units = Vec::new();
+    // Each unit dropped once its kind is noted: one at a time in memory, not the closure.
+    let mut kinds = std::collections::BTreeSet::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut queue = vec![root];
     while let Some(h) = queue.pop() {
@@ -178,10 +182,12 @@ pub(crate) fn kinds_of_steps(store: &SharedStore, root: Hash) -> Vec<String> {
             continue;
         }
         let Ok(Some(unit)) = store.get(&h) else { continue };
+        if let Some(k) = kind(&unit) {
+            kinds.insert(k.to_string());
+        }
         queue.extend(holon_core::child_refs(&unit));
-        units.push(unit);
     }
-    kinds(units.iter())
+    kinds.into_iter().collect()
 }
 
 /// Walk and fetch `root`'s closure, taking each unit the cache already holds from memory and the

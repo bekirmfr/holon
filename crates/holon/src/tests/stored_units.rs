@@ -1,7 +1,8 @@
-//! What a deploy does with the units of its text in the storage folder: a unit already there is
-//! left as it is (`FileStore::put`), a deploy of a text deployed before writes no unit and reads
-//! none from disk (`deploy::deploy` takes its kinds of steps from the closure it loaded), and a
-//! unit file damaged on disk never ends in a deploy that says it worked for a flow that can't run.
+//! What a deploy does with the units of its text in the storage folder: a unit already there and
+//! whole is left as it is (`FileStore::put`), a deploy of a text deployed before writes no unit
+//! (`deploy::deploy` takes its kinds of steps from the closure it loaded), and a unit file
+//! damaged on disk is written again, or the deploy refused when it can't be: never a deploy that
+//! says it worked for a flow the storage folder doesn't hold whole.
 //!
 //! Measured on 2026-12-07: a flow of 2,238 units took about 115 s to deploy and 6 s to compile.
 //! Every deploy wrote each unit twice (the preview, then the deploy), each write synced on its
@@ -11,17 +12,27 @@
 
 use super::*;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// The server's own sealing, counting the unit files it seals (each about to be written) and the
-/// unit files it opens (each just read from disk).
+/// unit files it opens (each just read from disk); while `spoils` is set, each unit it seals is
+/// spoilt, as a disk that damages what it writes leaves it.
+#[derive(Default)]
 struct Counted {
-    inner: Arc<dyn holon_host::AtRest>,
+    inner: Option<Arc<dyn holon_host::AtRest>>,
     sealed: AtomicUsize,
     opened: AtomicUsize,
+    spoils: AtomicBool,
 }
 
 impl Counted {
+    fn new() -> Arc<Counted> {
+        Arc::new(Counted { inner: Some(crate::at_rest::store()), ..Counted::default() })
+    }
+    fn inner(&self) -> &dyn holon_host::AtRest {
+        self.inner.as_deref().unwrap()
+    }
+
     fn now(&self) -> (usize, usize) {
         (self.sealed.load(Ordering::SeqCst), self.opened.load(Ordering::SeqCst))
     }
@@ -31,23 +42,29 @@ impl holon_host::AtRest for Counted {
     fn seal(&self, role: &'static str, plain: &[u8]) -> std::io::Result<Vec<u8>> {
         if role == holon_host::role::UNIT {
             self.sealed.fetch_add(1, Ordering::SeqCst);
+            if self.spoils.load(Ordering::SeqCst) {
+                let mut sealed = self.inner().seal(role, plain)?;
+                let middle = sealed.len() / 2;
+                sealed[middle] ^= 0xff;
+                return Ok(sealed);
+            }
         }
-        self.inner.seal(role, plain)
+        self.inner().seal(role, plain)
     }
     fn open(&self, role: &'static str, sealed: &[u8]) -> std::io::Result<Vec<u8>> {
         if role == holon_host::role::UNIT {
             self.opened.fetch_add(1, Ordering::SeqCst);
         }
-        self.inner.open(role, sealed)
+        self.inner().open(role, sealed)
     }
     fn name(&self, hash: &Hash) -> String {
-        self.inner.name(hash)
+        self.inner().name(hash)
     }
     fn data_folder(&self, path: &Path) -> std::io::Result<()> {
-        self.inner.data_folder(path)
+        self.inner().data_folder(path)
     }
     fn failed(&self, path: &Path, e: std::io::Error) -> std::io::Error {
-        self.inner.failed(path, e)
+        self.inner().failed(path, e)
     }
 }
 
@@ -91,8 +108,9 @@ fn shape(unit: &Unit) -> (String, usize, usize, usize, usize) {
 /// when the text was deployed before. A unit's file gets its name only by a rename after its
 /// sync, and no sweep removes one, so a file under that name was written whole.
 ///
-/// **Break:** take the `exists` test out of `FileStore::put`: every unit is sealed and written
-/// again (the server's sealing never gives the same bytes twice), and the first unit fails here.
+/// **Break:** have `FileStore::put` write every unit (its first `get` taken as none): every unit
+/// is sealed and written again (the server's sealing never gives the same bytes twice), and the
+/// first unit fails here.
 #[test]
 fn a_unit_already_in_the_storage_folder_is_not_written_again() {
     let dir = unique_temp_path("stored-units");
@@ -135,22 +153,23 @@ fn asked_for(state: &AppState, slug: &str, text: &str) -> Vec<String> {
     serde_json::from_value(preview["needs_approval"].clone()).unwrap_or_default()
 }
 
-/// **Guards:** a deploy of a text whose units are in the storage folder writes no unit
-/// (`FileStore::put`), and reads none from disk once its closure is in memory: `deploy::deploy`
-/// takes its kinds of steps from the closure it loaded (`Loaded::kinds_of_steps`), not from the
-/// store again. The first deploy of a text reads each unit it wrote at most once.
+/// **Guards:** a deploy of a text whose units are in the storage folder writes no unit, and
+/// reads each from disk once for each time it puts it (`FileStore::put` checks a file there as
+/// the unit), and no more: once its closure is in memory, `deploy::deploy` takes its kinds of
+/// steps from it (`Loaded::kinds_of_steps`), not from the store again.
 ///
 /// **Why:** a repeat deploy costs the compile, not the store. On the flow measured, the store
-/// took about 100 s of a 115 s deploy: two passes of writes, a pass of reads for the closure and
-/// another for the kinds of steps.
+/// took about 100 s of a 115 s deploy: two passes of writes (synced unit by unit), a pass of
+/// reads for the closure and another for the kinds of steps. A read of a settled file is a tenth
+/// of a millisecond, a synced write ten.
 ///
-/// **Break:** take the `exists` test out of `FileStore::put` (the second round seals every unit
-/// and their files change); or have `deploy::deploy` call `units::kinds_of_steps(store, …)` again
-/// (the first round opens each unit twice, the second opens every unit).
+/// **Break:** have `FileStore::put` write a unit whose file is there and whole (the second round
+/// seals every unit, and their files change); or have `deploy::deploy` call
+/// `units::kinds_of_steps(store, …)` again (the second round reads each unit once more).
 #[test]
-fn a_repeat_deploy_writes_no_unit_and_reads_none_from_disk() {
+fn a_repeat_deploy_writes_no_unit_and_reads_each_once_a_put() {
     let dir = unique_temp_path("repeat-deploy");
-    let counted = Arc::new(Counted { inner: crate::at_rest::store(), sealed: AtomicUsize::new(0), opened: AtomicUsize::new(0) });
+    let counted = Counted::new();
     let state = test_state_with(store_at(&dir, Arc::clone(&counted) as Arc<dyn holon_host::AtRest>));
     // Room for every sample's closure: one let go of is read from disk again, rightly.
     state.store.3.set_budget(1 << 30);
@@ -163,25 +182,25 @@ fn a_repeat_deploy_writes_no_unit_and_reads_none_from_disk() {
     let mut asked: Vec<Vec<String>> = Vec::new();
     let mut deployed = 0;
     for sample in &samples {
-        let was = counted.now();
         let acknowledge = asked_for(&state, sample.name, sample.text);
         deployed += usize::from(deploy_of(&state, sample.name, sample.text, &acknowledge).status_code == 200);
         asked.push(acknowledge);
-        let (sealed, opened) = counted.now();
-        assert!(opened - was.1 <= sealed - was.0, "{}: its first deploy wrote {} units and read {} from disk: a unit was read more than once", sample.name, sealed - was.0, opened - was.1);
     }
     assert!(deployed * 2 > samples.len(), "only {deployed} of {} samples deployed: the repeat below shows little", samples.len());
     let (sealed, _) = counted.now();
     assert!(sealed > 100, "only {sealed} units written for the samples");
 
-    // The same again: nothing of the store's is written, nothing of it is read.
-    let (files, was) = (unit_files(&dir), counted.now());
+    // The same again: nothing of the store's is written, and each unit is read as each of the
+    // preview and the deploy puts it, no more.
+    let files = unit_files(&dir);
     assert_eq!(files.len(), sealed, "a unit written twice, or one not a file of its own");
     for (sample, acknowledge) in samples.iter().zip(&asked) {
+        let units = holon_author::agent::plan(sample.text).unwrap().units.len();
+        let was = counted.now();
         asked_for(&state, sample.name, sample.text);
         deploy_of(&state, sample.name, sample.text, acknowledge);
         let now = counted.now();
-        assert_eq!((now.0 - was.0, now.1 - was.1), (0, 0), "{}: deployed again, it wrote and read this many units", sample.name);
+        assert_eq!((now.0 - was.0, now.1 - was.1), (0, 2 * units), "{}: deployed again, it wrote and read this many of its {units} units", sample.name);
     }
     assert!(unit_files(&dir) == files, "deployed again, a unit's file was written again");
     println!("repeat deploys: {} samples, {deployed} deployed, {sealed} units written once", samples.len());
@@ -221,11 +240,6 @@ fn the_kinds_of_steps_of_a_loaded_closure_are_the_stores() {
     assert_eq!(loaded.kinds_of_steps(), crate::units::kinds_of_steps(&partial.store, root));
 }
 
-/// Whether a deploy that says it worked leaves the flow whole in the storage folder on the server
-/// that deployed it too, which holds its closure in memory: not until the owner chooses what a
-/// redeploy over a damaged file does (see the test below).
-const STORED_WHOLE_WHEREVER_DEPLOYED: bool = false;
-
 /// A kind of damage to a file.
 type Damage = (&'static str, fn(&Path));
 
@@ -244,31 +258,31 @@ const DAMAGES: &[Damage] = &[
     ("removed", |file| std::fs::remove_file(file).unwrap()),
 ];
 
-/// **Guards:** whatever a deploy does with a unit file damaged on disk (writes it again, or
-/// refuses and says why), it never answers that it deployed a flow that can't run. A deploy that
-/// says it worked has a flow that answers; and on a server started after the damage, which holds
-/// nothing of the flow in memory, the storage folder then holds the flow whole, so the next start
-/// runs it too: `deploy::deploy` loads the closure it deploys from disk there, each unit checked
-/// against its hash (`units::load_closure`), before it says so.
+/// **Guards:** a deploy over a unit file damaged on disk (bytes changed, cut short, emptied,
+/// removed) writes it again, and says it worked only with the flow whole in the storage folder,
+/// on the server that deployed it (which holds the flow in memory, and would run it on whatever
+/// the folder holds) as on one started after the damage (which reads it): `FileStore::put` reads
+/// a file there back and checks it as the unit, as any read does. And when the file written again
+/// still doesn't read back (a disk that damages what it writes), the deploy is refused, never
+/// answered as done; the server that deployed the flow runs on the version it holds, and the
+/// next start doesn't load it.
 ///
-/// **Why:** `FileStore::put` no longer writes a unit whose file is there, so a redeploy no longer
-/// mends a damaged one by the way. Each unit file of a flow is damaged each way, on the server
-/// that deployed it and on one started after the damage.
+/// **Why:** `put` doesn't write a unit whose file is there and whole: a redeploy no longer
+/// rewrites every unit, and so no longer mends a damaged one by the way. The owner's rule: check
+/// and mend; if it fails again, stop and say so.
 ///
-/// Not held yet, and the owner's to choose: the server that deployed the flow holds its closure in
-/// memory, so its redeploy over a damaged file says it worked, the flow goes on answering, and the
-/// file stays damaged until the next start pauses the flow and says so. Whichever is chosen (the
-/// deploy refuses, or writes the file again), `STORED_WHOLE_WHEREVER_DEPLOYED` becomes true.
-///
-/// **Break:** have `deploy::compiled` keep the closure of the units it just compiled in the flow
-/// cache, without reading them back: a server started on a damaged file says it deployed, from
-/// memory, a flow its storage folder doesn't hold.
+/// **Break:** have `FileStore::put` take a file there as whole without reading it (`path.exists()`
+/// for its first `get`): on the server that deployed it, a deploy over a damaged file says it
+/// worked and the file stays damaged. Or take its read after the write out: with writes spoilt,
+/// the deploy says it worked.
 #[test]
-fn a_deploy_over_a_damaged_unit_file_never_says_it_worked_for_a_flow_that_cannot_run() {
+fn a_deploy_over_a_damaged_unit_file_mends_it_or_says_it_cannot() {
     let dir = unique_temp_path("damaged-units");
     let text = "import { flow, route } from \"holon\"\n\nflow(\"mended\", { port: 8197 })\n\nroute.get(\"/hit/:name\", (req) => [req.params.name, \"hit\"].map((w) => w.toUpperCase()).join(\" \"))\n";
     let runs = |state: &AppState| data_call(state, "mended", "GET", "/hit/ann", "");
-    let state = test_state_with(store_at(&dir, crate::at_rest::store()));
+    let counted = Counted::new();
+    let server_on = || test_state_with(store_at(&dir, Arc::clone(&counted) as Arc<dyn holon_host::AtRest>));
+    let state = server_on();
     let acknowledge = asked_for(&state, "mended", text);
     assert_eq!(deploy_of(&state, "mended", text, &acknowledge).status_code, 200);
     let healthy = runs(&state);
@@ -277,10 +291,15 @@ fn a_deploy_over_a_damaged_unit_file_never_says_it_worked_for_a_flow_that_cannot
     let plan = holon_author::agent::plan(text).unwrap();
     let root = parse_hash(&plan.unit).unwrap();
     let units: Vec<Hash> = plan.units.iter().map(|bytes| hash_unit(&decode_preimage(bytes).unwrap()).unwrap()).collect();
+    // What the next start finds: the flow whole in the storage folder, read and checked unit by unit.
+    let whole_on_disk = || {
+        let next = server_on();
+        closure(&next.store, root).is_ok_and(|loaded| units.iter().all(|u| loaded.resolve(u).is_some()))
+    };
     let files: Vec<PathBuf> = unit_files(&dir).into_keys().collect();
     assert_eq!(files.len(), units.len(), "the storage folder holds the flow's units, and no other");
     assert!(files.len() >= 5, "a flow of {} units", files.len());
-    let (mut refused, mut worked) = (0, 0);
+    let mut rows = 0;
     for file in &files {
         let whole = std::fs::read(file).unwrap();
         for (what, damage) in DAMAGES {
@@ -288,7 +307,7 @@ fn a_deploy_over_a_damaged_unit_file_never_says_it_worked_for_a_flow_that_cannot
                 damage(file);
                 let fresh;
                 let server = if started_after {
-                    fresh = test_state_with(store_at(&dir, crate::at_rest::store()));
+                    fresh = server_on();
                     &fresh
                 } else {
                     &state
@@ -296,23 +315,31 @@ fn a_deploy_over_a_damaged_unit_file_never_says_it_worked_for_a_flow_that_cannot
                 let row = format!("a unit's file {what}, on the server {}", if started_after { "started after it" } else { "that deployed it" });
                 let answer = deploy_of(server, "mended", text, &acknowledge);
                 let (status, said) = (answer.status_code, String::from_utf8_lossy(&body_bytes(answer)).into_owned());
-                if status == 200 {
+                assert_eq!(status, 200, "{row}: not mended: {said}");
+                let ran = runs(server);
+                assert_eq!((ran.0, ran.1.as_str()), (200, "ANN HIT"), "{row}: the deploy said it worked, and the flow doesn't run");
+                assert!(whole_on_disk(), "{row}: the deploy said it worked, and the storage folder doesn't hold the flow whole: the next start pauses it");
+                rows += 1;
+
+                // The same damage, with what is written again spoilt: refused, and saying so.
+                damage(file);
+                counted.spoils.store(true, Ordering::SeqCst);
+                let answer = deploy_of(server, "mended", text, &acknowledge);
+                counted.spoils.store(false, Ordering::SeqCst);
+                let (status, said) = (answer.status_code, String::from_utf8_lossy(&body_bytes(answer)).into_owned());
+                assert!(status >= 400 && !said.trim().is_empty(), "{row}, written again damaged: answered {status} {said:?}");
+                assert!(!whole_on_disk(), "{row}, written again damaged: the next start would load it");
+                if !started_after {
                     let ran = runs(server);
-                    assert_eq!((ran.0, ran.1.as_str()), (200, "ANN HIT"), "{row}: the deploy said it worked ({said}), and the flow doesn't run");
-                    if started_after || STORED_WHOLE_WHEREVER_DEPLOYED {
-                        let next = test_state_with(store_at(&dir, crate::at_rest::store()));
-                        let stored = closure(&next.store, root).map(|loaded| units.iter().all(|u| loaded.resolve(u).is_some()));
-                        assert!(matches!(stored, Ok(true)), "{row}: the deploy said it worked, and the storage folder doesn't hold the flow: the next start pauses it");
-                    }
-                    worked += 1;
-                } else {
-                    assert!(status >= 400 && !said.trim().is_empty(), "{row}: answered {status} {said:?}");
-                    refused += 1;
+                    assert_eq!((ran.0, ran.1.as_str()), (200, "ANN HIT"), "{row}, written again damaged: the version it ran is no longer running");
+                }
+                if *what == "bytes changed" && file == &files[0] {
+                    println!("refused when a mend fails, {}: {status} {said}", if started_after { "a server started after" } else { "the server that deployed it" });
                 }
                 std::fs::write(file, &whole).unwrap();
             }
         }
     }
-    println!("damaged unit files: {worked} deploys worked and ran, {refused} were refused");
+    assert_eq!(rows, files.len() * DAMAGES.len() * 2);
     let _ = std::fs::remove_dir_all(&dir);
 }

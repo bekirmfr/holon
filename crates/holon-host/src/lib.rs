@@ -432,7 +432,8 @@ impl std::fmt::Debug for StoreError {
 /// shared by several snapshots is stored once.
 pub trait Store {
     /// Persist `unit`; returns the hash it is filed under (its identity). Storing a unit that is
-    /// already there is a no-op.
+    /// already there, and reads back as itself, is a no-op; one stored damaged is stored again,
+    /// and an error if it still doesn't read back.
     fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError>;
     /// Fetch the unit filed under `key`. `Ok(None)` if absent; `Err(Corrupt)` if
     /// the stored bytes do not hash to `key`.
@@ -1057,14 +1058,22 @@ impl Store for FileStore {
         let path = self.path(&key);
         let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
         self.at_rest.data_folder(&path).map_err(failed)?;
-        // Content-addressed, as a value is: a file there under this name holds this very unit (a
-        // read verifies it). It got the name only by a rename after its sync, and no sweep removes
-        // a unit, so it was written whole. Not written again: a deploy puts every unit of its
-        // text, each write synced on its own, and most are there already. A file damaged since is
-        // left as it is, for the read that finds it to say so.
-        if !path.exists() {
+        // A file there is read and checked as this unit, as any read checks it: one that checks
+        // is left (a deploy puts every unit of its text, each write synced on its own, and most
+        // are there already; a read of a settled file costs a tenth of a millisecond, a write ten).
+        // One that doesn't (changed, cut short, emptied since), or none, is written, and read back
+        // once: still not this unit, the put fails, so no deploy says it worked over a unit the
+        // storage folder doesn't hold whole. Without that, a server holding the flow in memory
+        // would run it on, and the next start find the file damaged or gone.
+        if !matches!(self.get(&key), Ok(Some(_))) {
             let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
             write_atomically(&path, &sealed).map_err(failed)?;
+            // The read's own error (passed through `failed` there), or none at all.
+            match self.get(&key) {
+                Ok(Some(_)) => {}
+                Err(e) => return Err(e),
+                Ok(None) => return Err(failed(io::Error::other("written, it isn't there"))),
+            }
         }
         Ok(key)
     }
