@@ -432,6 +432,8 @@ pub(crate) fn compiled(store: &SharedStore, mut body: DeployRequestBody) -> Resu
         let unit = holon_core::decode_preimage(bytes).map_err(|e| err(500, format!("the text's units don't read back: {e:?}")))?;
         put.put(&unit).map_err(|e| err(500, format!("store error: {e:?}")))?;
     }
+    // Their names made durable once, whether each put wrote its file or found it there.
+    put.sync().map_err(|e| err(500, format!("store error: {e:?}")))?;
     if !body.unit.is_empty() && body.unit != plan.unit {
         let ours = env!("CARGO_PKG_VERSION");
         return Err(err(

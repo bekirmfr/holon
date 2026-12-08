@@ -53,7 +53,7 @@ pub(crate) fn handle_post_unit(store: &SharedStore, request: &Request) -> Respon
         Err(e) => return err(400, format!("not a valid unit preimage: {e:?}")),
     };
     let mut store = store.clone();
-    match store.put(&unit) {
+    match store.put(&unit).and_then(|hash| store.sync().map(|()| hash)) {
         Ok(hash) => Response::json(&HashBody { hash: to_hex(&hash) }),
         Err(e) => err(500, format!("store error: {e:?}")),
     }

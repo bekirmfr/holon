@@ -316,6 +316,9 @@ impl Store for SharedStore {
     fn journal_settle(&self) -> Option<holon_host::journal::Settle> {
         self.0.lock().unwrap().journal_settle()
     }
+    fn sync(&mut self) -> Result<(), StoreError> {
+        self.0.lock().unwrap().sync()
+    }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         // A value is its hash's forever, so one read from disk once is the same one kept.
         if let Some(value) = self.4.get(key) {

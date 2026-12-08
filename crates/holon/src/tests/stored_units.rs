@@ -14,14 +14,16 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-/// The server's own sealing, counting the unit files it seals (each about to be written) and the
-/// unit files it opens (each just read from disk); while `spoils` is set, each unit it seals is
-/// spoilt, as a disk that damages what it writes leaves it.
+/// The server's own sealing, counting the unit files it seals (each about to be written), the
+/// unit files it opens (each just read from disk), and the folders the store is about to sync
+/// (the one path it asks about that is a folder); while `spoils` is set, each unit it seals is
+/// spoilt.
 #[derive(Default)]
 struct Counted {
     inner: Option<Arc<dyn holon_host::AtRest>>,
     sealed: AtomicUsize,
     opened: AtomicUsize,
+    synced: AtomicUsize,
     spoils: AtomicBool,
 }
 
@@ -61,6 +63,9 @@ impl holon_host::AtRest for Counted {
         self.inner().name(hash)
     }
     fn data_folder(&self, path: &Path) -> std::io::Result<()> {
+        if path.is_dir() {
+            self.synced.fetch_add(1, Ordering::SeqCst);
+        }
         self.inner().data_folder(path)
     }
     fn failed(&self, path: &Path, e: std::io::Error) -> std::io::Error {
@@ -156,7 +161,9 @@ fn asked_for(state: &AppState, slug: &str, text: &str) -> Vec<String> {
 /// **Guards:** a deploy of a text whose units are in the storage folder writes no unit, and
 /// reads each from disk once for each time it puts it (`FileStore::put` checks a file there as
 /// the unit), and no more: once its closure is in memory, `deploy::deploy` takes its kinds of
-/// steps from it (`Loaded::kinds_of_steps`), not from the store again.
+/// steps from it (`Loaded::kinds_of_steps`), not from the store again. And having written
+/// nothing, it still syncs the store's folder, once for each pass of puts (`deploy::compiled`,
+/// `Store::sync`): the names of units a put found there are made durable before it says so.
 ///
 /// **Why:** a repeat deploy costs the compile, not the store. On the flow measured, the store
 /// took about 100 s of a 115 s deploy: two passes of writes (synced unit by unit), a pass of
@@ -165,7 +172,8 @@ fn asked_for(state: &AppState, slug: &str, text: &str) -> Vec<String> {
 ///
 /// **Break:** have `FileStore::put` write a unit whose file is there and whole (the second round
 /// seals every unit, and their files change); or have `deploy::deploy` call
-/// `units::kinds_of_steps(store, …)` again (the second round reads each unit once more).
+/// `units::kinds_of_steps(store, …)` again (the second round reads each unit once more); or take
+/// the `sync` out of `deploy::compiled` (the second round syncs no folder).
 #[test]
 fn a_repeat_deploy_writes_no_unit_and_reads_each_once_a_put() {
     let dir = unique_temp_path("repeat-deploy");
@@ -196,11 +204,12 @@ fn a_repeat_deploy_writes_no_unit_and_reads_each_once_a_put() {
     assert_eq!(files.len(), sealed, "a unit written twice, or one not a file of its own");
     for (sample, acknowledge) in samples.iter().zip(&asked) {
         let units = holon_author::agent::plan(sample.text).unwrap().units.len();
-        let was = counted.now();
+        let (was, synced) = (counted.now(), counted.synced.load(Ordering::SeqCst));
         asked_for(&state, sample.name, sample.text);
         deploy_of(&state, sample.name, sample.text, acknowledge);
         let now = counted.now();
         assert_eq!((now.0 - was.0, now.1 - was.1), (0, 2 * units), "{}: deployed again, it wrote and read this many of its {units} units", sample.name);
+        assert_eq!(counted.synced.load(Ordering::SeqCst) - synced, 2, "{}: deployed again, it synced the store's folder this many times (once for the preview's puts, once for the deploy's)", sample.name);
     }
     assert!(unit_files(&dir) == files, "deployed again, a unit's file was written again");
     println!("repeat deploys: {} samples, {deployed} deployed, {sealed} units written once", samples.len());

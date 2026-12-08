@@ -469,6 +469,15 @@ pub trait Store {
     fn write_back(&mut self) -> Result<usize, StoreError> {
         Ok(0)
     }
+    /// Make the names of the units put so far last a power loss: what a caller of `put` asks once
+    /// it has put what it puts (a deploy, its text's units), before it says they are stored. A
+    /// put that writes a file syncs its folder itself; one that finds the file there doesn't, and
+    /// a file read whole may have a name not yet made durable (its put's folder sync failed, or
+    /// the process ended between its rename and that sync). Nothing to do where nothing is kept
+    /// on disk.
+    fn sync(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// A value's canonical bytes and its content hash.
@@ -1087,6 +1096,12 @@ impl Store for FileStore {
         };
         // Opened, then checked against its hash as ever.
         decode_verified(key, &self.at_rest.open(role::UNIT, &bytes).map_err(failed)?).map(Some)
+    }
+    fn sync(&mut self) -> Result<(), StoreError> {
+        // One folder sync for every unit put before it: one a unit would cost a deploy a sync for
+        // each of its units again (a no-op on Windows, where NTFS journals the rename).
+        let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&self.root, e));
+        self.at_rest.data_folder(&self.root).and_then(|()| sync_dir(&self.root)).map_err(failed)
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
         self.written_back()?;
