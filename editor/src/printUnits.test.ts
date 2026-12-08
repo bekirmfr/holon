@@ -14,6 +14,7 @@
 // edit when compiles run in the background.
 
 import { readFileSync } from "node:fs";
+import { printed } from "./printed";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Evaluator, initSync } from "../wasm/holon_wasm.js";
@@ -33,7 +34,7 @@ function writtenByAWorker(name: string, sent: Sent): string {
   try {
     for (const hex of sent.units ?? []) ev.insert(fromHex(hex));
     for (const m of sent.modules ?? []) ev.insert_module(m.engine, m.params);
-    return ev.print_holon(name, sent, knownNames(), undefined);
+    return printed(ev, name, sent, knownNames(), undefined, false);
   } finally {
     ev.free();
   }

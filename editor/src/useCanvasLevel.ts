@@ -108,7 +108,7 @@ export function useCanvasLevel({
   const [printedFor, setPrintedFor] = useState<{ key: string; text: string | null } | null>(null);
   useEffect(() => {
     if (!printing) return;
-    const h = printLater(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, undefined, { flow: flow.name, by: "statements view" });
+    const h = printLater(flow.name, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, { flow: flow.name, by: "statements view" });
     let on = true;
     when(
       h,

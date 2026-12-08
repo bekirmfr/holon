@@ -1215,21 +1215,24 @@ impl Evaluator {
     /// A flow document as its TypeScript text (holon-author's lang/print.rs). Its units are
     /// inserted here; `names` names the composites the document doesn't; `bindings` (optional)
     /// names top-level nodes, by id, so a text imported and exported keeps its names.
-    pub fn print_holon(&mut self, name: Option<String>, doc: JsValue, names: JsValue, bindings: JsValue) -> Result<String, JsError> {
+    ///
+    /// Answers `{ok: true, text}`, with `lines` when asked (the line each top-level node is
+    /// written on, 1-based, by node id: what view mode shows beside a selected node), or
+    /// `{ok: false, refused}`: the printer's own refusal of this document, the same every time
+    /// this build is given it, which the editor keeps under the document's key. What can't be
+    /// read (the document, the names, the bindings) is thrown instead: it says nothing of the
+    /// flow, and the bridge reads strictly fields the printer doesn't (a node's position, the
+    /// viewport), so it is never kept.
+    pub fn print_holon(&mut self, name: Option<String>, doc: JsValue, names: JsValue, bindings: JsValue, lines: bool) -> Result<JsValue, JsError> {
         let doc: FlowDocument = from_js(doc, "document")?;
         let names: Names = from_js(names, "names")?;
         let bindings = bindings_from(bindings)?;
-        lang::print(name.as_deref(), &doc, &mut self.resolver, &names, &bindings).map_err(|e| JsError::new(&e))
-    }
-
-    /// [`Self::print_holon`], with the line each top-level node is written on: `{text, lines}`,
-    /// `lines` by node id (1-based). What view mode shows beside a selected node.
-    pub fn print_holon_lines(&mut self, name: Option<String>, doc: JsValue, names: JsValue, bindings: JsValue) -> Result<JsValue, JsError> {
-        let doc: FlowDocument = from_js(doc, "document")?;
-        let names: Names = from_js(names, "names")?;
-        let bindings = bindings_from(bindings)?;
-        let (text, lines) = lang::print::print_lines(name.as_deref(), &doc, &mut self.resolver, &names, &bindings).map_err(|e| JsError::new(&e))?;
-        to_js(&serde_json::json!({ "text": text, "lines": lines }))
+        let said = match lang::print::print_lines(name.as_deref(), &doc, &mut self.resolver, &names, &bindings) {
+            Ok((text, at)) if lines => serde_json::json!({ "ok": true, "text": text, "lines": at }),
+            Ok((text, _)) => serde_json::json!({ "ok": true, "text": text }),
+            Err(refused) => serde_json::json!({ "ok": false, "refused": refused }),
+        };
+        to_js(&said)
     }
 }
 

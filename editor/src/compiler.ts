@@ -40,6 +40,7 @@
 // before, and `done` handles let callers go on in the same tick.
 
 import { estimateHeight, tidyPositions, type TidyNode } from "./canvasTidy";
+import { isVerdict } from "./printed";
 import { check_text, compile_checked, compile_steps, compiler_version, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_usage } from "../wasm/holon_wasm.js";
 import type { WorkerAsk, WorkerSaid } from "./compileWorker";
 import { predictMs, recordMs } from "./compileTimes";
@@ -538,7 +539,9 @@ function asked<T>(lane: LaneName, ask: WorkerAsk, key: string | null, size: numb
       else if (key !== null) keep(key, value, size, { op: ask.op, flow: opts.flow ?? null, text: textOf(ask) });
       return doneWith(value);
     } catch (e) {
-      return failedWith<T>(e instanceof Error && e.constructor === Error ? new Refused(e.message, true) : e);
+      // A refusal said here, as the worker's would be: kept only when it is the printer's
+      // verdict (printed.ts marks it), as compileWorker.ts says it.
+      return failedWith<T>(e instanceof Error && e.constructor === Error ? new Refused(e.message, isVerdict(e)) : e);
     }
   }
   let job = key === null ? undefined : inflight.get(key);

@@ -12,6 +12,7 @@ import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
 import { sameGraph, type Graph } from "./textSync";
+import { printed } from "./printed";
 
 /** A text that can't be read or built, and where (1-based line and column) it says why. */
 export class HolonTextError extends Error {
@@ -155,19 +156,18 @@ export function printedNameKept(name: string | null, text: string | null): strin
 
 /** {@link printHolon}, written off the page's thread (compiler.ts). The worker has no units of
  *  its own: the canvas's composites' go with it, as a save carries them. */
-export function printLater(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>, asked: Asked = {}): Handle<string> {
+export function printLater(name: string | null, doc: Printable, ev: Evaluator, asked: Asked = {}): Handle<string> {
   // One writing per canvas state, whoever asks: the text is the one written with its lines
-  // (print.rs's `print` is `print_lines`'s text), so both askers share it.
-  if (!bindings) return mapped(printLinesLater(name, doc, ev, asked), (said) => said.text);
-  restoreDocument(doc, ev);
-  const named = Object.fromEntries(bindings);
-  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), named, () => ev.print_holon(name ?? undefined, doc, knownNames(), named), { ...asked, state: writtenState(name, doc, named) });
+  // (print.rs's `print` is `print_lines`'s text), so both kinds of asker share it, and a state
+  // takes one of the kept places, not two. No asker gives node names (bindings) any more.
+  return mapped(printLinesLater(name, doc, ev, asked), (said) => said.text);
 }
 
 /** The key a writing of a canvas is kept and shared under: everything the printer reads, and
  *  nothing else (traced 2026-12-08 through print.rs's print_lines, read_back, same_actions,
  *  same_flow, routes.rs and flow.rs):
- *  - the flow's name (none and "" alike), the node names given, the names known on the page;
+ *  - the flow's name (none and "" alike), the names known on the page (no node names are given:
+ *    every writing is asked without them, printLinesLater);
  *  - the document's names of holons (merged into the known ones: text.rs's restore);
  *  - of the settings: the port, the optional consents, the limits, browsers, tags, taint and
  *    never_keep. All of `limits` (the printer reads most of them; its list is the server's
@@ -182,12 +182,12 @@ export function printLater(name: string | null, doc: Printable, ev: Evaluator, b
  *  named by its hash in a node's data, and a canvas whose units the page lacks is never sent:
  *  withUnits throws first); the modules and the printer itself, which are the build's
  *  (compiler.ts forgets what is kept when another build answers).
- *  A digest (flowDoc.ts's writingKey, 128 bits): two states alike by accident hand one the
- *  other's code, in a save or a deploy too; the chance is about 1 in 2^128 a pair. */
-export function writtenState(name: string | null, doc: Printable, named: Record<string, string> | null): string {
+ *  A digest (flowDoc.ts's writingKey, 128 bits): two states with one key hand one the other's
+ *  code, in a save or a deploy too (flowDoc.ts's digest128 says how likely). */
+export function writtenState(name: string | null, doc: Printable): string {
   const s = doc.server;
   const settings = s === undefined ? null : [s.port, s.requirements?.optional ?? null, s.requirements?.limits ?? null, s.browsers ?? null, s.tags ?? null, s.taint ?? null, s.never_keep ?? null];
-  const rest = JSON.stringify([name || "", named, knownNames(), doc.names ?? null, settings]);
+  const rest = JSON.stringify([name || "", knownNames(), doc.names ?? null, settings]);
   return writingKey(rest, doc.nodes as { id: string; data: unknown }[], doc.edges as Parameters<typeof writingKey>[2]);
 }
 
@@ -207,7 +207,7 @@ export function withUnits(doc: Printable, ev: Evaluator): unknown {
 /** {@link printHolonLines}, written off the page's thread. */
 export function printLinesLater(name: string | null, doc: Printable, ev: Evaluator, asked: Asked = {}): Handle<{ text: string; lines: Record<string, number> }> {
   restoreDocument(doc, ev);
-  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), null, () => ev.print_holon_lines(name ?? undefined, doc, knownNames(), undefined) as { text: string; lines: Record<string, number> }, { ...asked, lines: true, state: writtenState(name, doc, null) });
+  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), null, () => printed(ev, name, doc, knownNames(), undefined, true), { ...asked, lines: true, state: writtenState(name, doc) });
 }
 
 /** A flow document as its text: its settings, its holons (each with its boundary given, so it
@@ -216,15 +216,15 @@ export function printLinesLater(name: string | null, doc: Printable, ev: Evaluat
  *  imported and exported keeps its names. */
 export function printHolon(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>): string {
   restoreDocument(doc, ev);
-  return ev.print_holon(name ?? undefined, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined);
+  return printed(ev, name, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined, false);
 }
 
 /** `printHolon`, and the line (1-based) each top-level node is written on, by id: an inline
  *  node's is its consumer's statement, a route's request node's is the route header. */
 export function printHolonLines(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>): { text: string; lines: Map<string, number> } {
   restoreDocument(doc, ev);
-  const printed: { text: string; lines: Record<string, number> } = ev.print_holon_lines(name ?? undefined, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined);
-  return { text: printed.text, lines: new Map(Object.entries(printed.lines)) };
+  const said = printed(ev, name, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined, true);
+  return { text: said.text, lines: new Map(Object.entries(said.lines)) };
 }
 
 /** The line of `nodeId` in the flow's text, and the text of that line, for the Inspector: null

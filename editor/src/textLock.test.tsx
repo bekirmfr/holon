@@ -23,6 +23,7 @@
 // the steps of a text the compiler then refuses.
 
 import { readFileSync } from "node:fs";
+import { isVerdict, printed } from "./printed";
 import { join } from "node:path";
 import { act, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -78,7 +79,7 @@ function answerOf(ask: WorkerAsk): unknown {
   if (ask.op === "print") {
     const ev = new Evaluator();
     try {
-      return ask.lines ? ev.print_holon_lines(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined) : ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
+      return ask.lines ? printed(ev, ask.name, JSON.parse(ask.doc), ask.names, ask.bindings, true) : printed(ev, ask.name, JSON.parse(ask.doc), ask.names, ask.bindings, false);
     } finally {
       ev.free();
     }
@@ -97,7 +98,7 @@ async function answer(op: WorkerAsk["op"]): Promise<boolean> {
       try {
         w.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: "one" } });
       } catch (e) {
-        w.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: "one", verdict: m.ask.op === "print" && e instanceof Error && e.constructor === Error } });
+        w.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: "one", verdict: isVerdict(e) } });
       }
       done = true;
     }

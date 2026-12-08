@@ -6,6 +6,7 @@
 import { hashesIn, unitsToCarry } from "./carriedUnits";
 import { tidyPositions } from "./canvasTidy";
 import type { CheckInput, Compiled, CompileInput } from "./compiler";
+import { isVerdict, printed } from "./printed";
 import { buildOf } from "./wasmBuild";
 import init, {
   Evaluator,
@@ -146,17 +147,9 @@ function answer(ask: WorkerAsk): { value: unknown; transfer?: Transferable[] } {
             // The same.
           }
         }
-        try {
-          if (ask.lines) return { value: ev.print_holon_lines(ask.name ?? undefined, doc, ask.names, ask.bindings ?? undefined) };
-          return { value: ev.print_holon(ask.name ?? undefined, doc, ask.names, ask.bindings ?? undefined) };
-        } catch (e) {
-          // The printer's refusal of this canvas: an Error the bridge makes of its words (a
-          // JsError), the same each time this build is given this canvas, so the page may keep
-          // it (compiler.ts). Anything else thrown (a trap, a RangeError, the document not read)
-          // is not a verdict on the canvas.
-          if (e instanceof Error && e.constructor === Error) throw Object.assign(e, { verdict: true });
-          throw e;
-        }
+        // The printer's refusal comes back as one, marked as its verdict (printed.ts); what
+        // the bridge could not read, a trap, a document that is not JSON are thrown unmarked.
+        return { value: ask.lines ? printed(ev, ask.name, doc, ask.names, ask.bindings, true) : printed(ev, ask.name, doc, ask.names, ask.bindings, false) };
       } finally {
         ev.free();
       }
@@ -250,7 +243,7 @@ scope.onmessage = async (e) => {
   } catch (err) {
     // A trap (out of memory, a panic) leaves the instance as it fell: the page starts another.
     const fatal = err instanceof WebAssembly.RuntimeError;
-    const verdict = !fatal && (err as { verdict?: unknown } | null)?.verdict === true;
+    const verdict = !fatal && isVerdict(err);
     scope.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err), ms: performance.now() - from, fatal, build, ...(verdict ? { verdict } : {}) } satisfies WorkerSaid);
   }
 };

@@ -24,6 +24,7 @@
 // proposed from the editor, or a person edits steps the compiler does not stand behind.
 
 import { readFileSync } from "node:fs";
+import { isVerdict, printed } from "./printed";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Evaluator, check_text, compile_checked, compile_steps, compile_text, compiler_version, initSync, kept_layout_from, make_room } from "../wasm/holon_wasm.js";
@@ -32,7 +33,7 @@ import * as here from "./compiler";
 import type { CompileInput, Compiled, CompiledOk } from "./compiler";
 import type { FlowDocument } from "./server";
 import { buildSample, samples } from "./samples";
-import { knownNames } from "./docUnits";
+import { knownNames, rememberName } from "./docUnits";
 import { writtenState } from "./holonText";
 
 const WASM = readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"));
@@ -185,7 +186,7 @@ class FakeWorker {
     try {
       this.onmessage?.({ data: { id: m.id, ok: true, value: answerOf(m.ask), ms: 1, build: FakeWorker.build } });
     } catch (e) {
-      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: FakeWorker.build, verdict: m.ask.op === "print" && e instanceof Error && e.constructor === Error } });
+      this.onmessage?.({ data: { id: m.id, ok: false, error: e instanceof Error ? e.message : String(e), ms: 1, build: FakeWorker.build, verdict: isVerdict(e) } });
     }
     return true;
   }
@@ -202,7 +203,7 @@ function answerOf(ask: WorkerAsk): unknown {
   if (ask.op === "print") {
     const ev = new Evaluator();
     try {
-      return ask.lines ? ev.print_holon_lines(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined) : ev.print_holon(ask.name ?? undefined, JSON.parse(ask.doc), ask.names, ask.bindings ?? undefined);
+      return ask.lines ? printed(ev, ask.name, JSON.parse(ask.doc), ask.names, ask.bindings, true) : printed(ev, ask.name, JSON.parse(ask.doc), ask.names, ask.bindings, false);
     } finally {
       ev.free();
     }
@@ -518,7 +519,7 @@ describe("with a worker: a graph is written as code once per state, and its fact
     const movedTo = (d: Doc): Doc => ({ ...d, nodes: d.nodes.map((n) => ({ ...n, position: { x: n.position.x + 300, y: n.position.y + 90 } })) });
     const BY = ["code pane", "statements view", "save", "deploy", "code pane: what the graph stood for"];
     /** The i-th asker: every third wants the lines too (the Inspector), the others the text. */
-    const ask = (d: Doc, i: number) => (i % 3 === 2 ? printLinesLater("hello-api", d as never, ev, { by: "inspector: the node's line" }) : printLater("hello-api", d as never, ev, undefined, { by: BY[i % BY.length] }));
+    const ask = (d: Doc, i: number) => (i % 3 === 2 ? printLinesLater("hello-api", d as never, ev, { by: "inspector: the node's line" }) : printLater("hello-api", d as never, ev, { by: BY[i % BY.length] }));
     const textOf = (v: unknown) => (typeof v === "string" ? v : (v as { text: string }).text);
     const facts = () => compiler.requestFacts(() => ({}), "8101", [[], [], []], () => ({}), { by: "graph facts" });
     return { compiler, ev, doc, changed, movedTo, ask, textOf, facts };
@@ -576,7 +577,7 @@ describe("with a worker: a graph is written as code once per state, and its fact
       .map((gone) => ({ ...doc, nodes: doc.nodes.filter((n) => n !== gone), edges: (doc.edges as { source: string; target: string }[]).filter((e) => e.source !== gone.id && e.target !== gone.id) }))
       .find((d) => {
         try {
-          ev.print_holon("hello-api", d, {}, undefined);
+          printed(ev, "hello-api", d, {}, undefined, false);
           return false;
         } catch {
           return true;
@@ -763,12 +764,15 @@ describe("with a worker: a graph is written as code once per state, and its fact
 // canvas's code). Over every sample, as built and changed in the ways a canvas changes without
 // its code meaning another thing or with it: its node list or wire list in another order (a
 // paste, an undo, a group, code moved in the pane), its nodes moved, the canvas's own fields on
-// nodes and wires (selected, measured), another port, another flow name, its names of holons.
+// nodes and wires (selected, measured), another flow name, its names of holons, the names known
+// on the page, and each part of the settings the printer reads (port, tags, taint, never_keep,
+// browsers, limits, optional consents), each changed alone.
 // Each canvas is written by the printer itself, here; every pair with one key must agree.
 // If it fails: the key leaves out something the printer reads, and an asker can be handed the
 // code of another canvas.
 describe("a writing's key: the same key, the same code", () => {
-  type D = { nodes: { id: string; position: { x: number; y: number }; [k: string]: unknown }[]; edges: Record<string, unknown>[]; server?: { port: string }; names?: Record<string, string> };
+  type Req = { limits?: Record<string, number>; optional?: string[] };
+  type D = { nodes: { id: string; position: { x: number; y: number }; data: { body?: { hash?: string } }; [k: string]: unknown }[]; edges: Record<string, unknown>[]; server?: { port: string; requirements?: Req; tags?: string[]; taint?: string[]; never_keep?: string[]; browsers?: string }; names?: Record<string, string> };
   it("over every sample and the ways its canvas changes", { timeout: 4 * LONG }, async () => {
     const ev = new Evaluator();
     const wrong: string[] = [];
@@ -778,7 +782,13 @@ describe("a writing's key: the same key, the same code", () => {
       await new Promise((r) => setImmediate(r));
       const doc = buildSample(s, ev) as unknown as D;
       const moved = (d: D): D => ({ ...d, nodes: d.nodes.map((n) => ({ ...n, position: { x: n.position.x + 300, y: n.position.y + 90 } })) });
-      const variants: [string, string, D][] = [
+      const server = doc.server ?? { port: "8080" };
+      const req = server.requirements ?? {};
+      const settings = (to: Partial<NonNullable<D["server"]>>): D => ({ ...doc, server: { ...server, ...to } });
+      // A holon placed in it, by its hash: named otherwise on the page (the last variant: the
+      // name stays remembered, and no later sample places the same holon).
+      const placed = doc.nodes.map((n) => n.data.body?.hash).find((h): h is string => typeof h === "string");
+      const variants: [string, string, D, (() => void)?][] = [
         ["as built", s.name, doc],
         ["nodes in the other order", s.name, { ...doc, nodes: [...doc.nodes].reverse() }],
         ["wires in the other order", s.name, { ...doc, edges: [...doc.edges].reverse() }],
@@ -789,13 +799,21 @@ describe("a writing's key: the same key, the same code", () => {
         ["another port", s.name, { ...doc, server: { ...(doc.server ?? {}), port: doc.server?.port === "9999" ? "9998" : "9999" } }],
         ["another name", `${s.name}-2`, doc],
         ["its holons named otherwise", s.name, { ...doc, names: Object.fromEntries(Object.entries(doc.names ?? {}).map(([h, n]) => [h, `${n}_2`])) }],
+        ["tagged", s.name, settings({ tags: [...(server.tags ?? []), "blue"] })],
+        ["tainting", s.name, settings({ taint: [...(server.taint ?? []), "card"] })],
+        ["never keeping", s.name, settings({ never_keep: [...(server.never_keep ?? []), "card"] })],
+        ["for a browser", s.name, settings({ browsers: server.browsers === "chrome" ? "firefox" : "chrome" })],
+        ["another limit", s.name, settings({ requirements: { ...req, limits: { ...(req.limits ?? {}), max_requests: (req.limits?.max_requests ?? 0) + 7 } } })],
+        ["another optional consent", s.name, settings({ requirements: { ...req, optional: [...(req.optional ?? []), "secret:spare"] } })],
+        ...(placed === undefined ? [] : [["its holon known by another name", s.name, doc, () => rememberName(placed, "renamed_on_the_page")] as [string, string, D, () => void]]),
       ];
       const by = new Map<string, { how: string; text: string }>();
-      for (const [how, name, d] of variants) {
-        const key = writtenState(name, d as never, null);
+      for (const [how, name, d, before] of variants) {
+        before?.();
+        const key = writtenState(name, d as never);
         let text: string;
         try {
-          text = ev.print_holon(name, d, knownNames(), undefined);
+          text = printed(ev, name, d, knownNames(), undefined, false);
         } catch (e) {
           text = `refused: ${(e as Error).message}`;
         }
@@ -810,5 +828,19 @@ describe("a writing's key: the same key, the same code", () => {
     // The test is about something: some variants share a key (a move, the canvas's own fields).
     expect(shared).toBeGreaterThan(0);
     expect(wrong).toEqual([]);
+  });
+  it("a node's data changed in place is not seen: the editor never changes it so", () => {
+    // What the key counts on (flowDoc.ts's dataDigest): a change makes a new data object. A
+    // change made in place keeps the key and is written otherwise, so a kept writing would be
+    // handed out for it. The review of a50af99c searched the editor for one and found none.
+    const ev = new Evaluator();
+    const s = samples().find((x) => x.name === "hello-api")!;
+    const doc = buildSample(s, ev) as unknown as { nodes: { data: { params: { kind: string; value?: unknown }[] } }[] };
+    const key = writtenState(s.name, doc as never);
+    const text = printed(ev, s.name, doc, knownNames(), undefined, false);
+    const p = doc.nodes.flatMap((n) => n.data.params).find((x) => x.kind === "Frozen" && typeof x.value === "string" && x.value.includes("Hello"))!;
+    p.value = (p.value as string).replace("Hello", "Hi");
+    expect(writtenState(s.name, doc as never)).toBe(key);
+    expect(printed(ev, s.name, doc, knownNames(), undefined, false)).not.toBe(text);
   });
 });
