@@ -485,9 +485,13 @@ pub(crate) struct Keyring {
     /// of `keys.json` after is copied there in the same step, so the copy never opens what a
     /// forget or a root rotation has just put out of reach (release audit R5).
     backup: Mutex<Option<PathBuf>>,
-    /// Whether a root rotation cut short was finished as this opened and isn't written yet
-    /// ([`Keyring::settle`]).
+    /// Whether a root rotation cut short was finished as this opened, or this keyring was made,
+    /// and `keys.json` isn't written yet ([`Keyring::settle`]).
     unsettled: std::sync::atomic::AtomicBool,
+    /// A root made with this keyring and not kept yet, with where it is to be kept: kept before
+    /// `keys.json` is first written ([`Keyring::persist`]), so nothing is sealed under a key whose
+    /// root isn't kept.
+    root_to_keep: Mutex<Option<(KeySource, Key)>>,
 }
 
 fn now_ms() -> u64 {
@@ -662,17 +666,18 @@ impl Keyring {
     }
 
     /// [`Keyring::open`] with what it would write for a `keys.json` that is there held back: a
-    /// root rotation cut short is finished in memory only, and this keys file isn't listed
-    /// beside its root, until [`Keyring::settle`]. A start opens its keys so: what it reads next
-    /// may refuse it, and it has then written nothing (persist.rs `keys_at`). A `keys.json`
-    /// made here is written at once, as its root is: nothing may be sealed under a key that
-    /// isn't kept.
+    /// root rotation cut short is finished in memory only, a keyring made where there is none is
+    /// made in memory only (its root not kept yet, `keys.json` not written), and this keys file
+    /// isn't listed beside its root, until [`Keyring::settle`]. A start opens its keys so: what it
+    /// reads next may refuse it, and it has then written nothing (persist.rs `keys_at`). Nothing
+    /// is sealed before: the first write of `keys.json` keeps the root first.
     pub(crate) fn open_held(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
         Keyring::open_as(path, root_arg, sealed, false)
     }
 
-    /// What [`Keyring::open_held`] held back, done: a root rotation cut short written as it was
-    /// finished, and this keys file listed beside its root.
+    /// What [`Keyring::open_held`] held back, done: a keyring made here written (its root kept,
+    /// then `keys.json`), or a root rotation cut short written as it was finished; and this keys
+    /// file listed beside its root.
     pub(crate) fn settle(&self) -> Result<(), String> {
         if self.read_only {
             return Ok(());
@@ -774,6 +779,7 @@ impl Keyring {
             made: false,
             backup: Mutex::new(None),
             unsettled: std::sync::atomic::AtomicBool::new(cut_short && !read_only),
+            root_to_keep: Mutex::new(None),
         };
         Ok(keyring)
     }
@@ -789,21 +795,28 @@ impl Keyring {
         Ok(derive(context, &data))
     }
 
-    /// A new keyring at `path`: a random id, the root read where it is kept (made there if there
-    /// is none), and the server's three scopes.
+    /// A new keyring at `path`: a random id, the root read where it is kept (made if there is
+    /// none), and the server's three scopes. Nothing written yet: its root kept, `keys.json`
+    /// written and listed beside the root by [`Keyring::settle`], in that order, so a start
+    /// refused after it has made none of them. A root to be kept where none can be (an
+    /// environment variable not set) is refused at once.
     fn create(path: &Path, root_arg: Option<&str>) -> Result<Keyring, String> {
         let mut id = [0u8; 8];
         getrandom::fill(&mut id).expect("the OS random source failed");
         let key_id = holon_core::hex(id);
         let source = KeySource::parse(root_arg, &key_id)?;
-        let root = match source.read()? {
-            Some(root) => root,
-            None => source.create()?,
+        let (root, made) = match source.read()? {
+            Some(root) => (root, false),
+            // Asked to keep nothing, it says what an environment variable needs.
+            None if matches!(source, KeySource::Env(_)) => return Err(source.create().err().unwrap_or_default()),
+            None => (new_key(), true),
         };
-        let mut keyring = Keyring::fresh(&root, key_id, Some(path.to_path_buf()), Some(source), None);
-        keyring.persist(&keyring.inner.read().unwrap().file)?;
+        let mut keyring = Keyring::fresh(&root, key_id, Some(path.to_path_buf()), Some(source.clone()), None);
         keyring.made = true;
-        keyring.register();
+        keyring.unsettled = std::sync::atomic::AtomicBool::new(true);
+        if made {
+            keyring.root_to_keep = Mutex::new(Some((source, root)));
+        }
         Ok(keyring)
     }
 
@@ -828,7 +841,7 @@ impl Keyring {
         }
         let names = derive(NAMES_CONTEXT, derived[NAMES].as_slice());
         let prints = derive(PRINTS_CONTEXT, derived[SECRETS].as_slice());
-        Keyring { path, inner: RwLock::new(Inner { file, open, source, memory_root }), names, prints, read_only: false, made: false, backup: Mutex::new(None), unsettled: std::sync::atomic::AtomicBool::new(false) }
+        Keyring { path, inner: RwLock::new(Inner { file, open, source, memory_root }), names, prints, read_only: false, made: false, backup: Mutex::new(None), unsettled: std::sync::atomic::AtomicBool::new(false), root_to_keep: Mutex::new(None) }
     }
 
     /// A new data key for `scope` at `version`, and it wrapped under `root`.
@@ -878,6 +891,14 @@ impl Keyring {
         let Some(path) = &self.path else { return data_folder(None).map_err(|e| unwritten(format!("keys.json: {e}"))) };
         if self.read_only {
             return Err(format!("{} was opened to read only, and isn't written", path.display()));
+        }
+        // The root this keyring was made with kept first, once: nothing is written under it before.
+        {
+            let mut to_keep = self.root_to_keep.lock().unwrap();
+            if let Some((source, root)) = to_keep.as_ref() {
+                source.keep(root)?;
+                *to_keep = None;
+            }
         }
         faults::write("keys.json")?;
         let bytes = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
@@ -2631,6 +2652,41 @@ mod tests {
         third.rotate_root_until(Some(&KeySource::File(dir.join("third.key"))), false).unwrap();
         check(&Keyring::open(&path, Some(&root_arg(&dir, "new.key")), &[]).unwrap());
         assert!(Keyring::open(&path, Some(&root_arg(&dir, "third.key")), &[]).is_err(), "undone: the new root opens nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** a keyring made where there is none writes nothing until it settles, then its
+    /// root, `keys.json` and the list beside the root, in that order; failing between any two,
+    /// the next start opens the folder: a root kept with no `keys.json` is used again, and a
+    /// `keys.json` with no list beside its root gets the list.
+    ///
+    /// **Why:** a start made a new folder's key file and root at once, before it read what could
+    /// refuse it; held to the settle, it must not leave a folder no start can open.
+    ///
+    /// **Break:** keep the root after `keys.json` is written, in `persist`: the write made to
+    /// fail leaves no root kept.
+    #[test]
+    fn a_new_key_file_written_in_part_is_made_whole_by_the_next_start() {
+        let dir = temp("new-in-part");
+        let path = dir.join("keys.json");
+        let arg = root_arg(&dir, "root.key");
+        let list = dir.join("root.key.keyrings");
+        let held = Keyring::open_held(&path, Some(&arg), &[]).unwrap();
+        assert!(held.made() && !path.exists() && !dir.join("root.key").exists() && !list.exists(), "written before it settled");
+        faults::fail_at(Some(1));
+        assert!(held.settle().is_err(), "keys.json's write made to fail");
+        faults::fail_at(None);
+        assert!(dir.join("root.key").exists() && !path.exists(), "the root kept first, then keys.json");
+        let root = std::fs::read(dir.join("root.key")).unwrap();
+        let again = Keyring::open(&path, Some(&arg), &[]).unwrap();
+        assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), root, "the root kept is used again");
+        assert!(path.exists() && list.exists());
+        let table = again.seal_file(SERVER, "table: test", b"kept").unwrap();
+        // keys.json written, and no list beside the root: the next start writes it.
+        std::fs::remove_file(&list).unwrap();
+        let third = Keyring::open(&path, Some(&arg), &[]).unwrap();
+        assert!(list.exists(), "the list written again");
+        assert_eq!(third.open_file("table: test", &table).unwrap().as_slice(), b"kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1126,19 +1126,10 @@ fn serve(args: Vec<String>) {
         }
         // The folder looked at, locked, and its keys opened, in that order (persist.rs). Each
         // refusal says what to do itself: moving `keys.json` aside would lose everything.
-        let keys = persist::keys_at(&dir, root_key_arg.as_deref(), &files).unwrap_or_else(|e| {
+        persist::keys_at(&dir, root_key_arg.as_deref(), &files).unwrap_or_else(|e| {
             eprintln!("holon: {e}");
             std::process::exit(1);
-        });
-        // Said once, when the root is made: it is never in the data folder, and without it a
-        // copy of the folder opens nothing.
-        if keys.made()
-            && let Some(source) = keys.source()
-        {
-            println!("holon: a new root key, which opens everything this server seals in {}, is kept in {source}", dir.display());
-            println!("holon: back it up apart from the data folder, which it is never in: holon key export --to file:PATH");
-        }
-        keys
+        })
     } else {
         at_rest::Keyring::memory()
     });
@@ -1232,6 +1223,14 @@ fn serve(args: Vec<String>) {
     if let Err(e) = keys.settle() {
         eprintln!("holon: {e}");
         std::process::exit(1);
+    }
+    // Said once, when the root is made, and only once it is kept: it is never in the data
+    // folder, and without it a copy of the folder opens nothing.
+    if keys.made()
+        && let Some(source) = keys.source()
+    {
+        println!("holon: a new root key, which opens everything this server seals in {}, is kept in {source}", dir.display());
+        println!("holon: back it up apart from the data folder, which it is never in: holon key export --to file:PATH");
     }
     if opened.no_host_key
         && let Err(e) = durable::make_host_key(&host_key_arg, &keys)

@@ -1003,7 +1003,10 @@ fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
     }
     // Nor does an empty file hold anything: nothing sealed is empty.
     std::fs::write(dir.join("accounts.json"), "").unwrap();
-    drop(keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}")));
+    let made = keys_in(&dir, &root).unwrap_or_else(|e| panic!("a new folder was refused: {e}"));
+    // Written once the start settles (main.rs, after the reading), not as it opens its keys.
+    assert!(!dir.join("keys.json").exists() && !root.exists(), "a new folder's key file written before the start settled");
+    made.settle().unwrap();
     assert!(dir.join("keys.json").is_file() && root.is_file(), "a new folder got no key file");
     // A folder an older release wrote in clear is told so, wherever in it the clear file is: there
     // was never a key file to put back.

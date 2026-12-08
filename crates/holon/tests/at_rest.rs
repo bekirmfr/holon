@@ -652,9 +652,15 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
 /// and `--export-heads` set; and with what the key file's opening and the heads' sender would
 /// write at once: the root key's list of key files without this one, a key file holding a root
 /// rotation cut short, and a queue of heads past its bound.
-/// The two known exceptions, not shown here: a folder that had no `keys.lock` gets one, empty
-/// (the lock is taken before the key file is opened; every folder a server ran on has it), and a
-/// data folder that isn't there is made, empty.
+/// Two more rows: a start refused after the list of flows loaded, by a host key that can't be
+/// written (a flow's log holding what a crashed cut left aside, and the last stop's mark, as
+/// they were); and a folder no server ran on, refused after its keys were opened (no key file,
+/// root key or list made).
+/// The known exceptions, not shown here: a folder that had no `keys.lock` gets one, empty (the
+/// lock is taken before the key file is opened; every folder a server ran on has it), and a
+/// data folder that isn't there is made, empty. And a start that can't write what it must once
+/// the reading is done (the storage folder, the key file, the host key, in that order) stops
+/// with what it wrote before the write that failed.
 /// Why: the refusals say "nothing was started and nothing was changed", while steps before or
 /// inside the reading wrote and sent: a secret's new value had its salt written to the secrets
 /// file, Vault was asked, the storage folder was made, the heads' sender started.
@@ -803,6 +809,15 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     std::fs::create_dir_all(&new_roots).unwrap();
     std::fs::write(new_home.join("data").join("holon.toml"), "this is = not [a policy\n").unwrap();
     refused("a policy file that doesn't parse, in a new folder", &new_home, &format!("file:{}", new_roots.join("root.key").display()), &[], "holon.toml", &[&base]);
+    // A folder no server ran on, refused after its keys were opened (its env file a folder,
+    // which can't be read): no key file, no root key, no list beside it.
+    std::fs::remove_file(new_home.join("data").join("holon.toml")).unwrap();
+    // Its lock file there already, as in every folder a server ran on: one made in a folder that
+    // had none is the known exception above.
+    std::fs::write(new_home.join("data").join("keys.lock"), "").unwrap();
+    let env_file = base.join("an-env-folder");
+    std::fs::create_dir_all(&env_file).unwrap();
+    refused("an env file that can't be read, in a new folder", &new_home, &format!("file:{}", new_roots.join("root.key").display()), &["--dotenv", &env_file.display().to_string()], "could not read", &[&base]);
     let _ = std::fs::remove_file(&said_at);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
