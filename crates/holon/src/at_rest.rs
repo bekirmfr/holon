@@ -479,7 +479,8 @@ pub(crate) struct Keyring {
     /// Opened only to read (`holon verify`, `holon key export`): nothing is written, not even a
     /// rotation cut short finished ([`Keyring::open_to_read`]).
     read_only: bool,
-    /// Made by this open, its root with it: the server says where that root is kept.
+    /// Made by this open (the tests ask; a start says a new root by what its settle kept).
+    #[cfg_attr(not(test), allow(dead_code))]
     made: bool,
     /// The backup folder `keys.json` was last copied to ([`Keyring::keep_copy_in`]): each write
     /// of `keys.json` after is copied there in the same step, so the copy never opens what a
@@ -661,7 +662,7 @@ impl Keyring {
     /// one the file was made under refuses too, and nothing is written.
     pub(crate) fn open(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
         let keyring = Keyring::open_held(path, root_arg, sealed)?;
-        keyring.settle().map_err(String::from)?;
+        keyring.settle()?;
         Ok(keyring)
     }
 
@@ -679,17 +680,40 @@ impl Keyring {
     /// then `keys.json`), or a root rotation cut short written as it was finished; and this keys
     /// file listed beside its root.
     /// Refused before anything is written (a start's whole refusal, [`Unread::whole`]) when the
-    /// root to keep finds another there now ([`Keyring::root_kept_meanwhile`]).
-    pub(crate) fn settle(&self) -> Result<(), Unread> {
+    /// root to keep finds another there now ([`Keyring::root_kept_meanwhile`]). What it wrote is
+    /// said, and, where a write failed, which and why with what it wrote before it: what a start
+    /// that ends there tells (main.rs `late_write_failed`).
+    pub(crate) fn settle(&self) -> Result<Settled, Unsettled> {
+        let mut wrote = Settled::default();
         if self.read_only {
-            return Ok(());
+            return Ok(wrote);
         }
         if self.unsettled.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            self.root_kept_meanwhile()?;
-            self.persist(&self.inner.read().unwrap().file)?;
+            self.root_kept_meanwhile().map_err(Unsettled::Refused)?;
+            let Some(path) = &self.path else {
+                self.persist(&self.inner.read().unwrap().file).map_err(|e| Unsettled::Refused(e.into()))?;
+                self.register();
+                return Ok(wrote);
+            };
+            // The root this keyring was made with kept first, once: nothing is written under it
+            // before.
+            {
+                let mut to_keep = self.root_to_keep.lock().unwrap();
+                if let Some((source, root)) = to_keep.as_ref() {
+                    if let Err(why) = source.keep_why(root) {
+                        return Err(Unsettled::Unwritten { what: format!("keep the new root key {}", Settled::place(source)), why, root: true, wrote });
+                    }
+                    wrote.root = Some(source.clone());
+                    *to_keep = None;
+                }
+            }
+            if let Err(why) = self.write_keys_file(path, &self.inner.read().unwrap().file) {
+                return Err(Unsettled::Unwritten { what: format!("write the key file at {}", path.display()), why, root: false, wrote });
+            }
+            wrote.keys = Some(path.clone());
         }
         self.register();
-        Ok(())
+        Ok(wrote)
     }
 
     /// The keyring at `path` opened to read only, as [`Keyring::open`] but writing nothing: none
@@ -904,9 +928,15 @@ impl Keyring {
                 *to_keep = None;
             }
         }
+        self.write_keys_file(path, file).map_err(|why| unwritten(format!("{}: {why}", path.display())))
+    }
+
+    /// `keys.json` written at `path`, owner-only, and the backup's copy after it; its error the
+    /// reason alone.
+    fn write_keys_file(&self, path: &Path, file: &KeysFile) -> Result<(), String> {
         faults::write("keys.json")?;
         let bytes = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
-        data_folder(Some(path)).and_then(|()| crate::sealing::write_private(path, &bytes)).map_err(|e| unwritten(format!("{}: {e}", path.display())))?;
+        data_folder(Some(path)).and_then(|()| crate::sealing::write_private(path, &bytes)).map_err(|e| e.to_string())?;
         // The backup's copy follows at once. Left to the archiver's next look, for a second or
         // so after a forget the copy still opened the forgotten deployment's archives with the
         // old root. One that can't be written is the archiver's to retry and to say.
@@ -960,8 +990,9 @@ impl Keyring {
         self.inner.read().unwrap().source.clone()
     }
 
-    /// Whether this open made the keyring, and its root with it: the server then says where
-    /// that root is kept, and that it is backed up apart from the data folder.
+    /// Whether this open made the keyring (a start says a new root by what its settle kept:
+    /// [`Settled`]).
+    #[cfg(test)]
     pub(crate) fn made(&self) -> bool {
         self.made
     }
@@ -1502,10 +1533,18 @@ fn promote(file: &mut KeysFile, next: Staged) {
 /// `bytes` sealed under `scope` for `role` and written to `path` atomically, owner-only. Its
 /// error says only [`crate::failing::FILE_UNWRITTEN`]: where and why go to stderr (audit R87).
 pub(crate) fn write_private(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> std::io::Result<()> {
-    data_folder(Some(path))
-        .and_then(|()| keys.seal_file(scope, role, bytes).map_err(std::io::Error::other))
-        .and_then(|sealed| crate::sealing::write_private(path, &sealed))
-        .map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+    data_folder(Some(path)).and_then(|()| seal_and_write(keys, path, scope, role, bytes)).map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+}
+
+/// [`write_private`], its error the system's reason alone, and nothing on stderr: for what only
+/// the person starting the server reads, which says the place itself (the host key, written as
+/// a start ends: main.rs `late_write_failed`). Never for an answer: the reason can name a path.
+pub(crate) fn write_private_why(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> Result<(), String> {
+    data_folder(Some(path)).and_then(|()| seal_and_write(keys, path, scope, role, bytes)).map_err(|e| e.to_string())
+}
+
+fn seal_and_write(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> std::io::Result<()> {
+    keys.seal_file(scope, role, bytes).map_err(std::io::Error::other).and_then(|sealed| crate::sealing::write_private(path, &sealed))
 }
 
 /// What `fill` writes, sealed in pieces under `scope` for `role` as it is written ([`Pieces`],
@@ -1758,6 +1797,41 @@ fn unreadable_of(e: std::io::Error) -> Unreadable {
 /// Why a file or a value of the server's wasn't read: what whoever asked is told, and its kind,
 /// for what decides what a person does about it (put back the key file, never move the file
 /// away): never read back out of the words.
+/// What [`Keyring::settle`] wrote: the new root it kept, where; the key file.
+#[derive(Debug, Default)]
+pub(crate) struct Settled {
+    pub(crate) root: Option<KeySource>,
+    pub(crate) keys: Option<PathBuf>,
+}
+
+impl Settled {
+    /// Where a root is kept, as a start says it: "at" a file's path, else "in" the store it is.
+    pub(crate) fn place(source: &KeySource) -> String {
+        match source {
+            KeySource::File(path) => format!("at {}", path.display()),
+            other => format!("in {other}"),
+        }
+    }
+}
+
+/// Why [`Keyring::settle`] didn't: refused for what it read again, before any write; or a write
+/// that failed (`what` it was doing, the place in it, `why`, the system's reason; `root`, whether
+/// it was the root's), after what `wrote` holds.
+#[derive(Debug)]
+pub(crate) enum Unsettled {
+    Refused(Unread),
+    Unwritten { what: String, why: String, root: bool, wrote: Settled },
+}
+
+impl From<Unsettled> for String {
+    fn from(e: Unsettled) -> String {
+        match e {
+            Unsettled::Refused(e) => e.into(),
+            Unsettled::Unwritten { what, why, .. } => format!("couldn't {what}: {why}"),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Unread {
     pub(crate) said: String,
@@ -2730,7 +2804,8 @@ mod tests {
         let held = Keyring::open_held(&path, Some(&arg), &[]).unwrap();
         assert!(held.made() && !path.exists() && !dir.join("root.key").exists() && !list.exists(), "written before it settled");
         faults::fail_at(Some(1));
-        assert!(held.settle().is_err(), "keys.json's write made to fail");
+        let Err(Unsettled::Unwritten { root: false, wrote, .. }) = held.settle() else { panic!("keys.json's write made to fail") };
+        assert!(wrote.root.is_some() && wrote.keys.is_none(), "said: the root kept, the key file not: {wrote:?}");
         faults::fail_at(None);
         assert!(dir.join("root.key").exists() && !path.exists(), "the root kept first, then keys.json");
         let root = std::fs::read(dir.join("root.key")).unwrap();
@@ -2767,7 +2842,7 @@ mod tests {
         assert!(a.made() && b.made() && !dir.join("root.key").exists(), "both made a root, neither kept yet");
         a.settle().unwrap();
         let kept = std::fs::read(dir.join("root.key")).unwrap();
-        let refused = b.settle().expect_err("the second keeps its root over the first's");
+        let Err(Unsettled::Refused(refused)) = b.settle() else { panic!("the second keeps its root over the first's, or fails another way") };
         let place = dir.join("root.key").display().to_string();
         assert_eq!(
             (refused.whole, refused.said),

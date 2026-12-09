@@ -92,6 +92,15 @@ impl KeySource {
     /// Keep `key` here, in place of any kept before (a root rotation, at_rest.rs). An environment
     /// variable can't be written: the operator sets it.
     pub(crate) fn keep(&self, key: &MasterKey) -> Result<(), String> {
+        self.keep_why(key).map_err(|why| match self {
+            KeySource::File(path) => format!("could not write the key file {path:?}: {why}"),
+            _ => why,
+        })
+    }
+
+    /// [`KeySource::keep`], its error the reason alone (the system's, for a file): for what says
+    /// the place itself (a start's late write, main.rs).
+    pub(crate) fn keep_why(&self, key: &MasterKey) -> Result<(), String> {
         let hex = Zeroizing::new(to_hex(key.as_slice()));
         match self {
             KeySource::Os { account } => os_store::write(account, &hex)?,
@@ -102,9 +111,9 @@ impl KeySource {
             }
             KeySource::File(path) => {
                 if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir).map_err(|e| format!("could not create {dir:?}: {e}"))?;
+                    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                 }
-                write_private(path, hex.as_bytes()).map_err(|e| format!("could not write the key file {path:?}: {e}"))?;
+                write_private(path, hex.as_bytes()).map_err(|e| e.to_string())?;
             }
         }
         Ok(())

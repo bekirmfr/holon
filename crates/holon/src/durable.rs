@@ -111,10 +111,11 @@ pub(crate) fn load_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Resul
 }
 
 /// Write this process's host key at `path` (owner-only), where [`load_host_key`] found none: the
-/// one a token was made under already, if any was.
+/// one a token was made under already, if any was. Its error is the system's reason alone: the
+/// start says the place (main.rs `late_write_failed`).
 pub(crate) fn make_host_key(path: &str, keys: &crate::at_rest::Keyring) -> Result<(), String> {
     let key = HOST_KEY.get_or_init(random_key);
-    crate::at_rest::write_private(keys, std::path::Path::new(path), crate::at_rest::SERVER, HOST_KEY_ROLE, key).map_err(|e| format!("could not write {path:?}: {e}"))
+    crate::at_rest::write_private_why(keys, std::path::Path::new(path), crate::at_rest::SERVER, HOST_KEY_ROLE, key)
 }
 
 /// The resume token for waiting point `name` of run `run_id` (hex): the first 128 bits of a

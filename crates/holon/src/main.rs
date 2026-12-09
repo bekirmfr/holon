@@ -746,6 +746,40 @@ fn refuse_to_start(e: impl Into<at_rest::Unread>) -> ! {
     std::process::exit(1);
 }
 
+/// A start that couldn't write what it writes once nothing can refuse it (the key file and its
+/// new root, the storage folder, the host key), ended in one form: `what` it was doing, the place
+/// in it, and the system's reason (`why`); what it `wrote` before, which the next start uses; and
+/// what to do, the option naming the place said only where one was given (`flag`).
+fn late_write_failed(what: &str, why: &str, wrote: &[String], flag: Option<&str>) -> ! {
+    eprintln!("holon: The server did not start: it couldn't {what}: {}.", why.trim_end().trim_end_matches('.'));
+    match wrote {
+        [] => eprintln!("holon: Nothing else was written."),
+        [one] => eprintln!("holon: Already written, and used by the next start: {one}."),
+        // The last joined by "and", unless it holds one itself (the key file and its root key).
+        [some @ .., last] => eprintln!("holon: Already written, and used by the next start: {}{} {last}.", some.join(", "), if last.contains(" and ") { "," } else { " and" }),
+    }
+    match flag {
+        Some(flag) => eprintln!("holon: Make that place writable (or free some space), or start with {flag} set to another place, and start it again."),
+        None => eprintln!("holon: Make that place writable (or free some space)."),
+    }
+    std::process::exit(1);
+}
+
+/// What a start's key file settle wrote, as [`late_write_failed`] lists it: the key file and its
+/// new root together where both were, each alone where one was.
+fn keys_written(wrote: &at_rest::Settled) -> Option<String> {
+    let root = |source: &sealing::KeySource| match source {
+        sealing::KeySource::File(path) => path.display().to_string(),
+        other => format!("in {other}"),
+    };
+    match (&wrote.keys, &wrote.root) {
+        (Some(keys), Some(source)) => Some(format!("the key file {} and its root key {} (back that up, as said above)", keys.display(), root(source))),
+        (Some(keys), None) => Some(format!("the key file {}", keys.display())),
+        (None, Some(source)) => Some(format!("the new root key {} (back that up, as said above)", root(source))),
+        (None, None) => None,
+    }
+}
+
 /// `holon serve`: the server, with `args` its options.
 fn serve(args: Vec<String>) {
     // Where it listens (`--at [IP:]PORT`, or HOLON_SERVER_ADDR).
@@ -774,6 +808,8 @@ fn serve(args: Vec<String>) {
     let mut accounts_arg = ".holon-accounts.json".to_string();
     // One folder for all of it (`--data DIR`, or HOLON_DATA): the defaults above move inside it.
     let mut data_dir: Option<String> = std::env::var("HOLON_DATA").ok().filter(|v| !v.trim().is_empty());
+    // Whether --data was given: what a start that fails to write its key file names to change.
+    let mut data_given = false;
     // The built editor, served at `/` (`--editor DIR`, or HOLON_EDITOR; editor.rs).
     let mut editor_dir: Option<String> = std::env::var("HOLON_EDITOR").ok().filter(|v| !v.trim().is_empty());
     let mut allow_hosts: Vec<String> = Vec::new();
@@ -909,7 +945,12 @@ fn serve(args: Vec<String>) {
             }
         } else if a == "--data" || a == "--editor" {
             if let Some(v) = args.next() {
-                if a == "--data" { data_dir = Some(v) } else { editor_dir = Some(v) }
+                if a == "--data" {
+                    data_dir = Some(v);
+                    data_given = true;
+                } else {
+                    editor_dir = Some(v)
+                }
             }
         } else if a == "--accounts" {
             // Where the accounts are kept (accounts.rs): who may use the control plane.
@@ -1038,6 +1079,8 @@ fn serve(args: Vec<String>) {
             std::process::exit(1);
         }
     };
+    // Which places were given (not the data folder's own): what a late write's failure names.
+    let (store_given, host_key_given) = (store_arg != ".holon-store", host_key_arg != ".holon-host-key");
     let mut landed = false;
     let mut inside = |arg: &mut String, default: &str, name: &str| {
         if arg == default {
@@ -1218,34 +1261,47 @@ fn serve(args: Vec<String>) {
     // age (after the sender, so the witness is told of the trim); the mark of the last stop
     // taken away, last, so a start that failed to write leaves a clean stop read as one; and
     // the secrets' values, which asks Vault and may write a new value's salt to the secrets file.
-    match keys.settle() {
-        Ok(()) => {}
-        // Refused for what it read again (a root another start kept meanwhile): worded where
-        // every refusal is.
-        Err(e) if e.whole => refuse_to_start(e),
-        Err(e) => {
-            eprintln!("holon: {e}");
-            std::process::exit(1);
-        }
-    }
-    if store_arg != ":memory:"
-        && let Err(e) = holon_host::create_private_dir(Path::new(&store_arg))
-    {
-        eprintln!("holon: could not make the storage folder {store_arg:?}: {e}");
-        std::process::exit(1);
-    }
+    // What a write that fails here says it wrote before (late_write_failed): only what was.
+    let mut wrote = Vec::new();
     // Said once, when the root is made, and only once it is kept: it is never in the data
-    // folder, and without it a copy of the folder opens nothing.
-    if keys.made()
-        && let Some(source) = keys.source()
-    {
+    // folder, and without it a copy of the folder opens nothing. Said before anything after it
+    // can fail, which then asks to back it up "as said above".
+    let new_root = |source: &sealing::KeySource| {
         println!("holon: a new root key, which opens everything this server seals in {}, is kept in {source}", dir.display());
         println!("holon: back it up apart from the data folder, which it is never in: holon key export --to file:PATH");
+    };
+    match keys.settle() {
+        Ok(settled) => {
+            if let Some(source) = &settled.root {
+                new_root(source);
+            }
+            wrote.extend(keys_written(&settled));
+        }
+        // Refused for what it read again (a root another start kept meanwhile): worded where
+        // every refusal is.
+        Err(at_rest::Unsettled::Refused(e)) => refuse_to_start(e),
+        Err(at_rest::Unsettled::Unwritten { what, why, root, wrote: settled }) => {
+            if let Some(source) = &settled.root {
+                new_root(source);
+            }
+            let flag = match root {
+                true => root_key_arg.is_some().then_some("--root-key"),
+                false => data_given.then_some("--data"),
+            };
+            late_write_failed(&what, &why, &Vec::from_iter(keys_written(&settled)), flag);
+        }
+    }
+    if store_arg != ":memory:" && !Path::new(&store_arg).is_dir() {
+        if let Err(e) = holon_host::create_private_dir(Path::new(&store_arg)) {
+            late_write_failed(&format!("make the storage folder {store_arg}"), &e.to_string(), &wrote, store_given.then_some("--store"));
+        }
+        // Listed first: the root's line, which asks to back it up, ends the list.
+        wrote.insert(0, format!("the storage folder {store_arg}"));
     }
     if opened.no_host_key
-        && let Err(e) = durable::make_host_key(&host_key_arg, &keys)
+        && let Err(why) = durable::make_host_key(&host_key_arg, &keys)
     {
-        refuse_to_start(e);
+        late_write_failed(&format!("write the host key at {host_key_arg}"), &why, &wrote, host_key_given.then_some("--host-key"));
     }
     let export = || {
         let Some(url) = &export_heads else { return Ok(()) };
