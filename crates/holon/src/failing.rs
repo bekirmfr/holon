@@ -21,8 +21,9 @@ pub(crate) enum Writer {
     /// pause made while it fails is lost when the server starts again.
     Deployments,
     /// The run logs and event logs synced to disk every second, the witness's queue with them
-    /// (main.rs's `sync_to_disk`): while it fails a strict run answers 500, and a lazy run's
-    /// line may be lost in a power loss.
+    /// (main.rs's `sync_to_disk`), each deployment's after the state a lazy run of it left: while
+    /// it fails a strict run answers 500, and a lazy run's line and state may be lost in a power
+    /// loss.
     Logs,
 }
 

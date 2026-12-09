@@ -947,6 +947,9 @@ impl ParkedRun {
             ),
             None => None,
         };
+        // The values its state names may be a lazy run's, not yet synced (claims.rs's `Head`):
+        // synced before the record that names them is kept.
+        store.end_batch().map_err(|e| format!("the run's state couldn't be stored: {e:?}"))?;
         Ok(ParkedRun {
             run_id: run_id.to_string(),
             unit: to_hex(unit),

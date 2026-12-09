@@ -8,6 +8,8 @@
 //! is gone (written unsynced, it may be), and only what a sync made durable is left (the journal's
 //! committed records, the head files). The store is then opened again, as a start opens it, and
 //! each head on disk must load whole.
+//!
+//! **Marks:** docs/engineering/capabilities/triggers-and-clocks.md#How each run is recorded
 
 use super::*;
 use std::path::{Path, PathBuf};
@@ -113,16 +115,16 @@ fn a_strict_run_never_stands_on_a_lazy_ones_writes() {
                 // Its own head, and every head held before it.
                 on_disk = [0, 1].map(|c| (!live[c].is_empty()).then(|| crate::restore::snapshot_hash(&live[c]).unwrap()));
             }
-            for c in 0..2 {
-                let there = crate::persist::read_state_head(&heads[c]).unwrap();
+            for (c, head) in heads.iter().enumerate() {
+                let there = crate::persist::read_state_head(head).unwrap();
                 assert_eq!(there, on_disk[c], "{steps:?}, after step {n} ({step:?}): state {c}'s head on disk");
             }
         }
         // The power goes: each head on disk loads whole, as the state it names was left.
         drop(store);
         let again = after_a_power_loss(&root.join("store"), &BTreeSet::new());
-        for c in 0..2 {
-            if let Some(hex) = crate::persist::read_state_head(&heads[c]).unwrap() {
+        for (c, head) in heads.iter().enumerate() {
+            if let Some(hex) = crate::persist::read_state_head(head).unwrap() {
                 let loaded = crate::restore::load_snapshot(&hex, &again).unwrap_or_else(|e| panic!("{steps:?}: state {c}'s head doesn't load after a power loss: {e}"));
                 assert_eq!(crate::restore::snapshot_hash(&loaded), crate::restore::snapshot_hash(&left[&hex]), "{steps:?}: state {c}");
             }

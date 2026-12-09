@@ -973,7 +973,9 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
 /// deployment whose state, as its head names it, isn't the one the last run in its log left says so
 /// on its timeline: a `lifecycle` event naming the state the server loaded (`Event::loaded`). A run
 /// lands its state, and its head, before its line is written (C3 b), so a run the stop cut off
-/// between the two may have left it, and `holon verify` takes the run after, begun from that state,
+/// between the two may have left it (and a lazy run's state, saved within a second of its line,
+/// may be lost with the line kept: claims.rs's `Head`), and `holon verify` takes the run after,
+/// begun from that state,
 /// as one it can't check where it began, not as a state changed outside holon (verify.rs). Not
 /// where a deploy, a restore or a stop and run again came after that run, which put a state in
 /// place their events say; nor where no run here left a state to compare, or an event says so
