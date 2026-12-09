@@ -222,21 +222,22 @@ type DynStore = Box<dyn Store + Send>;
 /// the closures runs have loaded (units.rs's `FlowCache`); the fifth the values runs have read
 /// from disk (units.rs's `ValueCache`).
 /// The sixth says whether this handle puts its values as a run's (`batching`): kept on disk once
-/// `end_batch` returns, all with one sync (holon-host's journal.rs).
+/// `end_batch` returns, all with one sync (holon-host's journal.rs). The seventh holds the state
+/// heads lazy runs left, not yet written, which a strict run's commit writes (claims.rs's `Head`).
 #[derive(Clone)]
-struct SharedStore(Arc<Mutex<DynStore>>, Arc<calls::Hub>, Arc<sweep::Puts>, Arc<units::FlowCache>, Arc<units::ValueCache>, bool);
+struct SharedStore(Arc<Mutex<DynStore>>, Arc<calls::Hub>, Arc<sweep::Puts>, Arc<units::FlowCache>, Arc<units::ValueCache>, bool, Arc<claims::Held>);
 
 impl SharedStore {
     /// A handle onto `backend`, which no run can yet reach the other deployments through: the
     /// server connects that once its table of deployments exists (`calls::Hub::connect`).
     fn new(backend: DynStore) -> SharedStore {
         // In memory already: nothing to keep beside it.
-        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::default(), Arc::default(), Arc::new(units::ValueCache::with_budget(0)), false)
+        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::default(), Arc::default(), Arc::new(units::ValueCache::with_budget(0)), false, Arc::default())
     }
 
     /// The same onto a `FileStore` keeping its values in `values`, which a sweep may clear.
     fn on_disk(backend: DynStore, values: PathBuf) -> SharedStore {
-        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::new(sweep::Puts::at(values, at_rest::store())), Arc::default(), Arc::default(), false)
+        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::new(sweep::Puts::at(values, at_rest::store())), Arc::default(), Arc::default(), false, Arc::default())
     }
 }
 
@@ -244,11 +245,16 @@ impl SharedStore {
     /// A handle putting its values as one run's: none kept on disk until `end_batch` (a run's
     /// commit, firing.rs's keep_state, before its state head is written).
     fn batching(&self) -> SharedStore {
-        SharedStore(Arc::clone(&self.0), Arc::clone(&self.1), Arc::clone(&self.2), Arc::clone(&self.3), Arc::clone(&self.4), true)
+        SharedStore(Arc::clone(&self.0), Arc::clone(&self.1), Arc::clone(&self.2), Arc::clone(&self.3), Arc::clone(&self.4), true, Arc::clone(&self.6))
     }
     /// Keep on disk every value put as a run's so far.
     fn end_batch(&self) -> Result<(), holon_host::StoreError> {
         self.0.lock().unwrap().commit_batch()
+    }
+    /// Write every state head a lazy run left held, each after the values it names are synced
+    /// (claims.rs's `Head`): what a strict run's commit does before it answers.
+    fn flush_held_heads(&self) -> Result<(), String> {
+        self.6.flush()
     }
     /// Empty the store's journal (holon-host's journal.rs): the segment being written closed under
     /// the store's lock, then every value its segments list synced to its own file with no lock
@@ -1545,6 +1551,11 @@ fn serve(args: Vec<String>) {
     if let Err(e) = state.store.settle_journal() {
         eprintln!("{}", unsettled(Settling::Stop, &e));
     }
+    // The state heads lazy runs left held, each after its values (claims.rs's `Head`); the sync
+    // below writes those of the deployments' too, before their logs.
+    if let Err(e) = state.store.flush_held_heads() {
+        eprintln!("holon: stopping: a state a lazy run left couldn't be kept: {e}");
+    }
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the
         // next start takes the runs cut off as a crash's (stopping.rs).
@@ -1573,7 +1584,9 @@ fn serve(args: Vec<String>) {
 
 /// The counts changed since the deployments file was last written (runs, failures, sessions',
 /// tallies), written (every flag cleared, not only up to the first one set), then the run logs and
-/// event logs synced to disk, and the witness's queue: every second, and as the server stops.
+/// event logs synced to disk, each deployment's after the state a lazy run of it left (its values
+/// synced, then its head: recorder.rs's `sync_logs`), and the witness's queue: every second, and
+/// as the server stops.
 fn sync_to_disk(deployments: &Mutex<BTreeMap<String, Deployment>>, kept_at: &Place) -> Result<(), String> {
     let mut counted = false;
     for d in deployments.lock().unwrap().values_mut() {

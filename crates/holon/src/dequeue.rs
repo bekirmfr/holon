@@ -451,8 +451,8 @@ fn fire_one_queue(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Depl
     let channels = deployments.lock().unwrap().get(slug.as_str()).map(|d| Arc::clone(&d.channels));
     let declared = handler.log;
     let level = permit.log_level(Some(&label), declared);
-    let unrecorded = level == holon_core::LogLevel::Unrecorded;
-    let mut waits = RunWaits { folders: Some(Arc::clone(files)), channels, slug: Some(slug.to_string()), unrecorded, ..Default::default() };
+    let mut waits = RunWaits { folders: Some(Arc::clone(files)), channels, slug: Some(slug.to_string()), ..Default::default() };
+    waits.recorded_at(level);
     let resolver = holon_module::WithEngine::new(&resolver, holon_module::shared());
     let run = fire_with_state(root_unit, &[], &resolver, store, state.as_ref(), &extra_sourced, permit, true, secrets, &mut waits, None);
     let mut entry = run_entry("queue", started, &extra_sourced, &run);

@@ -449,7 +449,7 @@ fn fire_run(
                         }
                     };
                     if done {
-                        keep_state(cell, &mut a.run, &live, store);
+                        keep_state(cell, &mut a.run, &live, store, waits.lazy);
                         count_commit(cell, &mut a.run);
                         a.run.retries = retries;
                         if let Some(c) = waits.claiming.take() {
@@ -522,7 +522,7 @@ fn fire_run(
                 databases::Commit::Done(mut failed, db) => {
                     failed.extend(db.into_iter().map(|e| (Unwritten::Database, e)));
                     not_all_written(&mut a.run, failed);
-                    keep_state(cell, &mut a.run, &live, store);
+                    keep_state(cell, &mut a.run, &live, store, waits.lazy);
                     count_commit(cell, &mut a.run);
                 }
                 databases::Commit::Refused(why) => refused(&mut a.run, &why),
@@ -739,21 +739,34 @@ fn count_commit(cell: &claims::StateCell, run: &mut FiredRun) {
 
 /// Keep the state `run` left, the cell's lock held as it commits: its snapshot (`state_after`)
 /// into the store, then, when it changed the state, the deployment's head (C3 b), so heads land
-/// in commit order and a run that changed nothing writes nothing (a read costs no fsync). A run
-/// whose change wasn't kept fails, as one whose file didn't land does: its state is in place, but
-/// the server starts again from the one before. One that changed nothing loses only a snapshot
-/// to restore to, and says so. Either way its line names the state it left, by the hash its
-/// snapshot would have: every commit counted names one (`holon verify` holds it to that, audit
-/// R26), and a restore to it says its snapshot isn't in the store.
-fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store: &SharedStore) {
+/// in commit order and a run that changed nothing writes no head of its own. A run whose change
+/// wasn't kept fails, as one whose file didn't land does: its state is in place, but the server
+/// starts again from the one before. One that changed nothing loses only a snapshot to restore
+/// to, and says so. Either way its line names the state it left, by the hash its snapshot would
+/// have: every commit counted names one (`holon verify` holds it to that, audit R26), and a
+/// restore to it says its snapshot isn't in the store.
+///
+/// How, by its level (`lazy`: its handler is marked `log: "lazy"`, as its log line is kept,
+/// `RunWaits::recorded_at`). A strict run's values are kept on disk with one sync (the store's
+/// journal: every value put before it too, a lazy run's among them), then its head is written;
+/// then every head a lazy run left held is written (claims.rs's `Head`), so a strict run never
+/// stands on a lazy one's writes: once it answers, every state it could have begun from is on
+/// disk. A lazy run's values are put, not synced, and its head held, all written within a second
+/// (recorder.rs's `sync_logs`) or by the next strict run, whichever is first.
+pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store: &SharedStore, lazy: bool) {
     let changed = run.start_state.as_ref().is_some_and(|start| changed_from(start, live));
-    // Its values (the run's commit's, and the snapshot's) are put as a run's, then kept on disk
-    // with one sync before the head names them (holon-host's journal.rs).
+    // Its values (the run's commit's, and the snapshot's) are put as a run's, then, for a strict
+    // run, kept on disk with one sync before the head names them (holon-host's journal.rs).
     let batch = store.batching();
-    let saved = cell.save(live, &batch).and_then(|hex| batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")));
+    let saved = cell.save(live, &batch).and_then(|hex| if lazy { Ok(hex) } else { batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")) });
     match saved {
         Ok(hex) => {
-            if changed && let Err(e) = cell.write_head(&hex) {
+            let head = match (changed, lazy) {
+                (false, _) => Ok(()),
+                (true, false) => cell.write_head(&hex),
+                (true, true) => cell.hold_head(&hex, &batch),
+            };
+            if let Err(e) = head {
                 not_all_written(run, vec![(Unwritten::State, format!("the state it left: {e}"))]);
             }
             run.state_after = Some(hex);
@@ -765,6 +778,9 @@ fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store:
             }
             run.state_after = crate::restore::snapshot_hash(live).ok();
         }
+    }
+    if !lazy && let Err(e) = store.flush_held_heads() {
+        not_all_written(run, vec![(Unwritten::State, format!("a state a lazy run left before it wasn't kept: {e}"))]);
     }
 }
 
@@ -1322,15 +1338,19 @@ fn id_marks(permit: &Permit, secrets: &Vault, inputs: &[Option<Value>], state: O
 /// and whether it is known kept.
 ///
 /// Its packs go out once its record is on disk (channels.rs): a strict run's, with those of every
-/// run before it, once its sync is done; a lazy one's with the next sync (`sync_logs`).
+/// run before it, once its sync is done; a lazy one's with the next sync (`sync_logs`). Either
+/// sync first writes the state head a lazy run left held, so no run's line, or what it sends,
+/// is out before the state it left is on disk.
 pub(crate) fn log_run(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, entry: LogEntry, tokens: Redactor, declared: holon_core::LogLevel) -> Option<Logged> {
     // Held while it writes, so a server stopping never cuts its line (stopping.rs).
     let _writing = stopping::hold();
-    let Some(Pushed { log, seq, level, channels, permit, folders, unsent }) = push_run(deployments, slug, entry, tokens, declared)? else {
+    let Some(Pushed { log, seq, level, channels, permit, folders, unsent, state }) = push_run(deployments, slug, entry, tokens, declared)? else {
         return Some(Logged { seq: None, kept: Ok(()), unsent: None });
     };
     let kept = match level {
-        holon_core::LogLevel::Strict => log.sync_through(seq),
+        // The lines before it may be lazy runs', whose sends its sync lets go: the state they left
+        // is written first (claims.rs's `Head`), as the sync every second does (`sync_logs`).
+        holon_core::LogLevel::Strict => state.as_ref().map_or(Ok(()), |s| s.flush_head()).and_then(|()| log.sync_through(seq)),
         holon_core::LogLevel::Lazy | holon_core::LogLevel::Unrecorded => return Some(Logged { seq: Some(seq), kept: Ok(()), unsent }),
     };
     if kept.is_ok() {
@@ -1561,6 +1581,8 @@ struct Pushed {
     /// Why what it sends (a mail, a queue's message) isn't sent, if it isn't: one couldn't be
     /// spooled, and the run failed.
     unsent: Option<String>,
+    /// The deployment's state, whose head a lazy run may have left held (claims.rs's `Head`).
+    state: Option<Arc<claims::StateCell>>,
 }
 
 /// `log_run`'s write: the run's level as its grant holds it, and, unless it is an unrecorded run
@@ -1573,13 +1595,13 @@ fn push_run(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, mut e
     // walks it.
     let (secrets, taint, never_keep) = keys_of(deployments, slug)?;
     let redactor = redactor_with(&mut entry, &lines, tokens, &secrets, &taint, &never_keep);
-    let (log, channels, permit, folders, session, level, only_counted) = {
+    let (log, channels, permit, folders, session, level, only_counted, state) = {
         let mut table = deployments.lock().unwrap();
         let dep = table.get_mut(slug)?;
         let counted = Counted { route: entry.route.as_deref(), at_ms: entry.at_ms, duration_ms: entry.duration_ms, status: entry.status.unwrap_or(200), error: entry.error.as_deref().or(entry.uncaught.as_deref().filter(|_| entry.says_uncaught())), waits: !entry.parked.is_empty() };
         let (level, only_counted) = count_if_unrecorded(dep, &counted, declared, |e| redactor.text(e));
         let session = dep.life.sessions.last().map_or(0, |s| s.number);
-        (Arc::clone(&dep.log), Arc::clone(&dep.channels), Arc::clone(&dep.permit), Arc::clone(&dep.folders), session, level, only_counted)
+        (Arc::clone(&dep.log), Arc::clone(&dep.channels), Arc::clone(&dep.permit), Arc::clone(&dep.folders), session, level, only_counted, dep.state.clone())
     };
     if only_counted {
         send_unlogged(&channels, &folders, entry, |_| redactor);
@@ -1641,7 +1663,7 @@ fn push_run(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, mut e
     // Each line redacted as its record is: a secret's value, or a tainted one, is not written.
     let lines: Vec<(String, String)> = lines.iter().map(|(level, v)| (level.clone(), redactor.text(&crate::logs::text_of(v)))).collect();
     folders.all.logs.write(slug, seq, &unit, at_ms, &lines);
-    Some(Some(Pushed { log, seq, level, channels, permit, folders, unsent }))
+    Some(Some(Pushed { log, seq, level, channels, permit, folders, unsent, state }))
 }
 
 /// A request body longer than [`recorder::BODY_INLINE`] taken out of `entry` and kept by hash in
@@ -2384,7 +2406,7 @@ mod commit_checks {
             let cell = claims::StateCell::kept_at(live.clone(), Some(head.clone()));
             let mut run = FiredRun::nothing();
             run.start_state = Some(start.clone());
-            keep_state(&cell, &mut run, live, &store);
+            keep_state(&cell, &mut run, live, &store, false);
             let said = run.error.clone().unwrap_or_default();
             assert_eq!(said.starts_with(STATE_WRITE_FAILED) && said.contains("the state it left"), fails, "{head:?}, changed: {}: {said:?}", !std::ptr::eq(live, &start));
             if !fails && std::ptr::eq(live, &changed) {
@@ -2442,7 +2464,7 @@ mod commit_checks {
                 full.store(failing >> i & 1 == 1, std::sync::atomic::Ordering::SeqCst);
                 let mut run = FiredRun::nothing();
                 run.start_state = Some(start);
-                keep_state(&cell, &mut run, &live, &store);
+                keep_state(&cell, &mut run, &live, &store, false);
                 full.store(false, std::sync::atomic::Ordering::SeqCst);
                 let Ok(Some(hex)) = crate::persist::read_state_head(&head) else { continue };
                 let loaded = crate::restore::load_snapshot(&hex, &store).unwrap_or_else(|e| panic!("failing {failing:05b}, after step {i}: the head doesn't load: {e}"));

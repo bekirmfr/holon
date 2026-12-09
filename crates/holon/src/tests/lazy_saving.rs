@@ -1,0 +1,223 @@
+//! A handler marked `log: "lazy"` saves its state lazily (claims.rs's `Head`, firing.rs's
+//! `keep_state`): its values put and not synced, its state head held, both written within a second
+//! (recorder.rs's `sync_logs`) or by the next strict run. A strict run keeps today's promise, and
+//! never stands on a lazy one's writes (the owner's rule, 2026-12-09): whatever a strict run could
+//! have begun from is on disk before it answers.
+//!
+//! A crash is modelled as a power loss: every value file written since the store was last settled
+//! is gone (written unsynced, it may be), and only what a sync made durable is left (the journal's
+//! committed records, the head files). The store is then opened again, as a start opens it, and
+//! each head on disk must load whole.
+
+use super::*;
+use std::path::{Path, PathBuf};
+
+/// The value files in `values` (not the journal's folder).
+fn value_files(values: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(values).map(|r| r.flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+}
+
+/// What a power loss leaves of the store at `root` (its handle dropped first): every value file not
+/// in `settled` gone, and the store opened again as a start opens it (the journal replayed).
+fn after_a_power_loss(root: &Path, settled: &BTreeSet<String>) -> SharedStore {
+    let values = root.join("values");
+    for name in value_files(&values).difference(settled) {
+        std::fs::remove_file(values.join(name)).unwrap();
+    }
+    let disk = FileStore::new(root, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    SharedStore::on_disk(Box::new(disk), values)
+}
+
+/// One step of a run of steps on two deployments' states, `a` and `b`, sharing one store.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// A lazy run of `a` (0) or `b` (1) that changes its state.
+    Lazy(usize),
+    /// A strict run of `a` that changes its state.
+    Strict,
+    /// A strict run of `a` that changes nothing (a read).
+    Read,
+    /// The server's sync every second (`sync_logs`): each deployment's held head written.
+    Tick,
+}
+
+const STEPS: [Step; 5] = [Step::Lazy(0), Step::Lazy(1), Step::Strict, Step::Read, Step::Tick];
+
+/// **Guards:** what a state head on disk names is on disk, whatever runs, lazy and strict, came
+/// before a power loss; a strict run never stands on a lazy one's writes: once a strict run
+/// returns (`keep_state`), every state's head on disk is the newest it was left, of its own
+/// deployment and of every other on the store (`claims::Held::flush`), and its values are synced
+/// (the journal's commit covers a lazy run's records too); a lazy run's head isn't written until
+/// the sync every second or a strict run (`StateCell::hold_head`); a head a lazy run left held never
+/// lands over a newer one a strict run wrote (`Head::write_now` drops it); and the sync writes a
+/// held head only after the values it names are synced (`Head::flush_held`: `end_batch` first).
+/// Every sequence of up to three steps of lazy and strict runs on two states and the sync.
+///
+/// **Why:** the owner's decision of 2026-12-09: a lazy handler's state reaches the disk within a
+/// second of its answer, as its line does, so a crash may lose that second; a strict one's is on
+/// disk before it answers, and nothing it stands on may be lost after.
+///
+/// **If it fails:** a strict run answered before what it began from was on disk (the barrier or
+/// the journal's sync was missed), a held head was written over a newer one, a head was written
+/// before its values, or a lazy run's head was written at once. After a crash such a server
+/// refuses to start that flow (its head names values the store doesn't have) or starts it from
+/// an older state than a strict run answered from.
+#[test]
+fn a_strict_run_never_stands_on_a_lazy_ones_writes() {
+    let mut sequences: Vec<Vec<Step>> = vec![vec![]];
+    let mut all = Vec::new();
+    for _ in 0..3 {
+        sequences = sequences.iter().flat_map(|s| STEPS.iter().map(move |step| [s.clone(), vec![*step]].concat())).collect();
+        all.extend(sequences.iter().cloned());
+    }
+    for steps in all {
+        let root = PathBuf::from(unique_temp_path("lazy-saving"));
+        let disk = FileStore::new(root.join("store"), crate::at_rest::store()).unwrap();
+        let values = disk.values_dir();
+        let store = SharedStore::on_disk(Box::new(disk), values);
+        let heads = [root.join("heads").join("a"), root.join("heads").join("b")];
+        let cells = [claims::StateCell::kept_at(State::new(), Some(heads[0].clone())), claims::StateCell::kept_at(State::new(), Some(heads[1].clone()))];
+        // The model: each state as it was left, and the head the disk must hold for it.
+        let mut live = [State::new(), State::new()];
+        let mut on_disk: [Option<String>; 2] = [None, None];
+        let mut left: BTreeMap<String, State> = BTreeMap::new();
+        for (n, step) in steps.iter().enumerate() {
+            let (cell, lazy, changes) = match step {
+                Step::Lazy(c) => (*c, true, true),
+                Step::Strict => (0, false, true),
+                Step::Read => (0, false, false),
+                Step::Tick => {
+                    for c in &cells {
+                        c.flush_head().unwrap();
+                    }
+                    on_disk = [0, 1].map(|c| (!live[c].is_empty()).then(|| crate::restore::snapshot_hash(&live[c]).unwrap()));
+                    continue;
+                }
+            };
+            let start = live[cell].clone();
+            if changes {
+                // A value of its own, and a collection-sized one, so a step puts a few values.
+                live[cell].insert(format!("k{n}"), Value::Text(format!("step {n} of {steps:?}"))).unwrap();
+                live[cell].insert("count".into(), Value::Number(n as f64)).unwrap();
+            }
+            let held = cells[cell].state.lock().unwrap();
+            let mut run = FiredRun::nothing();
+            run.start_state = Some(start);
+            keep_state(&cells[cell], &mut run, &live[cell], &store, lazy);
+            drop(held);
+            assert!(run.error.is_none(), "{steps:?}, step {n}: {:?}", run.error);
+            let hex = run.state_after.clone().unwrap();
+            left.insert(hex.clone(), live[cell].clone());
+            if !lazy {
+                // Its own head, and every head held before it.
+                on_disk = [0, 1].map(|c| (!live[c].is_empty()).then(|| crate::restore::snapshot_hash(&live[c]).unwrap()));
+            }
+            for c in 0..2 {
+                let there = crate::persist::read_state_head(&heads[c]).unwrap();
+                assert_eq!(there, on_disk[c], "{steps:?}, after step {n} ({step:?}): state {c}'s head on disk");
+            }
+        }
+        // The power goes: each head on disk loads whole, as the state it names was left.
+        drop(store);
+        let again = after_a_power_loss(&root.join("store"), &BTreeSet::new());
+        for c in 0..2 {
+            if let Some(hex) = crate::persist::read_state_head(&heads[c]).unwrap() {
+                let loaded = crate::restore::load_snapshot(&hex, &again).unwrap_or_else(|e| panic!("{steps:?}: state {c}'s head doesn't load after a power loss: {e}"));
+                assert_eq!(crate::restore::snapshot_hash(&loaded), crate::restore::snapshot_hash(&left[&hex]), "{steps:?}: state {c}");
+            }
+        }
+        drop(again);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+fn flow_text(port: u16) -> String {
+    format!(
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"lazy-saving\", {{ port: {port} }})\n\nroute.post(\"/lazy\", () => `lazy ${{++state.lazy}}`, {{ log: \"lazy\" }})\n\nroute.post(\"/strict\", () => `strict ${{++state.strict}}`)\n"
+    )
+}
+
+/// The state a deployment's head on disk names, loaded.
+fn head_state(state: &AppState, store: &SharedStore, slug: &str) -> Option<BTreeMap<String, f64>> {
+    let hex = crate::persist::read_state_head(&state_head_for(&state.deployments_path, slug).unwrap()).unwrap()?;
+    let loaded = crate::restore::load_snapshot(&hex, store).unwrap();
+    Some(loaded.iter().filter_map(|(k, v)| match v {
+        Value::Number(n) => Some((k.clone(), *n)),
+        _ => None,
+    }).collect())
+}
+
+fn counts(pairs: &[(&str, f64)]) -> Option<BTreeMap<String, f64>> {
+    Some(pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect())
+}
+
+/// **Guards:** the level a route is logged at reaches its commit (`RunWaits::recorded_at` in
+/// listeners.rs, `waits.lazy` into `keep_state`): a lazy route's state head isn't written as it
+/// answers, the sync every second (`sync_logs`) writes it, and a strict route's run writes its own
+/// and the lazy one's before it answers; after a power loss right after a strict run, the state
+/// the server starts from holds every write before it, a lazy run's too.
+///
+/// **Why:** the wiring end to end, through a deployed flow: a route that loses its level on the
+/// way saves strictly (slow, not wrong) or, worse, a strict one lazily.
+///
+/// **If it fails:** a route's run saves at another level than its line says, or the server's sync
+/// doesn't write the state a lazy run left.
+#[test]
+fn a_lazy_routes_state_reaches_the_disk_with_the_sync_and_a_strict_ones_at_once() {
+    let dir = unique_temp_path("lazy-route");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values.clone()), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow_text(8197));
+    // As a server stopping leaves it: what is there now is synced, each value in its own file.
+    state.store.settle_journal().unwrap();
+    let settled = value_files(&values);
+    let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
+
+    assert_eq!(call("/lazy"), "lazy 1");
+    assert_eq!(head_state(&state, &state.store, &slug), None, "a lazy run's head isn't written as it answers");
+    crate::recorder::sync_logs(&state.deployments).unwrap();
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("lazy", 1.0)]), "the sync writes it");
+
+    assert_eq!(call("/lazy"), "lazy 2");
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("lazy", 1.0)]), "held again");
+    assert_eq!(call("/strict"), "strict 1");
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("lazy", 2.0), ("strict", 1.0)]), "a strict run writes its own, after the lazy one's");
+
+    assert_eq!(call("/lazy"), "lazy 3");
+    assert_eq!(call("/strict"), "strict 2");
+    // The power goes now: the state the next start reads holds every write before the strict run.
+    let again = after_a_power_loss(Path::new(&dir), &settled);
+    assert_eq!(head_state(&state, &again, &slug), counts(&[("lazy", 3.0), ("strict", 2.0)]), "after a power loss");
+    drop(again);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** every place that starts a run decides how it saves, from the level its run is
+/// logged at (`RunWaits::recorded_at`), and a run started where nothing decided saves strictly.
+///
+/// **Why:** a run's level is known only where it is started; one that missed it would save as the
+/// default, which is strict and so safe, but a handler marked lazy would then not be as fast as it
+/// says. A default of lazy would be worse: a strict handler's state lost to a crash.
+///
+/// **If it fails:** a file calls `fire_with_state` more often than it calls `recorded_at` (decide
+/// the level there, as listeners.rs does), or `RunWaits`' default isn't strict.
+#[test]
+fn every_place_that_starts_a_run_decides_how_it_saves() {
+    assert!(!RunWaits::default().lazy && !RunWaits::default().unrecorded, "a run nothing decided is strict");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut starts = 0;
+    for entry in std::fs::read_dir(&src).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".rs") || name == "tests.rs" || name == "firing.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        let fired = text.matches("fire_with_state(").count();
+        let decided = text.matches(".recorded_at(").count();
+        starts += fired;
+        assert!(decided >= fired, "{name} starts {fired} run(s) and decides how {decided} save: call `waits.recorded_at(level)` before each `fire_with_state`");
+    }
+    assert!(starts >= 9, "the places that start runs weren't found ({starts})");
+}

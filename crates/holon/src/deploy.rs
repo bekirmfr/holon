@@ -2346,7 +2346,7 @@ pub(crate) fn run_action(
     let resolver = holon_module::WithEngine::new(&resolver, holon_module::shared());
     // As a route's (listeners.rs): an unrecorded run keeps no timeline, and is never logged, failed
     // or not (resilience-audit-L4.md, §2.8).
-    waits.unrecorded = permit.log_level(Some(&action.label), action.log) == holon_core::LogLevel::Unrecorded;
+    waits.recorded_at(permit.log_level(Some(&action.label), action.log));
     let run = fire_with_state(handler, &inputs, &resolver, store, state.as_ref(), &sourced, &permit, false, &vault, &mut waits, None);
 
     let (status, answer) = action_answer(run.outputs.first().cloned().flatten());

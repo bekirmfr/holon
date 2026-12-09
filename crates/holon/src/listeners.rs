@@ -195,7 +195,7 @@ fn serve_flow(
             level = matched.log;
             // A run that won't be logged keeps no timeline (§4.5 a), and is never logged, failed or
             // not: its tally keeps the last failure (resilience-audit-L4.md, §2.8).
-            waits.unrecorded = permit.log_level(Some(route), level) == holon_core::LogLevel::Unrecorded;
+            waits.recorded_at(permit.log_level(Some(route), level));
             // One copy of the request, lent to the run, the check for a wait and the entry.
             let inputs = [Some(req)];
             let mut run = fire_with_state(endpoint, &inputs, &resolver, store, state.as_ref(), sourced, &permit, false, &secrets, &mut waits, None);

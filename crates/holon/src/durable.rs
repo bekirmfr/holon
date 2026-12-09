@@ -176,10 +176,25 @@ pub(crate) struct RunWaits {
     /// Its run won't be logged (an unrecorded handler's, unless it fails): no timeline is kept
     /// (docs/L4s/request-path-L4.md §4.5 a).
     pub(crate) unrecorded: bool,
+    /// Its run saves lazily (its handler is marked `log: "lazy"`): its values aren't synced and its
+    /// state head is held, both written within a second or by the next strict run's commit
+    /// (firing.rs's `keep_state`). False, strict, unless whoever starts it says so
+    /// (`recorded_at`): a run started where no one decided saves as strictly as ever.
+    pub(crate) lazy: bool,
     /// Who started the run, signed in: a control-plane call's caller, or an action's; for a run a
     /// flow's call started, whoever started the run that called (calls.rs). None for a request on
     /// the flow's own port, where nobody signs in, and for every other trigger.
     pub(crate) started_by: Option<String>,
+}
+
+impl RunWaits {
+    /// Set from the level its run is recorded at (`Permit::log_level`, the level `log_run` takes):
+    /// an unrecorded run keeps no timeline, and a lazy one saves lazily. Every place that starts a
+    /// run decides it so (a test holds that each does).
+    pub(crate) fn recorded_at(&mut self, level: holon_core::LogLevel) {
+        self.unrecorded = level == holon_core::LogLevel::Unrecorded;
+        self.lazy = level == holon_core::LogLevel::Lazy;
+    }
 }
 
 impl Waits for RunWaits {
@@ -1356,7 +1371,7 @@ pub(crate) fn resume_parked(
     // Each part is recorded as its handler declares, its grant holding `unrecorded` as for any
     // run: what it waits with is the parked run's own, whatever the level.
     let declared = holon_core::LogLevel::parse(&record.log).unwrap_or_default();
-    waits.unrecorded = permit.log_level(record.route.as_deref(), declared) == holon_core::LogLevel::Unrecorded;
+    waits.recorded_at(permit.log_level(record.route.as_deref(), declared));
     waits.folders = Some(folders);
     waits.channels = Some(channels);
     waits.slug = Some(slug.to_string());

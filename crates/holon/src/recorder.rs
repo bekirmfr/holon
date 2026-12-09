@@ -1382,23 +1382,40 @@ pub fn sync_file(path: &Path) -> std::io::Result<()> {
 /// this has taken each lock, the line of every head queued before it is written, and the sync
 /// after covers it. No lock is held while a file syncs. A failure puts that log's flag back.
 /// The packs of the runs a sync covered go out (channels.rs): a lazy run's wait for this.
+///
+/// Before a deployment's log is synced, the state head a lazy run of it left held is written,
+/// its values synced before it (claims.rs's `Head`): so a lazy run's state is on disk before its
+/// line is synced, and before anything it sends goes out (its line may reach the disk before
+/// its state all the same, written to the file and not yet synced: a crash then loses the state
+/// and keeps the line, which a start says as it does a run cut off, persist.rs's
+/// `note_cut_off_runs`). One that can't be written leaves its log unsynced this time, its sends
+/// held.
 #[allow(clippy::type_complexity)]
 pub(crate) fn sync_logs(deployments: &crate::sync::Mutex<BTreeMap<String, crate::Deployment>>) -> Result<(), String> {
-    let (logs, events): (Vec<(std::sync::Arc<LogCell>, std::sync::Arc<crate::channels::Channels>, std::sync::Arc<crate::Permit>, std::sync::Arc<crate::folders::Scoped>)>, Vec<(String, PathBuf)>) = {
+    let (logs, events): (Vec<(std::sync::Arc<LogCell>, std::sync::Arc<crate::channels::Channels>, std::sync::Arc<crate::Permit>, std::sync::Arc<crate::folders::Scoped>, Option<std::sync::Arc<crate::claims::StateCell>>)>, Vec<(String, PathBuf)>) = {
         let mut table = deployments.lock().unwrap();
-        let logs = table.values().map(|d| (std::sync::Arc::clone(&d.log), std::sync::Arc::clone(&d.channels), std::sync::Arc::clone(&d.permit), std::sync::Arc::clone(&d.folders))).collect();
+        let logs = table.values().map(|d| (std::sync::Arc::clone(&d.log), std::sync::Arc::clone(&d.channels), std::sync::Arc::clone(&d.permit), std::sync::Arc::clone(&d.folders), d.state.clone())).collect();
         let events = table.iter_mut().filter_map(|(slug, d)| d.events.take_dirty().map(|p| (slug.clone(), p))).collect();
         (logs, events)
     };
     let mut failed: Option<String> = None;
-    for (log, channels, permit, folders) in logs {
+    for (log, channels, permit, folders, state) in logs {
+        // A run's head is held before its line is pushed: the head written now is that of every
+        // line before `before`, and only their sends go out. A line pushed after it is synced
+        // too, its sends held for the next sync.
+        let before = log.with(|l| l.next_seq);
+        if let Some(Err(e)) = state.map(|s| s.flush_head()) {
+            failed.get_or_insert(format!("a state a lazy run left couldn't be kept, so its log isn't synced yet: {e}"));
+            continue;
+        }
         // Through the cell, so a strict run waiting on its sync knows when it is done.
         match log.sync() {
             Ok(()) => {
-                channels.release(log.synced(), &permit.channels);
-                folders.all.mails.release(&folders.deployment, log.synced());
-                folders.all.feeds.release(&folders.deployment, log.synced());
-                folders.all.queues.release(&folders.deployment, log.synced());
+                let upto = log.synced().min(before);
+                channels.release(upto, &permit.channels);
+                folders.all.mails.release(&folders.deployment, upto);
+                folders.all.feeds.release(&folders.deployment, upto);
+                folders.all.queues.release(&folders.deployment, upto);
             }
             Err(e) => drop(failed.get_or_insert(e)),
         }
