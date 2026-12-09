@@ -801,7 +801,7 @@ fn which_lines_are_lost_is_told_by_their_commit_against_the_heads() {
 /// **Guards:** a start judges a deployment's lines at every start, a clean one too (a deployment
 /// held at the start before is judged at the one that loads it), names nothing by a head with its
 /// hash alone (an older build's) and says that once, and names nothing with no head (one a person
-/// moved aside: it starts empty, as the load says).
+/// moved aside, or a deployment an older build made: it starts empty) and says that once.
 ///
 /// **Why:** judged only after a crash, a deployment held through the crash's start and loaded at a
 /// clean one never had its lost lines named, and their mail went out; with no head every line that
@@ -850,10 +850,11 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     start(false);
     assert_eq!((lost_said(&state, &slug).len(), cant_tell()), (1, 1), "none named by a hash alone, said once");
 
-    // No head: none named.
+    // No head (moved aside): none named, said once.
     assert_eq!(call("/lazy"), "lazy 2");
     std::fs::remove_file(&path).unwrap();
     start(false);
-    assert_eq!(lost_said(&state, &slug).len(), 1, "none named with no head");
+    start(false);
+    assert_eq!((lost_said(&state, &slug).len(), cant_tell()), (1, 2), "none named with no head, said once");
     let _ = std::fs::remove_dir_all(&dir);
 }

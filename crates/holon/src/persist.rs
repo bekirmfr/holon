@@ -1046,8 +1046,9 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
 ///   queue messages unsent (`made_ready`), a channel's kept packs leave theirs out (channels.rs's
 ///   `from_log`). After a clean stop there are none but a strict run's that failed (a clean stop
 ///   writes every head held); a deployment held at a start is judged at the start that loads it.
-/// - **A head that names no commit** (an older build's): which lines are lost can't be told, and
-///   that is said, once.
+/// - **A head that names no commit** (an older build's), **or none** (moved aside, or a deployment
+///   an older build made) where its log holds lines that committed: which lines are lost can't be
+///   told, and that is said, once for the state it loads.
 /// - **After a stop that wasn't one, a state no run here left**: a run lands its state, and its
 ///   head, before its line is written (C3 b), so a run the stop cut off between the two may have
 ///   left it. The event names the state loaded, and `holon verify` takes the run after, begun from
@@ -1072,11 +1073,17 @@ pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String,
         };
         match lost_lines(dep, head.as_ref()) {
             Err(CantTell) => {
-                let said = dep.events.entries().iter().any(|ev| ev.kind == "lifecycle" && ev.what.starts_with(CANT_TELL));
+                // Said once for the state it loads: a start after another from the same head says
+                // nothing more.
+                let loaded = head.as_ref().map(|h| h.hex.clone()).or_else(|| crate::restore::snapshot_hash(&State::new()).ok());
+                let said = dep.events.entries().iter().any(|ev| ev.kind == "lifecycle" && ev.what.starts_with(CANT_TELL) && ev.loaded == loaded);
                 if !said {
-                    eprintln!("holon: {slug:?}: its state head names no commit (an older build wrote it), so which run lines' state isn't on disk can't be told");
-                    let what = format!("{CANT_TELL}: its state head was written by an older build, which didn't name the run it came from");
-                    dep.note("lifecycle", what, None, crate::events::Detail { loaded: head.as_ref().map(|h| h.hex.clone()), ..Default::default() });
+                    let why = match &head {
+                        Some(_) => "its state head was written by an older build, which didn't name the run it came from",
+                        None => "it has no state head (moved aside, or its runs never wrote one), so it starts from an empty state",
+                    };
+                    eprintln!("holon: {slug:?}: which run lines' state isn't on disk can't be told: {why}");
+                    dep.note("lifecycle", format!("{CANT_TELL}: {why}"), None, crate::events::Detail { loaded, ..Default::default() });
                 }
                 continue;
             }
@@ -1150,13 +1157,18 @@ pub(crate) struct LostRun {
 /// pushed after its commit with the state's lock let go, so the log's order isn't the commits'
 /// (two runs pushing at once), and a waiting run's parts share its id.
 ///
-/// - **No head**: none. A deployment with a state has one from its first deploy (claims.rs's
-///   `write_first_head`), so none is a head a person moved aside, and the load says it starts
-///   empty.
-/// - **A head that names no commit**: `CantTell`.
+/// - **No head**, or **a head that names no commit**: none, `CantTell` where its log holds a line
+///   that committed (nothing to tell otherwise). A deployment with a state has a head from its first
+///   deploy (claims.rs's `write_first_head`), so none is one a person moved aside, or a deployment
+///   an earlier build made; one that names no commit, an earlier build's.
 pub(crate) fn lost_lines(dep: &Deployment, head: Option<&HeadRead>) -> Result<Vec<LostRun>, CantTell> {
-    let Some(head) = head else { return Ok(Vec::new()) };
-    let Some(at) = &head.commit else { return Err(CantTell) };
+    let committed = || dep.log.with(|log| {
+        let mut any = false;
+        log.each_kept(|e| any |= e.commit.as_ref().is_some_and(|c| c.n.is_some()));
+        any
+    });
+    let Some(head) = head else { return if committed() { Err(CantTell) } else { Ok(Vec::new()) } };
+    let Some(at) = &head.commit else { return if committed() { Err(CantTell) } else { Ok(Vec::new()) } };
     let said = dep.events.lost_seqs();
     let mut lost = Vec::new();
     dep.log.with(|log| {
