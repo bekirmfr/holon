@@ -20528,7 +20528,7 @@ fn what_a_lost_lazy_record_moved_is_unchecked_not_a_break() {
         report.states.unwrap()
     };
     let states = lost(&|_| {});
-    let why = "where it began: a lazy handler that writes the state may have run before it, its record lost to a power loss";
+    let why = "where it began: a lazy handler that writes the state may have run before it, its record or the state it saved lost to a crash";
     assert_eq!(states.unchecked.get(why), Some(&vec![2]), "{:?}", states.unchecked);
     assert!(states.breaks.is_empty(), "{:?}", states.breaks);
     let states = lost(&|after| after["state_before"]["k"] = serde_json::json!({ "type": "Number", "value": 5.0 }));

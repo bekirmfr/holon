@@ -1574,8 +1574,8 @@ fn moved(p: &LogEntry, left: Option<&Left>, now: &State) -> Option<BTreeSet<Stri
 
 /// Why the cells that `moved` between two runs (of `p`'s version, then `b`'s) are left unchecked:
 /// each is one a handler whose runs the log doesn't hold may write, an unrecorded one, or a lazy
-/// one, whose last second of records a power loss may have lost (nothing in the log says one
-/// came between them). `None`: one isn't, which is a break.
+/// one, whose last second of records, or of the state it saved, a crash may have lost (nothing
+/// in the log says one came between them, or a start said its state was lost). `None`: one isn't, which is a break.
 fn lightly(moved: &BTreeSet<String>, p: &Light, b: &Light) -> Option<&'static str> {
     let unrecorded = |k: &String| p.unrecorded.contains(k) || b.unrecorded.contains(k);
     let lazy = |k: &String| p.lazy.contains(k) || b.lazy.contains(k);
@@ -1584,7 +1584,7 @@ fn lightly(moved: &BTreeSet<String>, p: &Light, b: &Light) -> Option<&'static st
     } else if moved.iter().all(unrecorded) {
         Some("where it began: an unrecorded handler that writes the state may have run before it, which the log doesn't hold")
     } else {
-        Some("where it began: a lazy handler that writes the state may have run before it, its record lost to a power loss")
+        Some("where it began: a lazy handler that writes the state may have run before it, its record or the state it saved lost to a crash")
     }
 }
 
