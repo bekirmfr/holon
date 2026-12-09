@@ -44,9 +44,10 @@ server does when the disk is full, and places to send old runs before they are l
   and writes its own deployment's head (one that changed nothing writes the head held for it), so
   it never stands on a lazy run's writes of its own flow; it writes no other deployment's. That
   the journal's sync also covers values lazy runs put before it is a side effect, not a promise.
-  A sweep spares what a held head names; a removal drops it. While the journal's commits fail
-  (`Journal::failing`, until one goes through), a lazy run commits its own values and fails as a
-  strict one does, so what the journal holds in memory doesn't grow behind 200s.
+  A sweep spares what a held head names; a removal drops it. While a deployment can't put its state on
+  disk (claims.rs's `cant_keep`: its last try failed, the journal's commit or the head's write,
+  until one goes through), its lazy runs save as strict ones and fail as they do, so what is held
+  in memory doesn't grow behind 200s; the admin's warnings say so while it holds.
   Files in bound folders, databases and the mail and queue spools are not saved lazily.
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses

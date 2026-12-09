@@ -345,71 +345,71 @@ fn a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A store whose journal's commits fail while `failing` is set, as a full disk fails them.
-struct JournalFailing {
-    inner: MemStore,
-    failing: Arc<std::sync::atomic::AtomicBool>,
-    commits: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl Store for JournalFailing {
-    fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError> {
-        self.inner.put(unit)
-    }
-    fn get(&self, key: &Hash) -> Result<Option<Unit>, StoreError> {
-        self.inner.get(key)
-    }
-    fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
-        self.inner.put_value(value)
-    }
-    fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
-        self.inner.get_value(key)
-    }
-    fn commit_batch(&mut self) -> Result<(), StoreError> {
-        self.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        match self.failing.load(std::sync::atomic::Ordering::SeqCst) {
-            true => Err(StoreError::Io(std::io::Error::other("the disk is full"))),
-            false => Ok(()),
-        }
-    }
-    fn journal_failing(&self) -> bool {
-        self.failing.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-/// **Guards:** while the store's journal fails its commits (`journal_failing`), a lazy run commits
-/// its own values as a strict one does, and fails as one does (`keep_state`); once one goes
-/// through, it puts them without a commit again.
+/// **Guards:** one "can't keep" condition per deployment (claims.rs's `cant_keep`): set by any try
+/// to put its state on disk that fails, the journal's commit (here a new segment that can't be
+/// made: its folder is a file) or the head's write (its path a folder); while it holds, a lazy run
+/// saves as a strict one does and fails as one does (`keep_state`); the head the runs before it
+/// left stays held, and the tick tries it again; the admin's warnings say it once while it holds
+/// (storage.rs's `CANT_KEEP`), and it ends with the first try that goes through.
 ///
-/// **Why:** a lazy run doesn't commit, so while the journal's file failed, every lazy run answered
-/// 200 and what the journal holds in memory grew without bound (review F8).
+/// **Why:** a lazy run never tried the disk itself: while the journal's new segment or the head
+/// couldn't be written, every lazy run answered 200 and what was held in memory only grew (review
+/// F1, F2).
 ///
-/// **If it fails:** a lazy run answers as if saved while nothing it puts can reach the disk, or
-/// commits even when the journal is well.
+/// **If it fails:** the step named: a lazy run answered as saved while nothing can reach the disk,
+/// a held head dropped, a warning missing or left after it mended, or a lazy run left strict.
 #[test]
-fn a_lazy_run_commits_itself_while_the_journal_fails() {
-    let failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let commits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let store = SharedStore::new(Box::new(JournalFailing { inner: MemStore::new(), failing: Arc::clone(&failing), commits: Arc::clone(&commits) }));
-    let cell = claims::StateCell::kept_at(State::new(), None);
-    let mut live = State::new();
-    let mut run_lazily = |n: f64| {
-        let start = live.clone();
-        live.insert("n".into(), Value::Number(n)).unwrap();
-        let _held = cell.state.lock().unwrap();
-        let mut run = FiredRun::nothing();
-        run.start_state = Some(start);
-        keep_state(&cell, &mut run, &live, &store, true);
-        run.error
-    };
-    assert_eq!((run_lazily(1.0), commits.load(std::sync::atomic::Ordering::SeqCst)), (None, 0), "a well journal: no commit of its own");
-    failing.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failed = run_lazily(2.0);
-    assert!(failed.as_deref().is_some_and(|e| e.starts_with(STATE_WRITE_FAILED)), "it fails as a strict run does: {failed:?}");
-    assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1, "it tried to commit");
-    failing.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(run_lazily(3.0), None);
-    assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1, "well again: no commit of its own");
+fn a_deployment_that_cant_keep_its_state_saves_its_lazy_runs_strictly_until_it_can() {
+    for blocked in ["the journal", "the head"] {
+        let dir = unique_temp_path("cant-keep");
+        let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+        let values = disk.values_dir();
+        let state = test_state_in(SharedStore::on_disk(Box::new(disk), values.clone()), Place::parse(&format!("{dir}.deployments.json")));
+        let slug = deploy_plain_text(&state, &flow_text(8195));
+        let call = |path: &str| {
+            let (status, said, _) = data_call(&state, &slug, "POST", path, "");
+            (status, said)
+        };
+        let warned = || crate::storage::warnings(&state).iter().any(|w| w.key == format!("keep:{slug}"));
+        let head = state_head_for(&state.deployments_path, &slug).unwrap();
+        let in_the_way = match blocked {
+            "the journal" => {
+                state.store.settle_journal().unwrap();
+                let journal = std::path::Path::new(&values).join("journal");
+                let _ = std::fs::remove_dir_all(&journal);
+                std::fs::write(&journal, b"in the way").unwrap();
+                journal
+            }
+            _ => {
+                std::fs::remove_file(&head).unwrap();
+                std::fs::create_dir_all(head.join("in-the-way")).unwrap();
+                head.clone()
+            }
+        };
+        assert_eq!(call("/lazy"), (200, "lazy 1".to_string()), "{blocked}: answered before it is known");
+        assert!(crate::recorder::sync_logs(&state.deployments).is_err(), "{blocked}: the tick's try fails");
+        assert!(warned(), "{blocked}: the admin's warnings say it");
+        // The head the run before left stays held: the tick tries it again (none held, it would
+        // have nothing to fail at).
+        assert!(crate::recorder::sync_logs(&state.deployments).is_err(), "{blocked}: the held head tried again");
+        let (status, said) = call("/lazy");
+        assert_eq!(status, 500, "{blocked}: a lazy run fails as a strict one does: {said}");
+
+        // Mended: the first try that goes through ends it, its warning with it, and lazy runs
+        // save lazily again.
+        match blocked {
+            "the journal" => std::fs::remove_file(&in_the_way).unwrap(),
+            _ => std::fs::remove_dir_all(&in_the_way).unwrap(),
+        }
+        assert_eq!(call("/lazy").0, 200, "{blocked}: mended");
+        assert!(!warned(), "{blocked}: no longer warned of");
+        assert_eq!(head_state(&state, &state.store, &slug).and_then(|s| s.get("lazy").copied()), Some(3.0), "{blocked}: saved as a strict run, its head written, the held one's write in it");
+        assert_eq!(call("/lazy").0, 200);
+        assert_eq!(head_state(&state, &state.store, &slug).and_then(|s| s.get("lazy").copied()), Some(3.0), "{blocked}: lazily again: its head held");
+        crate::recorder::sync_logs(&state.deployments).unwrap();
+        assert_eq!(head_state(&state, &state.store, &slug).and_then(|s| s.get("lazy").copied()), Some(4.0), "{blocked}: written by the tick");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// One step of the class test's walk (`after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said`).

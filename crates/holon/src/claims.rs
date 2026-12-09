@@ -74,6 +74,33 @@ struct HeldHead {
     pending: Option<(String, String, SharedStore)>,
     /// Its deployment was removed ([`StateCell::retire`]): no head is written for it again.
     retired: bool,
+    /// Why its state can't be kept, if it can't: the last try to put its state on disk failed
+    /// (the journal's commit, or the head's write: `flush_held`, `write_now`, a strict commit's
+    /// sync), and none has gone through since. While so, its lazy runs save as strict ones do,
+    /// and fail as they do (firing.rs's `keep_state`): held, their state would only pile up in
+    /// memory, each answered 200. In memory only: a start finds out again by trying.
+    cant_keep: Option<String>,
+}
+
+impl HeldHead {
+    /// What a try to put the state on disk came to: a failure sets `cant_keep`, a success clears
+    /// it; each change said once, on stderr (the admin's warnings say it while it holds:
+    /// storage.rs).
+    fn tried(&mut self, path: &std::path::Path, result: &Result<(), String>) {
+        match result {
+            Err(e) => {
+                if self.cant_keep.is_none() {
+                    eprintln!("holon: the state kept at {} can't be put on disk now ({e}): its lazy runs save as strict ones, and fail as they do, until it can", path.display());
+                }
+                self.cant_keep = Some(e.clone());
+            }
+            Ok(()) => {
+                if self.cant_keep.take().is_some() {
+                    eprintln!("holon: the state kept at {} is put on disk again: its lazy runs save lazily again", path.display());
+                }
+            }
+        }
+    }
 }
 
 /// What a head file holds: the snapshot's hash, then the commit it is, by its state's id and number
@@ -100,7 +127,9 @@ impl Head {
         if held.retired {
             return Err("its deployment was removed as it ran".into());
         }
-        write_head_file(&self.path, text)?;
+        let written = write_head_file(&self.path, text);
+        held.tried(&self.path, &written);
+        written?;
         held.pending = None;
         Ok(())
     }
@@ -129,6 +158,7 @@ impl Head {
             return Ok(());
         }
         let written = store.end_batch().map_err(|e| format!("the values a lazy run saved weren't kept: {e:?}")).and_then(|()| write_head_file(&self.path, &text));
+        held.tried(&self.path, &written);
         if written.is_err() {
             held.pending = Some((hex, text, store));
         }
@@ -206,6 +236,19 @@ impl StateCell {
     /// The state's lock is held, as for `write_head`.
     pub(crate) fn hold_head(&self, hex: &str, n: u64, store: &SharedStore) -> Result<(), String> {
         self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, head_text(hex, &self.id, n, self.from), store))
+    }
+
+    /// Why its state can't be put on disk now, if it can't (`HeldHead::cant_keep`): its lazy runs
+    /// then save as strict ones do.
+    pub(crate) fn cant_keep(&self) -> Option<String> {
+        self.head.as_ref().and_then(|head| head.held.lock().unwrap().cant_keep.clone())
+    }
+
+    /// A strict commit's sync of its values failed: its state can't be put on disk now.
+    pub(crate) fn not_kept(&self, why: &str) {
+        if let Some(head) = &self.head {
+            head.held.lock().unwrap().tried(&head.path, &Err(why.to_string()));
+        }
     }
 
     /// Write the head a lazy run left, if one is held (its values synced first).

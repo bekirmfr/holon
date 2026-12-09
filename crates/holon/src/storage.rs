@@ -320,6 +320,12 @@ pub(crate) const BACKUP_NOT_CHOSEN: &str = "no backup folder is chosen: the runs
 /// What to do about it: either choice ends it.
 pub(crate) const BACKUP_CHOOSE: &str = "choose a folder (an external drive, or one a cloud client keeps in sync): holon policy --backup DIR, or the editor's Host page; or choose none on purpose: holon policy --backup none";
 
+/// The warning while a flow's state can't be put on disk (claims.rs's `cant_keep`). A draft: the
+/// words are the owner's.
+pub(crate) const CANT_KEEP: &str = "a flow's state can't be saved to the server's disk right now, so its lazy routes save as strict ones and fail until it can";
+/// What to do about it. A draft.
+pub(crate) const CANT_KEEP_TODO: &str = "make the server's disk writable again (free some room, or fix the storage folder's permissions); the flow saves lazily again by itself once a save goes through";
+
 /// What the host should warn of now: a writer that fails (the deployments file, the logs' sync,
 /// the witness); a file failing now, with where and why (failing::note_file); each disk past
 /// `[storage] warn_at`, with the flow that grew most since the store was last counted; a cache at
@@ -330,6 +336,15 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
     let size = |b: u64| folders::size_text(b);
     let mut out: Vec<Warning> = crate::failing::now(&state.deployments_path).into_iter().map(|(w, e)| writer_warning(w, &e)).collect();
     out.extend(crate::heads::failing().map(|(w, why)| witness_warning(&w, &why)));
+    // Each flow whose state can't be put on disk now (claims.rs's `cant_keep`): said once as it
+    // starts and once as it ends (`Sweeps::watch`), not at each run.
+    let cant_keep: Vec<(String, String)> = state.deployments.lock().unwrap().iter().filter_map(|(slug, d)| Some((slug.clone(), d.state.as_ref()?.cant_keep()?))).collect();
+    out.extend(cant_keep.into_iter().map(|(slug, why)| Warning {
+        key: format!("keep:{slug}"),
+        told: CANT_KEEP,
+        says: format!("{CANT_KEEP}: {slug} ({why})"),
+        todo: CANT_KEEP_TODO.into(),
+    }));
     // What the server's start kept in its spools, unsent: their runs can't be told (spools.rs).
     out.extend(state.folders.mails.kept_back());
     out.extend(state.folders.queues.kept_back());

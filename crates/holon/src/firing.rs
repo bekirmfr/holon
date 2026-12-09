@@ -758,14 +758,23 @@ fn count_commit(cell: &claims::StateCell, run: &mut FiredRun) {
 /// next strict run of its deployment, whichever is first.
 pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store: &SharedStore, lazy: bool) {
     let changed = run.start_state.as_ref().is_some_and(|start| changed_from(start, live));
+    // While its deployment can't put its state on disk (the last try failed: claims.rs's
+    // `cant_keep`), a lazy run saves as a strict one does, and fails as one does: held, its state
+    // would only pile up in memory, each run answered 200. The first try that goes through ends it.
+    let lazy = lazy && cell.cant_keep().is_none();
     // Its values (the run's commit's, and the snapshot's) are put as a run's, then, for a strict
     // run, kept on disk with one sync before the head names them (holon-host's journal.rs).
     let batch = store.batching();
-    // While the journal's commits fail, a lazy run commits its own values as a strict one does
-    // (and fails as one does): left uncommitted, what the journal holds in memory would only grow,
-    // with every lazy run answering 200 (holon-host's journal.rs, `failing`).
-    let commits = !lazy || store.journal_failing();
-    let saved = cell.save(live, &batch).and_then(|hex| if commits { batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")) } else { Ok(hex) });
+    let saved = cell.save(live, &batch).and_then(|hex| {
+        if lazy {
+            return Ok(hex);
+        }
+        batch.end_batch().map(|()| hex).map_err(|e| {
+            let e = format!("{e:?}");
+            cell.not_kept(&e);
+            e
+        })
+    });
     match saved {
         Ok(hex) => {
             // The commit it is (`count_commit` counts it after this, under the same lock), which

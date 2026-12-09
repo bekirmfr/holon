@@ -330,7 +330,7 @@ In `crates/holon/src/tests.rs`:
   `a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs`,
   `a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_retire`,
   `a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken`,
-  `a_lazy_run_commits_itself_while_the_journal_fails`,
+  `a_deployment_that_cant_keep_its_state_saves_its_lazy_runs_strictly_until_it_can`,
   `which_lines_are_lost_is_told_by_their_commit_against_the_heads`,
   `a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell`,
   `every_place_that_starts_a_run_decides_how_it_saves`.

@@ -76,10 +76,6 @@ pub struct Journal {
     /// The files the current segment's records were put to.
     listed: Vec<PathBuf>,
     closed: Arc<Mutex<Vec<Closed>>>,
-    /// Whether its last commit failed: until one goes through, what is noted only grows (the
-    /// records stay noted for the next commit), so a caller that would put values without
-    /// committing them commits them itself (`failing`).
-    failing: bool,
     /// The tests' fault: the next commit writes this many of its bytes, then fails.
     #[cfg(test)]
     cut_next_write: Option<usize>,
@@ -255,7 +251,6 @@ impl Journal {
             pending_files: Vec::new(),
             listed: Vec::new(),
             closed: Arc::default(),
-            failing: false,
             #[cfg(test)]
             cut_next_write: None,
         };
@@ -291,11 +286,6 @@ impl Journal {
     /// Whether a value noted is not yet synced.
     pub fn has_pending(&self) -> bool {
         !self.pending.is_empty()
-    }
-
-    /// Whether its last commit failed, and none has gone through since.
-    pub fn failing(&self) -> bool {
-        self.failing
     }
 
     /// Write the values noted since the last commit, and sync them: one sync for all of them.
@@ -346,10 +336,8 @@ impl Journal {
             if cut.is_err() {
                 self.close();
             }
-            self.failing = true;
             return Err(e);
         }
-        self.failing = false;
         *len += self.pending.len() as u64;
         self.pending.clear();
         self.listed.append(&mut self.pending_files);
@@ -453,12 +441,9 @@ mod tests {
         journal.commit().unwrap();
         journal.note(&hash(2), b"second, its write cut", values.join("2")).unwrap();
         journal.cut_next_write = Some(10);
-        assert!(!journal.failing());
         assert!(journal.commit().is_err());
-        assert!(journal.failing(), "a commit failed: said until one goes through");
         journal.note(&hash(3), b"third", values.join("3")).unwrap();
         journal.commit().unwrap();
-        assert!(!journal.failing(), "one went through");
         drop(journal);
         let mut restored = Vec::new();
         let (_, replay) = Journal::open(&values, Arc::clone(&at_rest), |_, _| Ok(())).unwrap();

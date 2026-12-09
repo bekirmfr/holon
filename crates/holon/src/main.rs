@@ -313,9 +313,6 @@ impl Store for SharedStore {
     fn write_back(&mut self) -> Result<usize, StoreError> {
         self.0.lock().unwrap().write_back()
     }
-    fn journal_failing(&self) -> bool {
-        self.0.lock().unwrap().journal_failing()
-    }
     fn journal_settle(&self) -> Option<holon_host::journal::Settle> {
         self.0.lock().unwrap().journal_settle()
     }
