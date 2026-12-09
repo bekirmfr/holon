@@ -613,15 +613,18 @@ fn not_opened(what: &str, file: &std::path::Path) -> String {
 /// in it: the way out is the key file they were sealed with, or what of each doesn't open removed
 /// with the server stopped (`secrets::remove_stopped`), one secret at a time, the command shown
 /// once, for the first listed (and for the first of the server's own, when the first is a
-/// flow's, or the other way round: it is spelled another way).
+/// flow's, or the other way round: it is spelled another way). When every one listed is under a
+/// key the key file doesn't have, that is certainly the cause, and it opens as the wrong key
+/// file's refusal does ([`WRONG_KEYS`]); any other mix says only what is known.
 fn secrets_not_opened(failing: &crate::at_rest::Failing, what: &str, file: &std::path::Path) -> String {
     let first = &failing.parts[0];
     let server = |p: &&crate::at_rest::Part| p.owner == crate::secrets::SERVER;
     let other = failing.parts.iter().find(|p| server(p) != server(&first)).map(|p| {
         format!(" For {}: {}.", if server(&p) { "the server's own" } else { "a flow's" }, way_out(p, file))
     });
+    let opening = if failing.parts.iter().all(|p| p.key_missing) { format!("{WRONG_KEYS}. Not everything") } else { "The server did not start: not everything".to_string() };
     let mut said = format!(
-        "The server did not start: not everything kept in {what} ({}) opens with this key file ({}). Nothing was started and nothing was changed. If you have the key file they were sealed with, put that back and start it again. If you set up a backup folder, it holds a copy named {}. If not, remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: {}.{} A secret whose current value is removed is set again once the server starts. What opens is kept, of it and of every other secret. What doesn't open:",
+        "{opening} kept in {what} ({}) opens with this key file ({}). Nothing was started and nothing was changed. If you have the key file they were sealed with, put that back and start it again. If you set up a backup folder, it holds a copy named {}. If not, remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: {}.{} A secret whose current value can't be opened is removed whole, older values included, and must be set again once the server starts. Every secret not listed below is kept. What doesn't open:",
         file.display(),
         key_file_said(),
         crate::at_rest::BACKUP_KEYS,

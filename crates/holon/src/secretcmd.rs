@@ -220,7 +220,8 @@ fn removed_stopped(who: &str, args: &cmdline::Args, owner: &str, name: &str) -> 
             if removed.salts_dropped > 0 {
                 println!("  {} record(s) kept for checking runs against its values; they couldn't check any run", removed.salts_dropped);
             }
-            println!("everything else is kept, of it and of every other secret");
+            // Its current value gone, every version went with it: only the other secrets are kept.
+            println!("{}", if removed.all_versions { "every other secret is kept" } else { "everything else is kept, of it and of every other secret" });
             match removed.noted {
                 Ok(()) => println!("the secrets' change history notes it"),
                 Err(e) => eprintln!("{who}: the secrets' change history couldn't note it: {e}"),

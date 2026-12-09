@@ -2786,6 +2786,8 @@ mod tests {
             let first = if named[0].owner == SERVER { format!("holon secret unbind {} --data ", named[0].name) } else { format!("holon secret remove {} {} --data ", named[0].owner, named[0].name) };
             assert_eq!(said.matches("holon secret ").count(), if case == "mixed" { 2 } else { 1 }, "{case}: the command once (and the server's own beside a flow's): {said}");
             assert!(advice.contains(&format!("For the first listed below: {first}")), "{case}: {said}");
+            assert_eq!(said.starts_with(&format!("{}. ", crate::persist::WRONG_KEYS)), key_missing, "{case}: the wrong key file's opening when every one listed is under a key it lacks, and only then: {said}");
+            assert!(advice.contains("A secret whose current value can't be opened is removed whole, older values included, and must be set again once the server starts. Every secret not listed below is kept."), "{case}: {said}");
             for value in names.iter().map(|n| format!("value-of-{n}")).chain(["value-of-api-k", "value-of-api-j", "value-of-smtp", "value-from-elsewhere"].map(String::from)) {
                 assert!(!said.contains(&value) && !refused.said.contains(&value), "{case}: {said}");
             }

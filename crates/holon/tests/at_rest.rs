@@ -915,6 +915,10 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
         let (went, said) = offline(home, &args);
         assert!(went && said.contains(says), "{command}: {said}");
+        // Its last line says what was kept: of the secret too, unless its current value went,
+        // which takes every version.
+        let kept = if said.contains("so every version") { "\nevery other secret is kept\n" } else { "\neverything else is kept, of it and of every other secret\n" };
+        assert!(said.replace("\r\n", "\n").contains(kept), "{command}: {said}");
         for value in ["a-value-kept-here", "a-value-removed-later", "a-value-of-the-servers"] {
             assert!(!said.contains(value), "{command}: {said}");
         }
