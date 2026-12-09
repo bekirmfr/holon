@@ -717,7 +717,7 @@ fn a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_reti
     let commit = || crate::persist::read_head(&path).unwrap().map(|h| (h.hex, h.commit.map(|(c, n)| (c == cell.id, n))));
 
     cell.hold_head(&one, 1, &store).unwrap();
-    assert_eq!(cell.head_names().unwrap(), [one.clone()], "held: the sweep spares it");
+    assert_eq!(cell.head_names().unwrap(), std::slice::from_ref(&one), "held: the sweep spares it");
     assert_eq!(commit(), None, "held, not written");
 
     // Its write fails (where the file goes is a folder): it stays held, and the next flush writes it.
