@@ -1147,6 +1147,51 @@ fn a_save_writes_a_deployment_whose_state_cant_go_down_as_last_saved_and_fails_o
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** one try, one outcome (claims.rs's `tried`, review R3): a strict run whose values
+/// sync but whose head can't be written sets the can't-keep condition once, never clearing it at
+/// one step and setting it again at the next; and the server's sync, with no head to write (none
+/// written since the start, none that reads on disk), tries nothing and clears nothing. A run's
+/// try that goes through clears it.
+///
+/// **Why:** each strict run said "can't be put on disk" and "put on disk again" (on a flow with no
+/// lazy handler too), and the sync cleared the condition with no head written, giving lazy runs a
+/// second of answers each time.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_try_to_keep_a_state_says_one_outcome_and_the_sync_clears_nothing_it_didnt_write() {
+    let dir = unique_temp_path("one-outcome");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8207));
+    // Loaded again: nothing written by this server since.
+    start_after_a_kill(&state);
+    let cell = || state.deployments.lock().unwrap()[&slug].state.clone().unwrap();
+    let head = state_head_for(&state.deployments_path, &slug).unwrap();
+    std::fs::remove_file(&head).unwrap();
+    std::fs::create_dir_all(head.join("in-the-way")).unwrap();
+
+    data_call(&state, &slug, "POST", "/strict", "");
+    data_call(&state, &slug, "POST", "/strict", "");
+    assert!(cell().cant_keep().is_some(), "set by the head that can't be written");
+    assert_eq!(cell().cant_keep_changes(), 1, "set once, never cleared and set again within a run");
+
+    // The sync, with no head to write, tries nothing: before the disk mends and after.
+    let _ = crate::recorder::sync_logs(&state.deployments);
+    assert!(cell().cant_keep().is_some(), "the sync cleared nothing it didn't write");
+    std::fs::remove_dir_all(&head).unwrap();
+    let _ = crate::recorder::sync_logs(&state.deployments);
+    assert!(cell().cant_keep().is_some(), "still nothing written");
+    assert_eq!(cell().cant_keep_changes(), 1);
+
+    // A run's try that goes through clears it.
+    assert_eq!(data_call(&state, &slug, "POST", "/strict", "").0, 200);
+    assert!(cell().cant_keep().is_none(), "cleared by the run's head written");
+    assert_eq!(cell().cant_keep_changes(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** every try to put a deployment's state on disk says how it went, in one place
 /// (claims.rs's `tried`): a strict run's sync of its values that fails sets the condition its
 /// lazy runs save strictly under, as a held head's write does; and the server's sync tries again

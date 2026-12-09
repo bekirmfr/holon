@@ -80,8 +80,13 @@ pub(crate) struct Head {
     /// has gone through since. While so, its lazy runs save as strict ones do, and fail as they
     /// do (firing.rs's `keep_state`): held, their state would only pile up in memory, each
     /// answered 200; and the server's sync tries again every second, whether a head is held or
-    /// not (`flush`). In memory only: a start finds out again by trying.
-    cant_keep: Mutex<Option<String>>,
+    /// not (`flush`). In memory only: a start finds out again by trying. With whether the server's
+    /// sync can try it again (`try_again`): a journal's sync or a head's write can be, a value's
+    /// put can't (only a run's own try, which puts again, ends it).
+    cant_keep: Mutex<Option<(String, bool)>>,
+    /// How many times `cant_keep` was set or cleared: a test's count (one try, one outcome).
+    #[cfg(test)]
+    changes: AtomicU64,
 }
 
 #[derive(Default)]
@@ -136,17 +141,28 @@ impl Head {
     /// What a try to put the state on disk came to, the one place every try passes through: a
     /// failure sets `cant_keep`, a success clears it; each change said once, on stderr (the
     /// admin's warnings say it while it holds: storage.rs).
-    fn tried(&self, result: &Result<(), String>) {
+    ///
+    /// One try, one outcome (review R3): a try of several steps (a value's put, the journal's sync,
+    /// the head's write) says a failure at the step it fails, and a success only at its last step,
+    /// never a success at one step and a failure at the next. `again`: whether the server's sync
+    /// may try this failure again (`try_again`).
+    fn tried(&self, result: &Result<(), String>, again: bool) {
         let mut cant_keep = self.cant_keep.lock().unwrap();
         match result {
             Err(e) => {
                 if cant_keep.is_none() {
+                    #[cfg(test)]
+                    self.changes.fetch_add(1, Ordering::Relaxed);
                     eprintln!("holon: the state kept at {} can't be put on disk now ({e}): its flow's lazy handlers save as strict ones do, and their runs fail, until it can", self.path.display());
                 }
-                *cant_keep = Some(e.clone());
+                // A put that failed stays one the sync can't end, until a run's try goes through.
+                let again = again && cant_keep.as_ref().is_none_or(|(_, a)| *a);
+                *cant_keep = Some((e.clone(), again));
             }
             Ok(()) => {
                 if cant_keep.take().is_some() {
+                    #[cfg(test)]
+                    self.changes.fetch_add(1, Ordering::Relaxed);
                     eprintln!("holon: the state kept at {} is put on disk again: its flow's lazy handlers save lazily again", self.path.display());
                 }
             }
@@ -165,7 +181,7 @@ impl Head {
             return Err("its deployment was removed as it ran".into());
         }
         let result = write_head_file(&self.path, text);
-        self.tried(&result);
+        self.tried(&result, true);
         result?;
         *written = Written { made: Some(made), text: Some(text.to_string()), store: Some(store.clone()) };
         let mut held = self.held.lock().unwrap();
@@ -218,7 +234,7 @@ impl Head {
             return Ok(());
         }
         let result = p.store.end_batch().map_err(|e| format!("the values a lazy run saved weren't kept: {e:?}")).and_then(|()| write_head_file(&self.path, &p.text));
-        self.tried(&result);
+        self.tried(&result, true);
         match &result {
             Ok(()) => *written = Written { made: Some(p.made), text: Some(p.text), store: Some(p.store) },
             Err(_) => {
@@ -235,15 +251,29 @@ impl Head {
     /// and the head last written, written again, so a deployment that only reads meanwhile hears
     /// that the disk mended. The server's sync's, every second (recorder.rs's `sync_logs`); not a
     /// run's, whose own failure it would hide.
+    ///
+    /// Only a failure it can try (`cant_keep`'s flag): a value's put isn't, and a try with no head
+    /// to write tries nothing, so says nothing (review R3).
     fn try_again(&self) {
         let written = self.writing.lock().unwrap();
-        if self.cant_keep.lock().unwrap().is_none() || self.held.lock().unwrap().pending.is_some() {
+        if !self.can_try_again() || self.held.lock().unwrap().pending.is_some() {
             return;
         }
+        let Some(text) = written.text.clone().or_else(|| self.text_on_disk()) else { return };
         let synced = written.store.as_ref().map_or(Ok(()), |s| s.end_batch().map_err(|e| format!("the values a run saved weren't kept: {e:?}")));
-        let text = written.text.clone().or_else(|| self.text_on_disk());
-        let result = synced.and_then(|()| text.map_or(Ok(()), |t| write_head_file(&self.path, &t)));
-        self.tried(&result);
+        let result = synced.and_then(|()| write_head_file(&self.path, &text));
+        self.tried(&result, true);
+    }
+
+    /// How many times its can't-keep condition was set or cleared (a test's).
+    #[cfg(test)]
+    pub(crate) fn cant_keep_changes(&self) -> u64 {
+        self.changes.load(Ordering::Relaxed)
+    }
+
+    /// Whether its state can't be kept now with a failure the server's sync can try again.
+    fn can_try_again(&self) -> bool {
+        self.cant_keep.lock().unwrap().as_ref().is_some_and(|(_, again)| *again)
     }
 
     /// The head file's text as it is on disk, if it reads: what a try again writes when this
@@ -276,7 +306,7 @@ impl StateCell {
     /// A state kept at `head` too.
     pub(crate) fn kept_at(state: State, head: Option<std::path::PathBuf>) -> StateCell {
         let id = format!("{:016x}", rand::random::<u64>());
-        let head = head.map(|path| Arc::new(Head { path, held: Mutex::new(HeldHead::default()), writing: Mutex::new(Written::default()), made: AtomicU64::new(0), cant_keep: Mutex::new(None) }));
+        let head = head.map(|path| Arc::new(Head { path, held: Mutex::new(HeldHead::default()), writing: Mutex::new(Written::default()), made: AtomicU64::new(0), cant_keep: Mutex::new(None), #[cfg(test)] changes: AtomicU64::new(0) }));
         StateCell { state: Mutex::new(state), claims: Claims::default(), head, id, from: 0, commits: AtomicU64::new(0), kept: Mutex::new(State::new()) }
     }
 
@@ -293,8 +323,8 @@ impl StateCell {
         if self.head.is_none() {
             return Ok(());
         }
-        let hex = self.tried(self.save(live, store))?;
-        self.tried(store.end_batch().map_err(|e| format!("{e:?}")))?;
+        let hex = self.put_failed(self.save(live, store))?;
+        self.failed(store.end_batch().map_err(|e| format!("{e:?}")))?;
         self.write_head(&hex, 0, store)
     }
 
@@ -342,16 +372,40 @@ impl StateCell {
     /// Why its state can't be put on disk now, if it can't (`Head::cant_keep`): its lazy runs
     /// then save as strict ones do.
     pub(crate) fn cant_keep(&self) -> Option<String> {
-        self.head.as_ref().and_then(|head| head.cant_keep.lock().unwrap().clone())
+        self.head.as_ref().and_then(|head| head.cant_keep.lock().unwrap().as_ref().map(|(why, _)| why.clone()))
     }
 
-    /// What a try to put its state on disk came to (`Head::tried`, the one place every try passes
-    /// through: a value's put, a journal's sync, a head's write), passed on.
+    /// What a whole try to put its state on disk came to (`Head::tried`, the one place every try
+    /// passes through), passed on: its last step's outcome.
     pub(crate) fn tried<T>(&self, result: Result<T, String>) -> Result<T, String> {
         if let Some(head) = &self.head {
-            head.tried(&result.as_ref().map(|_| ()).map_err(Clone::clone));
+            head.tried(&result.as_ref().map(|_| ()).map_err(Clone::clone), true);
         }
         result
+    }
+
+    /// A step of a try before its last (a journal's sync before a head's write): a failure said,
+    /// a success left for the last step to say (one try, one outcome).
+    pub(crate) fn failed<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        if let (Some(head), Err(e)) = (&self.head, &result) {
+            head.tried(&Err(e.clone()), true);
+        }
+        result
+    }
+
+    /// A value's put, a try's first step: a failure said, one the server's sync can't try again
+    /// (`Head::try_again`); a success left for the last step to say.
+    pub(crate) fn put_failed<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        if let (Some(head), Err(e)) = (&self.head, &result) {
+            head.tried(&Err(e.clone()), false);
+        }
+        result
+    }
+
+    /// How many times its can't-keep condition was set or cleared (a test's: `Head::changes`).
+    #[cfg(test)]
+    pub(crate) fn cant_keep_changes(&self) -> u64 {
+        self.head.as_ref().map_or(0, |head| head.cant_keep_changes())
     }
 
     /// Try again to put its state on disk, if it can't be and no head is held (`Head::try_again`).
@@ -419,7 +473,7 @@ impl StateCell {
             return;
         }
         // Synced even when it put nothing: the values may be a lazy run's, not yet on disk.
-        let saved = self.tried(self.save(live, store).and_then(|hex| store.end_batch().map(|()| hex).map_err(|e| format!("{e:?}"))));
+        let saved = self.put_failed(self.save(live, store)).and_then(|hex| self.failed(store.end_batch().map(|()| hex).map_err(|e| format!("{e:?}"))));
         if let Err(e) = saved.and_then(|hex| self.write_head(&hex, self.commits(), store)) {
             eprintln!("holon: the state put in place wasn't kept: {e}");
         }
