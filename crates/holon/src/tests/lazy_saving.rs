@@ -1101,3 +1101,20 @@ fn a_lazy_run_is_never_held_up_by_its_deployments_head_being_written() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** a server's start refuses, if it does, before it writes anything of the deployments
+/// it loaded, sends anything their runs left, or starts their clocks and watchers: no
+/// `refuse_to_start` in main.rs after `made_ready`.
+///
+/// **Why:** the accounts' file was opened after the start had removed spool items, sent what runs
+/// left and run clock ticks: a start refused then had already acted.
+///
+/// **If it fails:** the line named refuses the start after `made_ready`: move it above.
+#[test]
+fn a_start_refuses_before_it_acts_on_the_deployments() {
+    let main = include_str!("../main.rs");
+    let start = main.find("fn main(").expect("main");
+    let ready = start + main[start..].find("persist::made_ready(").expect("made_ready in main");
+    let after: Vec<&str> = main[ready..].lines().filter(|l| l.contains("refuse_to_start(") && !l.trim_start().starts_with("//")).collect();
+    assert!(after.is_empty(), "refused after made_ready: {after:?}");
+}
