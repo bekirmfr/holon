@@ -927,7 +927,7 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     std::fs::create_dir_all(&mistyped).unwrap();
     let (went, said) = offline(&lacking, &["secret", "remove", "pay", "token", "--data", &mistyped.display().to_string(), "--root-key", &root]);
     let left: Vec<_> = std::fs::read_dir(&mistyped).unwrap().flatten().map(|e| e.file_name()).collect();
-    assert!(!went && said.contains("isn't a server's data folder") && left.is_empty(), "a mistyped --data: {said} {left:?}");
+    assert!(!went && said.contains(&format!("holon secret: {} is not a server's data folder: it has no key file (keys.json). Nothing was changed.", mistyped.display())) && left.is_empty(), "a mistyped --data: {said} {left:?}");
     refused("a secret kept here, its key lacking", &lacking, &root, &[], "remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: holon secret unbind relay --data", &[&base]);
     printed(&lacking, "For the first listed below: ", "Its current value could not be opened, so its only version is removed.");
     printed(&lacking, "For a flow's: ", "Its current value could not be opened, so its only version is removed.");

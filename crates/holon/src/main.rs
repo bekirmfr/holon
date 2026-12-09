@@ -1218,9 +1218,15 @@ fn serve(args: Vec<String>) {
     // age (after the sender, so the witness is told of the trim); the mark of the last stop
     // taken away, last, so a start that failed to write leaves a clean stop read as one; and
     // the secrets' values, which asks Vault and may write a new value's salt to the secrets file.
-    if let Err(e) = keys.settle() {
-        eprintln!("holon: {e}");
-        std::process::exit(1);
+    match keys.settle() {
+        Ok(()) => {}
+        // Refused for what it read again (a root another start kept meanwhile): worded where
+        // every refusal is.
+        Err(e) if e.whole => refuse_to_start(e),
+        Err(e) => {
+            eprintln!("holon: {e}");
+            std::process::exit(1);
+        }
     }
     if store_arg != ":memory:"
         && let Err(e) = holon_host::create_private_dir(Path::new(&store_arg))

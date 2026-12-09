@@ -189,7 +189,7 @@ pub(crate) fn cli(args: &[String]) -> i32 {
 fn removed_stopped(who: &str, args: &cmdline::Args, owner: &str, name: &str) -> i32 {
     let data = std::path::PathBuf::from(args.value("--data").unwrap_or_default());
     if !data.join("keys.json").exists() {
-        eprintln!("{who}: {} isn't a server's data folder: it has no keys.json. Nothing was changed", data.display());
+        eprintln!("{who}: {} is not a server's data folder: it has no key file (keys.json). Nothing was changed.", data.display());
         return 1;
     }
     let _held = match crate::at_rest::lock_folder(&data) {

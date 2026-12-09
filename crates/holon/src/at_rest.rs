@@ -661,7 +661,7 @@ impl Keyring {
     /// one the file was made under refuses too, and nothing is written.
     pub(crate) fn open(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
         let keyring = Keyring::open_held(path, root_arg, sealed)?;
-        keyring.settle()?;
+        keyring.settle().map_err(String::from)?;
         Ok(keyring)
     }
 
@@ -678,11 +678,14 @@ impl Keyring {
     /// What [`Keyring::open_held`] held back, done: a keyring made here written (its root kept,
     /// then `keys.json`), or a root rotation cut short written as it was finished; and this keys
     /// file listed beside its root.
-    pub(crate) fn settle(&self) -> Result<(), String> {
+    /// Refused before anything is written (a start's whole refusal, [`Unread::whole`]) when the
+    /// root to keep finds another there now ([`Keyring::root_kept_meanwhile`]).
+    pub(crate) fn settle(&self) -> Result<(), Unread> {
         if self.read_only {
             return Ok(());
         }
         if self.unsettled.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.root_kept_meanwhile()?;
             self.persist(&self.inner.read().unwrap().file)?;
         }
         self.register();
@@ -893,18 +896,10 @@ impl Keyring {
             return Err(format!("{} was opened to read only, and isn't written", path.display()));
         }
         // The root this keyring was made with kept first, once: nothing is written under it before.
-        // Read again first: another server, started at the same time with the same root's place
-        // that held none, may have kept the one it made since this keyring found it empty. Kept
-        // over it, the folder that server made would open no more. Between this read and the
-        // keep the window is short, not closed: nothing locks a root's place.
+        // Its place read again just before ([`Keyring::root_kept_meanwhile`], by `settle`).
         {
             let mut to_keep = self.root_to_keep.lock().unwrap();
             if let Some((source, root)) = to_keep.as_ref() {
-                if source.read()?.is_some_and(|there| root_check(&there) != root_check(root)) {
-                    return Err(format!(
-                        "{source} holds a root key now that it didn't hold as this server started: another server, started at the same time with the same --root-key, made it. Nothing was written. Start this server again: it uses that root key."
-                    ));
-                }
                 source.keep(root)?;
                 *to_keep = None;
             }
@@ -917,6 +912,27 @@ impl Keyring {
         // old root. One that can't be written is the archiver's to retry and to say.
         if let Some(dir) = self.backup.lock().unwrap().as_ref() {
             let _ = faults::write("the backup's copy of keys.json").and_then(|()| crate::sealing::write_private(&dir.join(BACKUP_KEYS), &bytes).map_err(|e| e.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Refused, a start's whole refusal, when the root this keyring made is to be kept in a place
+    /// that holds another now: another server, started at the same time with the same root's
+    /// place that held none, kept the one it made since this keyring found it empty. Kept over
+    /// it, the folder that server made would open no more. Read just before the keep: the window
+    /// between them is short, not closed (nothing locks a root's place). The place is said as a
+    /// path where it is a file, else as the store it is.
+    fn root_kept_meanwhile(&self) -> Result<(), Unread> {
+        let to_keep = self.root_to_keep.lock().unwrap();
+        let Some((source, root)) = to_keep.as_ref() else { return Ok(()) };
+        if source.read()?.is_some_and(|there| root_check(&there) != root_check(root)) {
+            let place = match source {
+                KeySource::File(path) => path.display().to_string(),
+                other => other.to_string(),
+            };
+            return Err(Unread::whole(format!(
+                "The server did not start: another server, started at the same moment with the same --root-key, has just put its root key in {place}. Nothing was written. Start this server again: it will use that root key."
+            )));
         }
         Ok(())
     }
@@ -2752,7 +2768,12 @@ mod tests {
         a.settle().unwrap();
         let kept = std::fs::read(dir.join("root.key")).unwrap();
         let refused = b.settle().expect_err("the second keeps its root over the first's");
-        assert!(refused.contains("another server, started at the same time"), "{refused}");
+        let place = dir.join("root.key").display().to_string();
+        assert_eq!(
+            (refused.whole, refused.said),
+            (true, format!("The server did not start: another server, started at the same moment with the same --root-key, has just put its root key in {place}. Nothing was written. Start this server again: it will use that root key.")),
+            "a start's whole refusal, the place a path"
+        );
         assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), kept, "the first's root kept");
         assert!(!second.join("keys.json").exists(), "nothing written for the second");
         let sealed = a.seal_file(SERVER, "table: test", b"kept").unwrap();

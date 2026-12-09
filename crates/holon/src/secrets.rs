@@ -450,6 +450,13 @@ pub(crate) struct RemovedStopped {
 pub(crate) fn remove_stopped(path: &str, keys: Arc<Keyring>, owner: &str, name: &str) -> Result<RemovedStopped, String> {
     let store = SecretStore::read_as_written(path, keys, Sources::none()).map_err(|e| e.said)?;
     let opens = |v: &Stored| v.source != "local" || open_kept(&store.keys, owner, name, v).is_ok();
+    // Not in the file at all, no version and no record of it: said as that, not as a secret
+    // every part of which opens.
+    let there = store.slugs.lock().unwrap().get(owner).is_some_and(|entry| entry.secrets.contains_key(name))
+        || store.salts.lock().unwrap().keys().any(|(of, named, _, _)| of == owner && named == name);
+    if !there {
+        return Err(format!("{} is not in the secrets file ({path}), so there is nothing to remove. Nothing was changed.", whose(owner, name)));
+    }
     let (all_versions, versions) = {
         let mut slugs = store.slugs.lock().unwrap();
         match slugs.get_mut(owner) {
@@ -477,7 +484,7 @@ pub(crate) fn remove_stopped(path: &str, keys: Arc<Keyring>, owner: &str, name: 
         before - salts.len()
     };
     if versions == 0 && salts_dropped == 0 {
-        return Err(format!("nothing of {} in the secrets file ({path}) fails to open: nothing was changed", whose(owner, name)));
+        return Err(format!("every part of {} in the secrets file ({path}) opens, so there is nothing to remove. Nothing was changed.", whose(owner, name)));
     }
     store.persist()?;
     let mut gone = Vec::new();
@@ -2917,7 +2924,17 @@ mod tests {
             // Nothing of it fails to open now, and a file that doesn't open: refused, as it was.
             let on_disk = std::fs::read(&path).unwrap();
             let nothing = remove_stopped(&path, Arc::clone(&key), owner, name).unwrap_err();
-            assert!(nothing.contains("fails to open: nothing was changed"), "{case}: {nothing}");
+            // Something of it left (what opens), or nothing at all: each said as it is.
+            let left: serde_json::Value = serde_json::from_str(&opened(&key, &path)).unwrap();
+            let there = left["deployments"][owner].get(name).is_some() || left["salts"][owner].as_array().is_some_and(|salts| salts.iter().any(|s| s["name"] == name));
+            let expected = if there {
+                format!("every part of {} in the secrets file ({path}) opens, so there is nothing to remove. Nothing was changed.", whose(owner, name))
+            } else {
+                format!("{} is not in the secrets file ({path}), so there is nothing to remove. Nothing was changed.", whose(owner, name))
+            };
+            assert_eq!(nothing, expected, "{case}");
+            let absent = remove_stopped(&path, Arc::clone(&key), "pay", "never-set").unwrap_err();
+            assert_eq!(absent, format!("the secret \"never-set\" of the flow \"pay\" is not in the secrets file ({path}), so there is nothing to remove. Nothing was changed."), "{case}");
             let other_keys = remove_stopped(&path, Arc::new(Keyring::memory()), "pay", "other").unwrap_err();
             for said in [&nothing, &other_keys, &refused.said] {
                 assert!(!values.iter().any(|v| said.contains(v)), "{case}: {said}");
