@@ -895,6 +895,12 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         let (went, said) = offline(home, &["secret", "remove", "pay", name, "--data", at, "--root-key", &root]);
         assert!(went && said.contains(says) && !said.contains("a-value-kept-here") && !said.contains("a-value-removed-later"), "remove {name}: {said}");
     };
+    // A folder that isn't a server's, as a mistyped --data names it: refused, and left as it was.
+    let mistyped = base.join("mistyped");
+    std::fs::create_dir_all(&mistyped).unwrap();
+    let (went, said) = offline(&lacking, &["secret", "remove", "pay", "token", "--data", &mistyped.display().to_string(), "--root-key", &root]);
+    let left: Vec<_> = std::fs::read_dir(&mistyped).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(!went && said.contains("isn't a server's data folder") && left.is_empty(), "a mistyped --data: {said} {left:?}");
     refused("a secret kept here, its key lacking", &lacking, &root, &[], "remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: holon secret remove pay token --data", &[&base]);
     remove(&lacking, &lacking_arg, "token", "its current value, so every version (1)");
     refused("a record of a secret removed while running, its key lacking", &lacking, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);

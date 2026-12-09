@@ -182,10 +182,16 @@ pub(crate) fn cli(args: &[String]) -> i32 {
 }
 
 /// `remove <slug> <name> --data DIR` (`unbind <name> --data DIR`, the server's): with the server
-/// stopped and the folder locked, that one secret removed from the secrets file, every version,
-/// every other kept (secrets.rs `remove_stopped`). Nothing of a value is read out or printed.
+/// stopped and the folder locked, what of that one secret doesn't open removed from the secrets
+/// file, what opens and every other secret kept (secrets.rs `remove_stopped`). Nothing of a
+/// value is read out or printed. A folder that isn't a server's (no `keys.json`) is left as it
+/// was: no lock file is made in it.
 fn removed_stopped(who: &str, args: &cmdline::Args, owner: &str, name: &str) -> i32 {
     let data = std::path::PathBuf::from(args.value("--data").unwrap_or_default());
+    if !data.join("keys.json").exists() {
+        eprintln!("{who}: {} isn't a server's data folder: it has no keys.json. Nothing was changed", data.display());
+        return 1;
+    }
     let _held = match crate::at_rest::lock_folder(&data) {
         Ok(f) => f,
         Err(e) => {

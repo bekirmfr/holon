@@ -2707,8 +2707,7 @@ mod tests {
         assert_eq!(*store.vault("api").lock().unwrap().current["k"], "sk_live_123456", "where it was sealed");
     }
 
-    /// The secrets a refused read names, the first [`at_rest::Failing::SHOWN`] of those something
-    /// of which doesn't open.
+    /// The secrets a refused read names: every one something of which doesn't open.
     fn failing(refused: &at_rest::Unread) -> Vec<at_rest::Part> {
         refused.secrets.as_ref().map(|f| f.parts.clone()).unwrap_or_default()
     }
