@@ -935,7 +935,8 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 /// with the next one joined onto it, would have refused every start after it.
 ///
 /// **Break:** count a cut last line in `LineSeal::check_file`: the cut row is refused. Append in
-/// `LineSeal::append` without taking a cut line off first: the append row finds a joined line.
+/// `LineSeal::append` without taking a cut line off first, or keep the file's end vouched for
+/// after an append that failed: the append rows find a joined line.
 /// Pass over a line that doesn't open in `check_file`: the joined and the changed rows start.
 #[test]
 fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_short() {
@@ -998,6 +999,17 @@ fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_s
         let checked = seal.check_file(&file).unwrap();
         assert_eq!((checked.failing, checked.cut), (0, false), "{name}: the line appended onto a cut one: {checked:?}");
         assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 3, "{name}");
+        // An append that failed (here its folder made to fail, as a full disk would) leaves the
+        // file's end unvouched: the next append looks at it again, and takes off what a write
+        // cut short there left.
+        crate::at_rest::fail_folder(&dir);
+        assert!(seal.append(&file, "{\"n\":6}").is_err(), "{name}: the append made to fail");
+        crate::at_rest::heal_folder(&dir);
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().append(true).open(&file).unwrap(), torn.as_bytes()).unwrap();
+        seal.append(&file, "{\"n\":7}").unwrap();
+        let checked = seal.check_file(&file).unwrap();
+        assert_eq!((checked.failing, checked.cut), (0, false), "{name}: the append after one that failed: {checked:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 4, "{name}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

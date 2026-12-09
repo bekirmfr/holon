@@ -2357,15 +2357,25 @@ impl LineSeal {
 
     /// `plain` (one line) sealed and appended to the file at `path`, owner-only: never joined
     /// onto a last line cut short (a write that failed before), which is taken off first and
-    /// said on stderr.
+    /// said on stderr. The file's end is looked at only where this process can't vouch for it
+    /// ([`WHOLE_TAIL`]): the first time it writes to it, and after a write to it that failed.
     pub(crate) fn append(&self, path: &Path, plain: &str) -> std::io::Result<()> {
         use std::io::Write;
-        data_folder(Some(path))?;
-        let line = self.seal(plain)? + "\n";
-        if cut_short_line(path)? > 0 {
-            eprintln!("holon: the last line of {} was cut short (a write that failed): it was taken off before the next was written", path.display());
-        }
-        crate::sealing::append_private(path)?.write_all(line.as_bytes())
+        let vouched = WHOLE_TAIL.lock().unwrap().remove(path);
+        let appended = (|| {
+            data_folder(Some(path))?;
+            let line = self.seal(plain)? + "\n";
+            if !vouched && cut_short_line(path)? > 0 {
+                eprintln!("holon: the last line of {} was cut short (a write that failed): it was taken off before the next was written", path.display());
+            }
+            crate::sealing::append_private(path)?.write_all(line.as_bytes())
+        })();
+        let mut whole = WHOLE_TAIL.lock().unwrap();
+        match appended {
+            Ok(()) => whole.insert(path.to_path_buf()),
+            Err(_) => whole.remove(path),
+        };
+        appended
     }
 
     /// Every whole line of the file at `path` opened, one at a time ([`each_line`]: never the
@@ -2489,6 +2499,14 @@ pub(crate) fn each_line(path: &Path, mut f: impl FnMut(&[u8], bool) -> std::io::
     }
 }
 
+/// The files kept a line at a time whose end this process vouches for: it last wrote to each,
+/// or looked at its end ([`cut_short_line`]), and that went through whole, so its last line ends
+/// in a newline. Only this process writes to them while it runs (a second server on the folder is
+/// refused at its lock, and the offline commands run only with the server stopped), so the end
+/// is looked at once per file per process, and again only after a write that failed
+/// ([`LineSeal::append`]): never on every line written.
+static WHOLE_TAIL: Mutex<std::collections::BTreeSet<PathBuf>> = Mutex::new(std::collections::BTreeSet::new());
+
 /// A last line of the file at `path` with no newline after it (cut short: being written when the
 /// server stopped, or a write that failed) taken off, so the next line written is never joined
 /// onto it: how many bytes went (none when it ends in a newline, or isn't there). Read back from
@@ -2515,11 +2533,11 @@ pub(crate) fn cut_short_line(path: &Path) -> std::io::Result<u64> {
         }
         end = start;
     }
-    if end == len {
-        return Ok(0);
+    if end < len {
+        file.set_len(end)?;
+        file.sync_all()?;
     }
-    file.set_len(end)?;
-    file.sync_all()?;
+    WHOLE_TAIL.lock().unwrap().insert(path.to_path_buf());
     Ok(len - end)
 }
 
