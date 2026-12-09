@@ -322,7 +322,7 @@ pub(crate) const BACKUP_CHOOSE: &str = "choose a folder (an external drive, or o
 
 /// The warning while a deployment's state can't be put on disk (claims.rs's `cant_keep`). A draft:
 /// the words are the owner's. Of its handlers, never of the flow: a flow isn't lazy or strict.
-pub(crate) const CANT_KEEP: &str = "the server's disk won't take this flow's state right now, so its lazy handlers save as strict ones do, and their runs fail, until it does";
+pub(crate) const CANT_KEEP: &str = "the server's disk won't take this flow's state right now: its runs that save state fail, its lazy handlers' too, until it does";
 /// What to do about it. A draft.
 pub(crate) const CANT_KEEP_TODO: &str = "make the server's disk writable again (free some room, or fix the storage folder's permissions); its lazy handlers save lazily again by themselves once a save goes through";
 

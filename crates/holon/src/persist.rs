@@ -1190,12 +1190,12 @@ fn judge_lines(slug: &str, events: &mut crate::events::Events, run_seq: u64, hea
             );
             // Each part said only where it is so: of the runs named, those that changed the state,
             // sent, or acted outside it.
-            let mut what = format!("started again from the state on disk, without what {} of its lazy handlers' runs saved ({}): it didn't reach the disk before the server stopped.", lost.len(), runs.join(", "));
+            let mut what = format!("started again from the state on disk, without what {} of its runs saved ({}): it didn't reach the disk before the server stopped.", lost.len(), runs.join(", "));
             if wrote > 0 {
                 what += &format!(" {wrote} of them changed its state or collections, and those changes aren't there.");
             }
             if wrote < lost.len() {
-                what += &format!(" {} of them only read it, so nothing of theirs is missing.", lost.len() - wrote);
+                what += &format!(" {} of them changed nothing in it.", lost.len() - wrote);
             }
             if sent > 0 {
                 what += &format!(" {sent} of them sent mail or queue messages, which were not sent; channel messages they sent are not kept.");
