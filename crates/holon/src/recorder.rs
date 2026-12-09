@@ -1889,9 +1889,6 @@ pub struct KeptRuns {
     /// (`Commit`'s `cell` and `n`): their state isn't on disk, so what they spooled is removed
     /// unsent (`spools::unmarked`), whatever their run's other lines say.
     pub lost: std::collections::BTreeSet<(String, u64)>,
-    /// Why what those lines spooled is kept unsent instead, if it is: the event naming them couldn't
-    /// be put on disk at this start (persist.rs's `made_ready`).
-    pub lost_unsaid: Option<String>,
 }
 
 /// What the admin's warnings say of a deployment's run log a read of which failed (its file's path

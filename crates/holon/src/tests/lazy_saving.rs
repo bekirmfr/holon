@@ -788,17 +788,14 @@ fn which_lines_are_lost_is_told_by_their_commit_against_the_heads() {
         assert_eq!(found, lost, "{row}");
     }
 
-    // What a line spooled: by its commit, whatever its run's other lines say; kept unsent while
-    // the event naming it isn't on disk.
-    let mut kept = crate::recorder::KeptRuns { runs: BTreeMap::from([("r".to_string(), true)]), lost: [("A".to_string(), 4)].into(), ..Default::default() };
+    // What a line spooled: by its commit, whatever its run's other lines say.
+    let kept = crate::recorder::KeptRuns { runs: BTreeMap::from([("r".to_string(), true)]), lost: [("A".to_string(), 4)].into(), ..Default::default() };
     let at = |kept: &crate::recorder::KeptRuns, n: u64| match crate::spools::unmarked(kept, "r", Some(&("A".to_string(), n))) {
         AtStart::Send => "send",
         AtStart::Remove => "remove",
         AtStart::Keep(_) => "keep",
     };
     assert_eq!((at(&kept, 3), at(&kept, 4)), ("send", "remove"), "a landed part's sent, the lost part's removed");
-    kept.lost_unsaid = Some("the events couldn't be synced".into());
-    assert_eq!((at(&kept, 3), at(&kept, 4)), ("send", "keep"), "the lost part's kept while unsaid");
 }
 
 /// **Guards:** a start judges a deployment's lines at every start, a clean one too (a deployment
@@ -909,5 +906,46 @@ fn a_line_named_lost_is_known_by_its_commit_not_a_seq_a_new_run_may_reuse() {
     let report = crate::verify::check(&export, None, &BTreeMap::new());
     let text = crate::verify::describe(&report, None);
     assert!(report.states.as_ref().unwrap().unchecked.get(crate::verify::LOST_AT_START).is_none(), "verify: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** a start that names lines lost and can't write that to the deployment's events holds
+/// the deployment (persist.rs's `load_one`, as one whose events can't be read is held): nothing of
+/// it runs, what its runs spooled is kept unsent (its log isn't read), and the next start whose
+/// events can be written names the same lines.
+///
+/// **Why:** carried on unheld, its runs would write a head of its new state within a second; a
+/// crash then, before the event reached the disk, and the next start would judge the old lines by
+/// that head as earlier than it, not lost, and send what they spooled.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_start_that_cant_write_the_lines_it_names_lost_holds_the_deployment() {
+    let dir = unique_temp_path("unsaid");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8198));
+    assert_eq!(data_call(&state, &slug, "POST", "/lazy", "").1, "lazy 1");
+    let events = crate::recorder::file_for(&state.deployments_path, &slug).unwrap().with_extension("events.jsonl");
+    let writable = |yes: bool| {
+        let mut perms = std::fs::metadata(&events).unwrap().permissions();
+        perms.set_readonly(!yes);
+        std::fs::set_permissions(&events, perms).unwrap();
+    };
+
+    writable(false);
+    start_after_a_kill(&state);
+    {
+        let table = state.deployments.lock().unwrap();
+        let dep = &table[&slug];
+        let held = dep.held.as_ref().expect("held: its events can't be written");
+        assert!(held.why.contains("timeline"), "{}", held.why);
+        assert!(dep.log.kept_runs().unread.is_some(), "its spool items are kept: its log isn't read");
+    }
+    writable(true);
+    start_after_a_kill(&state);
+    assert!(state.deployments.lock().unwrap()[&slug].held.is_none(), "loaded once its events can be written");
+    assert_eq!(lost_said(&state, &slug), [vec![0]], "the same line named at the next start");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -61,11 +61,12 @@ pub(crate) enum AtStart<'a> {
 }
 
 /// What a start does with an item not marked landed, of run `run`, spooled by its line that
-/// committed `commit`, by the deployment's kept runs: one of a line named lost is removed, or kept
-/// while that can't be said on disk (`KeptRuns::lost`).
+/// committed `commit`, by the deployment's kept runs: one of a line named lost is removed
+/// (`KeptRuns::lost`; the event naming it is on disk by then, or its deployment is held, and holds
+/// its items: persist.rs's `load_one`).
 pub(crate) fn unmarked<'a>(kept: &'a KeptRuns, run: &str, commit: Option<&(String, u64)>) -> AtStart<'a> {
     if commit.is_some_and(|c| kept.lost.contains(c)) {
-        return kept.lost_unsaid.as_deref().map_or(AtStart::Remove, AtStart::Keep);
+        return AtStart::Remove;
     }
     match (kept.runs.get(run), &kept.unread) {
         (Some(true), _) => AtStart::Send,
