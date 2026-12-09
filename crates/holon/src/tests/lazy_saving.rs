@@ -774,6 +774,7 @@ fn which_lines_are_lost_is_told_by_their_commit_against_the_heads() {
         ("a trimmed log: none of the head's state's lines left, a later state's are", head("A", 7, 20), vec![(25, "B", 1, "b1"), (26, "B", 2, "b2")], vec![(25, LaterState), (26, LaterState)]),
         ("an earlier state's lines come before the head's state was made", head("B", 1, 20), vec![(18, "A", 9, "a9"), (19, "A", 10, "a10"), (21, "B", 1, "H"), (22, "B", 2, "b2")], vec![(22, AfterHead)]),
         ("the head a deploy wrote (commit 0, no line of its own), a later start's lines", head("A", 0, 0), vec![(0, "A", 1, "a1"), (1, "B", 1, "b1")], vec![(0, AfterHead), (1, LaterState)]),
+        ("a later state's first line, alone, sitting exactly where its state began", head("A", 3, 10), vec![(10, "B", 1, "b1")], vec![(10, LaterState)]),
         ("a head a start's own run wrote, none of its lines kept, an earlier state's after it", head("B", 1, 9), vec![(7, "A", 3, "a3"), (8, "A", 4, "a4")], vec![]),
     ];
     for (row, at, lines, lost) in rows {
