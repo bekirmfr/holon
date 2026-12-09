@@ -1208,22 +1208,24 @@ fn serve(args: Vec<String>) {
     // a run may have been cut off between its commit and its line, and each deployment it left a
     // state says so.
     let (opened, mut initial_deployments, stop_mark) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
-    // Nothing read can refuse the start any more: what it had to write, send or start waited for
-    // this, and is done here, in this order. The three writes that can fail first, each ending
-    // the start if it does (a full disk, no rights): the storage folder, made if it isn't there;
-    // what the key file's opening held back; the host key, where there is none (sealed under the
-    // keys, so after them). Then the heads' sender; each flow's log mended and cut back for its
+    // Nothing read can refuse the start any more but the key file's settle, which reads the
+    // root's place again before it keeps a new root there (another start may have kept one
+    // meanwhile), and so comes first: refused there, the start has written nothing. What it had
+    // to write, send or start waited for this, and is done here, in this order. The three writes
+    // that can fail first, each ending the start if it does (a full disk, no rights): what the
+    // key file's opening held back; the storage folder, made if it isn't there; the host key,
+    // where there is none (sealed under the keys, so after them). Then the heads' sender; each flow's log mended and cut back for its
     // age (after the sender, so the witness is told of the trim); the mark of the last stop
     // taken away, last, so a start that failed to write leaves a clean stop read as one; and
     // the secrets' values, which asks Vault and may write a new value's salt to the secrets file.
+    if let Err(e) = keys.settle() {
+        eprintln!("holon: {e}");
+        std::process::exit(1);
+    }
     if store_arg != ":memory:"
         && let Err(e) = holon_host::create_private_dir(Path::new(&store_arg))
     {
         eprintln!("holon: could not make the storage folder {store_arg:?}: {e}");
-        std::process::exit(1);
-    }
-    if let Err(e) = keys.settle() {
-        eprintln!("holon: {e}");
         std::process::exit(1);
     }
     // Said once, when the root is made, and only once it is kept: it is never in the data
