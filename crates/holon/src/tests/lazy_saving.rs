@@ -962,7 +962,7 @@ fn a_line_named_lost_is_known_by_its_commit_not_a_seq_a_new_run_may_reuse() {
     let export: crate::verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
     let report = crate::verify::check(&export, None, &BTreeMap::new());
     let text = crate::verify::describe(&report, None);
-    assert!(report.states.as_ref().unwrap().unchecked.get(crate::verify::LOST_AT_START).is_none(), "verify: {text}");
+    assert!(!report.states.as_ref().unwrap().unchecked.contains_key(crate::verify::LOST_AT_START), "verify: {text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
