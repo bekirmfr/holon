@@ -900,7 +900,7 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         let refusal = std::fs::read_to_string(&said_at).unwrap();
         let from = refusal.find(which).unwrap_or_else(|| panic!("{which:?} in {refusal}")) + which.len();
         let rest = &refusal[from..];
-        let command = &rest[..[". A secret whose", ". For "].iter().filter_map(|end| rest.find(end)).min().unwrap_or_else(|| panic!("the command's end in {rest}"))];
+        let command = &rest[..[". A secret whose", ". For ", ". Every other line"].iter().filter_map(|end| rest.find(end)).min().unwrap_or_else(|| panic!("the command's end in {rest}"))];
         let (mut words, mut word, mut quoted) = (Vec::new(), String::new(), false);
         for c in command.chars() {
             match c {
@@ -915,9 +915,11 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
         let (went, said) = offline(home, &args);
         // What went and what is kept, as it prints them (secretcmd.rs holds every form), and
-        // that the secrets' change history notes it.
+        // that the secrets' change history notes it (the activity list, of lines removed from
+        // the history).
         let said = said.replace("\r\n", "\n");
-        assert!(went && said.contains(says) && said.ends_with("\nThis is noted in the secrets' change history.\n"), "{command}: {said}");
+        let noted = ["\nThis is noted in the secrets' change history.\n", "\nThis is noted in the activity list.\n"];
+        assert!(went && said.contains(says) && noted.iter().any(|n| said.ends_with(n)), "{command}: {said}");
         for value in ["a-value-kept-here", "a-value-removed-later", "a-value-of-the-servers"] {
             assert!(!said.contains(value), "{command}: {said}");
         }
@@ -933,6 +935,10 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     printed(&lacking, "For a flow's: ", "Its current value could not be opened, so its only version is removed.");
     refused("a record of a secret removed while running, its key lacking", &lacking, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);
     printed(&lacking, "For the first listed below: ", "  1 record kept for checking runs against it.\nThe secret itself was removed before. Every other secret is kept.\n");
+    // Then the lines of the secrets' change history written under the key it lacks: named by
+    // count, and removed as printed, every other line kept.
+    refused("the secrets' change history, lines under the key lacking", &lacking, &root, &[], "lines of the secrets' change history (", &[&base]);
+    printed(&lacking, "with the server stopped: ", "that couldn't be opened. What they recorded is lost.");
     {
         let port = free_port();
         let child = start(&lacking, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
@@ -954,6 +960,8 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     printed(&home, "For a flow's: ", "Its current value could not be opened, so its only version is removed.");
     refused("a record of a secret removed while running, under another copy's keys", &home, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it doesn't open with it: it was changed, or sealed by another copy of this folder's keys", &[&base]);
     printed(&home, "For the first listed below: ", "  1 record kept for checking runs against it.\nThe secret itself was removed before. Every other secret is kept.\n");
+    refused("the secrets' change history, lines under another copy's keys", &home, &root, &[], "sealed by another copy of this folder's keys", &[&base]);
+    printed(&home, "with the server stopped: ", "that couldn't be opened. What they recorded is lost.");
     assert!(wrong.is_empty(), "{wrong:#?}");
     let port = free_port();
     let child = start(&home, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
@@ -1337,6 +1345,78 @@ fn a_start_that_cant_write_late_says_what_it_wrote() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Guards: the activity list read whole at a real start. An unfinished last line (the server
+/// stopped while writing it) is removed, said once on the start's output, and the start goes on
+/// with every other line as it was. A whole line that doesn't open ends the start, and the
+/// command the refusal prints, run as printed, removes that line alone; the next start goes on.
+/// Why: the list was never read at a start, so lines that don't open were left out without a
+/// word; and a line cut short by a stop must not refuse the starts after it.
+/// If it fails: the row names the step; its output is in the message.
+#[test]
+fn the_activity_list_opens_whole_at_a_real_start_but_for_an_unfinished_last_line() {
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("holon-lines-{}-{stamp}", std::process::id()));
+    let home = base.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let root = format!("file:{}", base.join("root.key").display());
+    let activity = home.join("data").join("deployments.activity.jsonl");
+    let (out_at, err_at) = (base.join("start.out"), base.join("start.err"));
+    // A start that goes on: what it printed, once it answers; then stopped.
+    let started = || {
+        let port = free_port();
+        let child = Command::new(HOLON)
+            .args(["serve", "--at", &format!("127.0.0.1:{port}"), "--root-key", &root])
+            .env("HOLON_HOME", &home)
+            .env_remove("HOLON_DATA")
+            .env_remove("HOLON_RUN_DIR")
+            .stdout(Stdio::from(std::fs::File::create(&out_at).unwrap()))
+            .stderr(Stdio::from(std::fs::File::create(&err_at).unwrap()))
+            .spawn()
+            .unwrap();
+        let mut server = Server { child, dirs: vec![], port, home: home.clone() };
+        answering(&mut server.child, port, &err_at);
+        server.stop();
+        std::fs::read_to_string(&out_at).unwrap()
+    };
+    started();
+    let before = std::fs::read(&activity).expect("the first start's warnings are in the activity list");
+    assert!(before.ends_with(b"\n"));
+    // Cut short: what a stop in the middle of a write leaves.
+    let mut cut = before.clone();
+    cut.extend_from_slice(b"a1.1.AAAAAAAAAA");
+    std::fs::write(&activity, &cut).unwrap();
+    let said = started();
+    let line = format!("holon: the last line of the activity list ({}) was unfinished: the server stopped while writing it. It was removed, and what it recorded is lost; every other line is kept.", activity.display());
+    assert_eq!(said.matches(&line).count(), 1, "the unfinished line said once: {said}");
+    let after = std::fs::read(&activity).unwrap();
+    assert!(after.starts_with(&before) && !after[before.len()..].starts_with(b"a1.1.AAAAAAAAAA"), "only the unfinished line went");
+    // A whole line that doesn't open, in the middle: refused, nothing changed.
+    let mut spoiled = b"a1.1.AAAAAAAAAA\n".to_vec();
+    spoiled.extend_from_slice(&after);
+    std::fs::write(&activity, &spoiled).unwrap();
+    let out = Command::new(HOLON)
+        .args(["serve", "--at", &format!("127.0.0.1:{}", free_port()), "--root-key", &root])
+        .env("HOLON_HOME", &home)
+        .env_remove("HOLON_DATA")
+        .env_remove("HOLON_RUN_DIR")
+        .output()
+        .unwrap();
+    let refused = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && refused.contains("holon: The server did not start: 1 line of the activity list ("), "{refused}");
+    assert_eq!(std::fs::read(&activity).unwrap(), spoiled, "the refused start changed the list");
+    // The way out, as printed: the one line removed, every other kept as it was.
+    let command = refused.split("with the server stopped: ").nth(1).and_then(|rest| rest.split(". Every other line").next()).expect("the refusal prints the way out");
+    let args: Vec<&str> = command.split_whitespace().collect();
+    assert_eq!(args[..3], ["holon", "activity", "remove-unreadable"], "{command}");
+    assert!(args.contains(&"--root-key"), "the root isn't the folder's own: {command}");
+    let (ok, said) = offline(&home, &args[1..]);
+    assert!(ok && said.contains("Removed from the activity list (") && said.contains("1 line that couldn't be opened"), "{said}");
+    let mended = std::fs::read(&activity).unwrap();
+    assert!(mended.starts_with(&after), "every other line kept as it was");
+    started();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// How many low-level writers `text` (a source file) calls outside its test modules, each left
 /// out by its braces wherever it sits (source.rs, R78): the scan cut each file at its first one.
 fn writers_in(text: &str) -> usize {
@@ -1420,7 +1500,7 @@ fn the_writers_scan_reads_past_each_test_module() {
 /// The low-level writers (owner-only, atomic, appending) and the standard library's, outside
 /// test code: each file's count of them, and why it may write past at_rest.rs.
 const WRITERS: &[(&str, usize, &str)] = &[
-    ("at_rest.rs", 8, "where sealing is: it writes what it sealed, keys.lock, empty, and keys.json's copy in the backup folder, by the archiver and as keys.json is written: data keys wrapped under the root"),
+    ("at_rest.rs", 9, "where sealing is: it writes what it sealed, keys.lock, empty, and keys.json's copy in the backup folder, by the archiver and as keys.json is written: data keys wrapped under the root; and a line file's unfinished last line cut off (cut_short_line), nothing written but the file's length"),
     ("bindings.rs", 1, "access.versions.jsonl: lines sealed with seal_line just before"),
     ("blobs.rs", 2, "the file texts' chunks and chunk lists, sealed with seal just before"),
     ("events.rs", 1, "the events file opened to append lines sealed by its LineSeal"),

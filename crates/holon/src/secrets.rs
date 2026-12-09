@@ -812,6 +812,7 @@ impl SecretStore {
             file: Some((at_rest::role::SECRETS.to_string(), PathBuf::from(&self.path))),
             whole: false,
             secrets: Some(Box::new(at_rest::Failing { parts })),
+            lines: None,
         })
     }
 

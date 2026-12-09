@@ -36,6 +36,7 @@ examples:
 ";
 
 const ACTIVITY_USAGE: &str = "usage: holon activity [--last N] [--json] [--server PORT|URL]
+       holon activity remove-unreadable --data DIR [--file FILE] [--root-key SOURCE]
 
   Lists what was done on the server, newest first, and by whom: saves, deploys, runs, pauses,
   stops, grants, deletes and bindings.
@@ -43,6 +44,11 @@ const ACTIVITY_USAGE: &str = "usage: holon activity [--last N] [--json] [--serve
   --last N                 how many (default 50, at most 500)
   --json                   print what the server answers, as JSON
   --server PORT|URL        which holon server to ask (see below)
+
+  remove-unreadable        with the server stopped: remove from the activity list in DIR the
+    --data DIR             lines that can't be opened (a start refused for them says how many).
+                           Every other line is kept, as it is. Give --file if the list isn't the
+                           folder's own, and --root-key as the server was started with it.
 
 examples:
   holon activity
@@ -186,10 +192,19 @@ pub(crate) fn saved_lines(saved: &Value, deployed: &[Value]) -> Vec<String> {
 pub(crate) fn activity(args: &[String]) -> i32 {
     const WHO: &str = "holon activity";
     let usage = format!("{ACTIVITY_USAGE}\n{SIGN_IN}");
-    let args = match cmdline::parse(WHO, &usage, args, &["--last"], &["--json"]) {
+    let args = match cmdline::parse(WHO, &usage, args, &["--last", "--data", "--file", "--root-key"], &["--json"]) {
         Ok(a) => a,
         Err(code) => return code,
     };
+    if args.word(0) == Some("remove-unreadable") {
+        let Some(data) = args.value("--data") else {
+            eprintln!("{WHO}: remove-unreadable needs --data DIR, the data folder of a stopped server
+
+{usage}");
+            return 2;
+        };
+        return crate::persist::remove_unreadable(WHO, crate::at_rest::role::ACTIVITY, std::path::Path::new(data), args.value("--file"), args.value("--root-key"));
+    }
     let last = match args.value("--last").map(str::parse::<u32>) {
         None => 50,
         Some(Ok(n)) if (1..=500).contains(&n) => n,

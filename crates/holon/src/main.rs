@@ -1303,6 +1303,15 @@ fn serve(args: Vec<String>) {
     {
         late_write_failed(&format!("write the host key at {host_key_arg}"), &why, &wrote, host_key_given.then_some("--host-key"));
     }
+    // A last line cut short in a file kept a line at a time (being written when the server
+    // stopped): taken off, so the next line is never joined onto it, and said once.
+    for (called, path) in &opened.cut {
+        match at_rest::cut_short_line(path) {
+            Ok(0) => {}
+            Ok(_) => println!("holon: the last line of {called} ({}) was unfinished: the server stopped while writing it. It was removed, and what it recorded is lost; every other line is kept.", path.display()),
+            Err(e) => late_write_failed(&format!("remove the unfinished last line of {called} at {}", path.display()), &e.to_string(), &wrote, None),
+        }
+    }
     let export = || {
         let Some(url) = &export_heads else { return Ok(()) };
         // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.

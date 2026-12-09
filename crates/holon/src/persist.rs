@@ -605,6 +605,153 @@ fn not_opened(what: &str, file: &std::path::Path) -> String {
     )
 }
 
+/// What a start is refused with when whole lines of a file the server keeps a line at a time
+/// (`what`, at `file`, sealed for `role`) don't open: how many, never what they hold. When every
+/// one is under a key the key file doesn't have, that is certainly the cause, and it opens as the
+/// wrong key file's refusal does ([`WRONG_KEYS`]); otherwise it says what is known. The way out
+/// is the key file they were sealed with, or the lines that don't open removed with the server
+/// stopped, every other line kept ([`remove_unreadable_command`]). A last line cut short is never
+/// one of them: the start takes it off and goes on.
+fn lines_not_opened(lines: &crate::at_rest::LinesChecked, role: &str, what: &str, file: &std::path::Path) -> String {
+    let many = lines.failing > 1;
+    let count = if many { format!("{} lines", lines.failing) } else { "1 line".to_string() };
+    let keys = crate::at_rest::keys();
+    let data = keys.file().and_then(std::path::Path::parent).or(file.parent()).unwrap_or(std::path::Path::new("."));
+    let root = keys.source().filter(|s| crate::sealing::KeySource::parse(None, &keys.key_id()).ok().as_ref() != Some(s)).map(|s| s.arg());
+    let command = remove_unreadable_command(role, data, file, root.as_deref());
+    let after = "Nothing was started and nothing was changed.";
+    let removal = format!("remove the lines that can't be opened, with the server stopped: {command}. Every other line is kept; what the removed lines recorded is lost.");
+    if lines.key_missing == lines.failing {
+        return format!(
+            "{WRONG_KEYS}. {count} of {what} ({}) can't be opened with this key file ({}). {after} Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}. If the right key file is lost, {removal}",
+            file.display(),
+            key_file_said(),
+            crate::at_rest::BACKUP_KEYS
+        );
+    }
+    let why = match (lines.key_missing, many) {
+        (0, true) => "they were changed, or sealed by another copy of this folder's keys".to_string(),
+        (0, false) => "it was changed, or sealed by another copy of this folder's keys".to_string(),
+        (1, _) => "1 is under a key this key file doesn't have, and the others were changed, or sealed by another copy of this folder's keys".to_string(),
+        (n, _) => format!("{n} are under a key this key file doesn't have, and the others were changed, or sealed by another copy of this folder's keys"),
+    };
+    format!(
+        "The server did not start: {count} of {what} ({}) {} with this key file ({}): {why}. {after} If you have the key file {} sealed with, put that back and start it again. If not, {removal}",
+        file.display(),
+        if many { "don't open" } else { "doesn't open" },
+        key_file_said(),
+        if many { "they were" } else { "it was" }
+    )
+}
+
+/// What a person runs, the server stopped, to remove the lines that don't open from the file kept
+/// a line at a time at `file`, sealed for `role` (the activity list, the secrets' change history),
+/// in the data folder `data`: the file named only where it isn't the folder's own, the root only
+/// where it isn't where the folder's would be looked for by default.
+pub(crate) fn remove_unreadable_command(role: &str, data: &std::path::Path, file: &std::path::Path, root: Option<&str>) -> String {
+    let quoted = |s: String| if s.contains(char::is_whitespace) { format!("\"{s}\"") } else { s };
+    let (mut command, own) = match role {
+        crate::at_rest::role::SECRETS_AUDIT => ("holon secret history remove-unreadable".to_string(), data.join("secrets.audit.jsonl")),
+        _ => ("holon activity remove-unreadable".to_string(), data.join("deployments.activity.jsonl")),
+    };
+    command += &format!(" --data {}", quoted(data.display().to_string()));
+    if file != own {
+        command += &format!(" --file {}", quoted(file.display().to_string()));
+    }
+    if let Some(root) = root {
+        command += &format!(" --root-key {}", quoted(root.to_string()));
+    }
+    command
+}
+
+/// `holon activity remove-unreadable --data DIR` (`holon secret history remove-unreadable`, for
+/// `role` the secrets' change history): with the server stopped and the folder locked, the
+/// whole lines of that file that don't open removed, every other line kept as it is, and a last
+/// line cut short taken off; the file written again whole or left as it was. Nothing of a line is
+/// read out or printed. The removal is noted in the activity list, by counts. A folder that isn't
+/// a server's (no `keys.json`) is left as it was: no lock file is made in it.
+pub(crate) fn remove_unreadable(who: &str, role: &str, data: &std::path::Path, file: Option<&str>, root: Option<&str>) -> i32 {
+    use crate::at_rest::{role as roles, LineSeal, SECRETS, SERVER};
+    if !data.join("keys.json").exists() {
+        eprintln!("{who}: {} is not a server's data folder: it has no key file (keys.json). Nothing was changed.", data.display());
+        return 1;
+    }
+    let _held = match crate::at_rest::lock_folder(data) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            return 1;
+        }
+    };
+    let keys = match crate::verify::keys_to_change(Some(&data.display().to_string()), root) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            return 1;
+        }
+    };
+    let activity = data.join("deployments.activity.jsonl");
+    let (scope, own) = if role == roles::SECRETS_AUDIT { (SECRETS, data.join("secrets.audit.jsonl")) } else { (SERVER, activity.clone()) };
+    let file = file.map_or(own, std::path::PathBuf::from);
+    let called = crate::at_rest::OWN_FILES.iter().find(|(r, _)| *r == role).map_or("the file", |(_, name)| name);
+    let removed = match LineSeal::with(Arc::clone(&keys), scope, role).remove_unopened(&file) {
+        Ok(removed) => removed,
+        Err(e) => {
+            eprintln!("{who}: {called} ({}) couldn't be written again: {e}. Nothing was changed.", file.display());
+            return 1;
+        }
+    };
+    if removed.removed == 0 && !removed.cut {
+        eprintln!("{who}: every line of {called} ({}) opens, so there is nothing to remove. Nothing was changed.", file.display());
+        return 1;
+    }
+    println!("{}", removed_line(called, &file, &removed));
+    // Noted in the activity list where the folder keeps it (the one just written again, or
+    // beside it): by counts, never what a line held.
+    let noted = if file == activity || activity.exists() {
+        let entry = crate::activity::ActivityEntry {
+            at: crate::deploy::epoch_now(),
+            action: "removed lines that couldn't be opened".into(),
+            target: format!("{called}: {}", lines_said(removed.removed, removed.cut)),
+            by: None,
+            note: None,
+            via: None,
+        };
+        serde_json::to_string(&entry).map_err(std::io::Error::other).and_then(|line| LineSeal::with(Arc::clone(&keys), SERVER, roles::ACTIVITY).append(&activity, &line)).map_err(|e| e.to_string())
+    } else {
+        Err(format!("there is no activity list at {}", activity.display()))
+    };
+    match noted {
+        Ok(()) => println!("This is noted in the activity list."),
+        Err(e) => eprintln!("{who}: this could not be noted in the activity list: {e}"),
+    }
+    0
+}
+
+/// What the lines taken off a file come to, in words: "3 lines that couldn't be opened, and an
+/// unfinished last line".
+fn lines_said(removed: usize, cut: bool) -> String {
+    let lines = match removed {
+        0 => None,
+        1 => Some("1 line that couldn't be opened".to_string()),
+        n => Some(format!("{n} lines that couldn't be opened")),
+    };
+    match (lines, cut) {
+        (Some(lines), true) => format!("{lines}, and an unfinished last line"),
+        (Some(lines), false) => lines,
+        (None, _) => "an unfinished last line".to_string(),
+    }
+}
+
+/// What `remove-unreadable` prints of what it took off `called` at `file`.
+fn removed_line(called: &str, file: &std::path::Path, removed: &crate::at_rest::LinesRemoved) -> String {
+    let kept = match removed.kept {
+        1 => "1 line is kept".to_string(),
+        n => format!("{n} lines are kept"),
+    };
+    format!("Removed from {called} ({}): {}. What they recorded is lost. {kept}, as it was.", file.display(), lines_said(removed.removed, removed.cut))
+}
+
 /// What a start is refused with when something of secrets kept in a file of the server's own
 /// (`what`, at `file`) doesn't open: one form, whether one secret or many, a value or a record
 /// kept for checking runs, under a key the key file doesn't have or one it has. Each secret is
@@ -650,6 +797,9 @@ fn secrets_not_opened(failing: &crate::at_rest::Failing, what: &str, file: &std:
 pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, Option<&'static str>) {
     if let (Some((what, file)), Some(failing)) = (e.in_file(), e.secrets.as_deref()) {
         return (secrets_not_opened(failing, what, file), None);
+    }
+    if let (Some((what, file)), Some(lines), Some((role, _))) = (e.in_file(), e.lines, e.file.as_ref()) {
+        return (lines_not_opened(&lines, role, what, file), None);
     }
     if let Some((what, file)) = e.under_a_key_missing() {
         return (not_opened(what, file), None);
@@ -1092,6 +1242,8 @@ impl Files<'_> {
             role::ACCESS => access(),
             role::ACCESS_HISTORY => access().map(|access| crate::bindings::history(&access)),
             role::ACCESS_PROPOSALS => access().map(|access| crate::access_proposals::beside(&access)),
+            role::ACTIVITY => place(self.deployments.beside("activity.jsonl").as_ref()),
+            role::SECRETS_AUDIT => kept(self.secrets).map(|secrets| secrets.with_extension("audit.jsonl")),
             _ => None,
         }
     }
@@ -1108,8 +1260,7 @@ impl Files<'_> {
         let list = self.deployments.at().map(|p| PathBuf::from(p.clone()));
         let beside = BESIDE_DEPLOYMENTS.iter().filter(|(_, kept)| *kept).filter_map(|(name, _)| list.as_ref().map(|list| list.with_extension(name)));
         let spools = [kept(self.mails).map(|p| p.with_file_name("mail-spool")), kept(self.queues).map(|p| p.with_file_name("queue-spool"))];
-        let audit = kept(self.secrets).map(|p| p.with_extension("audit.jsonl"));
-        own.chain(beside).chain(spools.into_iter().flatten()).chain(audit).chain(kept(self.store)).collect()
+        own.chain(beside).chain(spools.into_iter().flatten()).chain(kept(self.store)).collect()
     }
 }
 
@@ -1153,6 +1304,41 @@ pub(crate) struct OwnFiles {
     /// Whether there is no host key yet (`durable::make_host_key`, once nothing can refuse the
     /// start).
     pub(crate) no_host_key: bool,
+    /// The files kept a line at a time whose last line is cut short: what a person calls each,
+    /// and where it is. Taken off once nothing can refuse the start (main.rs,
+    /// `at_rest::cut_short_line`).
+    pub(crate) cut: Vec<(&'static str, PathBuf)>,
+}
+
+/// The files of the server's own kept a line at a time, sealed under `scope`, each by its role:
+/// what a start reads every line of ([`lines_open`]).
+const KEPT_IN_LINES: &[(&str, &str)] = &[(crate::at_rest::role::ACTIVITY, crate::at_rest::SERVER), (crate::at_rest::role::SECRETS_AUDIT, crate::at_rest::SECRETS)];
+
+/// Every whole line of each file the server keeps a line at a time ([`KEPT_IN_LINES`]) opened,
+/// streamed: one that doesn't open refuses the start ([`refused_start`] says it, with the way
+/// out). A last line cut short is no such line: it was being written when the server stopped,
+/// and is only listed, to be taken off once nothing can refuse the start.
+fn lines_open(at: &Files, keys: &Arc<crate::at_rest::Keyring>) -> Result<Vec<(&'static str, PathBuf)>, crate::at_rest::Unread> {
+    let mut cut = Vec::new();
+    for (role, scope) in KEPT_IN_LINES {
+        let Some(path) = at.of(role) else { continue };
+        let called = crate::at_rest::OWN_FILES.iter().find(|(r, _)| r == role).map_or("one of the server's files", |(_, name)| name);
+        let checked = crate::at_rest::LineSeal::with(Arc::clone(keys), scope, role).check_file(&path).map_err(|e| format!("{called} can't be read: {e}"))?;
+        if checked.failing > 0 {
+            return Err(crate::at_rest::Unread {
+                said: format!("{} line(s) of {called} don't open", checked.failing),
+                key_missing: checked.key_missing == checked.failing,
+                file: Some((role.to_string(), path)),
+                whole: false,
+                secrets: None,
+                lines: Some(checked),
+            });
+        }
+        if checked.cut {
+            cut.push((called, path));
+        }
+    }
+    Ok(cut)
 }
 
 /// Every file of the server's own but the list of flows, opened: the first thing a start does
@@ -1176,7 +1362,8 @@ fn own_files(at: &Files, apart: &[PathBuf], keys: &Arc<crate::at_rest::Keyring>)
     let proposals = proposals::Proposals::beside(at.flows)?;
     // Who may sign in, with the access document, its history and its proposals beside them.
     let accounts = accounts::Accounts::open(at.accounts)?;
-    Ok(OwnFiles { secrets, folders, flows, proposals, accounts, no_host_key })
+    let cut = lines_open(at, keys)?;
+    Ok(OwnFiles { secrets, folders, flows, proposals, accounts, no_host_key, cut })
 }
 
 /// The start's steps on the data folder up to the first write, in their order: the server's own
