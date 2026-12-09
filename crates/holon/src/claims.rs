@@ -256,9 +256,13 @@ impl Head {
     /// to write tries nothing, so says nothing (review R3).
     fn try_again(&self) {
         let written = self.writing.lock().unwrap();
-        if !self.can_try_again() || self.held.lock().unwrap().pending.is_some() {
+        // Nor for a deployment removed: its head file is gone, and written back it would be left
+        // for a deployment of the same name to start from (`retire`; review R5).
+        let held = self.held.lock().unwrap();
+        if !self.can_try_again() || held.pending.is_some() || held.retired {
             return;
         }
+        drop(held);
         let Some(text) = written.text.clone().or_else(|| self.text_on_disk()) else { return };
         let synced = written.store.as_ref().map_or(Ok(()), |s| s.end_batch().map_err(|e| format!("the values a run saved weren't kept: {e:?}")));
         let result = synced.and_then(|()| write_head_file(&self.path, &text));

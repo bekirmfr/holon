@@ -1192,6 +1192,37 @@ fn a_try_to_keep_a_state_says_one_outcome_and_the_sync_clears_nothing_it_didnt_w
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** the server's sync never writes a removed deployment's head back (claims.rs's
+/// `try_again`, review R5): a cell the sync took before the removal, its state unkept, tries
+/// nothing once retired.
+///
+/// **Why:** the sync takes the cells under the table's lock, then lets it go; a removal then
+/// retires the cell and removes its head; the sync's try wrote the head back, left for a
+/// deployment of the same name to start from.
+///
+/// **If it fails:** the head file is there after the try.
+#[test]
+fn the_sync_never_writes_a_removed_deployments_head_back() {
+    let dir = unique_temp_path("retired-try");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8208));
+    assert_eq!(data_call(&state, &slug, "POST", "/strict", "").1, "strict 1");
+    let cell = state.deployments.lock().unwrap()[&slug].state.clone().unwrap();
+    let head = state_head_for(&state.deployments_path, &slug).unwrap();
+    std::fs::remove_file(&head).unwrap();
+    std::fs::create_dir_all(head.join("in-the-way")).unwrap();
+    data_call(&state, &slug, "POST", "/strict", "");
+    assert!(cell.cant_keep().is_some(), "its state can't be kept");
+    // Removed, the cell as a sync took it before.
+    cell.retire();
+    let _ = std::fs::remove_dir_all(&head);
+    cell.try_again();
+    assert!(!head.exists(), "no head written back for a removed deployment");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** every try to put a deployment's state on disk says how it went, in one place
 /// (claims.rs's `tried`): a strict run's sync of its values that fails sets the condition its
 /// lazy runs save strictly under, as a held head's write does; and the server's sync tries again
