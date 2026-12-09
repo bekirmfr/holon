@@ -72,7 +72,7 @@ the log; then the logs and the witness's queue are synced and it exits. It waits
 [limits](#limits-a-run-has) may take longer than a service manager waits before it kills the
 server. Past it, the server syncs what is written and exits with status 1, saying how many runs
 it cut off, as a crash cuts them. A second ctrl+c stops it at once, as a power loss would: a
-`lazy` run's line in the last second may be lost. [Running it as a
+`lazy` run's line and its state writes in the last second may be lost. [Running it as a
 service](../guides/running-as-a-service.md) says how long to have systemd, a container or a
 Windows service wait.
 
@@ -767,7 +767,10 @@ or not. Runs at once share the sync, so a busy deployment syncs its log far less
 a run. A handler may say `lazy` on its line ([Language
 reference](../language/reference.md#clocks-files-and-actions)): its runs' entries are written
 before the answer and synced within a second, as the deployment's events are, so a power loss can
-lose the last second of them, never more (a stop syncs them first: [Stopping it](#stopping-it)). A run
+lose the last second of them, never more (a stop syncs them first: [Stopping it](#stopping-it)).
+The state a lazy run saved is kept the same way, on disk within a second, before its entry is
+synced and before what it sends goes out; a strict run's answer waits until every state a lazy
+run saved before it is on disk. A run
 whose entry couldn't be written or synced is answered with a 500: it ran, but isn't known to be
 on record. The next entry written says which runs before it weren't, so `holon verify` reads them
 as lost, not as the log changed.

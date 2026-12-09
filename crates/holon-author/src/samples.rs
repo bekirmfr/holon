@@ -1085,7 +1085,7 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "status-board",
         title: "Status board (how each handler's runs are recorded)",
-        description: "A log level per handler, as its author chooses: every run is recorded, and by default on disk before it answers (strict). A handler may say lazy (recorded all the same, on disk within a second, so it answers without waiting on the disk), here one that writes, or unrecorded (counted, not logged, failed or not; a person approves it).",
+        description: "A log level per handler, as its author chooses: every run is recorded, and by default on disk before it answers (strict). A handler may say lazy (recorded all the same, its record and the state it saved on disk within a second, so it answers without waiting on the disk; a strict run never stands on its writes), here one that writes, or unrecorded (counted, not logged, failed or not; a person approves it).",
         shows: &["log levels", "strict", "lazy", "unrecorded", "collections"],
         port: Some("8170"),
         secrets: &[],

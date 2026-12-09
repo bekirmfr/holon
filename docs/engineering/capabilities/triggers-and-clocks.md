@@ -225,6 +225,12 @@ strict. A strict run answers once its entry is synced; a lazy one once it is wri
 one is counted, not logged (`count_if_unrecorded`). A run nobody waits for (a tick, a file run)
 syncs the same way but has no one to answer.
 
+The state a run saves goes with its level (`RunWaits::recorded_at`, decided wherever a run is
+started; strict when nothing decided). A lazy run's values aren't synced and its state head is held
+(`claims::Head`), written by `sync_logs` before its log, the journal synced first, or by the next
+strict run: a strict run syncs the journal and writes every head held before it answers, so it
+never stands on a lazy one's writes. An unrecorded run saves as a strict one does.
+
 ## 3. Why it is this way
 
 - **Handlers, not one trigger a flow.** The trigger shouldn't decide what a flow can be: a clock
@@ -269,7 +275,8 @@ syncs the same way but has no one to answer.
 - **One port per deployment**, all on one `--data-host`; a port taken by another program leaves
   the deployment deployed but not answering.
 - **Resume routes on a paused deployment answer 503**, though its waiting runs still expire.
-- **A lazy run may be lost in the last second before a power loss**; an unrecorded one leaves only
+- **A lazy run may be lost in the last second before a power loss**, its line and the state it
+  saved; an unrecorded one leaves only
   its tally, at most a second of counts lost on a restart ([G8](../themes/resilience.md#g8-an-unrecorded-run-leaves-no-entry-failed-or-not-and-is-counted)).
 - **Actions answer the run's respond, not a stream**; a waiting action answers `waiting` to a
   calling flow.

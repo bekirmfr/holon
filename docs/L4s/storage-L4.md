@@ -36,6 +36,14 @@ server does when the disk is full, and places to send old runs before they are l
   holds up to 1 MB (`journal::SEGMENT`). A known limit: a record damaged on disk after its commit
   was synced reads as a crash's cut and ends that segment's replay, the records after it dropped
   (the window is the two seconds before the segment is settled).
+- **Lazy saving** (`claims.rs`'s `Head`, `firing.rs`'s `keep_state`): a run whose handler is
+  marked `log: "lazy"` puts its values the same way but doesn't sync the journal, and its state
+  head is held in memory, the newest winning. The sync every second (`recorder::sync_logs`)
+  writes it, the journal synced first, before the deployment's log, so a head on disk never names
+  a value that isn't, and a lazy run's sends wait for both. A strict run's commit syncs the journal
+  (a lazy run's values with its own) and writes every head held before it answers: a strict run
+  never stands on a lazy one's writes. A sweep spares what a held head names; a removal drops it.
+  Files in bound folders, databases and the mail and queue spools are not saved lazily.
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses
   one itself when a grant it needs is revoked, and the timeline says so ("by the host").

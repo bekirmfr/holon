@@ -66,6 +66,17 @@
   sealed like the rest of the store. Who notices: anyone whose flows write, most on Windows; Linux
   syncs were cheaper.
 
+- **A handler marked `log: "lazy"` now also saves its state lazily.** Such a handler already
+  answered before its record reached the disk; the state and collection entries it saved were
+  still forced to disk before it answered. Now they reach the disk with its record, within about
+  a second: a crash in that second may lose the state a lazy run saved, as well as its record, and
+  the flow starts again from the state before it. Its mail, queue and channel sends still go out
+  only once both its state and its record are on disk. A strict handler, the default, and an
+  unrecorded one save as before, and a strict run never stands on a lazy one's writes: before a
+  strict run answers, every state a lazy run saved before it is on disk too. Files in bound
+  folders and database rows are written as before. Who notices: flows with lazy handlers that
+  write, which now answer without waiting for the disk.
+
 ## 0.1.0-rc.40
 
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
