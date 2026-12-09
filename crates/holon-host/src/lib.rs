@@ -655,7 +655,9 @@ impl FileStore {
             }
             let whole = at_rest.open(role::VALUE, bytes).ok().is_some_and(|opened| decode_value_verified(&hash, &opened).is_ok());
             if !whole {
-                return Err(io::Error::other(format!("its record of the value {} isn't that value", holon_core::hex(hash))));
+                // Damaged, not a disk that can't be written: the journal says which (and never the
+                // hash, which is sealed in the journal as in a value's file name).
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "a saved value isn't the one its record names"));
             }
             create_private_dir(&values)?;
             write_atomically(&path, bytes)?;
@@ -2858,10 +2860,28 @@ mod tests {
         bad[last] ^= 1;
         let crc = journal::crc32(&bad[at..at + 4], &bad[at + 8..]);
         bad[at + 4..at + 8].copy_from_slice(&crc.to_le_bytes());
-        for (what, bytes) in [("a record that doesn't open", bad), ("not a segment", b"something else".to_vec())] {
+        // A record that opens, but whose value isn't the one it names: the key is right, so the
+        // words don't send the person to another key file, and they name no hash.
+        let at_rest = test_seal::sealing();
+        let mut plain = at_rest.open(role::JOURNAL, &good[at + 8..]).unwrap();
+        let named = holon_core::hex(Hash::try_from(&plain[..32]).unwrap());
+        plain[0] ^= 1;
+        let other = holon_core::hex(Hash::try_from(&plain[..32]).unwrap());
+        let resealed = at_rest.seal(role::JOURNAL, &plain).unwrap();
+        let mut mismatched = good[..at].to_vec();
+        let len = (resealed.len() as u32).to_le_bytes();
+        mismatched.extend_from_slice(&len);
+        mismatched.extend_from_slice(&journal::crc32(&len, &resealed).to_le_bytes());
+        mismatched.extend_from_slice(&resealed);
+        for (what, bytes) in [("a record that doesn't open", bad), ("a record not its value", mismatched), ("not a segment", b"something else".to_vec())] {
             fs::write(&segment, &bytes).unwrap();
             let refused = FileStore::new(&dir, test_seal::sealing()).err().unwrap_or_else(|| panic!("{what}: the store opened"));
             assert!(refused.to_string().contains("can't open its storage folder"), "{what}: {refused}");
+            let said = refused.to_string();
+            assert!(!said.contains(&named) && !said.contains(&other), "{what}: names a hash: {said}");
+            if what == "a record not its value" {
+                assert!(said.contains("is damaged") && said.contains("report it") && !said.contains("key file"), "{what}: {said}");
+            }
             assert_eq!(fs::read(&segment).unwrap(), bytes, "{what}: kept as it was");
         }
         fs::write(&segment, &journal::MAGIC[..3]).unwrap();

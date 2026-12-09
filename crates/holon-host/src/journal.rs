@@ -123,12 +123,20 @@ pub(crate) fn crc32(len: &[u8], sealed: &[u8]) -> u32 {
 const ASIDE: &str = "Moving the file out of the folder lets Holon start, but any flow whose saved state needs data only in that file is then paused as damaged when it starts.";
 
 /// The journal refusing to open: the plain cause first, then what to do, in words a person reads.
+/// A cause may carry the error under it in brackets. At worst that is the key store's words for a
+/// record it can't open ("cut short", "changed, or not sealed", "sealed for another role") or the
+/// system's for a write that failed ("Access is denied. (os error 5)", "There is not enough space
+/// on the disk. (os error 112)"): never a value, a hash or a key.
 fn refused(segment: &Path, cause: &str, todo: &str) -> io::Error {
     io::Error::other(format!("Holon can't open its storage folder: {cause}. The file is {}. It may hold recently saved data that is nowhere else, so it is left as it is. {todo} {ASIDE}", segment.display()))
 }
 
 /// A record that doesn't open: most likely the key file isn't the one the data was saved with.
 const OTHER_KEYS: &str = "Start Holon with the key file it used when that data was saved.";
+
+/// A record that opens but isn't whole: the key is right, so no other key file helps, and a crash
+/// doesn't leave one (a record cut short by one fails its check and ends the replay).
+const DAMAGED: &str = "A crash doesn't leave a file like this, so keep it as it is and report it to whoever looks after Holon.";
 
 impl Journal {
     /// The journal under `values`: every segment already there handed to `restore` record by
@@ -145,10 +153,13 @@ impl Journal {
                 for sealed in records(&bytes[MAGIC.len()..]) {
                     let plain = at_rest.open(role::JOURNAL, sealed).map_err(|e| refused(segment, &format!("recently saved data in one of its files can't be read with this key file ({e})"), OTHER_KEYS))?;
                     if plain.len() < 32 {
-                        return Err(refused(segment, "recently saved data in one of its files is damaged", OTHER_KEYS));
+                        return Err(refused(segment, "recently saved data in one of its files is damaged", DAMAGED));
                     }
                     let hash: Hash = plain[..32].try_into().expect("32 bytes");
-                    restore(hash, &plain[32..]).map_err(|e| refused(segment, &format!("recently saved data in one of its files couldn't be written back ({e})"), "Check that the storage folder can be written to and the disk isn't full, then start Holon again."))?;
+                    restore(hash, &plain[32..]).map_err(|e| match e.kind() {
+                        io::ErrorKind::InvalidData => refused(segment, "recently saved data in one of its files is damaged", DAMAGED),
+                        _ => refused(segment, &format!("recently saved data in one of its files couldn't be written back ({e})"), "Check that the storage folder can be written to and the disk isn't full, then start Holon again."),
+                    })?;
                 }
             } else if !MAGIC.starts_with(&bytes) {
                 return Err(refused(segment, "a file in its journal folder isn't one Holon wrote", "Move the file somewhere else if it isn't Holon's."));
