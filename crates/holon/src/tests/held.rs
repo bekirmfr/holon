@@ -1002,6 +1002,57 @@ fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_s
     }
 }
 
+/// **Guards:** the activity list (`holon activity`, the editor's activity page: both
+/// `GET /activity`) is read a line at a time, holding only what is shown, and shows what it
+/// showed when it was read whole: the same entries, in the same order, for every limit and
+/// filter, past a line that doesn't open and a last line cut short.
+///
+/// **Why:** nothing bounds the list, and each look read all of it into memory to show at most
+/// 500 entries: about 270 MB for a moment at a million lines.
+///
+/// **Break:** read it whole again in `Activity::newest` (`read_lines`): the bound row fails with
+/// the bytes read at once. Keep the first entries rather than the newest: the shown row fails.
+#[test]
+fn the_activity_list_is_shown_a_line_at_a_time_as_it_was_shown_whole() {
+    use crate::activity::{Activity, ActivityEntry};
+    use crate::at_rest::{disk, role, LineSeal, SERVER};
+    let seal = LineSeal::new(SERVER, role::ACTIVITY);
+    let dir = PathBuf::from(unique_temp_path("activity-shown"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = Place::parse(&dir.join("deployments.json").to_string_lossy());
+    let file = dir.join("deployments.activity.jsonl");
+    let actions = ["saved", crate::activity::WARNED, "deployed", "run"];
+    let mut text = String::new();
+    for n in 0..20_000usize {
+        let entry = ActivityEntry { at: n as u64, action: actions[n % 4].into(), target: format!("f{}", n % 37), by: None, note: None, via: None };
+        text += &(seal.seal(&serde_json::to_string(&entry).unwrap()).unwrap() + "\n");
+        if n == 10_000 {
+            text += "a1.1.AAAAAAAAAA\n";
+        }
+    }
+    text += "a1.1.AAAA";
+    std::fs::write(&file, &text).unwrap();
+    let activity = Activity::beside(&list);
+    // As it was shown: the whole list read, then the newest kept.
+    let whole = |limit: usize, keep: &dyn Fn(&ActivityEntry) -> bool| -> Vec<ActivityEntry> {
+        let all: Vec<ActivityEntry> = seal.read_lines(&file).iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        all.into_iter().rev().filter(|e| keep(e)).take(limit.min(500)).collect()
+    };
+    type Filter<'a> = (&'a str, &'a dyn Fn(&ActivityEntry) -> bool);
+    let filters: [Filter; 3] = [("every entry", &|_| true), ("one action", &|e| e.action == "saved"), ("one flow", &|e| e.target == "f7")];
+    for limit in [0, 1, 3, 50, 500, 10_000] {
+        for (called, keep) in filters {
+            assert_eq!(activity.newest(limit, keep), whole(limit, keep), "{called}, at most {limit}: shown otherwise than when read whole");
+        }
+    }
+    // The bound: no read of the list brings more than a line into memory at once.
+    let _ = disk::largest_whole_read();
+    assert_eq!(activity.newest(500, |_| true).len(), 500);
+    let largest = disk::largest_whole_read();
+    assert!(text.len() > 2_000_000 && largest < 4096, "the list ({} bytes) was read {largest} bytes at once", text.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** no key file is made in a folder that holds anything kept under one. A start with no
 /// key file, on a data folder holding one file of the server's own, or a storage folder holding
 /// one file (a pack), is refused for the missing key file, and has written nothing: no key file,

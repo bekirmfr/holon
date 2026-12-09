@@ -216,18 +216,41 @@ pub(crate) mod disk {
         crate::failing::Failed::of_file(crate::failing::FILE_UNREAD, path, e)
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// The most bytes one read of a whole file on this thread brought into memory: what a
+        /// test holds a reader that must stream to (`largest_whole_read`).
+        static LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The most bytes one read of a whole file through here brought into memory on this thread
+    /// since the last ask, and none from now.
+    #[cfg(test)]
+    pub(crate) fn largest_whole_read() -> usize {
+        LARGEST.with(|l| l.replace(0))
+    }
+
+    /// What a whole file read brought in, noted for [`largest_whole_read`].
+    fn whole<T: AsRef<[u8]>>(read: std::io::Result<T>) -> std::io::Result<T> {
+        #[cfg(test)]
+        if let Ok(bytes) = &read {
+            LARGEST.with(|l| l.set(l.get().max(bytes.as_ref().len())));
+        }
+        read
+    }
+
     /// `std::fs::read`, asking first.
     #[cfg_attr(test, track_caller)]
     pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
         let path = path.as_ref();
-        super::data_folder(Some(path)).and_then(|()| std::fs::read(path)).map_err(|e| unread(path, e))
+        whole(super::data_folder(Some(path)).and_then(|()| std::fs::read(path))).map_err(|e| unread(path, e))
     }
 
     /// `std::fs::read_to_string`, asking first.
     #[cfg_attr(test, track_caller)]
     pub(crate) fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
         let path = path.as_ref();
-        super::data_folder(Some(path)).and_then(|()| std::fs::read_to_string(path)).map_err(|e| unread(path, e))
+        whole(super::data_folder(Some(path)).and_then(|()| std::fs::read_to_string(path))).map_err(|e| unread(path, e))
     }
 
     /// `std::fs::File::open`, asking first.
@@ -2345,68 +2368,66 @@ impl LineSeal {
         crate::sealing::append_private(path)?.write_all(line.as_bytes())
     }
 
-    /// Every whole line of the file at `path` opened, one at a time (never the whole file held):
-    /// how many don't open, and how many of those for a key the key file doesn't have. A last
-    /// line with no newline after it is cut short (it was being written when the server stopped,
-    /// or the write failed): it is never counted, only said ([`cut_short_line`] takes it off).
-    /// No file there: nothing that fails.
+    /// Every whole line of the file at `path` opened, one at a time ([`each_line`]: never the
+    /// whole file held): how many don't open, and how many of those for a key the key file
+    /// doesn't have. A last line with no newline after it is cut short (it was being written when
+    /// the server stopped, or the write failed): it is never counted, only said
+    /// ([`cut_short_line`] takes it off). No file there: nothing that fails.
     pub(crate) fn check_file(&self, path: &Path) -> std::io::Result<LinesChecked> {
-        use std::io::BufRead;
         let mut checked = LinesChecked::default();
-        let file = match disk::open(path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(checked),
-            Err(e) => return Err(e),
-        };
-        let mut reader = std::io::BufReader::new(file);
-        let mut line = Vec::new();
-        loop {
-            line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            let Some(whole) = line.strip_suffix(b"\n") else {
+        each_line(path, |line, whole| {
+            if !whole {
                 checked.cut = true;
-                break;
-            };
-            match std::str::from_utf8(whole).map_err(|_| None).and_then(|text| self.read(text).map(drop).map_err(Some)) {
-                Ok(()) => {}
-                Err(e) => {
-                    checked.failing += 1;
-                    checked.key_missing += usize::from(e.is_some_and(|e| e.key_missing()));
-                }
+            } else if let Err(e) = self.read_bytes(line) {
+                checked.failing += 1;
+                checked.key_missing += usize::from(e.is_some_and(|e| e.key_missing()));
             }
-        }
+            Ok(())
+        })?;
         Ok(checked)
+    }
+
+    /// Each line of the file at `path` that opens, opened, in its order, handed to `f` one at a
+    /// time ([`each_line`]: never the whole file held); a line that doesn't open, a last one cut
+    /// short among them, is passed over, as [`LineSeal::read_lines`] passes over it. No file
+    /// there, or one that can't be read: none.
+    pub(crate) fn each_opened(&self, path: &Path, mut f: impl FnMut(String)) {
+        let _ = each_line(path, |line, _| {
+            if let Ok(plain) = self.read_bytes(line) {
+                f(plain);
+            }
+            Ok(())
+        });
+    }
+
+    /// A line's bytes opened: `None` for the error when they aren't text.
+    fn read_bytes(&self, line: &[u8]) -> Result<String, Option<Unreadable>> {
+        let text = std::str::from_utf8(line).map_err(|_| None)?;
+        self.read(text.strip_suffix('\r').unwrap_or(text)).map_err(Some)
     }
 
     /// The file at `path` written again with only its whole lines that open, as they are (none
     /// sealed again), and without a last line cut short: atomically, so it is whole or as it
     /// was. What was taken off, and how many lines are kept; nothing written when nothing fails.
     pub(crate) fn remove_unopened(&self, path: &Path) -> std::io::Result<LinesRemoved> {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         let checked = self.check_file(path)?;
         let mut removed = LinesRemoved { removed: checked.failing, cut: checked.cut, kept: 0 };
         if checked.failing == 0 && !checked.cut {
             return Ok(removed);
         }
         data_folder(Some(path))?;
-        let mut reader = std::io::BufReader::new(disk::open(path)?);
         let kept = &mut removed.kept;
         crate::sealing::write_private_with(path, move |out| {
             let mut out = std::io::BufWriter::new(out);
-            let mut line = Vec::new();
-            loop {
-                line.clear();
-                if reader.read_until(b'\n', &mut line)? == 0 {
-                    break;
-                }
-                let Some(whole) = line.strip_suffix(b"\n") else { break };
-                if std::str::from_utf8(whole).ok().is_some_and(|text| self.read(text).is_ok()) {
-                    out.write_all(&line)?;
+            each_line(path, |line, whole| {
+                if whole && self.read_bytes(line).is_ok() {
+                    out.write_all(line)?;
+                    out.write_all(b"\n")?;
                     *kept += 1;
                 }
-            }
+                Ok(())
+            })?;
             out.flush()?;
             Ok(true)
         })?;
@@ -2442,6 +2463,30 @@ pub(crate) struct LinesRemoved {
     pub(crate) removed: usize,
     pub(crate) cut: bool,
     pub(crate) kept: usize,
+}
+
+/// Each line of the file at `path`, read a block at a time, handed to `f` without its newline,
+/// with whether one ended it (a last line without is cut short): the one way a file kept a line
+/// at a time is read through, so no reader holds more of it than a line. No file there: none.
+pub(crate) fn each_line(path: &Path, mut f: impl FnMut(&[u8], bool) -> std::io::Result<()>) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let file = match disk::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        match line.strip_suffix(b"\n") {
+            Some(whole) => f(whole, true)?,
+            None => return f(&line, false),
+        }
+    }
 }
 
 /// A last line of the file at `path` with no newline after it (cut short: being written when the

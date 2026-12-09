@@ -98,13 +98,29 @@ impl Activity {
         }
     }
 
-    /// The newest `limit` entries that `keep` keeps, newest first.
+    /// The newest `limit` entries that `keep` keeps, newest first. The list is read a line at a
+    /// time, and only the newest `limit` kept so far are held: never the whole list, which
+    /// nothing bounds.
     pub(crate) fn newest(&self, limit: usize, keep: impl Fn(&ActivityEntry) -> bool) -> Vec<ActivityEntry> {
-        let all: Vec<ActivityEntry> = match &self.path {
-            None => self.kept.lock().unwrap().clone(),
-            Some(path) => seal().read_lines(path).iter().filter_map(|l| serde_json::from_str(l).ok()).collect(),
+        let limit = limit.min(MAX_READ);
+        let mut newest = std::collections::VecDeque::with_capacity(limit);
+        let mut take = |e: ActivityEntry| {
+            if limit > 0 && keep(&e) {
+                if newest.len() == limit {
+                    newest.pop_front();
+                }
+                newest.push_back(e);
+            }
         };
-        all.into_iter().rev().filter(keep).take(limit.min(MAX_READ)).collect()
+        match &self.path {
+            None => self.kept.lock().unwrap().iter().cloned().for_each(&mut take),
+            Some(path) => seal().each_opened(path, |l| {
+                if let Ok(e) = serde_json::from_str(&l) {
+                    take(e);
+                }
+            }),
+        }
+        newest.into_iter().rev().collect()
     }
 }
 

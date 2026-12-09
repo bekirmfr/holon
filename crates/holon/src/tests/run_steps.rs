@@ -1281,9 +1281,7 @@ const START: &str = "read as the server starts: what fails is said on stderr, an
 const REASONS: &[(&str, &str)] = &[
     ("at_rest.rs: read", START),
     ("at_rest.rs: walk_from", START),
-    ("at_rest.rs: LineSeal::check_file", "every line of a file kept a line at a time, read as the server starts (persist.rs lines_open), and by holon activity|secret history remove-unreadable with the server stopped; no request reaches it"),
-    ("at_rest.rs: LineSeal::remove_unopened#1", "a file kept a line at a time written again without the lines that don't open, only by holon activity|secret history remove-unreadable with the server stopped and the folder locked; no request reaches it"),
-    ("at_rest.rs: LineSeal::remove_unopened#2", "the same file read again to be written whole by holon activity|secret history remove-unreadable, with the server stopped; no request reaches it"),
+    ("at_rest.rs: LineSeal::remove_unopened", "a file kept a line at a time written again without the lines that don't open, only by holon activity|secret history remove-unreadable with the server stopped and the folder locked; no request reaches it"),
     ("at_rest.rs: cut_short_line", "an unfinished last line taken off a file kept a line at a time: by the start once nothing can refuse it (main.rs, late_write_failed if it fails), and by LineSeal::append, which asks the data folder first itself; no request reaches it before that ask"),
     ("at_rest.rs: read_sealed_in", "a mail or a message spooled to be sent, read back as the server starts (mails.rs, queues.rs: recover): what fails is said on stderr; no request reaches it"),
     ("at_rest.rs: write_private_why", "the host key, written once as the server starts where there is none (durable.rs make_host_key): a failure ends the start with its reason on stderr (main.rs, late_write_failed); no request reaches it"),
