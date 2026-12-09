@@ -36,11 +36,11 @@ const USAGE: &str = "usage: holon secret list <slug>
     --to VERSION           the version to bring back (history lists them)
     --dry-run              say which values (by fingerprint) it would swap, changing nothing
   remove <slug> <name>     forget it, every version
-    --data DIR             with the server stopped, from the secrets file in DIR: what of it
-                           can't be opened, which stops the server starting (the start names
-                           it). Its current value not opening takes every version; what opens is
-                           kept, and every other secret. --secrets and --root-key as the server
-                           was started with them
+    --data DIR             with the server stopped: remove from the secrets file in DIR the parts
+                           of this secret that can't be opened (a start refused for them names
+                           them). If its current value can't be opened, the whole secret is
+                           removed; otherwise what opens is kept. Every other secret is kept.
+                           Give --secrets and --root-key as the server was started with them.
   env                      the HOLON_SECRET_* names the server can read
 
   The server's own, read by each deployment that reads one of that name and has none of its own
