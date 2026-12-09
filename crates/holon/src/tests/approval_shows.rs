@@ -146,7 +146,7 @@ export const pay = action(async (order) => {
     let clear = outside_sealed(&on_disk);
     assert!(!clear.contains("acme") && !clear.contains("checked"), "the deployments file holds what a run shows: {on_disk}");
     assert!(on_disk.contains("\"sealed\""), "the runs are sealed: {on_disk}");
-    let mut reloaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    let mut reloaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     for (slug, dep) in reloaded.iter_mut() {
         dep.secrets = state.secrets.vault(slug);
         let keys = dep.secrets.lock().unwrap().keys.clone();

@@ -195,6 +195,8 @@ pub fn before_send(hook: Hook) {
 
 /// Queue `head` for the witness, if heads are being exported.
 pub fn note(head: Head) {
+    #[cfg(test)]
+    in_test::hear(&head);
     if let Some(exporter) = EXPORTER.get() {
         exporter.note(head);
     }
@@ -837,9 +839,29 @@ pub(crate) mod in_test {
     use std::cell::RefCell;
 
     thread_local!(static SET: RefCell<Option<Witness>> = const { RefCell::new(None) });
+    thread_local!(static HEARD: RefCell<Option<Vec<super::Head>>> = const { RefCell::new(None) });
 
     pub(crate) fn set(witness: Option<Witness>) {
         SET.with(|s| *s.borrow_mut() = witness);
+    }
+
+    /// From now on, the heads this thread queues for the witness are kept for [`heard`]: a
+    /// sender up, for a test, without the process's exporter.
+    pub(crate) fn listen() {
+        HEARD.with(|h| *h.borrow_mut() = Some(Vec::new()));
+    }
+
+    /// The heads this thread queued since [`listen`] (none before it), and no more kept.
+    pub(crate) fn heard() -> Vec<super::Head> {
+        HEARD.with(|h| h.borrow_mut().take()).unwrap_or_default()
+    }
+
+    pub(super) fn hear(head: &super::Head) {
+        HEARD.with(|h| {
+            if let Some(heard) = h.borrow_mut().as_mut() {
+                heard.push(head.clone());
+            }
+        });
     }
 
     pub(super) fn get() -> Option<Witness> {

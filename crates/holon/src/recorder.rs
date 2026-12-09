@@ -4201,6 +4201,80 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// **Guards:** a start tells the witness of the trim a flow's log makes as it settles: the
+    /// heads' sender is started first, then the logs settle (`persist::export_then_settle`,
+    /// which the start runs). A sender that can't start settles nothing.
+    ///
+    /// **Why:** a start cut back a log past its age before the sender started: the trim's notice
+    /// was dropped, and the witness saw runs gone with no word of it.
+    ///
+    /// **Break:** in `export_then_settle`, settle before starting the sender: the trim is queued
+    /// with no sender, and none is heard.
+    #[test]
+    fn a_start_tells_the_witness_of_the_trim_its_logs_make_as_they_settle() {
+        const DAY: u64 = 24 * 3600 * 1000;
+        let dir = temp_dir("held-trim-told");
+        let path = dir.join("slug.jsonl");
+        let now = now_ms();
+        let mut log = Log::open_keeping(Some(path.clone()), 10);
+        for days_ago in [40, 35, 3, 1] {
+            log.push(LogEntry { at_ms: now - days_ago * DAY, ..entry() });
+        }
+        drop(log);
+        let mut held = Log::open_as(Some(path.clone()), keep(), None, true);
+        held.slug = Some("pay".into());
+        held.retain(10, Some(30 * DAY));
+        crate::heads::in_test::heard();
+        // The sender up (here, this thread's heads kept for the test), then the logs settled.
+        crate::persist::export_then_settle(|| {
+                crate::heads::in_test::listen();
+                Ok(())
+            }, || held.settle()).unwrap();
+        let heard = crate::heads::in_test::heard();
+        assert!(heard.iter().any(|h| h.kind == "trim" && h.deployment == "pay"), "the witness told of the trim: {heard:?}");
+        let refused = crate::persist::export_then_settle(|| Err("no sender".to_string()), || panic!("settled with no sender"));
+        assert_eq!(refused, Err("no sender".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** a log a start opens ([`Log::for_deployment_held`]) whose file still holds runs
+    /// a cut sealed already (the cut crashed between sealing them and replacing the file) is
+    /// written again without them only when it settles: a start refused before leaves the file
+    /// as it was. It reads the same either way.
+    ///
+    /// **Why:** a start refused after its flows loaded had rewritten that file already.
+    ///
+    /// **Break:** in `open_as`, rewrite at once though the log holds its writes: the file
+    /// changes as it opens.
+    #[test]
+    fn a_log_a_start_opens_writes_its_file_without_runs_sealed_twice_only_when_it_settles() {
+        let dir = temp_dir("held-twice");
+        let path = dir.join("slug.jsonl");
+        let mut log = Log::open_keeping(Some(path.clone()), 10);
+        log.set_hot(2);
+        log.defer_cuts = true;
+        for _ in 0..6 {
+            log.push(entry());
+        }
+        let whole = std::fs::read(&path).unwrap();
+        let made = log.plan_cut().expect("a cut wanted").make().unwrap().expect("something to cut");
+        log.finish_cut(Ok(Some(made)));
+        drop(log);
+        assert!(sealed_dir(&path).read_dir().unwrap().flatten().next().is_some(), "a segment sealed");
+        // The cut crashed after sealing: the file still holds every run.
+        std::fs::write(&path, &whole).unwrap();
+        let mut held = Log::open_as(Some(path.clone()), 10, None, true);
+        let seqs = |log: &Log| log.after(None, 100).iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(&held), [0, 1, 2, 3, 4, 5], "each run once");
+        assert_eq!(std::fs::read(&path).unwrap(), whole, "the file written again before the start settled");
+        held.settle();
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert!(lines < 6, "written again without the runs sealed already as it settled: {lines} lines");
+        assert_eq!(seqs(&held), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(seqs(&Log::open_keeping(Some(path.clone()), 10)), [0, 1, 2, 3, 4, 5], "and read back the same");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A cut made with the lock released whose swap fails leaves no segment the log doesn't
     /// know of: the one it sealed goes, and the cut made holding the lock instead seals the runs.
     #[test]

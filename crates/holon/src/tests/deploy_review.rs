@@ -304,7 +304,7 @@ fn every_agent_version_waits_for_a_person_unless_one_lets_the_flow_take_it() {
     versions("let deploy at once", [false, false, true]);
     // Carried across a person's redeploy (each row's), and kept through a restart.
     assert_eq!(entry()["agents_deploy_at_once"], true);
-    assert!(load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap()["tally"].agents_deploy_at_once, "kept");
+    assert!(load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap()["tally"].agents_deploy_at_once, "kept");
     // The host's policy holds it off where a flow has it on.
     policy("[agents]\ndeploy_at_once = false\n");
     versions("on, but the host lets no flow", [true, true, true]);

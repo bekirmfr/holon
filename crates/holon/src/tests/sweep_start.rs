@@ -127,7 +127,7 @@ fn a_sweep_at_any_age_leaves_every_deployment_able_to_start_with_its_state() {
     assert_eq!(swept.spared, 0, "nothing was spared for being new: {swept:?}");
     sweep::sweep(&state.store, &state.deployments, later, 0, false, false).unwrap().unwrap();
 
-    let started = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("after a sweep, the server doesn't start: {e}"));
+    let started = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("after a sweep, the server doesn't start: {e}"));
     for ((slug, what), (hash, items)) in slugs.iter().zip(&before) {
         let dep = &started[slug];
         let cell = dep.state.as_ref().unwrap_or_else(|| panic!("{what}: started with no state"));
@@ -170,7 +170,7 @@ fn a_state_head_left_after_a_removal_is_never_the_next_deployments_state() {
     // One left all the same (a delete the disk refused), and the name deployed again.
     std::fs::write(&head, &left).unwrap();
     assert_eq!(deploy_plain_text(&state, &text), slug);
-    let started = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    let started = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     let hits = started[&slug].state.as_ref().unwrap().state.lock().unwrap().get("hits").cloned();
     assert_eq!(hits, None, "it started from the state left under its name");
     assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");

@@ -1195,9 +1195,31 @@ pub(crate) fn opened(
     Ok((own, deployments, stopping::StopMark::read(at.deployments)))
 }
 
+/// [`load_deployments`], what each flow's log held back settled at once ([`settle_logs`]): the
+/// flows loaded as a start leaves them once nothing can refuse it, for a test that loads them
+/// with no start around it. A log left held is never cut back for its age, nor its file mended,
+/// which a started server's is.
+#[cfg(test)]
+pub(crate) fn load_settled(path: &Place, store: &SharedStore, policy: &Policy) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
+    let loaded = load_deployments(path, store, policy)?;
+    settle_logs(&loaded);
+    Ok(loaded)
+}
+
+/// The heads' sender started (`export`, nothing when heads aren't exported), then what the
+/// flows' logs held back settled (`settle`, [`settle_logs`]): in that order, the one place it is
+/// kept, so the witness is told of a trim a settle makes, not sent a log with runs gone and no
+/// word of it. Neither is begun if the sender can't start.
+pub(crate) fn export_then_settle(export: impl FnOnce() -> Result<(), String>, settle: impl FnOnce()) -> Result<(), String> {
+    export()?;
+    settle();
+    Ok(())
+}
+
 /// What opening each flow's log held back ([`Log::for_deployment_held`]), done: its file mended
 /// and cut back for its age. Once nothing can refuse the start, and after the heads' sender
-/// starts, so the witness is told of a trim. One that can't be done is said, and the start goes on.
+/// starts ([`export_then_settle`]), so the witness is told of a trim. One that can't be done is
+/// said, and the start goes on.
 pub(crate) fn settle_logs(deployments: &BTreeMap<String, Deployment>) {
     for dep in deployments.values() {
         dep.log.with(Log::settle);

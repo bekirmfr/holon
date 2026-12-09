@@ -344,7 +344,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             // packs are read as a start reads them, not as that server left them in memory.
             state.store = SharedStore::new(Box::new(holon_host::MemStore::new()));
             state.store = store_at(&dir);
-            let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
+            let mut loaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
             // As after a crash: every step a start takes with what it loaded.
             persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false);
             *state.deployments.lock().unwrap() = loaded;
@@ -537,7 +537,7 @@ fn a_held_deployment_runs_again_once_its_file_is_moved_aside_and_the_server_star
     persist::write_state_head(&head, &"cd".repeat(32)).unwrap();
     let start = |state: &mut AppState| {
         state.store = store_at(&dir);
-        *state.deployments.lock().unwrap() = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        *state.deployments.lock().unwrap() = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     };
     start(&mut state);
     assert!(state.deployments.lock().unwrap()[&slug].held.is_some());
@@ -582,7 +582,7 @@ fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_th
     std::fs::remove_file(unit_file(&dir, &state, &slug)).unwrap();
     let start = |state: &mut AppState| {
         state.store = store_at(&dir);
-        *state.deployments.lock().unwrap() = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        *state.deployments.lock().unwrap() = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     };
     start(&mut state);
     assert!(state.deployments.lock().unwrap()[&slug].held.is_some());
@@ -1188,7 +1188,7 @@ fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_o
     let held: Vec<(String, bool)> = std::thread::Builder::new()
         .stack_size(1 << 20)
         .spawn(move || {
-            let loaded = load_deployments(&path, &store, &policy).unwrap();
+            let loaded = load_settled(&path, &store, &policy).unwrap();
             let shared = Mutex::new(loaded);
             persist_deployments(&path, &shared).unwrap();
             shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect::<Vec<_>>()

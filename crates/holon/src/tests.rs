@@ -3014,7 +3014,7 @@ fn load_rechecks_each_grant_and_migrates_older_records() {
     let mut file: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(&path, crate::at_rest::role::DEPLOYMENTS)).unwrap();
     file[0]["grant"]["items"] = serde_json::json!(["Action(\"put\")"]);
     crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&file).unwrap()).unwrap();
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     let w = &reloaded["w"];
     assert_eq!(w.life.status, Status::Paused);
     assert!(w.attention.as_deref().unwrap().contains("StateWrite(\"k\")"), "{:?}", w.attention);
@@ -3031,7 +3031,7 @@ fn load_rechecks_each_grant_and_migrates_older_records() {
     let mut file: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(&path, crate::at_rest::role::DEPLOYMENTS)).unwrap();
     file[0].as_object_mut().unwrap().remove("grant");
     crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&file).unwrap()).unwrap();
-    let migrated = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let migrated = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(migrated["w"].grant.by, "migrated");
     assert!(migrated["w"].attention.is_none() && migrated["w"].grant.items.contains("StateWrite(\"k\")"));
     let _ = std::fs::remove_file(&path);
@@ -3606,7 +3606,7 @@ fn a_durable_run_waits_resumes_by_token_and_expires() {
     assert!(!listed.contains(&token) && !log.contains(&token), "a token is never listed or logged");
     assert!(log.contains("‹token:paid›"));
     // It survives a restart, and its record holds no token: it is derived again when needed.
-    assert_eq!(load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap()["shop"].parked.len(), 1);
+    assert_eq!(load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap()["shop"].parked.len(), 1);
     let on_disk = crate::at_rest::opened(&path, crate::at_rest::role::DEPLOYMENTS);
     assert!(!on_disk.contains(&token) && !on_disk.contains("\"tokens\""), "a run record holds no token");
     // Holding a value as deep as one may be (an event delivered to it), it survives a restart too:
@@ -3617,7 +3617,7 @@ fn a_durable_run_waits_resumes_by_token_and_expires() {
     shop["parked"][0]["events"]["earlier"] = serde_json::to_value(SValue::from_core(&deep)).unwrap();
     let deep_path = unique_temp_path("durable-deep");
     crate::at_rest::write_table(Path::new(&deep_path), crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&records).unwrap()).unwrap();
-    let reloaded = load_deployments(&Place::parse(&deep_path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&deep_path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded["shop"].parked.values().next().unwrap().events["earlier"].clone().into_core(), deep);
 
     // A wrong token: refused before the route's handler runs.
@@ -4443,7 +4443,7 @@ fn a_waiting_runs_record_is_sealed_on_disk() {
     }
 
     // A restart: loaded sealed, opened with the deployment's vault, and it resumes.
-    let mut reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let mut reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     {
         let dep = reloaded.get_mut("sealed").unwrap();
         dep.secrets = state.secrets.vault("sealed");
@@ -4501,7 +4501,7 @@ fn a_waiting_run_is_sealed_on_disk_with_secrets_in_memory_too() {
     assert!(!on_disk.contains("caller_credential_xyz"), "the file holds the credential: {on_disk}");
     assert!(on_disk.contains("\"sealed\""), "{on_disk}");
     // A restart, with a new in-memory store: its key is another, and the run says so.
-    let mut reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let mut reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     let dep = reloaded.get_mut("sealed").unwrap();
     dep.secrets = SecretStore::memory().vault("sealed");
     let keys = dep.secrets.lock().unwrap().keys.clone();
@@ -4658,7 +4658,7 @@ fn deployments_persist_across_a_simulated_restart() {
 
     // "First run": nothing to load yet, deploy, which persists write-through.
     let unit = {
-        let deployments = Arc::new(Mutex::new(load_deployments(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap()));
+        let deployments = Arc::new(Mutex::new(load_settled(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap()));
         assert_eq!(deployments.lock().unwrap().len(), 0);
 
         let state = AppState {
@@ -4690,7 +4690,7 @@ fn deployments_persist_across_a_simulated_restart() {
 
     // "Restart": a fresh load from the same path/store reconstructs the deployment, with
     // triggers re-derived (not read back from disk), and it actually works.
-    let reloaded = load_deployments(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap();
+    let reloaded = load_settled(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap();
     assert_eq!(reloaded.len(), 1);
     let dep = reloaded.get("echo").unwrap();
     assert_eq!(dep.unit, unit);
@@ -4900,14 +4900,14 @@ fn unloadable_records_are_an_error_and_state_always_survives_a_restart() {
     let missing = format!("{{\"slug\":\"gone\",\"unit\":\"{}\",\"trigger_count\":3,\"error_count\":0}}", "ab".repeat(32));
     crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, format!("[{missing}]").as_bytes()).unwrap();
     let on_disk = std::fs::read(&path).unwrap();
-    let refused = load_deployments(&Place::parse(&path), &state.store, &state.policy()).err().expect("refused, not skipped");
+    let refused = load_settled(&Place::parse(&path), &state.store, &state.policy()).err().expect("refused, not skipped");
     assert!(refused.said.starts_with(persist::WRONG_STORE), "{refused}");
     assert_eq!(std::fs::read(&path).unwrap(), on_disk, "file left as it was");
     {
         let contents = r#"[{"slug":"bad","unit":"not-hex","trigger_count":0,"error_count":0}]"#;
         crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, contents.as_bytes()).unwrap();
         let on_disk = std::fs::read(&path).unwrap();
-        let loaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).expect("held, not refused");
+        let loaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).expect("held, not refused");
         assert!(loaded.len() == 1 && loaded.values().all(|dep| dep.held.is_some()), "must hold, not skip");
         assert_eq!(std::fs::read(&path).unwrap(), on_disk, "file left as it was");
         let kept: serde_json::Value = serde_json::from_str(contents).unwrap();
@@ -4917,7 +4917,7 @@ fn unloadable_records_are_an_error_and_state_always_survives_a_restart() {
     }
     // A record with no name to hold it by still stops the start: a save would drop it.
     crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::DEPLOYMENTS, br#"[{"unit":"not-hex"}]"#).unwrap();
-    assert!(load_deployments(&Place::parse(&path), &state.store, &state.policy()).is_err());
+    assert!(load_settled(&Place::parse(&path), &state.store, &state.policy()).is_err());
     crate::at_rest::write_table(Path::new(&path), crate::at_rest::role::FLOWS, br#"[{"name":"../evil","text":"","saved_at_epoch_seconds":0}]"#).unwrap();
     assert!(load_flows(&Place::parse(&path)).is_err());
 
@@ -4936,7 +4936,7 @@ fn unloadable_records_are_an_error_and_state_always_survives_a_restart() {
     let stateless = stage_text(&state, ECHO);
     deploy(stateless, serde_json::json!(["Action(\"echo\")"]));
 
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     let held = reloaded["writer"].state.as_ref().expect("state must survive the restart").state.lock().unwrap().clone();
     assert_eq!(held.get("k"), Some(&Value::Text("kept".into())));
     let _ = std::fs::remove_file(&path);
@@ -4975,7 +4975,7 @@ fn state_is_kept_by_reference_and_its_root_survives_a_restart() {
     let head = persist::read_state_head(&state_head_for(&Place::parse(&path), "writer").unwrap()).unwrap().unwrap();
     let hash = hash_value(&Value::Text("kept".into())).unwrap();
     assert_eq!(crate::restore::snapshot_refs(head.trim(), &state.store).unwrap()["k"], hash);
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(to_hex(&reloaded["writer"].state.as_ref().unwrap().state.lock().unwrap().root()), root);
 
     // Stop (session 1 keeps "kept"), start fresh and write something else (session 2), then
@@ -4987,7 +4987,7 @@ fn state_is_kept_by_reference_and_its_root_survives_a_restart() {
     act("stop", "");
     act("run", r#"{"from":1}"#);
     assert_eq!(current()["root"], root.as_str(), "session 1 restored exactly");
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(to_hex(&reloaded["writer"].state.as_ref().unwrap().state.lock().unwrap().root()), root, "and kept by the head");
     act("stop", "");
     let sessions = body_json(route(&state, &req("GET", "/deployments/writer/sessions", vec![])));
@@ -5018,7 +5018,7 @@ fn every_table_opens_only_sealed_and_only_as_itself() {
     type Opens<'a> = Box<dyn Fn(&str) -> Result<(), crate::at_rest::Unread> + 'a>;
     let access = serde_json::to_vec(&crate::bindings::Document::default()).unwrap();
     let tables: Vec<(&str, &str, &[u8], Opens)> = vec![
-        ("deployments", role::DEPLOYMENTS, b"[]", Box::new(|p| load_deployments(&Place::parse(p), &state.store, &state.policy()).map(|_| ()))),
+        ("deployments", role::DEPLOYMENTS, b"[]", Box::new(|p| load_settled(&Place::parse(p), &state.store, &state.policy()).map(|_| ()))),
         ("flows", role::FLOWS, b"[]", Box::new(|p| load_flows(&Place::parse(p)).map(|_| ()))),
         ("flow proposals", role::FLOW_PROPOSALS, b"[]", Box::new(|p| crate::proposals::Proposals::beside(&Place::parse(&Path::new(p).with_file_name("flows.json").to_string_lossy())).map(|_| ()))),
         ("folders", role::FOLDERS, b"{}", Box::new(|p| crate::folders::Folders::open(p, &[]).map(|_| ()))),
@@ -5450,7 +5450,7 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
     assert_eq!(route(&state, &req("GET", "/deployments/shelf/collections/nothing", vec![])).status_code, 404);
 
     // Persisted: reloaded from disk, the items are there.
-    *state.deployments.lock().unwrap() = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    *state.deployments.lock().unwrap() = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(call(&state, "GET", "/items/3", ""), (200, r#"{"n":3}"#.to_string()));
     let _ = std::fs::remove_file(&path);
 }
@@ -5624,7 +5624,7 @@ fn a_restart_backs_up_the_runs_it_finds_past_their_age_before_it_lets_them_go() 
     let backup = std::path::PathBuf::from(unique_temp_path("aged-backup"));
     let mut policy = (*state.policy()).clone();
     policy.storage.backup = crate::permissions::Backup::Folder(crate::paths::HostPath::new(&backup));
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &policy).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &policy).unwrap();
     assert_eq!(reloaded["aged"].log.with(|l| l.holds().3), 1, "the aged runs let go of at load");
     let batches: Vec<String> = std::fs::read_dir(backup.join("aged")).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     assert!(batches.iter().any(|b| b.starts_with(&format!("holon-archive-{:020}-{:020}-", 0, 2))), "written to the backup first: {batches:?}");
@@ -6694,7 +6694,7 @@ fn a_server_deployment_answers_requests_and_keeps_state() {
     assert_eq!(deploy_server(&state, "bad", bad).status_code, 400);
 
     // A restart reloads it as a server, with its items.
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded["todo-api"].server.as_ref().and_then(|s| s.port), Some(18080));
     assert_eq!(reloaded["todo-api"].triggers, vec!["Http :18080"], "labelled as when it was deployed");
     let todos = reloaded["todo-api"].state.as_ref().unwrap().state.lock().unwrap().get("todos").unwrap().clone();
@@ -7010,7 +7010,7 @@ route.get("/paid/:token", () => "ok", {{ resumes: "paid" }})
     // As the server would find it starting again after a crash now: what it loads, once each run
     // cut off going on is ended, and whether any was.
     let restarted = || {
-        let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        let mut loaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
         let ended = durable::end_cut_off_parts(&mut loaded);
         (loaded, ended)
     };
@@ -7034,7 +7034,7 @@ route.get("/paid/:token", () => "ok", {{ resumes: "paid" }})
         std::thread::scope(|s| {
             let going = s.spawn(go_on);
             assert!(gate.out_at_once(1), "{way}: its part calls out");
-            let loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+            let loaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
             let kept = &loaded["payouts"].parked[&run];
             assert_eq!(kept.going_on.as_deref(), Some(at), "{way}: saved as going on before its part ran");
             if way == "a decision" {
@@ -7217,7 +7217,7 @@ fn a_deployment_runs_pauses_stops_and_keeps_every_session() {
 
     // A restart keeps the status and every session.
     act("stop", "");
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded["todo"].life.status, Status::Stopped);
     assert_eq!(reloaded["todo"].life.sessions.len(), 3);
     assert_eq!(route(&state, &req("DELETE", "/deployments/todo", vec![])).status_code, 200);
@@ -7293,7 +7293,7 @@ fn a_fire_in_progress_does_not_stall_the_table() {
         assert_eq!(deploying.join().unwrap(), 200);
     });
 
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded.keys().collect::<Vec<_>>(), vec!["a", "b"]);
     let _ = std::fs::remove_file(&path);
 }
@@ -7389,7 +7389,7 @@ fn state_persists_across_a_simulated_restart() {
 
     // "First run": deploy and run once — writes "before-restart".
     {
-        let deployments = Arc::new(Mutex::new(load_deployments(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap()));
+        let deployments = Arc::new(Mutex::new(load_settled(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap()));
         let state = AppState {
             store: store.clone(),            deployments,
             deployments_path: Place::parse(&deployments_path),
@@ -7419,7 +7419,7 @@ fn state_persists_across_a_simulated_restart() {
 
     // "Restart": a fresh load from the same path/store — the state survives, and the
     // deployment can still be run again afterward.
-    let reloaded = load_deployments(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap();
+    let reloaded = load_settled(&Place::parse(&deployments_path), &store, &Policy::default()).unwrap();
     let dep = reloaded.get("writer").unwrap();
     let restored_state = dep.state.as_ref().unwrap().state.lock().unwrap();
     assert_eq!(restored_state.get("counter"), Some(&Value::Text("before-restart".to_string())));
@@ -7806,7 +7806,7 @@ fn what_was_done_to_a_deployment_is_its_events() {
     assert_eq!((report.ok(), report.event_breaks.clone()), (false, vec![3]));
 
     // Kept for good, across a restart.
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded["ev"].events.entries().len(), 11);
     assert!(reloaded["ev"].events.breaks().is_empty());
     route(&state, &req("POST", "/deployments/ev/stop", vec![]));
@@ -7833,7 +7833,7 @@ fn a_deploys_note_is_kept_on_the_grants_event() {
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/noted/export", vec![])))).unwrap();
     assert!(export.events[0].contains("checked the key it writes with Ada"));
     assert!(verify::check(&export, None, &BTreeMap::new()).ok());
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded["noted"].events.entries()[0].note.as_deref(), Some("checked the key it writes with Ada"));
 
     let activity = body_json(route(&state, &req("GET", "/activity?limit=50", vec![])))["entries"].as_array().unwrap().clone();
@@ -7882,7 +7882,7 @@ fn versions_survive_a_restart() {
     assert_eq!(kept.len(), 2);
     assert!(kept.iter().all(|v| v.get("text").is_none() && v["text_ref"].is_string()), "texts are kept by hash, not inline");
 
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     let versions = &reloaded["kept"].versions;
     assert_eq!(versions.iter().map(|v| v.number).collect::<Vec<_>>(), [1, 2]);
     assert!(versions.iter().all(|v| v.request.is_some() && v.text_ref.is_some()));
@@ -7909,7 +7909,7 @@ fn a_flow_log_survives_a_restart_and_goes_with_its_deployment() {
     let file = recorder::file_for(&Place::parse(&path), "kept").unwrap();
     assert!(file.exists());
 
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     let entries = reloaded["kept"].log.with(|log| log.after(None, 10));
     assert_eq!(entries.iter().map(|e| e.seq).collect::<Vec<_>>(), [0, 1], "read back after a restart");
     assert_eq!(entries[1].unit, to_hex(&writer));
@@ -7942,7 +7942,7 @@ fn a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break() {
     assert_eq!(entries[1]["prev"], recorder::line_hash(&lines[0]));
     assert_eq!(log["head"], recorder::line_hash(&lines[2]));
     assert_eq!(log["breaks"], serde_json::json!([]));
-    assert!(load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap()["chained"].log.with(|log| log.breaks().is_empty()));
+    assert!(load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap()["chained"].log.with(|log| log.breaks().is_empty()));
 
     // The first run's body changed in the file: the second no longer follows it.
     let mut changed = lines.clone();
@@ -7950,7 +7950,7 @@ fn a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break() {
     assert_ne!(changed, lines, "the run's request is in the file");
     assert!(!std::fs::read_to_string(&file).unwrap().contains("hello"), "sealed on disk");
     crate::at_rest::testing::write_lines(&file, &changed);
-    let reloaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     assert_eq!(reloaded["chained"].log.with(|log| log.breaks().to_vec()), [1]);
 
     route(&state, &req("POST", "/deployments/chained/stop", vec![]));
@@ -13028,7 +13028,7 @@ fn a_run_a_crash_cut_off_before_its_line_is_said_and_a_state_changed_while_stopp
         let loaded = persist::read_state_head(&persist::state_head_for(&at, &slug).unwrap()).unwrap().unwrap();
         let mut reloaded = BTreeMap::new();
         for _ in 0..if crashed { 2 } else { 1 } {
-            reloaded = load_deployments(&at, &state.store, &state.policy()).unwrap();
+            reloaded = load_settled(&at, &state.store, &state.policy()).unwrap();
             if crashed {
                 persist::note_cut_off_runs(&at, &mut reloaded);
             }
@@ -19670,7 +19670,7 @@ fn a_leaf_with_ports_of_its_own_is_refused_wherever_a_unit_is_taken() {
         file[0]["unit"] = root.clone().into();
         let held = format!("{path}-{round}");
         crate::at_rest::write_table(Path::new(&held), crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&file).unwrap()).unwrap();
-        let loaded = load_deployments(&Place::parse(&held), &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: a server holding it doesn't start: {e}"));
+        let loaded = load_settled(&Place::parse(&held), &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: a server holding it doesn't start: {e}"));
         let _ = std::fs::remove_file(&held);
         let c = &loaded["c"];
         assert!(c.life.status == Status::Paused && c.server.is_none() && c.triggers.is_empty(), "{what}, at start: {:?} {:?}", c.life.status, c.triggers);
@@ -19745,7 +19745,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     }
 
     // Started again: kept.
-    let loaded = load_deployments(&Place::parse(&path), &state.store, &state.policy()).unwrap();
+    let loaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     for slug in ["c", "t"] {
         let entry = crate::deploy::deployment_entry(slug, &loaded[slug]);
         assert_eq!((entry.holon.as_deref(), &entry.steps), (Some(ours), &leaves_of(if slug == "c" { COUNTER } else { TICKER })), "{slug}, started again");
@@ -19765,7 +19765,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
         }
     }
     let held = write(&before, "before");
-    let loaded = load_deployments(&Place::parse(&held), &state.store, &state.policy()).unwrap();
+    let loaded = load_settled(&Place::parse(&held), &state.store, &state.policy()).unwrap();
     let _ = std::fs::remove_file(&held);
     let entry = serde_json::to_value(crate::deploy::deployment_entry("c", &loaded["c"])).unwrap();
     assert_eq!(entry["holon"], serde_json::Value::Null, "{entry}");
@@ -19786,7 +19786,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     last["unit"] = root.clone().into();
     last["holon"] = "0.1.0-rc.1".into();
     let held = write(&other, "paused");
-    let loaded = load_deployments(&Place::parse(&held), &state.store, &state.policy()).unwrap();
+    let loaded = load_settled(&Place::parse(&held), &state.store, &state.policy()).unwrap();
     let _ = std::fs::remove_file(&held);
     let paused = &loaded["c"];
     assert_eq!(paused.life.status, Status::Paused);
@@ -20302,7 +20302,7 @@ route.post("/b/:token", () => "ok", { resumes: "b" })
     assert_eq!(on_disk(&run_id)["sealed"], second.sealed.as_deref().unwrap());
 
     // A server starting reads it back as it was kept, and seals it again for its saves.
-    let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    let mut loaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     let dep = loaded.get_mut(&slug).unwrap();
     dep.secrets = state.secrets.vault(&slug);
     let keys = dep.secrets.lock().unwrap().keys.clone();
@@ -20348,7 +20348,7 @@ fn a_waiting_unrecorded_run_doesnt_send_again_after_a_restart() {
     let token = serde_json::from_str::<serde_json::Value>(&held).unwrap()["token"].as_str().unwrap().to_string();
 
     // A restart: the run loaded with what it sent, opened with its deployment's vault.
-    let mut reloaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    let mut reloaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     {
         let dep = reloaded.get_mut(&slug).unwrap();
         dep.secrets = state.secrets.vault(&slug);
@@ -20613,7 +20613,7 @@ fn a_state_is_kept_by_its_head_across_restarts_concurrent_writes_and_a_delete() 
         assert_eq!(r.status, 200, "{method} {url}");
         String::from_utf8(r.body).unwrap()
     };
-    let reload = || load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    let reload = || load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     let hits = |table: &BTreeMap<String, Deployment>| table[&counter].state.as_ref().unwrap().state.lock().unwrap().get("hits").cloned();
     assert_eq!(hits(&reload()), None, "no head: an empty state");
 
@@ -20687,7 +20687,7 @@ fn a_flows_counts_read_the_same_after_a_restart_whatever_kind_of_run_counted_the
         assert_ne!(now, was, "{kind} is counted");
         // The periodic sync, then a restart: the table read back from what is on disk.
         crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
-        *state.deployments.lock().unwrap() = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        *state.deployments.lock().unwrap() = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
         assert_eq!(counts(&state), now, "after {kind}, a restart reads the same counts");
     }
     let _ = std::fs::remove_file(state.deployments_path.at().unwrap());

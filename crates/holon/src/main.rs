@@ -1237,16 +1237,18 @@ fn serve(args: Vec<String>) {
     {
         refuse_to_start(e);
     }
-    if let Some(url) = &export_heads {
+    let export = || {
+        let Some(url) = &export_heads else { return Ok(()) };
         // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.
         let token = std::env::var("HOLON_EXPORT_HEADS_TOKEN").ok();
-        if let Err(e) = heads::start(url, token, heads::dir_for(&deployments_at), Duration::from_secs(5)) {
-            eprintln!("holon: {e}");
-            std::process::exit(2);
-        }
+        heads::start(url, token, heads::dir_for(&deployments_at), Duration::from_secs(5))?;
         println!("holon: each run's head goes to the witness at {url}");
+        Ok(())
+    };
+    if let Err(e) = persist::export_then_settle(export, || persist::settle_logs(&initial_deployments)) {
+        eprintln!("holon: {e}");
+        std::process::exit(2);
     }
-    persist::settle_logs(&initial_deployments);
     stop_mark.take_away();
     opened.secrets.resolve_now();
     let secrets = Arc::new(opened.secrets);
