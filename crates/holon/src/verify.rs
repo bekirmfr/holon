@@ -1351,7 +1351,9 @@ fn check_states(
     let hash = |i: usize| began[i].as_ref().map(|(h, _)| h);
     let lost: Vec<(u64, u64)> = entries.iter().filter_map(|(e, _)| lost_before(e)).collect();
     // The lines a start named lost: their state isn't on disk (`Event::lost`).
-    let named_lost: BTreeSet<u64> = events.iter().flat_map(|ev| ev.lost.iter().map(|l| l.seq)).collect();
+    // By their commit, never their seq: a log that lost its tail gives a seq again to a new run.
+    let named: BTreeSet<(String, u64)> = events.iter().flat_map(|ev| ev.lost.iter().map(|l| (l.cell.clone(), l.n))).collect();
+    let named_lost = |e: &crate::recorder::LogEntry| crate::events::commit_key(e.commit.as_ref()).is_some_and(|k| named.contains(&k));
     for (i, (b, _)) in entries.iter().enumerate() {
         if !ran(b) {
             continue;
@@ -1427,7 +1429,7 @@ fn check_states(
                                 states.beside.push(b.seq);
                             } else if before_the_first(entries, b) {
                                 states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq);
-                            } else if named_lost.contains(&p.seq) && events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {
+                            } else if named_lost(p) && events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {
                                 states.unchecked(AFTER_LOST, b.seq);
                             } else if let Some(why) = began[i]
                                 .as_ref()
@@ -1452,7 +1454,7 @@ fn check_states(
 
         // What it left. An unrecorded handler's runs may have written the cells it writes beside
         // it, as another run may any.
-        if named_lost.contains(&b.seq) {
+        if named_lost(b) {
             states.unchecked(LOST_AT_START, b.seq);
             continue;
         }

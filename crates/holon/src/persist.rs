@@ -910,7 +910,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Its state's cell, made where its log numbers its next line: every line before it is an
         // earlier state's (claims.rs's `StateCell::from`).
         let state = state.map(|state| Arc::new(claims::StateCell::kept_at(state, head).begun_at(log.next_seq())));
-        let channels = Arc::new(channels::Channels::from_log(&log, &permit.channels, &events.lost_seqs()));
+        let channels = Arc::new(channels::Channels::from_log(&log, &permit.channels, &events.lost()));
         for p in &record.parked {
             channels.keep_waiting_sent(&p.run_id, p.sent.clone());
         }
@@ -992,7 +992,7 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
         }
         // A channel's kept packs, rebuilt from the log as it loaded, leave out the lines named now,
         // as those named at earlier starts were left out then.
-        let channels = Arc::new(dep.log.with(|log| channels::Channels::from_log(log, &dep.permit.channels, &dep.events.lost_seqs())));
+        let channels = Arc::new(dep.log.with(|log| channels::Channels::from_log(log, &dep.permit.channels, &dep.events.lost())));
         for p in dep.parked.values() {
             channels.keep_waiting_sent(&p.run_id, p.sent.clone());
         }
@@ -1021,7 +1021,7 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
     let runs = |slug: &str| {
         let Some(dep) = deployments.get(slug) else { return Default::default() };
         let mut kept = dep.log.kept_runs();
-        kept.lost = dep.events.lost_commits();
+        kept.lost = dep.events.lost().keys().cloned().collect();
         kept.lost_unsaid = unsaid.get(slug).cloned();
         kept
     };
@@ -1169,13 +1169,13 @@ pub(crate) fn lost_lines(dep: &Deployment, head: Option<&HeadRead>) -> Result<Ve
     });
     let Some(head) = head else { return if committed() { Err(CantTell) } else { Ok(Vec::new()) } };
     let Some(at) = &head.commit else { return if committed() { Err(CantTell) } else { Ok(Vec::new()) } };
-    let said = dep.events.lost_seqs();
+    let said = dep.events.lost();
     let mut lost = Vec::new();
     dep.log.with(|log| {
         log.each_kept(|e| {
             let Some(commit) = &e.commit else { return };
             let Some(n) = commit.n else { return };
-            if e.run_id.is_empty() || said.contains(&e.seq) {
+            if e.run_id.is_empty() || said.contains_key(&(commit.cell.clone(), n)) {
                 return;
             }
             let Some(why) = lost_by_head(at, &head.hex, e.seq, &commit.cell, n, e.state_after.as_deref()) else { return };

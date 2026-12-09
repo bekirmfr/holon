@@ -2506,7 +2506,7 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     let brief = request.get_param("brief").is_some_and(|b| b == "1" || b == "true");
     // The table only to find the log (and the counts of its unrecorded handlers' runs, which
     // the log doesn't hold), so a page reading it never holds up another deployment.
-    let Some((log, tallies, lost)) = deployments.lock().unwrap().get(slug).map(|dep| (Arc::clone(&dep.log), dep.tallies.clone(), lost_marks(dep, after))) else {
+    let Some((log, tallies, lost)) = deployments.lock().unwrap().get(slug).map(|dep| (Arc::clone(&dep.log), dep.tallies.clone(), dep.events.lost())) else {
         return err(404, format!("no deployment {slug:?}"));
     };
     // Planned under one lock, so the entries, the head and the breaks agree; the older runs read
@@ -2523,21 +2523,39 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     } else {
         tallies.into_iter().map(|(label, tally)| (label, Tally { last_failure: tally.last_failure.map(|f| Failure { error: None, ..f }), ..tally })).collect()
     };
+    // The page's runs a start named lost, by their commit (`Events::lost`), marked as they are read.
+    let mut marks = BTreeMap::new();
+    let mark = |marks: &mut BTreeMap<u64, LostMark>, e: &crate::recorder::LogEntry| {
+        if let Some(&(event, why)) = crate::events::named(&lost, e.commit.as_ref()) {
+            marks.insert(e.seq, LostMark { event, why, said: lost_said(why).to_string() });
+        }
+    };
     macro_rules! page {
-        ($entries:expr, $earlier:expr) => {
-            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier, lost: &lost }
+        ($entries:expr, $earlier:expr, $marks:expr) => {
+            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier, lost: $marks }
         };
     }
     let read = match wanted {
-        None => return Response::json(&page!(Vec::<()>::new(), None)),
+        None => return Response::json(&page!(Vec::<()>::new(), None, &BTreeMap::new())),
         Some(w) if whole && brief => {
             let mut briefs = Vec::new();
-            w.read_each(|e| briefs.push(crate::recorder::brief(&e))).map(|earlier| Response::json(&page!(briefs, earlier)))
+            let read = w.read_each(|e| {
+                mark(&mut marks, &e);
+                briefs.push(crate::recorder::brief(&e))
+            });
+            read.map(|earlier| Response::json(&page!(briefs, earlier, &marks)))
         }
-        Some(w) if whole => w.read_page().map(|(entries, earlier)| Response::json(&page!(entries, earlier))),
+        Some(w) if whole => w.read_page().map(|(entries, earlier)| {
+            entries.iter().for_each(|e| mark(&mut marks, e));
+            Response::json(&page!(entries, earlier, &marks))
+        }),
         Some(w) => {
             let mut heads: Vec<crate::recorder::RunHead> = Vec::new();
-            w.read_each(|e| heads.push((&e).into())).map(|earlier| Response::json(&page!(heads, earlier)))
+            let read = w.read_each(|e| {
+                mark(&mut marks, &e);
+                heads.push((&e).into())
+            });
+            read.map(|earlier| Response::json(&page!(heads, earlier, &marks)))
         }
     };
     read.unwrap_or_else(|_| err(500, crate::recorder::runs_unread(slug)))
@@ -2558,8 +2576,8 @@ struct LogPage<'a, E: Serialize> {
     /// `through=<earlier>` asks for the next page. Absent when it holds every run asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     earlier: Option<u64>,
-    /// The runs after `after` a start named lost (`Event::lost`), by seq: their line is what they
-    /// did, their state isn't on disk. Absent when none was.
+    /// The page's runs a start named lost (`Event::lost`, matched by their commit), by seq: their
+    /// line is what they did, their state isn't on disk. Absent when none was.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     lost: &'a BTreeMap<u64, LostMark>,
 }
@@ -2580,15 +2598,6 @@ pub(crate) fn lost_said(why: crate::events::LostWhy) -> &'static str {
         crate::events::LostWhy::AfterHead => "the state it saved didn't reach the disk before the server stopped; the server started again from the state before it",
         crate::events::LostWhy::LaterState => "the state it saved didn't reach the disk before the server stopped; the server started again from an earlier state",
     }
-}
-
-/// The marks of `dep`'s runs after `after` that a start named lost.
-fn lost_marks(dep: &Deployment, after: Option<u64>) -> BTreeMap<u64, LostMark> {
-    dep.events
-        .lost_lines()
-        .filter(|(_, l)| after.is_none_or(|a| l.seq > a))
-        .map(|(e, l)| (l.seq, LostMark { event: e.seq, why: l.why, said: lost_said(l.why).to_string() }))
-        .collect()
 }
 
 /// Keep a flow's text in the content store, as a text value: its hash (hex).

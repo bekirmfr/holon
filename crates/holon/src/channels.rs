@@ -152,11 +152,11 @@ impl Channels {
     /// The channels as the log left them: each one's newest packs kept, but none of a line in
     /// `lost`, by its seq (a start found its state never reached the disk: persist.rs's
     /// `lost_lines`), never released. By the line: a waiting run's other parts keep theirs.
-    pub(crate) fn from_log(log: &Log, limits: &ChannelLimits, lost: &std::collections::BTreeSet<u64>) -> Channels {
+    pub(crate) fn from_log(log: &Log, limits: &ChannelLimits, lost: &crate::events::Lost) -> Channels {
         let channels = Channels::default();
         // A run at a time: a log's runs aren't held whole as a server starts (release audit D11).
         log.each_kept(|entry| {
-            if lost.contains(&entry.seq) {
+            if crate::events::named(lost, entry.commit.as_ref()).is_some() {
                 return;
             }
             for (name, pack) in channels.packs_of(&entry, entry.seq) {

@@ -861,3 +861,53 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     assert_eq!((lost_said(&state, &slug).len(), cant_tell()), (1, 2), "none named with no head, said once");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** a line a start named lost is known by its commit wherever it is read (the channels'
+/// kept packs, the runs listing, `holon verify`, the next start's said list), never by its seq.
+///
+/// **Why:** a power loss after a start named a line can drop the line itself from the log (the
+/// start syncs its events, not the log), and the log gives its seq again to the next run; read by
+/// seq, that run would be marked lost, its packs dropped, and itself never judged.
+///
+/// **If it fails:** the reader named lets the new run's seq stand for the lost line.
+#[test]
+fn a_line_named_lost_is_known_by_its_commit_not_a_seq_a_new_run_may_reuse() {
+    let dir = unique_temp_path("reused-seq");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8197));
+    let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
+
+    // Line 0 is named lost; then the log loses it (its tail, at a power loss).
+    assert_eq!(call("/lazy"), "lazy 1");
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), [vec![0]]);
+    let log = crate::recorder::file_for(&state.deployments_path, &slug).unwrap();
+    let lose_the_tail = || {
+        std::fs::write(&log, b"").unwrap();
+        start_after_a_kill(&state);
+    };
+    lose_the_tail();
+
+    // A new run takes seq 0 and is lost too: the said list doesn't hide it.
+    assert_eq!(call("/lazy"), "lazy 1");
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), [vec![0], vec![0]], "the said list: the new line 0 is named");
+    lose_the_tail();
+
+    // A new run takes seq 0 again, and lands (the strict run after it writes its head).
+    assert_eq!(call("/lazy"), "lazy 1");
+    assert_eq!(call("/strict"), "strict 2");
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), [vec![0], vec![0]], "the new line 0 isn't named");
+    let packs = state.deployments.lock().unwrap()[&slug].channels.kept("news", true).len();
+    assert_eq!(packs, 1, "channels: the new line 0's pack is kept");
+    let page = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/log/heads"), vec![])));
+    assert!(page.get("lost").is_none(), "the listing marks none: {page}");
+    let export: crate::verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let report = crate::verify::check(&export, None, &BTreeMap::new());
+    let text = crate::verify::describe(&report, None);
+    assert!(report.states.as_ref().unwrap().unchecked.get(crate::verify::LOST_AT_START).is_none(), "verify: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

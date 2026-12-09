@@ -108,6 +108,21 @@ pub(crate) enum LostWhy {
     LaterState,
 }
 
+/// The lines a deployment's events name lost, by their commit (a state's id and number, which no
+/// other line shares: a state's id is new each load), each with the event that names it and why.
+/// Kept beside the events, so a listing reads it without walking them (`Events::lost`).
+pub(crate) type Lost = std::collections::BTreeMap<(String, u64), (u64, LostWhy)>;
+
+/// The commit a line is, as `Lost` keys it: none for a line that committed nothing.
+pub(crate) fn commit_key(commit: Option<&crate::recorder::Commit>) -> Option<(String, u64)> {
+    commit.and_then(|c| Some((c.cell.clone(), c.n?)))
+}
+
+/// Whether `lost` names the line whose commit is `commit`, and how.
+pub(crate) fn named<'a>(lost: &'a Lost, commit: Option<&crate::recorder::Commit>) -> Option<&'a (u64, LostWhy)> {
+    commit_key(commit).and_then(|k| lost.get(&k))
+}
+
 /// What an event says beyond its kind and words.
 #[derive(Default)]
 pub(crate) struct Detail {
@@ -147,6 +162,8 @@ pub(crate) struct Events {
     /// The first event whose line couldn't be written since the last that was: the next line
     /// written says so (`Event::lost_since`).
     lost_since: Option<u64>,
+    /// The lines its events name lost ([`Lost`]).
+    lost: std::sync::Arc<Lost>,
 }
 
 /// Where `slug`'s events are kept for the deployments file at `deployments_path`, if anywhere:
@@ -205,6 +222,7 @@ impl Events {
                     events.breaks.push(event.seq);
                 }
                 events.head = line_hash(&line);
+                events.name_lost(&event);
                 events.entries.push(event);
             }
         }
@@ -251,6 +269,7 @@ impl Events {
             }
         };
         let seq = event.seq;
+        self.name_lost(&event);
         self.entries.push(event);
         // The chain goes on from lines in the file, and the witness is sent only their heads: a
         // line that couldn't be written is said lost by the next that is (release audit D8), never
@@ -354,19 +373,19 @@ impl Events {
         &self.breaks
     }
 
-    /// The lines its events name lost, each with the event that names it (`Event::lost`).
-    pub(crate) fn lost_lines(&self) -> impl Iterator<Item = (&Event, &LostLine)> {
-        self.entries.iter().flat_map(|e| e.lost.iter().map(move |l| (e, l)))
+    /// The lines its events name lost, by their commit ([`Lost`]): every reader keys by the
+    /// commit, never by a line's seq, which a log that lost its tail gives again to a new run.
+    pub(crate) fn lost(&self) -> std::sync::Arc<Lost> {
+        std::sync::Arc::clone(&self.lost)
     }
 
-    /// The seqs of the lines its events name lost.
-    pub(crate) fn lost_seqs(&self) -> std::collections::BTreeSet<u64> {
-        self.lost_lines().map(|(_, l)| l.seq).collect()
-    }
-
-    /// The commits of the lines its events name lost, by their state's id and number.
-    pub(crate) fn lost_commits(&self) -> std::collections::BTreeSet<(String, u64)> {
-        self.lost_lines().map(|(_, l)| (l.cell.clone(), l.n)).collect()
+    fn name_lost(&mut self, event: &Event) {
+        if !event.lost.is_empty() {
+            let lost = std::sync::Arc::make_mut(&mut self.lost);
+            for l in &event.lost {
+                lost.entry((l.cell.clone(), l.n)).or_insert((event.seq, l.why));
+            }
+        }
     }
 
     /// Sync its file now, if events were written since it last was: `Err` if that fails (it stays
