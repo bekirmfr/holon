@@ -426,13 +426,16 @@ fn salt_opens(keys: &Keyring, owner: &str, name: &str, version: u32, print: &str
 }
 
 /// What [`remove_stopped`] removed: every version (its current value didn't open), or how many
-/// older ones; how many records kept for checking runs (salts); and whether the secrets' change
-/// history says so (why not, when it couldn't be written).
+/// older ones; how many records kept for checking runs (salts); whether the secret still has a
+/// value after (none when its current value went, or when a running server had removed it
+/// before); and whether the secrets' change history says so (why not, when it couldn't be
+/// written).
 #[derive(Debug)]
 pub(crate) struct RemovedStopped {
     pub(crate) all_versions: bool,
     pub(crate) versions: usize,
     pub(crate) salts_dropped: usize,
+    pub(crate) still_set: bool,
     pub(crate) noted: Result<(), String>,
 }
 
@@ -463,6 +466,7 @@ pub(crate) fn remove_stopped(path: &str, keys: Arc<Keyring>, owner: &str, name: 
             None => (false, 0),
         }
     };
+    let still_set = store.slugs.lock().unwrap().get(owner).and_then(|entry| entry.secrets.get(name)).is_some_and(|kept| !kept.is_empty());
     if all_versions && owner == SERVER {
         store.caps.lock().unwrap().remove(name);
     }
@@ -499,7 +503,7 @@ pub(crate) fn remove_stopped(path: &str, keys: Arc<Keyring>, owner: &str, name: 
         Some((at, seal)) => serde_json::to_string(&event).map_err(|e| e.to_string()).and_then(|line| seal.append(at, &line).map_err(|e| e.to_string())),
         None => Ok(()),
     };
-    Ok(RemovedStopped { all_versions, versions, salts_dropped, noted })
+    Ok(RemovedStopped { all_versions, versions, salts_dropped, still_set, noted })
 }
 
 /// What a person calls `owner`'s secret `name`: the flow's, or the server's own.
