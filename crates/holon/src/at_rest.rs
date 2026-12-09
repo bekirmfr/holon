@@ -2359,18 +2359,22 @@ impl LineSeal {
     /// onto a last line cut short (a write that failed before), which is taken off first and
     /// said on stderr. The file's end is looked at only where this process can't vouch for it
     /// ([`WHOLE_TAIL`]): the first time it writes to it, and after a write to it that failed.
+    /// One append at a time in this process, whoever calls it ([`WHOLE_TAIL`]'s lock, held from
+    /// the look to the write): a look never cuts a line another append is writing.
     pub(crate) fn append(&self, path: &Path, plain: &str) -> std::io::Result<()> {
         use std::io::Write;
-        let vouched = WHOLE_TAIL.lock().unwrap().remove(path);
+        let mut whole = WHOLE_TAIL.lock().unwrap();
+        #[cfg(test)]
+        let _one = testing::OneAppend::new();
+        let vouched = whole.remove(path);
         let appended = (|| {
             data_folder(Some(path))?;
             let line = self.seal(plain)? + "\n";
-            if !vouched && cut_short_line(path)? > 0 {
+            if !vouched && cut_tail(path)? > 0 {
                 eprintln!("holon: the last line of {} was cut short (a write that failed): it was taken off before the next was written", path.display());
             }
             crate::sealing::append_private(path)?.write_all(line.as_bytes())
         })();
-        let mut whole = WHOLE_TAIL.lock().unwrap();
         match appended {
             Ok(()) => whole.insert(path.to_path_buf()),
             Err(_) => whole.remove(path),
@@ -2512,8 +2516,19 @@ static WHOLE_TAIL: Mutex<std::collections::BTreeSet<PathBuf>> = Mutex::new(std::
 /// onto it: how many bytes went (none when it ends in a newline, or isn't there). Read back from
 /// its end only, a block at a time.
 pub(crate) fn cut_short_line(path: &Path) -> std::io::Result<u64> {
-    use std::io::{Read, Seek, SeekFrom};
     data_folder(Some(path))?;
+    let mut whole = WHOLE_TAIL.lock().unwrap();
+    let cut = cut_tail(path)?;
+    whole.insert(path.to_path_buf());
+    Ok(cut)
+}
+
+/// [`cut_short_line`]'s look and cut, [`WHOLE_TAIL`]'s lock held by the caller and the data
+/// folder asked.
+fn cut_tail(path: &Path) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    #[cfg(test)]
+    testing::LOOKS.with(|n| n.set(n.get() + 1));
     let mut file = match std::fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -2537,7 +2552,6 @@ pub(crate) fn cut_short_line(path: &Path) -> std::io::Result<u64> {
         file.set_len(end)?;
         file.sync_all()?;
     }
-    WHOLE_TAIL.lock().unwrap().insert(path.to_path_buf());
     Ok(len - end)
 }
 
@@ -2589,6 +2603,42 @@ pub(crate) fn opened(path: impl AsRef<Path>, role: &str) -> String {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
+
+    thread_local! {
+        /// How many times this thread looked at a line file's end ([`cut_tail`]).
+        pub(crate) static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many times this thread looked at a line file's end since the last ask.
+    pub(crate) fn looks() -> usize {
+        LOOKS.with(|n| n.replace(0))
+    }
+
+    static AT_ONCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static MOST_AT_ONCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// One append under way ([`LineSeal::append`]), counted while it lives.
+    pub(crate) struct OneAppend;
+
+    impl OneAppend {
+        pub(crate) fn new() -> OneAppend {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = AT_ONCE.fetch_add(1, SeqCst) + 1;
+            MOST_AT_ONCE.fetch_max(now, SeqCst);
+            OneAppend
+        }
+    }
+
+    impl Drop for OneAppend {
+        fn drop(&mut self) {
+            AT_ONCE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The most appends under way at once in this process since the last ask.
+    pub(crate) fn most_appends_at_once() -> usize {
+        MOST_AT_ONCE.swap(0, std::sync::atomic::Ordering::SeqCst)
+    }
 
     /// How the line log at `path` is sealed, by its name as the server names it: `<slug>.jsonl` a
     /// run log, `<slug>.events.jsonl` events, `<slug>.console[.n].jsonl` console lines,

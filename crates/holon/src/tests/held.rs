@@ -936,7 +936,10 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
 ///
 /// **Break:** count a cut last line in `LineSeal::check_file`: the cut row is refused. Append in
 /// `LineSeal::append` without taking a cut line off first, or keep the file's end vouched for
-/// after an append that failed: the append rows find a joined line.
+/// after an append that failed: the append rows find a joined line. Look at the end on every
+/// append: the row of appends after one that went through whole counts the looks. Take
+/// `WHOLE_TAIL`'s lock only around the vouch, not across the append: the row of threads appending
+/// at once finds more than one under way.
 /// Pass over a line that doesn't open in `check_file`: the joined and the changed rows start.
 #[test]
 fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_short() {
@@ -1010,8 +1013,35 @@ fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_s
         let checked = seal.check_file(&file).unwrap();
         assert_eq!((checked.failing, checked.cut), (0, false), "{name}: the append after one that failed: {checked:?}");
         assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 4, "{name}");
+        // A file whose end this process wrote whole is not looked at again.
+        let _ = crate::at_rest::testing::looks();
+        for n in 8..18 {
+            seal.append(&file, &format!("{{\"n\":{n}}}")).unwrap();
+        }
+        assert_eq!(crate::at_rest::testing::looks(), 0, "{name}: appends after one that went through whole looked at the end");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    // Many threads appending to one file at once: one append at a time, every line whole.
+    let dir = PathBuf::from(unique_temp_path("lines"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("secrets.audit.jsonl");
+    let _ = crate::at_rest::testing::most_appends_at_once();
+    std::thread::scope(|threads| {
+        for t in 0..8 {
+            let file = &file;
+            threads.spawn(move || {
+                let seal = LineSeal::new(SECRETS, role::SECRETS_AUDIT);
+                for n in 0..50 {
+                    seal.append(file, &format!("{{\"t\":{t},\"n\":{n}}}")).unwrap();
+                }
+            });
+        }
+    });
+    let checked = LineSeal::new(SECRETS, role::SECRETS_AUDIT).check_file(&file).unwrap();
+    assert_eq!((checked.failing, checked.cut), (0, false), "lines appended at once: {checked:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 400);
+    assert_eq!(crate::at_rest::testing::most_appends_at_once(), 1, "appends under way at once");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// **Guards:** the activity list (`holon activity`, the editor's activity page: both
