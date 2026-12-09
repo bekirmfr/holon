@@ -1896,7 +1896,7 @@ pub(crate) fn handle_delete_deployment(
             *given = given_up_runs.clone();
             dep.channels.close();
             dep.sockets.close_all(websockets::REMOVED);
-            if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug.as_ref())) {
+            if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug)) {
                 return err(500, format!("{slug:?} is deleted, but {e}: after a restart it is deployed again"));
             }
             let mut answer = serde_json::to_value(deployment_entry(slug, &dep)).unwrap_or_default();
@@ -2001,7 +2001,7 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
     };
     // The file without it. One that can't be written still names it: it is held again, its files
     // back, and the next save writes its record as before.
-    let saved = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
+    let saved = persist_deployments(deployments_path, deployments, Some(slug));
     let mut table = deployments.lock().unwrap();
     if let Err(e) = saved {
         if let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()) {
@@ -2414,7 +2414,7 @@ pub(crate) fn run_action(
     let (seq, kept) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), action.log).map_or((None, Ok(())), |l| (l.seq, l.kept));
     // The state is kept by its head, written as the change landed (claims.rs); the deployments
     // file changes only with the deployment's definition, here its waiting runs.
-    let saved = if parked_any { persist_deployments(deployments_path, deployments, Some(slug.as_ref())) } else { Ok(()) };
+    let saved = if parked_any { persist_deployments(deployments_path, deployments, Some(slug)) } else { Ok(()) };
     let ran = |status: u16, reply: serde_json::Value, answer: Option<Value>, waiting: bool, error: Option<String>, why: Option<&'static str>| ActionRan { status, reply, answer, seq, waiting, waiting_at: if waiting { waiting_at.clone() } else { Vec::new() }, error, why };
     // A strict run whose record isn't on disk isn't answered as done: it may not be on record.
     if let Err(e) = kept {
@@ -2833,7 +2833,7 @@ pub(crate) fn handle_post_restore(state: &AppState, slug: &str, request: &Reques
             Ok(n) => n,
             Err(r) => return r,
         };
-        let saved = persist_deployments(&state.deployments_path, &state.deployments, Some(slug.as_ref()));
+        let saved = persist_deployments(&state.deployments_path, &state.deployments, Some(slug));
         state.activity.record("restored state", slug, by);
         if let Err(e) = saved {
             return err(500, format!("the state {label} left is put back, in session {session}, but {e}: after a restart its sessions are as they were before"));
@@ -3239,7 +3239,7 @@ pub(crate) fn handle_lifecycle(state: &AppState, slug: &str, action: &str, reque
         deployment_entry(slug, dep)
     };
     // Not saved, a pause or a stop doesn't hold past a restart: the caller is told.
-    if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug.as_ref())) {
+    if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug)) {
         return err(500, format!("{slug:?} is {}, but {e}: after a restart it is as it was before", status_word(entry.status)));
     }
     Response::json(&entry)

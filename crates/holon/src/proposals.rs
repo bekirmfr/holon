@@ -371,7 +371,7 @@ pub(crate) fn handle_post_settings(state: &AppState, slug: &str, request: &Reque
         }
         crate::deploy::deployment_entry(slug, dep)
     };
-    if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug.as_ref())) {
+    if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug)) {
         return err(500, format!("{slug:?}'s settings are changed, but {e}: after a restart they are as they were before"));
     }
     Response::json(&entry)

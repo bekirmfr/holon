@@ -143,7 +143,7 @@ pub(crate) fn change_grant(state: &AppState, slug: &str, change: &ChangeRequest,
         recheck(dep, &caps, &policy, now);
         grant_view(dep)
     };
-    let saved = persist_deployments(&state.deployments_path, &state.deployments, Some(slug.as_ref()));
+    let saved = persist_deployments(&state.deployments_path, &state.deployments, Some(slug));
     sync_listeners(state);
     saved.map_err(|e| err(500, format!("{slug:?}'s grant is changed, but {e}: after a restart it is as it was before")))?;
     Ok(reply)

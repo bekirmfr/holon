@@ -77,7 +77,7 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         .iter_mut()
         // One being removed (`Held::removing`) is in the table still, and not in the file.
         .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
-        .map(|(slug, dep)| {
+        .filter_map(|(slug, dep)| {
             // One held: its record as the file had it, whatever of it this server reads.
             if let Some(held) = &dep.held {
                 return Some(Kept::AsRead(held.record.clone()));
@@ -152,7 +152,6 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
                 },
             })))
         })
-        .flatten()
         .map(|kept| match kept {
             // Each written as a value, kept as its deployment's last saved once the write goes.
             Kept::Record(record) => {
