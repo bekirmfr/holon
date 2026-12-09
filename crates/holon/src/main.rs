@@ -735,6 +735,17 @@ fn main() {
     }
 }
 
+/// A start refused for `e`: what it says, and what to do about it, picked in one place
+/// (`persist::refused_start`), and the server stopped.
+fn refuse_to_start(e: impl Into<at_rest::Unread>) -> ! {
+    let (said, then) = persist::refused_start(&e.into());
+    eprintln!("holon: {said}");
+    if let Some(then) = then {
+        eprintln!("holon: {then}");
+    }
+    std::process::exit(1);
+}
+
 /// `holon serve`: the server, with `args` its options.
 fn serve(args: Vec<String>) {
     // Where it listens (`--at [IP:]PORT`, or HOLON_SERVER_ADDR).
@@ -1087,15 +1098,6 @@ fn serve(args: Vec<String>) {
         eprintln!("holon: is another holon running there? Stop it, or pick another address with --at");
         std::process::exit(1);
     });
-    // What it says, and what to do about it, are picked in one place (`persist::refused_start`).
-    fn refuse_to_start(e: impl Into<at_rest::Unread>) -> ! {
-        let (said, then) = persist::refused_start(&e.into());
-        eprintln!("holon: {said}");
-        if let Some(then) = then {
-            eprintln!("holon: {then}");
-        }
-        std::process::exit(1);
-    }
     // The policy first: it is in clear and needs no key, so one that doesn't parse refuses the
     // start before a key file is made in a folder that has none.
     let policy = Arc::new(Policy::load(&policy_at).unwrap_or_else(|e| refuse_to_start(e.for_the_admin().to_string())));

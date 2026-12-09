@@ -243,7 +243,7 @@ impl Server {
         {
             let _ = Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status();
             // not a bound: past it the server is killed, which leaves what a crash leaves, as this stop may
-            let by = Instant::now() + Duration::from_secs(30);
+            let by = Instant::now() + EVENTUALLY;
             while self.child.try_wait().unwrap().is_none() && Instant::now() < by {
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -560,7 +560,7 @@ fn no_key_file_is_made_over_any_of(data: &Path, base: &Path) {
         let said = base.join("alone.err");
         let mut child = serve(&home, &format!("file:{}", base.join("alone-root.key").display()), free_port(), Stdio::from(std::fs::File::create(&said).unwrap()));
         // A start that is refused ends at once; one that isn't goes on serving.
-        let by = Instant::now() + Duration::from_secs(20);
+        let by = Instant::now() + EVENTUALLY;
         while child.try_wait().unwrap().is_none() && Instant::now() < by {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -805,7 +805,7 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         asked.store(0, std::sync::atomic::Ordering::SeqCst);
         let mut child = start(home, root, more, "the-second-value-of-pay", free_port(), Stdio::from(std::fs::File::create(&said_at).unwrap()));
         // A start that is refused ends at once; one that isn't goes on serving.
-        let by = Instant::now() + Duration::from_secs(30);
+        let by = Instant::now() + EVENTUALLY;
         while child.try_wait().unwrap().is_none() && Instant::now() < by {
             std::thread::sleep(Duration::from_millis(50));
         }
