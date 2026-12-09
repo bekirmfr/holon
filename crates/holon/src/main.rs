@@ -557,6 +557,9 @@ struct Deployment {
     /// Why it is held, not started, if it is: something of its own on disk couldn't be loaded as
     /// the server started (persist.rs, `Held`).
     held: Option<persist::Held>,
+    /// What of its record named a state as the last save that went through wrote it
+    /// (persist.rs's `names_states`): a save writes its head held first when that changed.
+    states_saved: Option<[u8; 32]>,
 }
 
 const USAGE: &str = "usage: holon <command>

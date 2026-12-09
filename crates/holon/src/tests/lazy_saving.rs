@@ -949,3 +949,81 @@ fn a_start_that_cant_write_the_lines_it_names_lost_holds_the_deployment() {
     assert_eq!(lost_said(&state, &slug), [vec![0]], "the same line named at the next start");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A flow whose lazy action `w` reads the count, waits for the event `ok`, then writes one more
+/// than it read; `/inc` adds one lazily, `/strict` strictly.
+fn parks_text(port: u16) -> String {
+    format!(
+        "import {{ action, event, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"parks\", {{ port: {port} }})\n\nroute.post(\"/inc\", () => `inc ${{++state.count}}`, {{ log: \"lazy\" }})\n\nroute.post(\"/strict\", () => `strict ${{++state.count}}`)\n\nexport const w = action(\n  async () => {{\n    const seen = state.count\n    const ok = await event(\"ok\", {{ expires: \"1h\" }})\n    state.count = seen + 1\n    return state.count\n  }},\n  {{ log: \"lazy\" }},\n)\n\nroute.post(\"/ok/:token\", () => \"resumed\", {{ resumes: \"ok\" }})\n"
+    )
+}
+
+/// **Guards:** nothing goes to the disk naming a state the disk doesn't hold: a save of the
+/// deployments file writes first the head held of each deployment whose record names a new state
+/// (persist.rs's `persist_deployments`): a waiting run's, here; a session's and a version's state
+/// at deploy are the same field of the same save. And only those: a waiting run parks, and a
+/// strict run answers, while another deployment's head can't be written.
+///
+/// **Why:** a lazy run that waits pins the state it began from in the deployments file. Saved with
+/// that state's head still held, a crash then had the start name the state lost while the waiting
+/// run still held it, and the run, resumed, brought the lost write back on top of the state on
+/// disk. Flushing every deployment's head instead would make one deployment's save wait on, and
+/// fail with, another's disk.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_saved_record_never_names_a_state_the_disk_lacks_nor_waits_on_another_deployment() {
+    let dir = unique_temp_path("parks");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &parks_text(8200));
+    let call = |path: &str| data_call(&state, &slug, "POST", path, "");
+    for _ in 0..5 {
+        call("/inc");
+    }
+    crate::recorder::sync_logs(&state.deployments).unwrap();
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("count", 5.0)]));
+
+    // Another deployment whose head can't be written.
+    let other = deploy_plain_text(&state, &lost_flow_text(8201));
+    assert_eq!(data_call(&state, &other, "POST", "/lazy", "").1, "lazy 1");
+    let other_head = state_head_for(&state.deployments_path, &other).unwrap();
+    std::fs::remove_file(&other_head).unwrap();
+    std::fs::create_dir_all(other_head.join("in-the-way")).unwrap();
+
+    assert_eq!(call("/strict").1, "strict 6", "a strict run answers for its own deployment only");
+
+    // A lazy write, then a lazy run that reads it and waits: it parks, the other's head aside.
+    assert_eq!(call("/inc").1, "inc 7");
+    let parked = run_action_named(&state, &slug, "w", serde_json::json!(null));
+    let status = parked.status_code;
+    let reply = body_json(parked);
+    assert!(status < 300, "it parks while another deployment's head can't be written: {status} {reply}");
+    let run = state.deployments.lock().unwrap()[&slug].parked.keys().next().cloned().unwrap_or_else(|| panic!("it waits: {reply}"));
+    let token = durable::token_for(&run, "ok");
+
+    // Killed now, then started from the disk: the state the waiting run began from is on disk, so
+    // no line is named lost, and it goes on from it.
+    std::fs::remove_dir_all(&other_head).unwrap();
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), Vec::<Vec<u64>>::new(), "no line named lost");
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("count", 7.0)]));
+    assert_eq!(call(&format!("/ok/{token}")).0, 200);
+    eventually("the waiting run goes on", || state.deployments.lock().unwrap()[&slug].parked.is_empty());
+    assert_eq!(call("/strict").1, "strict 9", "it wrote one more than it read, on the state it read");
+
+    // The other writers of a record that names a state, each after a lazy write, then a kill: a
+    // deploy carrying the state (its version's state at deploy), and a stop (its session's).
+    let lifecycle = |what: &str| assert_eq!(route(&state, &req("POST", &format!("/deployments/{slug}/{what}"), vec![])).status_code, 200, "{what}");
+    assert_eq!(call("/inc").1, "inc 10");
+    assert_eq!(deploy_plain_text(&state, &parks_text(8200)), slug);
+    start_after_a_kill(&state);
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("count", 10.0)]), "a deploy carrying the state");
+    assert_eq!(call("/inc").1, "inc 11");
+    lifecycle("stop");
+    start_after_a_kill(&state);
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("count", 11.0)]), "a stop");
+    assert_eq!(lost_said(&state, &slug), Vec::<Vec<u64>>::new(), "no line named lost");
+    let _ = std::fs::remove_dir_all(&dir);
+}

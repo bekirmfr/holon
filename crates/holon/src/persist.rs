@@ -30,9 +30,38 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     let Some(path) = path.at() else { return Ok(()) };
     let _persist = PERSIST.lock().unwrap();
     let mut left_out: Vec<String> = Vec::new();
-    let records: Vec<Kept> = deployments
-        .lock()
-        .unwrap()
+    // Nothing goes to the disk naming a state the disk doesn't hold (lazy saving's review, N1): a
+    // waiting run's record names the state it began from, a session's the state it ended with, a
+    // version's the state at its deploy, and a lazy run's state is held a moment before its head
+    // is written. So the head held of each deployment whose record names another state than the
+    // last save that went through wrote is written first, and the save fails if it can't be. Only
+    // those: a deployment whose record names what it named then has nothing new on the disk, and
+    // its head is no business of another's save (a strict handler answers for its own deployment
+    // only). Taken again until none is due under the same lock the records are made under, so a
+    // record that changed meanwhile is never written past its head.
+    let mut flushed: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+    let mut names: Vec<(String, [u8; 32])>;
+    let mut table = loop {
+        let table = deployments.lock().unwrap();
+        names = table.iter().filter(|(_, d)| d.held.is_none()).map(|(slug, d)| (slug.clone(), names_states(d))).collect();
+        let due: Vec<(String, Option<Arc<claims::StateCell>>, [u8; 32])> = names
+            .iter()
+            .filter(|(slug, now)| table[slug].states_saved != Some(*now) && flushed.get(slug) != Some(now))
+            .map(|(slug, now)| (slug.clone(), table[slug].state.clone(), *now))
+            .collect();
+        if due.is_empty() {
+            break table;
+        }
+        drop(table);
+        for (slug, cell, now) in due {
+            if let Some(Err(e)) = cell.map(|c| c.flush_head()) {
+                let why = format!("{slug:?}'s state, which a lazy run changed, couldn't be put on disk before its record names it: {e}");
+                return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
+            }
+            flushed.insert(slug, now);
+        }
+    };
+    let records: Vec<Kept> = table
         .iter_mut()
         // One being removed (`Held::removing`) is in the table still, and not in the file.
         .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
@@ -103,6 +132,7 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
             }))
         })
         .collect();
+    drop(table);
     let written = match serde_json::to_vec_pretty(&records) {
         // Sealed under the server's keys, owner-only: it holds the flows' documents, grants and
         // what their waiting runs need. A test makes it fail where the disk would
@@ -118,9 +148,39 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     // out, until a write keeps everything.
     let kept = written.clone().and_then(|()| if left_out.is_empty() { Ok(()) } else { Err(left_out.join("; ")) });
     crate::failing::note(place, crate::failing::Writer::Deployments, &kept);
+    if written.is_ok() {
+        let mut table = deployments.lock().unwrap();
+        for (slug, now) in names {
+            if let Some(dep) = table.get_mut(&slug) {
+                dep.states_saved = Some(now);
+            }
+        }
+    }
     // Where and why go to the admin (that warning, and stderr), never to whoever asked for the
     // write: a route's or an action's caller, a flow's caller among them (audit R71).
     written.map_err(|why| crate::failing::Failed::new(UNWRITTEN, why).said())
+}
+
+/// What of `dep`'s record names a state, hashed: its waiting runs' states they began from, its
+/// sessions' states, its versions' states at their deploy (`persist_deployments`).
+fn names_states(dep: &Deployment) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    let mut refs = |refs: &Option<BTreeMap<String, String>>| {
+        for (k, v) in refs.iter().flatten() {
+            h.update(k.as_bytes()).update(b"=").update(v.as_bytes()).update(b";");
+        }
+        h.update(b"|");
+    };
+    for p in dep.parked.values() {
+        refs(&p.state_refs);
+    }
+    for s in &dep.life.sessions {
+        refs(&s.state_refs);
+    }
+    for v in &dep.versions {
+        h.update(v.state_at_deploy.as_deref().unwrap_or_default().as_bytes()).update(b"|");
+    }
+    *h.finalize().as_bytes()
 }
 
 /// A deployment's record as a save writes it: made from what the server holds of it, or, for one
@@ -763,6 +823,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         agents_propose_off: record.as_ref().is_some_and(|r| r.agents_propose_off),
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
         held: Some(Held { why, record: raw, port, removing: false }),
+        states_saved: None,
     }
 }
 
@@ -987,6 +1048,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 agents_propose_off: record.agents_propose_off,
                 agents_deploy_at_once: record.agents_deploy_at_once,
                 held: None,
+                states_saved: None,
             },
         ))
     }

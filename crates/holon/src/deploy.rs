@@ -911,6 +911,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 agents_propose_off,
                 agents_deploy_at_once,
                 held: None,
+                states_saved: None,
             },
         );
     }
