@@ -431,9 +431,13 @@ enum Walk {
 /// How the server stops at the end of a walk.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stop {
-    /// A kill: what was written stays, what was held in memory (heads, values not synced: in this
-    /// process, the heads) is gone; the next start is told the stop wasn't one.
+    /// A kill: what was written stays, what was held in memory is gone (the heads held, and the
+    /// values put and not synced: the store is opened again from its folder); the next start is
+    /// told the stop wasn't one.
     Kill,
+    /// The power goes: a kill, and what was written and not synced is gone too: each run log is
+    /// cut back to the lines synced (`LogCell::synced`).
+    PowerLoss,
     /// The stop's own: `sync_to_disk`, then a start told it was clean.
     Clean,
 }
@@ -477,14 +481,17 @@ fn keeper_text(port: u16) -> String {
     .join("\n")
 }
 
+/// A caller with a state of its own: its strict route writes it, then runs the keeper's action.
 fn caller_text(port: u16) -> String {
     [
         "import { flow, route } from \"holon\"",
+        "import state from \"state\"",
         "import { bump } from \"flow:keeper\"",
         "",
         &format!("flow(\"caller\", {{ port: {port} }})"),
         "",
         "route.post(\"/call\", async () => {",
+        "  state.calls = (state.calls ?? 0) + 1",
         "  const r = await bump()",
         "  return r.answer",
         "})",
@@ -535,6 +542,26 @@ impl Walker {
         // What the old server sent is out, so the new one finds only what it never let go.
         let spool = Path::new(&self.queues_file).with_file_name("queue-spool");
         eventually("the old server's released messages delivered", || std::fs::read_dir(&spool).map_or(true, |d| d.flatten().all(|f| !crate::spools::is_landed(&f.path()))));
+        if stop != Stop::Clean {
+            // The power goes: each log keeps only the lines synced.
+            if stop == Stop::PowerLoss {
+                for (slug, dep) in state.deployments.lock().unwrap().iter() {
+                    let (next, synced) = (dep.log.next_seq(), dep.log.synced());
+                    let Some(file) = crate::recorder::file_for(&state.deployments_path, slug) else { continue };
+                    let Ok(text) = std::fs::read_to_string(&file) else { continue };
+                    let lines: Vec<&str> = text.lines().collect();
+                    let keep = lines.len().saturating_sub((next - synced) as usize);
+                    std::fs::write(&file, lines[..keep].iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+                }
+            }
+            // Memory goes: the old server's deployments, and its store with the values it put
+            // and didn't sync; the store is opened again from its folder.
+            drop(std::mem::take(&mut *state.deployments.lock().unwrap()));
+            let disk = FileStore::new(self.dir.join("store"), crate::at_rest::store()).unwrap();
+            let values = disk.values_dir();
+            state.store = SharedStore::on_disk(Box::new(disk), values);
+            state.store.1.connect(Arc::clone(&state.deployments), state.deployments_path.clone());
+        }
         state.folders = walk_folders(&self.queues_file, &self.env);
         let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
         persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, stop == Stop::Clean);
@@ -625,7 +652,7 @@ fn after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said() {
     let mut w = Walker::start();
     let mut kept = Kept::default();
     for walk in &walks {
-        for stop in [Stop::Kill, Stop::Clean] {
+        for stop in [Stop::Kill, Stop::PowerLoss, Stop::Clean] {
             let at = format!("{walk:?} then {stop:?}");
             for (i, step) in walk.iter().enumerate() {
                 let at = format!("{at}, step {i} ({step:?})");
@@ -674,12 +701,20 @@ fn after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said() {
                     }
                     kept.live = kept.disk.unwrap_or(0.0);
                 }
+                // The lines of the runs whose state didn't land were never synced: gone with
+                // them, nothing names them, and what they sent never goes.
+                Stop::PowerLoss => {
+                    kept.pending.clear();
+                    kept.live = kept.disk.unwrap_or(0.0);
+                }
                 Stop::Clean => kept.lands(),
             }
             assert_eq!(head_state(&w.state, &w.state.store, "keeper").and_then(|s| s.get("n").copied()), kept.disk, "{at}: the state loaded");
             assert_eq!(lost_said(&w.state, "keeper"), kept.lost, "{at}: the runs said lost");
             assert_eq!(w.packs(), kept.packs, "{at}: the packs kept");
-            std::thread::sleep(Duration::from_millis(150));
+            // What the new server found in its spool is sent or removed before it is compared.
+            let spool = Path::new(&w.queues_file).with_file_name("queue-spool");
+            eventually(&format!("{at}: the spool emptied"), || std::fs::read_dir(&spool).map_or(true, |d| d.count() == 0));
             assert_eq!(w.delivered(), kept.delivered, "{at}: the messages sent");
         }
     }
@@ -833,6 +868,24 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     let page = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/log/heads"), vec![])));
     assert_eq!(page["lost"]["0"]["why"], "after_head", "the listing marks it: {page}");
     assert!(page["lost"].get("1").is_none(), "the strict run after it isn't marked");
+    // `holon mcp`'s explain says it first.
+    struct Open<'a>(&'a AppState);
+    impl crate::mcp::Api for Open<'_> {
+        fn server(&self) -> String {
+            "the test server".into()
+        }
+        fn send(&self, method: &str, path: &str, body: Option<crate::mcp::Body>) -> Result<(u16, Vec<u8>), String> {
+            let bytes = body.map(|b| match b {
+                crate::mcp::Body::Json(v) => serde_json::to_vec(&v).unwrap(),
+                crate::mcp::Body::Bytes(b) => b,
+            });
+            let response = route(self.0, &req(method, path, bytes.unwrap_or_default()));
+            Ok((response.status_code, body_bytes(response)))
+        }
+    }
+    let connect = || -> Result<Box<dyn crate::mcp::Api + '_>, String> { Ok(Box::new(Open(&state))) };
+    let explained = crate::mcp::call_tool("explain", &serde_json::json!({ "slug": slug, "run": 0 }), &connect, &crate::mcp::Ctx::default()).unwrap();
+    assert!(explained.starts_with(&format!("Run 0: {}.", crate::deploy::lost_said(crate::events::LostWhy::AfterHead))), "explain: {explained}");
     let export: crate::verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
     let report = crate::verify::check(&export, None, &BTreeMap::new());
     let text = crate::verify::describe(&report, None);
