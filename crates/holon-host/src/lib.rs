@@ -467,6 +467,11 @@ pub trait Store {
     fn write_back(&mut self) -> Result<usize, StoreError> {
         Ok(0)
     }
+    /// Whether its journal's last commit failed and none went through since: what is put without a
+    /// commit then only grows in memory, so a caller that would leave it uncommitted commits it.
+    fn journal_failing(&self) -> bool {
+        false
+    }
 }
 
 /// A value's canonical bytes and its content hash.
@@ -1143,6 +1148,9 @@ impl Store for FileStore {
         // write), to whoever runs the server. Every record opened as the store did, so a disk
         // that can't be written is all this meets.
         FileStore::write_back(self).map_err(StoreError::Io)
+    }
+    fn journal_failing(&self) -> bool {
+        self.journal.failing()
     }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         let path = self.value_path(key);

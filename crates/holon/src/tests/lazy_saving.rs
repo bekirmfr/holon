@@ -343,3 +343,70 @@ fn a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A store whose journal's commits fail while `failing` is set, as a full disk fails them.
+struct JournalFailing {
+    inner: MemStore,
+    failing: Arc<std::sync::atomic::AtomicBool>,
+    commits: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Store for JournalFailing {
+    fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError> {
+        self.inner.put(unit)
+    }
+    fn get(&self, key: &Hash) -> Result<Option<Unit>, StoreError> {
+        self.inner.get(key)
+    }
+    fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
+        self.inner.put_value(value)
+    }
+    fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
+        self.inner.get_value(key)
+    }
+    fn commit_batch(&mut self) -> Result<(), StoreError> {
+        self.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Err(StoreError::Io(std::io::Error::other("the disk is full"))),
+            false => Ok(()),
+        }
+    }
+    fn journal_failing(&self) -> bool {
+        self.failing.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// **Guards:** while the store's journal fails its commits (`journal_failing`), a lazy run commits
+/// its own values as a strict one does, and fails as one does (`keep_state`); once one goes
+/// through, it puts them without a commit again.
+///
+/// **Why:** a lazy run doesn't commit, so while the journal's file failed, every lazy run answered
+/// 200 and what the journal holds in memory grew without bound (review F8).
+///
+/// **If it fails:** a lazy run answers as if saved while nothing it puts can reach the disk, or
+/// commits even when the journal is well.
+#[test]
+fn a_lazy_run_commits_itself_while_the_journal_fails() {
+    let failing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let commits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let store = SharedStore::new(Box::new(JournalFailing { inner: MemStore::new(), failing: Arc::clone(&failing), commits: Arc::clone(&commits) }));
+    let cell = claims::StateCell::kept_at(State::new(), None);
+    let mut live = State::new();
+    let mut run_lazily = |n: f64| {
+        let start = live.clone();
+        live.insert("n".into(), Value::Number(n)).unwrap();
+        let _held = cell.state.lock().unwrap();
+        let mut run = FiredRun::nothing();
+        run.start_state = Some(start);
+        keep_state(&cell, &mut run, &live, &store, true);
+        run.error
+    };
+    assert_eq!((run_lazily(1.0), commits.load(std::sync::atomic::Ordering::SeqCst)), (None, 0), "a well journal: no commit of its own");
+    failing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = run_lazily(2.0);
+    assert!(failed.as_deref().is_some_and(|e| e.starts_with(STATE_WRITE_FAILED)), "it fails as a strict run does: {failed:?}");
+    assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1, "it tried to commit");
+    failing.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(run_lazily(3.0), None);
+    assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1, "well again: no commit of its own");
+}

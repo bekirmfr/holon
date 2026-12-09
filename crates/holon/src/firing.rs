@@ -761,7 +761,11 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
     // Its values (the run's commit's, and the snapshot's) are put as a run's, then, for a strict
     // run, kept on disk with one sync before the head names them (holon-host's journal.rs).
     let batch = store.batching();
-    let saved = cell.save(live, &batch).and_then(|hex| if lazy { Ok(hex) } else { batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")) });
+    // While the journal's commits fail, a lazy run commits its own values as a strict one does
+    // (and fails as one does): left uncommitted, what the journal holds in memory would only grow,
+    // with every lazy run answering 200 (holon-host's journal.rs, `failing`).
+    let commits = !lazy || store.journal_failing();
+    let saved = cell.save(live, &batch).and_then(|hex| if commits { batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")) } else { Ok(hex) });
     match saved {
         Ok(hex) => {
             // The commit it is (`count_commit` counts it after this, under the same lock), which
