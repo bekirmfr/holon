@@ -763,7 +763,9 @@ fn which_lines_are_lost_is_told_by_their_commit_against_the_heads() {
     let head = |cell: &str, n: u64, from: u64| persist::HeadCommit { cell: cell.into(), n, from };
     // Each line: its seq, its state's id, its commit number, the state it left ("H": the head's).
     type Line = (u64, &'static str, u64, &'static str);
-    let rows: Vec<(&str, persist::HeadCommit, Vec<Line>, Vec<(u64, LostWhy)>)> = vec![
+    // Each row: what it is, the head, the lines, and the lines named lost with why.
+    type Row = (&'static str, persist::HeadCommit, Vec<Line>, Vec<(u64, LostWhy)>);
+    let rows: Vec<Row> = vec![
         ("out of order: a lazy line pushed before the strict line the head is", head("A", 5, 0), vec![(10, "A", 4, "s4"), (11, "A", 6, "s6"), (12, "A", 5, "H")], vec![(11, AfterHead)]),
         ("two parts of one run: the first landed, the second after the head", head("A", 3, 0), vec![(1, "A", 2, "s2"), (2, "A", 3, "H"), (3, "A", 4, "s4")], vec![(3, AfterHead)]),
         ("a restore's head, put after runs of its state: they landed", head("A", 4, 0), vec![(1, "A", 1, "s1"), (2, "A", 2, "s2"), (3, "A", 3, "s3")], vec![]),
