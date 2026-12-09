@@ -57,50 +57,58 @@ pub(crate) struct StateCell {
 /// held here (`hold`), the newest winning, not written. What writes it (`flush`) first syncs the
 /// store's journal, so a head on disk never names a value that isn't: the server's sync every
 /// second (recorder.rs's `sync_logs`, before the deployment's log, so a lazy run's line and the
-/// sends that wait for it never reach the disk or the world before its state), and a strict run of
+/// sends that wait for it never reach the disk or the world before its state), a strict run of
 /// the same deployment (its log sync, or its commit when it changed nothing: it stands on the
-/// state held). A strict run's own head (`write_now`) replaces the one held. A strict run of
-/// another deployment writes none of it: a strict route is strict for its own writes only. Every
-/// write of the file is made under `held`'s lock, so an older head never lands over a newer one.
+/// state held), and a save of the deployments file whose record of it names a new state
+/// (persist.rs's `persist_deployments`). A strict run's own head (`write_now`) replaces the one
+/// held. A strict run of another deployment writes none of it: a strict handler is strict for its
+/// own deployment's writes only.
+///
+/// Three locks, none held across the disk but `writing`: `held` (the head held, taken a moment by
+/// a lazy run's commit, which never waits on the disk), `writing` (one write of the file at a
+/// time, and the commit last written, so an older head never lands over a newer one) and
+/// `cant_keep` (read by every commit). Taken in that order: `writing`, then `held`.
 pub(crate) struct Head {
     path: std::path::PathBuf,
     held: Mutex<HeldHead>,
+    writing: Mutex<Written>,
+    /// Each head's place in the order they were made (`hold`, `write_now`, both under the state's
+    /// lock): what a write compares, so an older head never lands over a newer one.
+    made: AtomicU64,
+    /// Why its state can't be kept, if it can't: the last try to put its state on disk failed
+    /// (a journal's sync, a value's put, the head's write: each goes through `tried`), and none
+    /// has gone through since. While so, its lazy runs save as strict ones do, and fail as they
+    /// do (firing.rs's `keep_state`): held, their state would only pile up in memory, each
+    /// answered 200; and the server's sync tries again every second, whether a head is held or
+    /// not (`flush`). In memory only: a start finds out again by trying.
+    cant_keep: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
 struct HeldHead {
-    /// The newest head a lazy run left, not yet on disk: its snapshot's hash, the head file's text
-    /// (`head_text`), and the store its values are in.
-    pending: Option<(String, String, SharedStore)>,
+    /// The newest head a lazy run left, not yet on disk.
+    pending: Option<Pending>,
     /// Its deployment was removed ([`StateCell::retire`]): no head is written for it again.
     retired: bool,
-    /// Why its state can't be kept, if it can't: the last try to put its state on disk failed
-    /// (the journal's commit, or the head's write: `flush_held`, `write_now`, a strict commit's
-    /// sync), and none has gone through since. While so, its lazy runs save as strict ones do,
-    /// and fail as they do (firing.rs's `keep_state`): held, their state would only pile up in
-    /// memory, each answered 200. In memory only: a start finds out again by trying.
-    cant_keep: Option<String>,
 }
 
-impl HeldHead {
-    /// What a try to put the state on disk came to: a failure sets `cant_keep`, a success clears
-    /// it; each change said once, on stderr (the admin's warnings say it while it holds:
-    /// storage.rs).
-    fn tried(&mut self, path: &std::path::Path, result: &Result<(), String>) {
-        match result {
-            Err(e) => {
-                if self.cant_keep.is_none() {
-                    eprintln!("holon: the state kept at {} can't be put on disk now ({e}): its lazy runs save as strict ones, and fail as they do, until it can", path.display());
-                }
-                self.cant_keep = Some(e.clone());
-            }
-            Ok(()) => {
-                if self.cant_keep.take().is_some() {
-                    eprintln!("holon: the state kept at {} is put on disk again: its lazy runs save lazily again", path.display());
-                }
-            }
-        }
-    }
+/// A head a lazy run left: its snapshot's hash, the head file's text (`head_text`), its place in
+/// the order heads were made (`Head::made`), and the store its values are in.
+struct Pending {
+    hex: String,
+    text: String,
+    made: u64,
+    store: SharedStore,
+}
+
+/// What the head file was last written with, by this server: its place in the order heads were
+/// made, its text, and the store its values went to (what a try again syncs and writes:
+/// `Head::flush`).
+#[derive(Default)]
+struct Written {
+    made: Option<u64>,
+    text: Option<String>,
+    store: Option<SharedStore>,
 }
 
 /// What a head file holds: the snapshot's hash, then the commit it is, by its state's id and number
@@ -113,61 +121,136 @@ fn head_text(hex: &str, cell: &str, n: u64, from: u64) -> String {
 
 /// Write the head file: whole and synced (`write_private`) before this returns.
 fn write_head_file(path: &std::path::Path, text: &str) -> Result<(), String> {
+    // A test holds a head's write here, keyed by its file's name (its slug): deploy.rs's `HELD`.
+    #[cfg(test)]
+    crate::deploy::hold_here("head", &path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::persist::write_state_head(path, text));
     written.map_err(|e| crate::failing::Failed::new("it wasn't kept on the server's disk", format!("the state's head {}: {e}", path.display())).said())
 }
 
 impl Head {
-    /// Write `hex` now, replacing any head held: a strict run's, or a state put in place. Its
-    /// values are on disk already (the caller synced the journal).
-    fn write_now(&self, text: &str) -> Result<(), String> {
-        let mut held = self.held.lock().unwrap();
+    /// What a try to put the state on disk came to, the one place every try passes through: a
+    /// failure sets `cant_keep`, a success clears it; each change said once, on stderr (the
+    /// admin's warnings say it while it holds: storage.rs).
+    fn tried(&self, result: &Result<(), String>) {
+        let mut cant_keep = self.cant_keep.lock().unwrap();
+        match result {
+            Err(e) => {
+                if cant_keep.is_none() {
+                    eprintln!("holon: the state kept at {} can't be put on disk now ({e}): its lazy runs save as strict ones, and fail as they do, until it can", self.path.display());
+                }
+                *cant_keep = Some(e.clone());
+            }
+            Ok(()) => {
+                if cant_keep.take().is_some() {
+                    eprintln!("holon: the state kept at {} is put on disk again: its lazy runs save lazily again", self.path.display());
+                }
+            }
+        }
+    }
+
+    /// Write `text` now, replacing any head held (the state's lock is held, so it is older): a
+    /// strict run's, or a state put in place. Its values are on disk already (the caller synced
+    /// `store`'s journal).
+    fn write_now(&self, text: &str, store: &SharedStore) -> Result<(), String> {
+        let made = self.made.fetch_add(1, Ordering::Relaxed);
+        let mut written = self.writing.lock().unwrap();
         // A run that outlived its deployment's removal: its head would be left for a deployment of
         // the same name to start from (`retire`).
-        if held.retired {
+        if self.held.lock().unwrap().retired {
             return Err("its deployment was removed as it ran".into());
         }
-        let written = write_head_file(&self.path, text);
-        held.tried(&self.path, &written);
-        written?;
-        held.pending = None;
+        let result = write_head_file(&self.path, text);
+        self.tried(&result);
+        result?;
+        *written = Written { made: Some(made), text: Some(text.to_string()), store: Some(store.clone()) };
+        let mut held = self.held.lock().unwrap();
+        if held.pending.as_ref().is_some_and(|p| p.made < made) {
+            held.pending = None;
+        }
         Ok(())
     }
 
     /// Hold `hex`, a lazy run's, to be written by the next flush (its values in `store`, not yet
-    /// synced): newer than any held, which it replaces.
+    /// synced): newer than any held, which it replaces. Never waits on the disk.
     fn hold(&self, hex: &str, text: String, store: &SharedStore) -> Result<(), String> {
+        let made = self.made.fetch_add(1, Ordering::Relaxed);
         let mut held = self.held.lock().unwrap();
         if held.retired {
             return Err("its deployment was removed as it ran".into());
         }
-        held.pending = Some((hex.to_string(), text, store.clone()));
+        held.pending = Some(Pending { hex: hex.to_string(), text, made, store: store.clone() });
         Ok(())
     }
 
     /// Write the head held, if one is: the store's journal synced first, so every value it names
-    /// is on disk before it does. One that fails stays held.
+    /// is on disk before it does. One that fails stays held, unless a newer one came meanwhile.
     pub(crate) fn flush(&self) -> Result<(), String> {
-        self.flush_held(&mut self.held.lock().unwrap())
-    }
-
-    /// `flush`, its lock held.
-    fn flush_held(&self, held: &mut HeldHead) -> Result<(), String> {
-        let Some((hex, text, store)) = held.pending.take() else { return Ok(()) };
-        if held.retired {
+        let mut written = self.writing.lock().unwrap();
+        let pending = {
+            let mut held = self.held.lock().unwrap();
+            if held.retired {
+                return Ok(());
+            }
+            held.pending.take()
+        };
+        let Some(p) = pending else { return Ok(()) };
+        // Older than the head written since it was held (a strict run's): nothing to write.
+        if written.made.is_some_and(|m| m > p.made) {
             return Ok(());
         }
-        let written = store.end_batch().map_err(|e| format!("the values a lazy run saved weren't kept: {e:?}")).and_then(|()| write_head_file(&self.path, &text));
-        held.tried(&self.path, &written);
-        if written.is_err() {
-            held.pending = Some((hex, text, store));
+        let result = p.store.end_batch().map_err(|e| format!("the values a lazy run saved weren't kept: {e:?}")).and_then(|()| write_head_file(&self.path, &p.text));
+        self.tried(&result);
+        match &result {
+            Ok(()) => *written = Written { made: Some(p.made), text: Some(p.text), store: Some(p.store) },
+            Err(_) => {
+                let mut held = self.held.lock().unwrap();
+                if !held.retired && held.pending.as_ref().is_none_or(|newer| newer.made < p.made) {
+                    held.pending = Some(p);
+                }
+            }
         }
-        written
+        result
+    }
+
+    /// With none held while its state can't be kept, try again all the same: the journal's sync
+    /// and the head last written, written again, so a deployment that only reads meanwhile hears
+    /// that the disk mended. The server's sync's, every second (recorder.rs's `sync_logs`); not a
+    /// run's, whose own failure it would hide.
+    fn try_again(&self) {
+        let written = self.writing.lock().unwrap();
+        if self.cant_keep.lock().unwrap().is_none() || self.held.lock().unwrap().pending.is_some() {
+            return;
+        }
+        let synced = written.store.as_ref().map_or(Ok(()), |s| s.end_batch().map_err(|e| format!("the values a run saved weren't kept: {e:?}")));
+        let text = written.text.clone().or_else(|| self.text_on_disk());
+        let result = synced.and_then(|()| text.map_or(Ok(()), |t| write_head_file(&self.path, &t)));
+        self.tried(&result);
+    }
+
+    /// The head file's text as it is on disk, if it reads: what a try again writes when this
+    /// server hasn't written it since it loaded.
+    fn text_on_disk(&self) -> Option<String> {
+        let head = crate::persist::read_head(&self.path).ok()??;
+        Some(match head.commit {
+            Some(c) => head_text(&head.hex, &c.cell, c.n, c.from),
+            None => head.hex,
+        })
     }
 
     /// The head held, not yet written.
     fn pending(&self) -> Option<String> {
-        self.held.lock().unwrap().pending.as_ref().map(|(hex, ..)| hex.clone())
+        self.held.lock().unwrap().pending.as_ref().map(|p| p.hex.clone())
+    }
+
+    /// Sync the journal the head held put its values in, if one is held: what the server's sync
+    /// does once before it writes each deployment's head (recorder.rs's `sync_logs`), so the heads
+    /// after it find their values synced already.
+    fn sync_values(&self) {
+        let store = self.held.lock().unwrap().pending.as_ref().map(|p| p.store.clone());
+        if let Some(store) = store {
+            let _ = store.end_batch();
+        }
     }
 }
 
@@ -175,7 +258,7 @@ impl StateCell {
     /// A state kept at `head` too.
     pub(crate) fn kept_at(state: State, head: Option<std::path::PathBuf>) -> StateCell {
         let id = format!("{:016x}", rand::random::<u64>());
-        let head = head.map(|path| Arc::new(Head { path, held: Mutex::new(HeldHead::default()) }));
+        let head = head.map(|path| Arc::new(Head { path, held: Mutex::new(HeldHead::default()), writing: Mutex::new(Written::default()), made: AtomicU64::new(0), cant_keep: Mutex::new(None) }));
         StateCell { state: Mutex::new(state), claims: Claims::default(), head, id, from: 0, commits: AtomicU64::new(0), kept: Mutex::new(State::new()) }
     }
 
@@ -192,9 +275,9 @@ impl StateCell {
         if self.head.is_none() {
             return Ok(());
         }
-        let hex = self.save(live, store)?;
-        store.end_batch().map_err(|e| format!("{e:?}"))?;
-        self.write_head(&hex, 0)
+        let hex = self.tried(self.save(live, store))?;
+        self.tried(store.end_batch().map_err(|e| format!("{e:?}")))?;
+        self.write_head(&hex, 0, store)
     }
 
     /// Keep `live` (the state's lock held) as a snapshot in the store: its hash. The values put
@@ -227,8 +310,8 @@ impl StateCell {
     /// (stderr), not into the run's record (audit R72).
     /// The head names the commit it is: `n`, this state's commit number (`commits` + 1 for a run's
     /// about to be counted, `commits` for one counted already).
-    pub(crate) fn write_head(&self, hex: &str, n: u64) -> Result<(), String> {
-        self.head.as_ref().map_or(Ok(()), |head| head.write_now(&head_text(hex, &self.id, n, self.from)))
+    pub(crate) fn write_head(&self, hex: &str, n: u64, store: &SharedStore) -> Result<(), String> {
+        self.head.as_ref().map_or(Ok(()), |head| head.write_now(&head_text(hex, &self.id, n, self.from), store))
     }
 
     /// Hold the snapshot `hex` as the head a lazy run left (its values put in `store`, not yet
@@ -238,16 +321,32 @@ impl StateCell {
         self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, head_text(hex, &self.id, n, self.from), store))
     }
 
-    /// Why its state can't be put on disk now, if it can't (`HeldHead::cant_keep`): its lazy runs
+    /// Why its state can't be put on disk now, if it can't (`Head::cant_keep`): its lazy runs
     /// then save as strict ones do.
     pub(crate) fn cant_keep(&self) -> Option<String> {
-        self.head.as_ref().and_then(|head| head.held.lock().unwrap().cant_keep.clone())
+        self.head.as_ref().and_then(|head| head.cant_keep.lock().unwrap().clone())
     }
 
-    /// A strict commit's sync of its values failed: its state can't be put on disk now.
-    pub(crate) fn not_kept(&self, why: &str) {
+    /// What a try to put its state on disk came to (`Head::tried`, the one place every try passes
+    /// through: a value's put, a journal's sync, a head's write), passed on.
+    pub(crate) fn tried<T>(&self, result: Result<T, String>) -> Result<T, String> {
         if let Some(head) = &self.head {
-            head.held.lock().unwrap().tried(&head.path, &Err(why.to_string()));
+            head.tried(&result.as_ref().map(|_| ()).map_err(Clone::clone));
+        }
+        result
+    }
+
+    /// Try again to put its state on disk, if it can't be and no head is held (`Head::try_again`).
+    pub(crate) fn try_again(&self) {
+        if let Some(head) = &self.head {
+            head.try_again();
+        }
+    }
+
+    /// Sync the journal its head held put values in, if one is held (`Head::sync_values`).
+    pub(crate) fn sync_values(&self) {
+        if let Some(head) = &self.head {
+            head.sync_values();
         }
     }
 
@@ -275,6 +374,8 @@ impl StateCell {
     pub(crate) fn retire(&self) {
         let _live = self.state.lock().unwrap();
         let Some(head) = &self.head else { return };
+        // After any write of the file under way: none lands after it is removed.
+        let _writing = head.writing.lock().unwrap();
         let mut held = head.held.lock().unwrap();
         held.retired = true;
         held.pending = None;
@@ -295,8 +396,8 @@ impl StateCell {
             return;
         }
         // Synced even when it put nothing: the values may be a lazy run's, not yet on disk.
-        let saved = self.save(live, store).and_then(|hex| store.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")));
-        if let Err(e) = saved.and_then(|hex| self.write_head(&hex, self.commits())) {
+        let saved = self.tried(self.save(live, store).and_then(|hex| store.end_batch().map(|()| hex).map_err(|e| format!("{e:?}"))));
+        if let Err(e) = saved.and_then(|hex| self.write_head(&hex, self.commits(), store)) {
             eprintln!("holon: the state put in place wasn't kept: {e}");
         }
     }

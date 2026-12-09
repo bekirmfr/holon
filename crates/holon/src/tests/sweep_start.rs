@@ -165,7 +165,7 @@ fn a_state_head_left_after_a_removal_is_never_the_next_deployments_state() {
     assert_eq!(route(&state, &req("DELETE", &format!("/deployments/{slug}"), vec![])).status_code, 200);
     assert!(!head.exists(), "the head goes with its deployment");
     // A run of the removed deployment still going writes no head.
-    assert!(old.write_head(&named, 1).is_err() && !head.exists(), "a removed deployment's run wrote its head");
+    assert!(old.write_head(&named, 1, &state.store).is_err() && !head.exists(), "a removed deployment's run wrote its head");
 
     // One left all the same (a delete the disk refused), and the name deployed again.
     std::fs::write(&head, &left).unwrap();

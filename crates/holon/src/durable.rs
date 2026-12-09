@@ -1255,7 +1255,10 @@ pub(crate) fn park_if_waiting(
     if run.waiting.is_empty() || run.error.is_some() {
         return Ok(Vec::new());
     }
-    let mut record = ParkedRun::new(
+    // Its pinned state's values put and synced: a try to put its deployment's state on disk, said
+    // as every one is (claims.rs's `tried`).
+    let cell = deployments.lock().unwrap().get(slug).and_then(|d| d.state.clone());
+    let made = ParkedRun::new(
         &run.run_id,
         unit,
         kind,
@@ -1269,7 +1272,11 @@ pub(crate) fn park_if_waiting(
         &run.waiting,
         epoch_now(),
         store,
-    )?;
+    );
+    let mut record = match &cell {
+        Some(cell) => cell.tried(made)?,
+        None => made?,
+    };
     record.version = run.unit.clone();
     if log != holon_core::LogLevel::Strict {
         record.log = log.word().to_string();

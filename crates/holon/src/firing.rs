@@ -765,16 +765,9 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
     // Its values (the run's commit's, and the snapshot's) are put as a run's, then, for a strict
     // run, kept on disk with one sync before the head names them (holon-host's journal.rs).
     let batch = store.batching();
-    let saved = cell.save(live, &batch).and_then(|hex| {
-        if lazy {
-            return Ok(hex);
-        }
-        batch.end_batch().map(|()| hex).map_err(|e| {
-            let e = format!("{e:?}");
-            cell.not_kept(&e);
-            e
-        })
-    });
+    let saved = cell.save(live, &batch).and_then(|hex| if lazy { Ok(hex) } else { batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")) });
+    // Every try to put it on disk says how it went (claims.rs's `tried`): a lazy run's put too.
+    let saved = cell.tried(saved);
     match saved {
         Ok(hex) => {
             // The commit it is (`count_commit` counts it after this, under the same lock), which
@@ -783,7 +776,7 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
             let head = match (changed, lazy) {
                 (false, false) => cell.flush_head().map_err(|e| format!("the state it began from, a lazy run's: {e}")),
                 (false, true) => Ok(()),
-                (true, false) => cell.write_head(&hex, n).map_err(|e| format!("the state it left: {e}")),
+                (true, false) => cell.write_head(&hex, n, &batch).map_err(|e| format!("the state it left: {e}")),
                 (true, true) => cell.hold_head(&hex, n, &batch).map_err(|e| format!("the state it left: {e}")),
             };
             if let Err(e) = head {

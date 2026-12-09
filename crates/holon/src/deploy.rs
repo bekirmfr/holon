@@ -156,7 +156,8 @@ pub(crate) type Hold = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<(
 /// A test's holds, each on a step for a slug ([`hold_here`]): `"deploy"`, a deploy between working
 /// out what it needs and putting it in (tests/meanwhile.rs); `"forget"`, a forget of its keys
 /// between asking whether it is deployed and forgetting them; `"remove"`, a removal between taking
-/// it out of the table and deleting its files (tests/slug_meanwhile.rs).
+/// it out of the table and deleting its files (tests/slug_meanwhile.rs); `"head"`, a state head's
+/// write, between syncing its values and writing its file (claims.rs; the slug is the file's name).
 #[cfg(test)]
 pub(crate) static HELD: std::sync::LazyLock<Mutex<BTreeMap<(&'static str, String), Hold>>> = std::sync::LazyLock::new(Default::default);
 

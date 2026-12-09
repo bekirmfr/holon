@@ -1027,3 +1027,77 @@ fn a_saved_record_never_names_a_state_the_disk_lacks_nor_waits_on_another_deploy
     assert_eq!(lost_said(&state, &slug), Vec::<Vec<u64>>::new(), "no line named lost");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** every try to put a deployment's state on disk says how it went, in one place
+/// (claims.rs's `tried`): a strict run's sync of its values that fails sets the condition its
+/// lazy runs save strictly under, as a held head's write does; and the server's sync tries again
+/// every second while it holds, whether a head is held or not, so a deployment that only reads
+/// meanwhile is cleared once the disk mends.
+///
+/// **Why:** set by a strict run's failure with nothing held, it stayed set with nothing trying
+/// again: the admin was warned of a disk long mended.
+///
+/// **If it fails:** the step named.
+#[test]
+fn every_try_to_keep_a_state_says_how_it_went_and_the_sync_tries_again_with_none_held() {
+    let dir = unique_temp_path("tried");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values.clone()), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow_text(8203));
+    let warned = || crate::storage::warnings(&state).iter().any(|w| w.key == format!("keep:{slug}"));
+    state.store.settle_journal().unwrap();
+    let journal = std::path::Path::new(&values).join("journal");
+    let _ = std::fs::remove_dir_all(&journal);
+    std::fs::write(&journal, b"in the way").unwrap();
+
+    let (status, said, _) = data_call(&state, &slug, "POST", "/strict", "");
+    assert_eq!(status, 500, "the strict run fails: {said}");
+    assert!(warned(), "a strict run's failed sync sets it");
+    std::fs::remove_file(&journal).unwrap();
+    assert!(warned(), "nothing has tried since");
+    crate::recorder::sync_logs(&state.deployments).unwrap();
+    assert!(!warned(), "the sync tried again with no head held, and cleared it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** a deployment's lazy run commits and answers while its head is being written: the
+/// head held is taken out under its lock and written outside it (claims.rs's `Head::flush`).
+///
+/// **Why:** the flush held the head's lock through the journal's sync and the head file's, and
+/// every commit of the deployment takes that lock under its state's lock: once a second, every
+/// run of it waited on two syncs of the disk, lazy runs too, which are meant not to.
+///
+/// **If it fails:** a lazy run waited on the flush.
+#[test]
+fn a_lazy_run_is_never_held_up_by_its_deployments_head_being_written() {
+    let dir = unique_temp_path("not-held-up");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    // A name of its own: the hold is by the head file's name, and other tests deploy this text.
+    let slug = deploy_plain_text(&state, &flow_text(8204).replace("\"lazy-saving\"", "\"not-held-up\""));
+    assert_eq!(slug, "not-held-up");
+    assert_eq!(data_call(&state, &slug, "POST", "/lazy", "").1, "lazy 1");
+    let cell = state.deployments.lock().unwrap()[&slug].state.clone().unwrap();
+    let (there, at_write) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    crate::deploy::HELD.lock().unwrap().insert(("head", slug.clone()), (there, wait));
+    std::thread::scope(|s| {
+        let flushing = s.spawn(|| cell.flush_head());
+        at_write.recv_timeout(EVENTUALLY).expect("the flush reaches the head's write");
+        let (done, answered) = std::sync::mpsc::channel();
+        let (state, slug) = (&state, &slug);
+        s.spawn(move || {
+            let said = data_call(state, slug, "POST", "/lazy", "").1;
+            let _ = done.send(said);
+        });
+        let said = answered.recv_timeout(EVENTUALLY);
+        // Let go only now: taken, the hold was still waiting, so the run answered during the write
+        // (a hold lets itself go after a while: deploy.rs's `hold_here`).
+        let during = go.send(()).is_ok();
+        assert_eq!((said.as_deref(), during), (Ok("lazy 2"), true), "the lazy run answered while the head was being written");
+        flushing.join().unwrap().unwrap();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

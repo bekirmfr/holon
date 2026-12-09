@@ -1399,11 +1399,21 @@ pub(crate) fn sync_logs(deployments: &crate::sync::Mutex<BTreeMap<String, crate:
         (logs, events)
     };
     let mut failed: Option<String> = None;
+    // The values the heads held name, synced once for them all: each head's own sync after finds
+    // its journal synced (holon-host's `Journal::commit` returns at once with nothing to sync),
+    // unless a run put more meanwhile.
+    for state in logs.iter().filter_map(|l| l.4.as_ref()) {
+        state.sync_values();
+    }
     for (log, channels, permit, folders, state) in logs {
         // A run's head is held before its line is pushed: the head written now is that of every
         // line before `before`, and only their sends go out. A line pushed after it is synced
         // too, its sends held for the next sync.
         let before = log.with(|l| l.next_seq);
+        // One whose state can't be kept, with no head held, tries again (claims.rs's `try_again`).
+        if let Some(s) = &state {
+            s.try_again();
+        }
         if let Some(Err(e)) = state.map(|s| s.flush_head()) {
             failed.get_or_insert(format!("a state a lazy run left couldn't be kept, so its log isn't synced yet: {e}"));
             continue;

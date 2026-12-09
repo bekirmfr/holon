@@ -338,7 +338,9 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
     out.extend(crate::heads::failing().map(|(w, why)| witness_warning(&w, &why)));
     // Each flow whose state can't be put on disk now (claims.rs's `cant_keep`): said once as it
     // starts and once as it ends (`Sweeps::watch`), not at each run.
-    let cant_keep: Vec<(String, String)> = state.deployments.lock().unwrap().iter().filter_map(|(slug, d)| Some((slug.clone(), d.state.as_ref()?.cant_keep()?))).collect();
+    // Their cells taken under the table's lock, read after it.
+    let cells: Vec<(String, std::sync::Arc<crate::claims::StateCell>)> = state.deployments.lock().unwrap().iter().filter_map(|(slug, d)| Some((slug.clone(), d.state.clone()?))).collect();
+    let cant_keep: Vec<(String, String)> = cells.into_iter().filter_map(|(slug, cell)| Some((slug, cell.cant_keep()?))).collect();
     out.extend(cant_keep.into_iter().map(|(slug, why)| Warning {
         key: format!("keep:{slug}"),
         told: CANT_KEEP,
