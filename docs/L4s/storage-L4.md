@@ -27,7 +27,10 @@ server does when the disk is full, and places to send old runs before they are l
   stop sync the files the closed segments list, then remove them. A start writes back from the
   segments what a crash lost, and refuses to open on one it can't read (kept for a person to
   look at). A put that finds a value's file there reads it back first: one not whole is written
-  again. A segment holds up to 1 MB (`journal::SEGMENT`).
+  again; one found whole that this process didn't make durable is made so first. A segment holds
+  up to 1 MB (`journal::SEGMENT`). A known limit: a record damaged on disk after its commit was
+  synced reads as a crash's cut and ends that segment's replay, the records after it dropped
+  (the window is the two seconds before the segment is settled).
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses
   one itself when a grant it needs is revoked, and the timeline says so ("by the host").

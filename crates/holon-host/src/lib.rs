@@ -599,14 +599,28 @@ pub struct FileStore {
     at_rest: std::sync::Arc<dyn AtRest>,
     /// The values runs put lately, kept with one sync a run (journal.rs).
     journal: journal::Journal,
-    /// Values whose own file this process wrote or read back whole (`value_file_holds`): a put
-    /// of one whose file is still there trusts it without reading it again. Emptied past
-    /// `KNOWN_MAX`; a file from before the process started is read back once.
+    /// Values whose own file this process made durable itself: wrote (kept by the journal or
+    /// synced), or read back whole and then kept so (`value_file`). A put of one whose file is
+    /// still there trusts it without reading it again. Emptied whole past `KNOWN_MAX`, after
+    /// which each value is read back once more.
     known: std::collections::HashSet<Hash>,
 }
 
-/// How many values a store remembers as written or checked (32 bytes and a little each).
-const KNOWN_MAX: usize = 1 << 17;
+/// How many values a store remembers as made durable: at most about 4.3 MB (the set's table,
+/// 131,072 buckets of a 32-byte hash and a control byte, at its 7/8 load). Not counted against
+/// the server's `--max-memory`, which counts what runs hold; a fixed cost, as the caches' tables.
+const KNOWN_MAX: usize = 1 << 16;
+
+/// What a put finds of a value's own file (`FileStore::value_file`).
+enum Found {
+    /// One this process made durable, still there: trusted, nothing read.
+    Kept,
+    /// Read back whole, its sealed bytes these, but not made durable by this process: whole in
+    /// the system's memory, it may not be on disk (a process killed before its run's commit).
+    Whole(Vec<u8>),
+    /// None, or not whole: to be written.
+    Not,
+}
 
 impl FileStore {
     /// Open (creating if needed) a store rooted at `root`, its files sealed and named by
@@ -647,11 +661,6 @@ impl FileStore {
             write_atomically(&path, bytes)?;
             Ok(())
         })?;
-        // What a process stopped before its run's commit may have left whole, unsynced, for a put
-        // to trust (journal.rs).
-        if values.is_dir() {
-            journal::sync_recent(&values)?;
-        }
         Ok(FileStore { root, packs, at_rest, journal, known: std::collections::HashSet::new() })
     }
 
@@ -964,25 +973,26 @@ impl std::error::Error for MayBePacked {
 }
 
 impl FileStore {
-    /// Whether the value's own file is there and holds `bytes` (its canonical encoding, so its
-    /// hash): opened as a read opens it. Its name alone says nothing: a value file is written
-    /// without a sync and kept by the journal (journal.rs), so a power loss may leave it named
-    /// but empty or cut short, its record gone with the journal settled; or the file may have been
-    /// damaged since. One that doesn't hold them is written again.
+    /// What is there of the value's own file: kept by this process, whole, or not. Its name alone
+    /// says nothing: a value file is written without a sync and kept by the journal (journal.rs),
+    /// so a power loss may leave one named but empty or cut short, its record gone with the
+    /// journal settled, or one may be damaged since. One that holds `bytes` (its canonical
+    /// encoding, so its hash), opened as a read opens it, is whole; the put then makes it
+    /// durable itself before trusting it (one rule: a file this process hasn't made durable isn't
+    /// trusted as durable), and one not whole is written again.
     ///
-    /// One this process wrote or checked, and whose file is still there, is trusted without a
-    /// read: written by it, it is whole on disk (its batch committed, journal.rs) or kept by a
-    /// batch still to commit, which this put's commit keeps; a sweep removing it shows as its
-    /// file gone. So a stop saving an unchanged state reads nothing, as before the journal.
-    fn value_file_holds(&mut self, key: &Hash, path: &Path, bytes: &[u8]) -> bool {
+    /// One this process made durable, and whose file is still there, is trusted without a read,
+    /// so a stop saving an unchanged state reads nothing, as before the journal. A sweep removing
+    /// it shows as its file gone.
+    fn value_file(&self, key: &Hash, path: &Path, bytes: &[u8]) -> Found {
         if self.known.contains(key) && path.exists() {
-            return true;
+            return Found::Kept;
         }
-        let holds = self.at_rest.data_folder(path).and_then(|()| fs::read(path)).ok().and_then(|b| self.at_rest.open(role::VALUE, &b).ok()).is_some_and(|plain| plain == bytes);
-        if holds {
-            self.know(*key);
+        let Ok(sealed) = self.at_rest.data_folder(path).and_then(|()| fs::read(path)) else { return Found::Not };
+        match self.at_rest.open(role::VALUE, &sealed) {
+            Ok(plain) if plain == bytes => Found::Whole(sealed),
+            _ => Found::Not,
         }
-        holds
     }
 
     fn know(&mut self, key: Hash) {
@@ -1021,32 +1031,48 @@ impl Store for FileStore {
         if self.journal.has_pending() {
             self.commit_batch()?;
         }
-        if !self.packs.contains(&key) && !self.value_file_holds(&key, &path, &bytes) {
-            let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
-            self.at_rest.data_folder(&path).map_err(failed)?;
-            create_private_dir(&self.values_dir()).map_err(failed)?;
-            let sealed = self.at_rest.seal(role::VALUE, &bytes).map_err(failed)?;
-            write_atomically(&path, &sealed).map_err(failed)?;
-            self.know(key);
+        if self.packs.contains(&key) {
+            return Ok(key);
         }
+        let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
+        match self.value_file(&key, &path, &bytes) {
+            Found::Kept => return Ok(key),
+            // Whole: synced, and its name, before this put says it is kept.
+            Found::Whole(_) => fs::OpenOptions::new().write(true).open(&path).and_then(|f| f.sync_all()).and_then(|()| sync_dir_of(&path)).map_err(failed)?,
+            Found::Not => {
+                self.at_rest.data_folder(&path).map_err(failed)?;
+                create_private_dir(&self.values_dir()).map_err(failed)?;
+                let sealed = self.at_rest.seal(role::VALUE, &bytes).map_err(failed)?;
+                write_atomically(&path, &sealed).map_err(failed)?;
+            }
+        }
+        self.know(key);
         Ok(key)
     }
     fn put_value_batched(&mut self, value: &Value) -> Result<Hash, StoreError> {
         let (key, bytes) = encode_value_keyed(value)?;
         let path = self.value_path(&key);
         // As put_value, but its file written without a sync: kept by the journal's, at commit.
-        if !self.packs.contains(&key) && !self.value_file_holds(&key, &path, &bytes) {
-            let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
-            self.at_rest.data_folder(&path).map_err(failed)?;
-            create_private_dir(&self.values_dir()).map_err(failed)?;
-            let sealed = self.at_rest.seal(role::VALUE, &bytes).map_err(failed)?;
-            // Noted first: a file written and not noted would be whole, unsynced and kept by
-            // nothing, for the next put to trust. A record whose file didn't get written is
-            // harmless: replay writes it.
-            self.journal.note(&key, &sealed, path.clone()).map_err(failed)?;
-            write_unsynced(&path, &sealed).map_err(failed)?;
-            self.know(key);
+        if self.packs.contains(&key) {
+            return Ok(key);
         }
+        let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
+        match self.value_file(&key, &path, &bytes) {
+            Found::Kept => return Ok(key),
+            // Whole but not made durable by this process: noted as if written, so the commit
+            // keeps it and the settle syncs it and its name; nothing written, no sync here.
+            Found::Whole(sealed) => self.journal.note(&key, &sealed, path.clone()).map_err(failed)?,
+            Found::Not => {
+                self.at_rest.data_folder(&path).map_err(failed)?;
+                create_private_dir(&self.values_dir()).map_err(failed)?;
+                let sealed = self.at_rest.seal(role::VALUE, &bytes).map_err(failed)?;
+                // Noted first: a file written and not noted would be whole, unsynced and kept by
+                // nothing. A record whose file didn't get written is harmless: replay writes it.
+                self.journal.note(&key, &sealed, path.clone()).map_err(failed)?;
+                write_unsynced(&path, &sealed).map_err(failed)?;
+            }
+        }
+        self.know(key);
         Ok(key)
     }
     fn commit_batch(&mut self) -> Result<(), StoreError> {
@@ -2761,6 +2787,32 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Guards: a value file a process left whole but never committed (killed before its run's
+    /// commit) is made durable by the next process's put before it is trusted: a batched put notes
+    /// it in the journal (nothing written), and its commit keeps it; one this process made
+    /// durable itself is trusted after with nothing noted.
+    /// Why: whole in the system's memory, such a file may not be on disk; trusted by its read
+    /// alone, a head could name it and a power cut take it (second review of the journal).
+    /// If it fails: FileStore::value_file's Whole isn't noted (put_value_batched), or Kept isn't.
+    #[test]
+    fn a_file_found_whole_but_never_kept_is_kept_before_it_is_trusted() {
+        let dir = unique_temp_dir().join("journal-found");
+        let value = Value::Text("left by a process killed before its commit".into());
+        {
+            let mut store = FileStore::new(&dir, test_seal::sealing()).unwrap();
+            store.put_value_batched(&value).unwrap();
+            // Killed: no commit, the record lost with the process.
+            store.journal.lose_pending();
+        }
+        let mut store = FileStore::new(&dir, test_seal::sealing()).unwrap();
+        store.put_value_batched(&value).unwrap();
+        assert!(store.journal.has_pending(), "found whole, not made durable by this process: noted");
+        store.commit_batch().unwrap();
+        store.put_value_batched(&value).unwrap();
+        assert!(!store.journal.has_pending(), "made durable by this process: trusted, nothing noted");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Guards: a put not batched, of a value a batch still pending wrote, commits that batch
     /// before it returns: its file is kept on disk before that put says the value is.
     /// Why: the file of a batch not yet committed is whole but unsynced; a durable put (a claim,
@@ -2809,7 +2861,7 @@ mod tests {
         for (what, bytes) in [("a record that doesn't open", bad), ("not a segment", b"something else".to_vec())] {
             fs::write(&segment, &bytes).unwrap();
             let refused = FileStore::new(&dir, test_seal::sealing()).err().unwrap_or_else(|| panic!("{what}: the store opened"));
-            assert!(refused.to_string().contains("won't open"), "{what}: {refused}");
+            assert!(refused.to_string().contains("can't open its storage folder"), "{what}: {refused}");
             assert_eq!(fs::read(&segment).unwrap(), bytes, "{what}: kept as it was");
         }
         fs::write(&segment, &journal::MAGIC[..3]).unwrap();

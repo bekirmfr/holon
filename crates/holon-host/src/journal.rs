@@ -33,9 +33,10 @@
 //! from a crash's, and ends its segment's replay as one does.
 //!
 //! A value file is written unsynced, so a process stopped without its run's commit (killed, or
-//! failing) may leave one whole that nothing keeps on disk yet; a put that finds it whole trusts
-//! it. Opening the store syncs every value file written in the last `RECENT` (`sync_recent`):
-//! longer than a system leaves a written file unflushed.
+//! failing) may leave one whole that nothing keeps on disk yet. So a process trusts as durable
+//! only a value file it made durable itself: one a put finds whole that it didn't is noted here
+//! as a written one is (a batched put), or synced with its name (a put not batched), before
+//! anything names it (lib.rs, `FileStore::value_file`).
 
 use std::fs;
 use std::io::{self, Write};
@@ -51,9 +52,6 @@ pub const MAGIC: &[u8; 8] = b"HOLONJ1\n";
 
 /// How many bytes a segment holds before a new one begins.
 pub const SEGMENT: u64 = 1 << 20;
-
-/// How far back opening the store syncs the value files written (`sync_recent`).
-pub const RECENT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// A closed segment, and the value files its records were written to.
 struct Closed {
@@ -76,6 +74,9 @@ pub struct Journal {
     /// The files the current segment's records were put to.
     listed: Vec<PathBuf>,
     closed: Arc<Mutex<Vec<Closed>>>,
+    /// The tests' fault: the next commit writes this many of its bytes, then fails.
+    #[cfg(test)]
+    cut_next_write: Option<usize>,
 }
 
 /// What settles a store's closed segments, apart from the store (no store lock held).
@@ -118,13 +119,16 @@ pub(crate) fn crc32(len: &[u8], sealed: &[u8]) -> u32 {
     crc.sum()
 }
 
-/// The journal refusing to open, saying why in words a person reads.
-fn refused(segment: &Path, why: &str) -> io::Error {
-    io::Error::other(format!(
-        "the store's journal file {} {why}, so the store won't open: it may hold values nothing else does. Start the server with the keys it was written with, or move the file aside if its values aren't needed",
-        segment.display()
-    ))
+/// What moving a journal file aside costs, said with each refusal.
+const ASIDE: &str = "Moving the file out of the folder lets Holon start, but any flow whose saved state needs data only in that file is then paused as damaged when it starts.";
+
+/// The journal refusing to open: the plain cause first, then what to do, in words a person reads.
+fn refused(segment: &Path, cause: &str, todo: &str) -> io::Error {
+    io::Error::other(format!("Holon can't open its storage folder: {cause}. The file is {}. It may hold recently saved data that is nowhere else, so it is left as it is. {todo} {ASIDE}", segment.display()))
 }
+
+/// A record that doesn't open: most likely the key file isn't the one the data was saved with.
+const OTHER_KEYS: &str = "Start Holon with the key file it used when that data was saved.";
 
 impl Journal {
     /// The journal under `values`: every segment already there handed to `restore` record by
@@ -139,15 +143,15 @@ impl Journal {
             let bytes = fs::read(segment)?;
             if bytes.starts_with(MAGIC) {
                 for sealed in records(&bytes[MAGIC.len()..]) {
-                    let plain = at_rest.open(role::JOURNAL, sealed).map_err(|e| refused(segment, &format!("holds a record this server's keys don't open ({e})")))?;
+                    let plain = at_rest.open(role::JOURNAL, sealed).map_err(|e| refused(segment, &format!("recently saved data in one of its files can't be read with this key file ({e})"), OTHER_KEYS))?;
                     if plain.len() < 32 {
-                        return Err(refused(segment, "holds a record too short to be a value"));
+                        return Err(refused(segment, "recently saved data in one of its files is damaged", OTHER_KEYS));
                     }
                     let hash: Hash = plain[..32].try_into().expect("32 bytes");
-                    restore(hash, &plain[32..]).map_err(|e| refused(segment, &format!("holds a value that couldn't be written back ({e})")))?;
+                    restore(hash, &plain[32..]).map_err(|e| refused(segment, &format!("recently saved data in one of its files couldn't be written back ({e})"), "Check that the storage folder can be written to and the disk isn't full, then start Holon again."))?;
                 }
             } else if !MAGIC.starts_with(&bytes) {
-                return Err(refused(segment, "isn't one the server wrote"));
+                return Err(refused(segment, "a file in its journal folder isn't one Holon wrote", "Move the file somewhere else if it isn't Holon's."));
             }
         }
         // The values written back are on disk, their names too, before the segments go.
@@ -157,7 +161,18 @@ impl Journal {
         for segment in &found {
             fs::remove_file(segment)?;
         }
-        Ok(Journal { dir, at_rest, current: None, next: 0, pending: Vec::new(), pending_files: Vec::new(), listed: Vec::new(), closed: Arc::default() })
+        Ok(Journal {
+            dir,
+            at_rest,
+            current: None,
+            next: 0,
+            pending: Vec::new(),
+            pending_files: Vec::new(),
+            listed: Vec::new(),
+            closed: Arc::default(),
+            #[cfg(test)]
+            cut_next_write: None,
+        })
     }
 
     /// What settles its closed segments.
@@ -177,6 +192,13 @@ impl Journal {
         self.pending.extend_from_slice(&sealed);
         self.pending_files.push(file);
         Ok(())
+    }
+
+    /// The tests' crash: what was noted and not committed, gone with the process.
+    #[cfg(test)]
+    pub(crate) fn lose_pending(&mut self) {
+        self.pending.clear();
+        self.pending_files.clear();
     }
 
     /// Whether a value noted is not yet synced.
@@ -208,7 +230,15 @@ impl Journal {
             self.current = Some((path, MAGIC.len() as u64));
         }
         let (path, len) = self.current.as_mut().expect("just opened");
+        #[cfg(test)]
+        let cut = self.cut_next_write.take();
+        #[cfg(not(test))]
+        let cut: Option<usize> = None;
         let written = fs::OpenOptions::new().append(true).open(&*path).and_then(|mut file| {
+            if let Some(n) = cut {
+                file.write_all(&self.pending[..n.min(self.pending.len())])?;
+                return Err(io::Error::other("the test's write cut short"));
+            }
             file.write_all(&self.pending)?;
             file.sync_data()
         });
@@ -304,32 +334,6 @@ fn sync_file(file: &Path) -> io::Result<()> {
     }
 }
 
-/// Sync every file in `values` (not its folders) changed in the last `RECENT`, or later than now:
-/// what a process stopped before its run's commit may have left whole but unsynced.
-pub fn sync_recent(values: &Path) -> io::Result<usize> {
-    let since = std::time::SystemTime::now().checked_sub(RECENT);
-    let mut synced = 0;
-    for entry in crate::listed(fs::read_dir(values))? {
-        let meta = match entry.metadata() {
-            Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let recent = match (meta.modified(), since) {
-            (Ok(at), Some(since)) => at >= since,
-            _ => true,
-        };
-        if recent {
-            sync_file(&entry.path())?;
-            synced += 1;
-        }
-    }
-    Ok(synced)
-}
-
 fn now_ns() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
@@ -337,6 +341,37 @@ fn now_ns() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards: a commit whose write fails partway is cut back to the segment's last synced length,
+    /// so the next commit (which writes the failed one's records again) appends after whole
+    /// records, and a replay restores every record of every commit that returned Ok.
+    /// Why: the bytes a failed write left in the middle of a segment ended its replay there,
+    /// dropping the commits after it, which their heads name (review of the journal, 2026-12-08).
+    /// If it fails: Journal::commit doesn't cut back what a failed write left (`set_len`).
+    #[test]
+    fn a_commit_that_fails_partway_is_cut_back_and_the_next_kept() {
+        let dir = std::env::temp_dir().join(format!("holon-journal-cut-{}-{}", std::process::id(), now_ns()));
+        let values = dir.join("values");
+        let at_rest = crate::test_seal::sealing();
+        let mut journal = Journal::open(&values, Arc::clone(&at_rest), |_, _| Ok(())).unwrap();
+        let hash = |i: u8| [i; 32];
+        journal.note(&hash(1), b"first", values.join("1")).unwrap();
+        journal.commit().unwrap();
+        journal.note(&hash(2), b"second, its write cut", values.join("2")).unwrap();
+        journal.cut_next_write = Some(10);
+        assert!(journal.commit().is_err());
+        journal.note(&hash(3), b"third", values.join("3")).unwrap();
+        journal.commit().unwrap();
+        drop(journal);
+        let mut restored = Vec::new();
+        Journal::open(&values, at_rest, |h, bytes| {
+            restored.push((h[0], bytes.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(restored, vec![(1, b"first".to_vec()), (2, b"second, its write cut".to_vec()), (3, b"third".to_vec())]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A record cut short by a crash ends the replay there; the records before it are whole.
     #[test]

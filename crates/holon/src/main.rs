@@ -1236,7 +1236,7 @@ fn serve(args: Vec<String>) {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if let Err(e) = settling.settle_journal() {
-                eprintln!("holon: values runs kept couldn't all be written to disk in their own files yet; trying again in a moment: {e}");
+                eprintln!("holon: some recently saved data couldn't be moved into its own files yet. It is safe in the journal, and Holon tries again in a moment: {e}");
             }
         });
         store
@@ -1510,7 +1510,7 @@ fn serve(args: Vec<String>) {
     let drained = stopping::drain(&stopping::DOOR, Duration::from_secs(5), stop_within, |left| println!("holon: stopping: {left} run(s) still going on"));
     // The values its runs put, each synced to its own file, so the next start has none to replay.
     if let Err(e) = state.store.settle_journal() {
-        eprintln!("holon: stopping: values runs kept couldn't all be written to disk in their own files; the next start writes them from the journal: {e}");
+        eprintln!("holon: stopping: some recently saved data couldn't be moved into its own files. It is safe in the journal, and the next start finishes moving it: {e}");
     }
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the

@@ -60,7 +60,7 @@
   forced in the background a few seconds later, and the journal emptied. A run still answers only
   once what it saved is on disk. After a crash, the server writes back from the journal any value
   whose file didn't reach the disk, before it reads anything; a journal file it can't read (as
-  when started with other keys) stops it starting, and says which file, rather than being thrown
+  when started with another key file) stops it starting, and says which file, rather than being thrown
   away. A value file found damaged when the same value is saved again is now written again. A
   flow adding an entry to a collection answered in about 0.24 s instead of 0.43 on the machine
   measured. The journal is sealed like the rest of the store. Who notices: anyone whose flows
