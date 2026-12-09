@@ -1262,6 +1262,44 @@ fn the_sync_waits_on_no_head_being_written_while_the_disk_is_healthy() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a start that refuses for the deployments file itself (a record with no name, or
+/// two of one name) refuses before any record's load writes: no log cut, no event written or
+/// synced (persist.rs's `load_deployments`, review R6).
+///
+/// **Why:** the names were checked as each record loaded, so records before the bad one had cut
+/// their logs and written and synced their events (the runs a crash lost, named), and the start
+/// then refused.
+///
+/// **If it fails:** a deployment's log folder changed before the refusal.
+#[test]
+fn a_start_refused_for_the_file_writes_nothing_first() {
+    let dir = unique_temp_path("refused-first");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8210));
+    // Lazy runs whose state the disk lacks: a start loading it names them, writing an event.
+    assert_eq!(data_call(&state, &slug, "POST", "/lazy", "").1, "lazy 1");
+    crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
+    assert_eq!(data_call(&state, &slug, "POST", "/lazy", "").1, "lazy 2");
+    let file = state.deployments_path.at().unwrap();
+    let bytes = crate::at_rest::read_sealed(file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+    let mut records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    records.push(records[0].clone());
+    crate::at_rest::write_table(file, crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&records).unwrap()).unwrap();
+    let logs: std::path::PathBuf = state.deployments_path.beside("logs").unwrap().into();
+    let snapshot = || {
+        let mut all: Vec<(String, Vec<u8>)> = std::fs::read_dir(&logs).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect();
+        all.sort();
+        all
+    };
+    let before = snapshot();
+    let refused = load_deployments(&state.deployments_path, &state.store, &state.policy());
+    assert!(refused.as_ref().is_err_and(|e| e.contains("two records")), "refused: {:?}", refused.as_ref().err());
+    assert!(before == snapshot(), "nothing of a deployment written before the refusal");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** every try to put a deployment's state on disk says how it went, in one place
 /// (claims.rs's `tried`): a strict run's sync of its values that fails sets the condition its
 /// lazy runs save strictly under, as a held head's write does; and the server's sync tries again
