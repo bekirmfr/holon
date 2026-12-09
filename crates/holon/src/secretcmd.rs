@@ -36,10 +36,11 @@ const USAGE: &str = "usage: holon secret list <slug>
     --to VERSION           the version to bring back (history lists them)
     --dry-run              say which values (by fingerprint) it would swap, changing nothing
   remove <slug> <name>     forget it, every version
-    --data DIR             with the server stopped, from the secrets file in DIR: for a secret
-                           whose value can't be opened, which stops the server starting (the
-                           start names it). Every version of it is gone; every other secret is
-                           kept. --secrets and --root-key as the server was started with them
+    --data DIR             with the server stopped, from the secrets file in DIR: what of it
+                           can't be opened, which stops the server starting (the start names
+                           it). Its current value not opening takes every version; what opens is
+                           kept, and every other secret. --secrets and --root-key as the server
+                           was started with them
   env                      the HOLON_SECRET_* names the server can read
 
   The server's own, read by each deployment that reads one of that name and has none of its own
@@ -203,11 +204,17 @@ fn removed_stopped(who: &str, args: &cmdline::Args, owner: &str, name: &str) -> 
     match crate::secrets::remove_stopped(&file.display().to_string(), keys, owner, name) {
         Ok(removed) => {
             let set = if owner == crate::secrets::SERVER { format!("holon secret bind {name}") } else { format!("holon secret set {owner} {name}") };
-            println!("{} is removed from {}, every version ({}); every other secret is kept", crate::secrets::whose(owner, name), file.display(), removed.versions);
-            println!("its value is gone: start the server, then set it again ({set})");
-            if removed.salts_dropped > 0 {
-                println!("{} of its salts couldn't be opened either and went with it: a salt that doesn't open can't check any run's record", removed.salts_dropped);
+            let whose = crate::secrets::whose(owner, name);
+            println!("from {}, what of {whose} couldn't be opened is removed:", file.display());
+            if removed.all_versions {
+                println!("  its current value, so every version ({}): start the server, then set it again ({set})", removed.versions);
+            } else if removed.versions > 0 {
+                println!("  {} older version(s); its current value opens and is kept", removed.versions);
             }
+            if removed.salts_dropped > 0 {
+                println!("  {} record(s) kept for checking runs against its values; they couldn't check any run", removed.salts_dropped);
+            }
+            println!("everything else is kept, of it and of every other secret");
             match removed.noted {
                 Ok(()) => println!("the secrets' change history notes it"),
                 Err(e) => eprintln!("{who}: the secrets' change history couldn't note it: {e}"),

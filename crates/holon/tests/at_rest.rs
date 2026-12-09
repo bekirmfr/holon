@@ -737,18 +737,23 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     // from before that has every key but its.
     let before_secrets = std::fs::read(data.join("keys.json")).unwrap();
     server.holon(&["key", "rotate", "secrets"]);
-    let mut set = Command::new(HOLON)
-        .args(["secret", "set", "pay", "token", "--server", &port.to_string()])
-        .env("HOLON_HOME", &home)
-        .env_remove("HOLON_DATA")
-        .env_remove("HOLON_RUN_DIR")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    set.stdin.take().unwrap().write_all(b"a-value-kept-here").unwrap();
-    assert!(set.wait().unwrap().success(), "a secret kept here is set");
+    for (name, value) in [("token", "a-value-kept-here"), ("token2", "a-value-removed-later")] {
+        let mut set = Command::new(HOLON)
+            .args(["secret", "set", "pay", name, "--server", &port.to_string()])
+            .env("HOLON_HOME", &home)
+            .env_remove("HOLON_DATA")
+            .env_remove("HOLON_RUN_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        set.stdin.take().unwrap().write_all(value.as_bytes()).unwrap();
+        assert!(set.wait().unwrap().success(), "a secret kept here is set");
+    }
+    // One removed while the server runs: the record kept for checking runs against its value
+    // stays, sealed under the newer key too.
+    server.holon(&["secret", "remove", "pay", "token2"]);
     server.stop();
     let right = std::fs::read(data.join("keys.json")).unwrap();
     assert_ne!(older, right, "the key file changed with the rotation");
@@ -783,6 +788,7 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
         serde_json::to_vec(&file).unwrap()
     };
     let right_whole = right.clone();
+    let before_secrets_whole = before_secrets.clone();
     let (older, right, before_secrets) = (staged(&older), staged(&right), staged(&before_secrets));
     let another_copys_staged = staged(&another_copys);
     // A queue of heads for the witness past its bound: the sender cuts it as it starts, and
@@ -828,9 +834,9 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     std::fs::write(&keys, &older).unwrap();
     refused("the key file older than the server's files", &home, &root, &[], "The server did not start: it was started with the wrong key file", &[&base]);
     std::fs::write(&keys, &before_secrets).unwrap();
-    refused("the key file older than a secret kept here", &home, &root, &[], "The server did not start: it was started with the wrong key file. The secret \"token\" of the flow \"pay\" is kept in the secrets file", &[&base]);
+    refused("the key file older than a secret kept here", &home, &root, &[], "What doesn't open:\n  - the secret \"token\" of the flow \"pay\": its value is under a key this key file doesn't have\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);
     std::fs::write(&keys, &another_copys_staged).unwrap();
-    refused("another copy's key file, a secret kept here not opening with it", &home, &root, &[], "The server did not start: the secret \"token\" of the flow \"pay\" can't be opened", &[&base]);
+    refused("another copy's key file, a secret kept here not opening with it", &home, &root, &[], "What doesn't open:\n  - the secret \"token\" of the flow \"pay\": its value doesn't open with it: it was changed, or sealed by another copy of this folder's keys\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it doesn't open with it: it was changed, or sealed by another copy of this folder's keys", &[&base]);
     std::fs::remove_file(&keys).unwrap();
     refused("the key file gone", &home, &root, &[], "keys.json is missing", &[&base]);
     std::fs::write(&keys, &right).unwrap();
@@ -874,15 +880,44 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     let env_file = base.join("an-env-folder");
     std::fs::create_dir_all(&env_file).unwrap();
     refused("an env file that can't be read, in a new folder", &new_home, &format!("file:{}", new_roots.join("root.key").display()), &["--dotenv", &env_file.display().to_string()], "could not read", &[&base]);
-    assert!(wrong.is_empty(), "{wrong:#?}");
 
-    // The way out the refusal for a secret that doesn't open names: that one secret removed with
-    // the server stopped. Then the start works, the other secrets kept; and the command is
-    // refused while a server runs on the folder.
+    // The way out a refusal for secrets names: what of each doesn't open removed with the server
+    // stopped, one at a time, the refusal naming those left, until the start works. With the key
+    // file from before the secrets' key was rotated, on a copy of the folder: the secret's value
+    // under a key it lacks, and the record of the one removed while the server ran.
+    let lacking = base.join("lacking");
+    copied(&home, &lacking);
+    let lacking_data = lacking.join("data");
+    std::fs::write(lacking_data.join("keys.json"), &before_secrets_whole).unwrap();
+    std::fs::write(&listed, &list_was).unwrap();
+    let lacking_arg = lacking_data.display().to_string();
+    let remove = |home: &Path, at: &str, name: &str, says: &str| {
+        let (went, said) = offline(home, &["secret", "remove", "pay", name, "--data", at, "--root-key", &root]);
+        assert!(went && said.contains(says) && !said.contains("a-value-kept-here") && !said.contains("a-value-removed-later"), "remove {name}: {said}");
+    };
+    refused("a secret kept here, its key lacking", &lacking, &root, &[], "remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: holon secret remove pay token --data", &[&base]);
+    remove(&lacking, &lacking_arg, "token", "its current value, so every version (1)");
+    refused("a record of a secret removed while running, its key lacking", &lacking, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);
+    remove(&lacking, &lacking_arg, "token2", "1 record(s) kept for checking runs");
+    {
+        let port = free_port();
+        let child = start(&lacking, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+        let mut then = Server { child, dirs: vec![], port, home: lacking.clone() };
+        answering(&mut then.child, port, &said_at);
+        let listed_now = then.holon(&["secret", "list", "pay"]);
+        assert!(listed_now.contains("api") && listed_now.contains("signing") && !listed_now.contains("token"), "{listed_now}");
+        then.stop();
+    }
+
+    // With another copy's key file: the secret's value doesn't open, then the record of the one
+    // removed while the server ran; each removed, the start works, the other secrets kept; and
+    // the command is refused while a server runs on the folder.
     std::fs::write(&keys, &another_copys).unwrap();
     let data_arg = data.display().to_string();
-    let (removed, said) = offline(&home, &["secret", "remove", "pay", "token", "--data", &data_arg, "--root-key", &root]);
-    assert!(removed && said.contains("is removed") && said.contains("1 of its salts couldn't be opened") && !said.contains("a-value-kept-here"), "{said}");
+    remove(&home, &data_arg, "token", "its current value, so every version (1)");
+    refused("a record of a secret removed while running, under another copy's keys", &home, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it doesn't open with it: it was changed, or sealed by another copy of this folder's keys", &[&base]);
+    remove(&home, &data_arg, "token2", "1 record(s) kept for checking runs");
+    assert!(wrong.is_empty(), "{wrong:#?}");
     let port = free_port();
     let child = start(&home, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
     let mut after = Server { child, dirs: vec![], port, home: home.clone() };

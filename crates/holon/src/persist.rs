@@ -576,46 +576,65 @@ fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPa
     }
 }
 
-/// What a start is refused with when a file of the server's own (`what`, at `file`), or a
-/// `part` of it, is under a key the key file doesn't have: the wrong key file's refusal
-/// ([`not_started`]), said of that file or part. The one place it is worded, whichever it is.
-fn not_opened(what: &str, file: &std::path::Path, part: Option<&crate::at_rest::Part>) -> String {
-    let keys = crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string());
-    let which = match part {
-        Some((owner, name)) => {
-            let mut part = crate::secrets::whose(owner, name);
-            part[..1].make_ascii_uppercase();
-            format!("{part} is kept in {what} ({}) under a key this key file ({keys}) doesn't have", file.display())
-        }
-        None => {
-            let mut what = what.to_string();
-            what[..1].make_ascii_uppercase();
-            format!("{what} ({}) can't be opened with {keys}", file.display())
-        }
-    };
+/// The key file a start was given, as a person reads where it is.
+fn key_file_said() -> String {
+    crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string())
+}
+
+/// What a person runs, the server stopped, to remove what of `part`'s secret doesn't open from
+/// the secrets file at `file` (`secrets::remove_stopped_command`), its root named only where it
+/// isn't where the folder's would be looked for by default.
+fn way_out(part: &crate::at_rest::Part, file: &std::path::Path) -> String {
+    let keys = crate::at_rest::keys();
+    let data = keys.file().and_then(std::path::Path::parent).or(file.parent()).unwrap_or(std::path::Path::new("."));
+    let root = keys.source().filter(|s| crate::sealing::KeySource::parse(None, &keys.key_id()).ok().as_ref() != Some(s)).map(|s| s.arg());
+    crate::secrets::remove_stopped_command(&part.owner, &part.name, data, file, root.as_deref())
+}
+
+/// What a start is refused with when a file of the server's own (`what`, at `file`) is whole
+/// under a key the key file doesn't have: the wrong key file's refusal ([`not_started`]), said
+/// of that file.
+fn not_opened(what: &str, file: &std::path::Path) -> String {
+    let mut what = what.to_string();
+    what[..1].make_ascii_uppercase();
     format!(
-        "{WRONG_KEYS}. {which}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
+        "{WRONG_KEYS}. {what} ({}) can't be opened with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
+        file.display(),
+        key_file_said(),
         crate::at_rest::BACKUP_KEYS
     )
 }
 
-/// What a start is refused with when a secret (`owner`'s `name`) kept in a file of the server's
-/// own (`what`, at `file`) doesn't open under a key the key file has: it was changed, or sealed
-/// by another copy of the keys. The file is never said to be moved aside, which would lose every
-/// other secret in it: the way out is the key file it was sealed with, or that one secret removed
-/// with the server stopped (`secrets::remove_stopped_command`), the rest kept.
-fn part_not_opened((owner, name): &crate::at_rest::Part, what: &str, file: &std::path::Path) -> String {
-    let keys = crate::at_rest::keys();
-    let key_file = keys.file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string());
-    let data = keys.file().and_then(std::path::Path::parent).or(file.parent()).unwrap_or(std::path::Path::new("."));
-    // The root named only where it isn't where the folder's would be looked for by default.
-    let root = keys.source().filter(|s| crate::sealing::KeySource::parse(None, &keys.key_id()).ok().as_ref() != Some(s)).map(|s| s.arg());
-    let command = crate::secrets::remove_stopped_command(owner, name, data, file, root.as_deref());
-    format!(
-        "The server did not start: {} can't be opened. It is in {what} ({}) under a key this key file ({key_file}) has, but it doesn't open with it: it was changed, or sealed by another copy of this folder's keys. Nothing was started and nothing was changed. If you have the key file it was sealed with, put that back and start it again. If not, remove that one secret with the server stopped: {command}. Then start the server and set it again. Every other secret is kept.",
-        crate::secrets::whose(owner, name),
-        file.display()
-    )
+/// What a start is refused with when something of secrets kept in a file of the server's own
+/// (`what`, at `file`) doesn't open: one form, whether one secret or many, a value or a record
+/// kept for checking runs, under a key the key file doesn't have or one it has. Each secret is
+/// named with why (never anything of a value), every one: what happened and what to do first,
+/// then the list. The file is never said to be moved aside, which would lose every other secret
+/// in it: the way out is the key file they were sealed with, or what of each doesn't open removed
+/// with the server stopped (`secrets::remove_stopped`), one secret at a time, the command shown
+/// once, for the first listed (and for the first of the server's own, when the first is a
+/// flow's, or the other way round: it is spelled another way).
+fn secrets_not_opened(failing: &crate::at_rest::Failing, what: &str, file: &std::path::Path) -> String {
+    let first = &failing.parts[0];
+    let server = |p: &&crate::at_rest::Part| p.owner == crate::secrets::SERVER;
+    let other = failing.parts.iter().find(|p| server(p) != server(&first)).map(|p| {
+        format!(" For {}: {}.", if server(&p) { "the server's own" } else { "a flow's" }, way_out(p, file))
+    });
+    let mut said = format!(
+        "The server did not start: not everything kept in {what} ({}) opens with this key file ({}). Nothing was started and nothing was changed. If you have the key file they were sealed with, put that back and start it again. If you set up a backup folder, it holds a copy named {}. If not, remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: {}.{} A secret whose current value is removed is set again once the server starts. What opens is kept, of it and of every other secret. What doesn't open:",
+        file.display(),
+        key_file_said(),
+        crate::at_rest::BACKUP_KEYS,
+        way_out(first, file),
+        other.unwrap_or_default()
+    );
+    for part in &failing.parts {
+        let whose = crate::secrets::whose(&part.owner, &part.name);
+        let which = if part.value { "its value" } else { "a record kept for checking runs against it" };
+        let why = if part.key_missing { "is under a key this key file doesn't have" } else { "doesn't open with it: it was changed, or sealed by another copy of this folder's keys" };
+        said += &format!("\n  - {whose}: {which} {why}");
+    }
+    said
 }
 
 /// What a start that `e` ends says, and the line after it, if there is one: the one place the
@@ -625,11 +644,11 @@ fn part_not_opened((owner, name): &crate::at_rest::Part, what: &str, file: &std:
 /// refusal, and one for what the server holds for all its flows (`Unread::whole`), opens with
 /// "The server did not start:" and says what to do: no line follows it.
 pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, Option<&'static str>) {
-    if let Some((what, file, part)) = e.under_a_key_missing() {
-        return (not_opened(what, file, part), None);
+    if let (Some((what, file)), Some(failing)) = (e.in_file(), e.secrets.as_deref()) {
+        return (secrets_not_opened(failing, what, file), None);
     }
-    if let Some((what, file, Some(part))) = e.in_file() {
-        return (part_not_opened(part, what, file), None);
+    if let Some((what, file)) = e.under_a_key_missing() {
+        return (not_opened(what, file), None);
     }
     (e.said.clone(), (!e.whole).then_some("refusing to start rather than overwrite it — fix the file or move it aside"))
 }

@@ -1746,14 +1746,29 @@ pub(crate) struct Unread {
     /// Whether `said` is a start's whole refusal, what to do about it included
     /// ([`Unread::whole`]): nothing is said after it.
     pub(crate) whole: bool,
-    /// The secret inside `file` that didn't open, when the file did: its owner (a flow's name,
-    /// or the server's `*`) and its name, never anything of what it holds. Boxed: every read of
-    /// the server's own files returns this, and it is seldom there.
-    pub(crate) part: Option<Box<Part>>,
+    /// The secrets inside `file` something of which didn't open, when the file did: never
+    /// anything of what it holds. Boxed: every read of the server's own files returns this, and
+    /// it is seldom there.
+    pub(crate) secrets: Option<Box<Failing>>,
 }
 
-/// A secret, by its owner (a flow's name, or the server's `*`) and its name ([`Unread::part`]).
-pub(crate) type Part = (String, String);
+/// The secrets something of which didn't open ([`Unread::secrets`]): every one, each once.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Failing {
+    pub(crate) parts: Vec<Part>,
+}
+
+/// What of a secret didn't open ([`Failing`]): the secret, by its owner (a flow's name, or the
+/// server's `*`) and its name; whether it was one of its values, else a record kept for checking
+/// runs against one (a salt); and whether it is under a key the key file doesn't have, else
+/// under one it has that doesn't open it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Part {
+    pub(crate) owner: String,
+    pub(crate) name: String,
+    pub(crate) value: bool,
+    pub(crate) key_missing: bool,
+}
 
 /// Each file of the server's own that a start reads (not one deployment's), by the role it (or
 /// each line of it) is sealed for, and what a person calls it: the one place its name is written. A start one of
@@ -1787,17 +1802,17 @@ impl Unread {
         Unread { whole: true, ..said.into() }
     }
 
-    /// If a file, or a part of it ([`Unread::part`]), didn't open for being under a key the keys
-    /// don't have: what a person calls the file, where it is, and the part.
-    pub(crate) fn under_a_key_missing(&self) -> Option<(&'static str, &Path, Option<&Part>)> {
+    /// If a file didn't open for being under a key the keys don't have: what a person calls it,
+    /// and where it is.
+    pub(crate) fn under_a_key_missing(&self) -> Option<(&'static str, &Path)> {
         self.in_file().filter(|_| self.key_missing)
     }
 
-    /// The file that didn't open, or a part of which didn't: what a person calls it, where it
-    /// is, and the part.
-    pub(crate) fn in_file(&self) -> Option<(&'static str, &Path, Option<&Part>)> {
+    /// The file that didn't open, or something of a secret in which didn't
+    /// ([`Unread::secrets`]): what a person calls it, and where it is.
+    pub(crate) fn in_file(&self) -> Option<(&'static str, &Path)> {
         let (role, path) = self.file.as_ref()?;
-        Some((OWN_FILES.iter().find(|(r, _)| r == role).map_or("one of the server's files", |(_, name)| name), path, self.part.as_deref()))
+        Some((OWN_FILES.iter().find(|(r, _)| r == role).map_or("one of the server's files", |(_, name)| name), path))
     }
 }
 
@@ -1815,7 +1830,7 @@ impl From<Unread> for String {
 
 impl From<String> for Unread {
     fn from(said: String) -> Unread {
-        Unread { said, key_missing: false, file: None, whole: false, part: None }
+        Unread { said, key_missing: false, file: None, whole: false, secrets: None }
     }
 }
 
@@ -1833,7 +1848,7 @@ pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zer
             key_missing: e.key_missing(),
             file: Some((role.to_string(), path.to_path_buf())),
             whole: false,
-            part: None,
+            secrets: None,
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         // disk's error, where and why on stderr already.
