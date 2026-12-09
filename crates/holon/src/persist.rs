@@ -1137,22 +1137,28 @@ fn judge_lines(slug: &str, events: &mut crate::events::Events, run_seq: u64, hea
         Ok(lost) if !lost.is_empty() => {
             let Some(loaded) = head.map(|h| h.hex.clone()) else { return false };
             let runs: Vec<String> = lost.iter().map(|l| format!("run {}", l.line.seq)).collect();
-            let outside = lost.iter().filter(|l| l.outside).count();
-            let sent = lost.iter().filter(|l| l.sends).count();
+            let count = |f: fn(&LostRun) -> bool| lost.iter().filter(|l| f(l)).count();
+            let (wrote, sent, outside) = (count(|l| l.wrote), count(|l| l.sends), count(|l| l.outside));
             eprintln!(
                 "holon: {slug:?}: {} run line(s) committed a state that isn't on disk ({}): it starts from the state on disk",
                 lost.len(),
                 runs.join(", ")
             );
-            let what = format!(
-                "started again from the state on disk: {} run(s) here ({}) committed a state that didn't reach the disk. \
-                 What they wrote to its state and collections isn't there; {} of them sent mail or queue messages, which were not sent, and channel messages they sent are not kept. \
-                 {} of them wrote files in bound folders or database rows, which stay, and any requests they made went out.",
-                lost.len(),
-                runs.join(", "),
-                sent,
-                outside
-            );
+            // Each part said only where it is so: of the runs named, those that changed the state,
+            // sent, or acted outside it.
+            let mut what = format!("started again from the state on disk, without what {} of its lazy handlers' runs saved ({}): it didn't reach the disk before the server stopped.", lost.len(), runs.join(", "));
+            if wrote > 0 {
+                what += &format!(" {wrote} of them changed its state or collections, and those changes aren't there.");
+            }
+            if wrote < lost.len() {
+                what += &format!(" {} of them only read it, so nothing of theirs is missing.", lost.len() - wrote);
+            }
+            if sent > 0 {
+                what += &format!(" {sent} of them sent mail or queue messages, which were not sent; channel messages they sent are not kept.");
+            }
+            if outside > 0 {
+                what += &format!(" {outside} of them wrote files in bound folders or database rows, made requests, or acted on other runs: what they did there stays.");
+            }
             let lines = lost.into_iter().map(|l| l.line).collect();
             events.push("lifecycle", what, None, run_seq, crate::events::Detail { loaded: Some(loaded), lost: lines, ..Default::default() });
             true
@@ -1213,9 +1219,13 @@ pub(crate) struct CantTell;
 #[derive(Debug, PartialEq)]
 pub(crate) struct LostRun {
     pub(crate) line: crate::events::LostLine,
+    /// It changed its state or collections: those changes aren't there. One that only read them
+    /// lost nothing of its own.
+    pub(crate) wrote: bool,
     /// It sent mail or queue messages (spooled, now removed unsent).
     pub(crate) sends: bool,
-    /// It wrote files in bound folders or database rows: those landed at its commit, and stay.
+    /// It wrote files in bound folders or database rows, made requests, or acted on other runs:
+    /// those went out at its commit, and stay.
     pub(crate) outside: bool,
 }
 
@@ -1227,6 +1237,7 @@ pub(crate) struct CommitLine {
     cell: String,
     n: u64,
     state_after: Option<String>,
+    wrote: bool,
     sends: bool,
     outside: bool,
 }
@@ -1242,8 +1253,9 @@ impl CommitLine {
             cell: commit.cell.clone(),
             n: commit.n?,
             state_after: e.state_after.clone(),
+            wrote: has(&["StateWrite(", "CollectionWrite("]),
             sends: has(&["MailSend(", "QueueSend("]),
-            outside: has(&["FileWrite(", "DbWrite("]),
+            outside: has(&["FileWrite(", "DbWrite(", "HttpRequest(", "RunsAction("]),
         })
     }
 }
@@ -1267,7 +1279,7 @@ pub(crate) fn lost_lines(lines: &[CommitLine], said: &crate::events::Lost, head:
         .filter(|l| !l.run_id.is_empty() && !said.contains_key(&(l.cell.clone(), l.n)))
         .filter_map(|l| {
             let why = lost_by_head(at, &head.hex, l.seq, &l.cell, l.n, l.state_after.as_deref())?;
-            Some(LostRun { sends: l.sends, outside: l.outside, line: crate::events::LostLine { seq: l.seq, run_id: l.run_id.clone(), cell: l.cell.clone(), n: l.n, why } })
+            Some(LostRun { wrote: l.wrote, sends: l.sends, outside: l.outside, line: crate::events::LostLine { seq: l.seq, run_id: l.run_id.clone(), cell: l.cell.clone(), n: l.n, why } })
         })
         .collect())
 }

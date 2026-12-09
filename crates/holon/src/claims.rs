@@ -137,13 +137,13 @@ impl Head {
         match result {
             Err(e) => {
                 if cant_keep.is_none() {
-                    eprintln!("holon: the state kept at {} can't be put on disk now ({e}): its lazy runs save as strict ones, and fail as they do, until it can", self.path.display());
+                    eprintln!("holon: the state kept at {} can't be put on disk now ({e}): its flow's lazy handlers save as strict ones do, and their runs fail, until it can", self.path.display());
                 }
                 *cant_keep = Some(e.clone());
             }
             Ok(()) => {
                 if cant_keep.take().is_some() {
-                    eprintln!("holon: the state kept at {} is put on disk again: its lazy runs save lazily again", self.path.display());
+                    eprintln!("holon: the state kept at {} is put on disk again: its flow's lazy handlers save lazily again", self.path.display());
                 }
             }
         }

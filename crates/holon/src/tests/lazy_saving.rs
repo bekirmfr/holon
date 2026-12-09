@@ -283,6 +283,10 @@ fn a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs() 
     assert_eq!((call("/lazy"), call("/lazy")), ("lazy 1".into(), "lazy 2".into()));
     start_after_a_kill(&state);
     assert_eq!(lost_said(&state, &slug), [vec![0, 1]], "both named");
+    // Its words say only what is so: both changed the state; none only read it, sent mail or
+    // queue messages, or acted outside it.
+    let what = state.deployments.lock().unwrap()[&slug].events.entries().iter().find(|e| !e.lost.is_empty()).unwrap().what.clone();
+    assert!(what.contains(" 2 of them changed its state") && !what.contains("only read") && !what.contains("mail or queue") && !what.contains("bound folders"), "{what}");
     assert_eq!(head_state(&state, &state.store, &slug), counts(&[]));
     assert!(packs().is_empty(), "no pack of a lost run kept: {:?}", packs());
     assert_eq!(call("/strict"), "strict 1", "it starts from the empty state");

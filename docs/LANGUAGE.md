@@ -1893,7 +1893,8 @@ the run's answer: the handler is *strict*. Its option `log` says otherwise:
   whose loss isn't acceptable is written strict. A strict handler is strict for its own writes: before it answers, its flow's state is on
   disk, a lazy run's of the same flow that it began from included. It doesn't make a lazy route or
   action of another flow that it calls strict: what that one saved may still be lost with its
-  last second.
+  last second. While the server's disk won't take its flow's state, a lazy handler saves as a
+  strict one does, and its runs fail, until a save goes through.
 - `"unrecorded"`: the run is not a line of the log, failed or not. It is counted (how many, how
   many failed, the last failure's status and error, never its request), but it isn't in the runs
   table, so it can't be replayed, reverted or explained. To see why one fails, make it `"lazy"` for

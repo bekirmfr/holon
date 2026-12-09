@@ -42,8 +42,10 @@ server does when the disk is full, and places to send old runs before they are l
   writes it, the journal synced first, before the deployment's log, so a head on disk never names
   a value that isn't, and a lazy run's sends wait for both. A strict run's commit syncs the journal
   and writes its own deployment's head (one that changed nothing writes the head held for it), so
-  it never stands on a lazy run's writes of its own flow; it writes no other deployment's. That
-  the journal's sync also covers values lazy runs put before it is a side effect, not a promise.
+  it never stands on a lazy run's writes of its own flow; it writes no other deployment's. Its
+  journal's sync puts on disk every value lazy runs of its deployment put before it, and a strict
+  run's state relies on that (its snapshot names those values): for its own deployment that is a
+  promise. That it covers other deployments' values too is only a side effect.
   A sweep spares what a held head names; a removal drops it. While a deployment can't put its state on
   disk (claims.rs's `cant_keep`: its last try failed, the journal's commit or the head's write,
   until one goes through), its lazy runs save as strict ones and fail as they do, so what is held

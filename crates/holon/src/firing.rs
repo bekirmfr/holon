@@ -752,8 +752,9 @@ fn count_commit(cell: &claims::StateCell, run: &mut FiredRun) {
 /// held. One that changed nothing writes the head a lazy run of its deployment left held, if one
 /// is (claims.rs's `Head`): it began from that state, so it never answers on a state of its own
 /// deployment that isn't on disk. It writes no other deployment's: a strict run is strict for its
-/// own writes, and doesn't make a lazy route it called strict. (The journal's sync also covers
-/// values lazy runs put before it; a side effect, not a promise.) A lazy run's values are put, not
+/// own writes, and doesn't make a lazy route it called strict. (The journal's sync puts on disk every
+/// value lazy runs of its deployment put before it, which its snapshot may name: for its own
+/// deployment a promise; for other deployments' values only a side effect.) A lazy run's values are put, not
 /// synced, and its head held, all written within a second (recorder.rs's `sync_logs`) or by the
 /// next strict run of its deployment, whichever is first.
 pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store: &SharedStore, lazy: bool) {
