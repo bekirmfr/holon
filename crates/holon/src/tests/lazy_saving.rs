@@ -1223,6 +1223,45 @@ fn the_sync_never_writes_a_removed_deployments_head_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** on a healthy disk the server's sync never waits on a head being written: its try
+/// again (claims.rs's `try_again`) looks at the can't-keep condition before it takes the head's
+/// write lock (review R8).
+///
+/// **Why:** it took the lock first, so each second's sync, and every deployment's sync and
+/// release after it, waited behind any write of that head under way.
+///
+/// **If it fails:** the try waited for the write let go.
+#[test]
+fn the_sync_waits_on_no_head_being_written_while_the_disk_is_healthy() {
+    let dir = unique_temp_path("try-no-wait");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    // A name of its own: the hold is by the head file's name.
+    let slug = deploy_plain_text(&state, &flow_text(8209).replace("\"lazy-saving\"", "\"try-no-wait\""));
+    assert_eq!(slug, "try-no-wait");
+    assert_eq!(data_call(&state, &slug, "POST", "/lazy", "").1, "lazy 1");
+    let cell = state.deployments.lock().unwrap()[&slug].state.clone().unwrap();
+    let (there, at_write) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    crate::deploy::HELD.lock().unwrap().insert(("head", slug.clone()), (there, wait));
+    std::thread::scope(|s| {
+        let flushing = s.spawn(|| cell.flush_head());
+        at_write.recv_timeout(EVENTUALLY).expect("the flush reaches the head's write");
+        let (done, tried) = std::sync::mpsc::channel();
+        let cell = &cell;
+        s.spawn(move || {
+            cell.try_again();
+            let _ = done.send(());
+        });
+        let returned = tried.recv_timeout(EVENTUALLY).is_ok();
+        let during = go.send(()).is_ok();
+        assert_eq!((returned, during), (true, true), "the try returned while the head was being written");
+        flushing.join().unwrap().unwrap();
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** every try to put a deployment's state on disk says how it went, in one place
 /// (claims.rs's `tried`): a strict run's sync of its values that fails sets the condition its
 /// lazy runs save strictly under, as a held head's write does; and the server's sync tries again

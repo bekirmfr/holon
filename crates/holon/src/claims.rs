@@ -255,6 +255,11 @@ impl Head {
     /// Only a failure it can try (`cant_keep`'s flag): a value's put isn't, and a try with no head
     /// to write tries nothing, so says nothing (review R3).
     fn try_again(&self) {
+        // Looked at first: on a healthy disk the sync waits on no write of this head under way
+        // (review R8). Looked at again under `writing`, which a try in between may have ended.
+        if !self.can_try_again() {
+            return;
+        }
         let written = self.writing.lock().unwrap();
         // Nor for a deployment removed: its head file is gone, and written back it would be left
         // for a deployment of the same name to start from (`retire`; review R5).
