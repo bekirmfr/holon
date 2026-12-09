@@ -71,6 +71,12 @@ pub(crate) struct Event {
     /// off between its commit and its line may have (persist.rs, `note_cut_off_runs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) loaded: Option<String>,
+    /// The runs whose state didn't reach the disk before a stop that wasn't one: lazy runs whose
+    /// lines the stop kept and whose state it lost (persist.rs, `lost_runs`), by run id. Said once,
+    /// at the start after; what reads a run's line as landed skips them (the spools, a channel's
+    /// kept packs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lost: Vec<String>,
     /// What the person who deployed it said, kept with the grant it made: why they approved it,
     /// what they checked (a deploy's `note`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,6 +92,7 @@ pub(crate) struct Detail {
     pub(crate) from: Option<String>,
     pub(crate) restores: Vec<String>,
     pub(crate) loaded: Option<String>,
+    pub(crate) lost: Vec<String>,
     pub(crate) note: Option<String>,
 }
 
@@ -208,6 +215,7 @@ impl Events {
             from: detail.from,
             restores: detail.restores,
             loaded: detail.loaded,
+            lost: detail.lost,
             note: detail.note,
         };
         let line = match serde_json::to_string(&event) {
@@ -319,6 +327,11 @@ impl Events {
 
     pub(crate) fn breaks(&self) -> &[u64] {
         &self.breaks
+    }
+
+    /// The runs its events name lost: their state never reached the disk (`Event::lost`).
+    pub(crate) fn lost_runs(&self) -> std::collections::BTreeSet<String> {
+        self.entries.iter().flat_map(|e| e.lost.iter().cloned()).collect()
     }
 
     /// Delete the file: its deployment was deleted.

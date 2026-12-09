@@ -770,7 +770,10 @@ before the answer and synced within a second, as the deployment's events are, so
 lose the last second of them, never more (a stop syncs them first: [Stopping it](#stopping-it)).
 The state a lazy run saved is kept the same way, on disk within a second, before its entry is
 synced and before what it sends goes out; a strict run's answer waits until its own flow's state
-is on disk, not another flow's. A run
+is on disk, not another flow's. When a stop that wasn't one (a crash, a kill) loses that second,
+the next start says so once on the flow's timeline: which runs' state didn't land (their entries
+stay, as what they did), that their mail, queue and channel sends were not sent, and that their
+files in bound folders, database rows and requests out stay. A run
 whose entry couldn't be written or synced is answered with a 500: it ran, but isn't known to be
 on record. The next entry written says which runs before it weren't, so `holon verify` reads them
 as lost, not as the log changed.

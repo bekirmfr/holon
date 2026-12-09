@@ -13,7 +13,9 @@
 //!   is sent if the run finished and removed if not; not among them in a log read whole, it is
 //!   removed (a crash lost the run's line, and what is sent is what the log holds); not among
 //!   them in a log that can't all be read, it is kept, unsent, and the admin's warnings say so
-//!   until a start that reads the log sends or removes it;
+//!   until a start that reads the log sends or removes it; a run whose line is there and whose
+//!   state the stop lost (a lazy run's: persist.rs's `lost_runs`) counts as not finished, so what
+//!   it spooled is removed, and said on its deployment's timeline (`KeptRuns::lost`);
 //! - one of a deployment that isn't deployed is removed, and said on stderr: its deployment, its
 //!   own bindings and the timeline its outcome goes on are gone;
 //! - the spool folder that can't be listed leaves all it holds as it is, unsent, and the admin's
@@ -165,7 +167,7 @@ mod tests {
             crate::mails::Mails::release(self, slug, synced)
         }
         fn recover(&self, deployed: impl Fn(&str) -> bool, runs: impl FnMut(&str) -> KeptRuns) {
-            crate::mails::Mails::recover(self, deployed, runs)
+            crate::mails::Mails::recover(self, deployed, runs);
         }
         fn queued(&self) -> Vec<String> {
             crate::mails::tests::queued(self)
@@ -192,7 +194,7 @@ mod tests {
             crate::queues::Queues::release(self, slug, synced)
         }
         fn recover(&self, deployed: impl Fn(&str) -> bool, runs: impl FnMut(&str) -> KeptRuns) {
-            crate::queues::Queues::recover(self, deployed, runs)
+            crate::queues::Queues::recover(self, deployed, runs);
         }
         fn queued(&self) -> Vec<String> {
             crate::queues::tests::queued(self)

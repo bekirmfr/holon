@@ -231,7 +231,12 @@ started; strict when nothing decided). A lazy run's values aren't synced and its
 strict run of its deployment: a strict run writes its own head (one that changed nothing writes the
 one held), so it never stands on a lazy run's writes of its own flow. It writes no other
 deployment's: a strict route calling a lazy action of another flow doesn't make it strict. An
-unrecorded run saves as a strict one does.
+unrecorded run saves as a strict one does. A head names the commit it is (`hex cell n`), so a
+start after a stop that wasn't one finds the lazy runs whose lines it kept and whose state it lost
+(`persist::lost_runs`: the lines after the head's commit that left another state; with no head,
+every line that left a state other than the empty one). One `lifecycle` event names them
+(`Event::lost`), once; the spools remove what they sent unsent, each said on the timeline, and a
+channel's kept packs leave theirs out (`Channels::from_log`).
 
 ## 3. Why it is this way
 

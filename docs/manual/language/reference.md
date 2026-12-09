@@ -872,8 +872,10 @@ Which to say is the flow author's choice, on any handler. `"unrecorded"` is for 
 isn't worth keeping: a health check, a handler that only reads, one called so often its records
 would only fill the log. `"lazy"` is for a handler that must answer fast, where losing its last
 second of records and state writes to a crash is fine: a crash then may lose what a lazy run wrote
-to its state and collections in its last second (the flow starts again from the state before), not
-its files in bound folders or its database rows, which are written as a strict run's are. A strict
+to its state and collections in its last second (the flow starts again from the state before), and
+the mail, queue and channel sends it made then (they wait for its state, so they never go), not
+its files in bound folders, its database rows or its requests out, which are made as a strict
+run's are. The next start names each run lost that way on the flow's timeline. A strict
 handler is strict for its own writes: before it answers, its flow's state is on disk, what a lazy
 run of the same flow saved before it included. It doesn't make a lazy route or action of another
 flow that it calls strict. An unrecorded handler saves its state as a strict one does. A handler that

@@ -764,11 +764,14 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
     let saved = cell.save(live, &batch).and_then(|hex| if lazy { Ok(hex) } else { batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")) });
     match saved {
         Ok(hex) => {
+            // The commit it is (`count_commit` counts it after this, under the same lock), which
+            // its head names: a start tells by it which lines came after the head on disk.
+            let n = cell.commits() + u64::from(run.commit.is_some());
             let head = match (changed, lazy) {
                 (false, false) => cell.flush_head().map_err(|e| format!("the state it began from, a lazy run's: {e}")),
                 (false, true) => Ok(()),
-                (true, false) => cell.write_head(&hex).map_err(|e| format!("the state it left: {e}")),
-                (true, true) => cell.hold_head(&hex, &batch).map_err(|e| format!("the state it left: {e}")),
+                (true, false) => cell.write_head(&hex, n).map_err(|e| format!("the state it left: {e}")),
+                (true, true) => cell.hold_head(&hex, n, &batch).map_err(|e| format!("the state it left: {e}")),
             };
             if let Err(e) = head {
                 not_all_written(run, vec![(Unwritten::State, e)]);

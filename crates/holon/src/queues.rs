@@ -557,15 +557,16 @@ impl Queues {
     /// each unlogged one, queued again; each other one of a deployment that is `deployed`, by its
     /// run among the deployment's kept runs (`runs`, read only for one of those): queued, removed,
     /// or kept unsent and said; one of a deployment that isn't, removed.
-    pub(crate) fn recover(&self, deployed: impl Fn(&str) -> bool, mut runs: impl FnMut(&str) -> KeptRuns) {
-        let Some(dir) = &self.0.spool else { return };
+    pub(crate) fn recover(&self, deployed: impl Fn(&str) -> bool, mut runs: impl FnMut(&str) -> KeptRuns) -> Vec<(String, String, String)> {
+        let mut notes = Vec::new();
+        let Some(dir) = &self.0.spool else { return notes };
         let files = match crate::at_rest::disk::read_dir(dir) {
             Ok(files) => files,
-            Err(e) if holon_host::no_file_at(dir, &e) => return,
+            Err(e) if holon_host::no_file_at(dir, &e) => return notes,
             Err(e) => {
                 eprintln!("holon: the queue spool {} can't be listed, so no message spooled before the server started is sent or removed: {e}", dir.display());
                 self.0.kept_back.folder(format!("{}: {e}", dir.display()));
-                return;
+                return notes;
             }
         };
         let mut kept: BTreeMap<String, KeptRuns> = BTreeMap::new();
@@ -620,6 +621,9 @@ impl Queues {
             match at_start {
                 AtStart::Send => found.push((spooled, body, file)),
                 AtStart::Remove => {
+                    if kept.get(&spooled.slug).is_some_and(|k| k.lost.contains(&spooled.run)) {
+                        notes.push((spooled.slug.clone(), spooled.queue.clone(), format!("didn't send a message to {}: the run that sent it ({}) lost its state with the stop, so it isn't sent", spooled.queue, spooled.run)));
+                    }
                     let _ = std::fs::remove_file(&file);
                 }
                 AtStart::Keep(why) => {
@@ -634,6 +638,7 @@ impl Queues {
             let key = self.resolve_keyed(&spooled.slug, &spooled.queue).map_or_else(|| spooled.queue.clone(), |(k, _)| k);
             self.queue(Queued { key, spooled, body, file: Some(file), tries: 0, not_before: Instant::now() });
         }
+        notes
     }
 
     /// The admin's warnings of what the server's start kept back, unsent (spools.rs).
@@ -1280,7 +1285,7 @@ pub(crate) mod tests {
         let plain = crate::at_rest::read_sealed(&spool.join("app.landed.0.msg"), crate::at_rest::role::SPOOL_QUEUE).unwrap().unwrap();
         std::fs::write(spool.join("app.plain.0.msg"), &*plain).unwrap();
         let again = Queues::open(file.to_str().unwrap()).unwrap().with_sources(Sources::of(&vars));
-        again.recover(|slug| slug == "app", |_| KeptRuns { runs: BTreeMap::from([("landed".to_string(), true)]), unread: None });
+        again.recover(|slug| slug == "app", |_| KeptRuns { runs: BTreeMap::from([("landed".to_string(), true)]), ..Default::default() });
         again.serve(Arc::default());
         until(|| sqs.messages("payouts").len() == 1);
         assert_eq!(sqs.messages("payouts")[0].body, "kept");

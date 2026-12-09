@@ -228,17 +228,41 @@ pub(crate) fn state_head_for(path: &Place, slug: &str) -> Option<PathBuf> {
 /// keys, bound to that slug. A plain hash of a state's snapshot let anyone with the folder confirm
 /// a guess of a small state offline (is the counter 41?), as the snapshot's values are hashed
 /// unkeyed; the store's file names are keyed for that same reason (release audit, at rest).
-pub(crate) fn write_state_head(head: &std::path::Path, hex: &str) -> std::io::Result<()> {
+/// `text` is the snapshot's hash, then, written by a server, the commit it is (claims.rs's
+/// `head_text`).
+pub(crate) fn write_state_head(head: &std::path::Path, text: &str) -> std::io::Result<()> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    crate::at_rest::write_table(head, &crate::at_rest::role::state_head(&slug), hex.as_bytes())
+    crate::at_rest::write_table(head, &crate::at_rest::role::state_head(&slug), text.as_bytes())
 }
 
 /// The snapshot hash the state head at `head` names: `Ok(None)` if there is none; an error if it
 /// doesn't open (a plain one, another deployment's, or damaged).
 pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, crate::at_rest::Unread> {
+    Ok(read_head(head)?.map(|h| h.hex))
+}
+
+/// A state head as its file holds it.
+pub(crate) struct HeadRead {
+    /// The snapshot it names.
+    pub(crate) hex: String,
+    /// The commit it is: its state's id and number (`recorder::Commit`'s `cell` and `n`). None
+    /// for a head written with its hash alone (a test's, or one from before heads named it).
+    pub(crate) commit: Option<(String, u64)>,
+}
+
+/// The state head at `head`, whole: `Ok(None)` if there is none.
+pub(crate) fn read_head(head: &std::path::Path) -> Result<Option<HeadRead>, crate::at_rest::Unread> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let opened = crate::at_rest::read_sealed(head, &crate::at_rest::role::state_head(&slug))?;
-    opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()).into())).transpose()
+    let Some(bytes) = opened else { return Ok(None) };
+    let text = String::from_utf8(bytes.to_vec()).map_err(|_| crate::at_rest::Unread::from(format!("{} isn't a state head", head.display())))?;
+    let mut words = text.split_whitespace();
+    let hex = words.next().unwrap_or_default().to_string();
+    let commit = match (words.next(), words.next().and_then(|n| n.parse::<u64>().ok())) {
+        (Some(cell), Some(n)) => Some((cell.to_string(), n)),
+        _ => None,
+    };
+    Ok(Some(HeadRead { hex, commit }))
 }
 
 /// A deployment the server holds, not started: something of its own on disk can't be loaded (its
@@ -693,7 +717,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
     let log = Log::held(why.clone());
     Deployment {
         events: crate::events::Events::held(why.clone()),
-        channels: Arc::new(channels::Channels::from_log(&log, &permit.channels)),
+        channels: Arc::new(channels::Channels::from_log(&log, &permit.channels, &Default::default())),
         sockets: Default::default(),
         unit,
         triggers: Vec::new(),
@@ -873,7 +897,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 runs.join(", run ")
             );
         }
-        let channels = Arc::new(channels::Channels::from_log(&log, &permit.channels));
+        let channels = Arc::new(channels::Channels::from_log(&log, &permit.channels, &events.lost_runs()));
         for p in &record.parked {
             channels.keep_waiting_sent(&p.run_id, p.sent.clone());
         }
@@ -945,6 +969,19 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
     if !stopped_cleanly {
         note_cut_off_runs(at, deployments);
     }
+    // A channel's kept packs, rebuilt from the log as it loaded, leave out the runs found lost now
+    // (their state never reached the disk), as those found at earlier starts were left out then.
+    for dep in deployments.values_mut().filter(|_| !stopped_cleanly) {
+        let lost = dep.events.lost_runs();
+        if lost.is_empty() {
+            continue;
+        }
+        let channels = Arc::new(dep.log.with(|log| channels::Channels::from_log(log, &dep.permit.channels, &lost)));
+        for p in dep.parked.values() {
+            channels.keep_waiting_sent(&p.run_id, p.sent.clone());
+        }
+        dep.channels = channels;
+    }
     // A waiting run a crash cut off as it went on is ended, not run again (durable.rs).
     let ended_cut_off = durable::end_cut_off_parts(deployments);
     for (slug, dep) in deployments.iter_mut() {
@@ -963,26 +1000,80 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
     // landed, and the messages to its queues (spools.rs): marked landed, or as its deployment's
     // log tells, or kept until a start whose log reads.
     let deployed = |slug: &str| deployments.contains_key(slug);
-    let runs = |slug: &str| deployments.get(slug).map(|dep| dep.log.kept_runs()).unwrap_or_default();
-    folders.mails.recover(deployed, runs);
-    folders.queues.recover(deployed, runs);
+    // A run found lost counts as not finished: what it spooled is removed, and said where its
+    // outcome would have gone.
+    let runs = |slug: &str| {
+        let Some(dep) = deployments.get(slug) else { return Default::default() };
+        let mut kept = dep.log.kept_runs();
+        kept.lost = dep.events.lost_runs();
+        for run in &kept.lost {
+            if let Some(finished) = kept.runs.get_mut(run) {
+                *finished = false;
+            }
+        }
+        kept
+    };
+    let unsent: Vec<_> = folders.mails.recover(deployed, runs).into_iter().map(|n| ("mail", n)).chain(folders.queues.recover(deployed, runs).into_iter().map(|n| ("queue", n))).collect();
+    for (kind, (slug, name, what)) in unsent {
+        if let Some(dep) = deployments.get_mut(&slug) {
+            let name = if kind == "mail" { name.rsplit('/').next().unwrap_or(&name).to_string() } else { name };
+            dep.note(kind, what, None, crate::events::Detail { name: Some(name), ..Default::default() });
+        }
+    }
     ended_cut_off
 }
 
 /// After a stop that wasn't one (a crash, a power loss: `stopping::stopped_cleanly`), each
-/// deployment whose state, as its head names it, isn't the one the last run in its log left says so
-/// on its timeline: a `lifecycle` event naming the state the server loaded (`Event::loaded`). A run
-/// lands its state, and its head, before its line is written (C3 b), so a run the stop cut off
-/// between the two may have left it (and a lazy run's state, saved within a second of its line,
-/// may be lost with the line kept: claims.rs's `Head`), and `holon verify` takes the run after,
-/// begun from that state,
-/// as one it can't check where it began, not as a state changed outside holon (verify.rs). Not
-/// where a deploy, a restore or a stop and run again came after that run, which put a state in
-/// place their events say; nor where no run here left a state to compare, or an event says so
-/// already (a second crash before a run).
+/// deployment with a state says on its timeline what the stop lost of it, once:
+///
+/// - **Lazy runs whose state didn't reach the disk** (`lost_runs`): their lines the stop kept, the
+///   state they saved it lost (claims.rs's `Head`: held a second before it is written). A
+///   `lifecycle` event names them (`Event::lost`) and the state loaded (`Event::loaded`), and says
+///   what of them stayed and what didn't. What reads a run's line as landed skips them: the spools
+///   remove their mail and queue messages unsent (`made_ready`), a channel's kept packs leave
+///   theirs out (channels.rs's `from_log`).
+/// - **Otherwise, a state no run here left**: a run lands its state, and its head, before its line
+///   is written (C3 b), so a run the stop cut off between the two may have left it. The event
+///   names the state loaded, and `holon verify` takes the run after, begun from that state, as one
+///   it can't check where it began, not as a state changed outside holon (verify.rs). Not where a
+///   deploy, a restore or a stop and run again came after that run, which put a state in place
+///   their events say; nor where no run here left a state to compare, or an event says so already
+///   (a second crash before a run).
 pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String, Deployment>) {
     for (slug, dep) in deployments.iter_mut() {
-        let Some(loaded) = state_head_for(path, slug).and_then(|head| read_state_head(&head).ok().flatten()) else { continue };
+        if dep.state.is_none() {
+            continue;
+        }
+        let head = match state_head_for(path, slug).map(|head| read_head(&head)) {
+            Some(Ok(head)) => head,
+            // One that doesn't read stops the deployment's load before this (`load_deployments`).
+            Some(Err(_)) | None => continue,
+        };
+        let lost = lost_runs(dep, head.as_ref());
+        if !lost.is_empty() {
+            let Some(loaded) = head.as_ref().map(|h| h.hex.clone()).or_else(|| crate::restore::snapshot_hash(&State::new()).ok()) else { continue };
+            let runs: Vec<String> = lost.iter().map(|l| format!("run {}", l.seq)).collect();
+            let outside = lost.iter().filter(|l| l.outside).count();
+            let sent = lost.iter().filter(|l| l.sends).count();
+            eprintln!(
+                "holon: {slug:?}: the server stopped without finishing, and {} lazy run(s) lost the state they saved ({}): it starts from the state before them",
+                lost.len(),
+                runs.join(", ")
+            );
+            let what = format!(
+                "started again after a crash or a power loss: {} lazy run(s) here ({}) saved their state and it didn't reach the disk in time, so the flow starts from the state before them. \
+                 What they wrote to its state and collections is lost; {} of them sent mail or queue messages, which were not sent, and channel messages they sent are not kept. \
+                 {} of them wrote files in bound folders or database rows, which stay, and any requests they made went out.",
+                lost.len(),
+                runs.join(", "),
+                sent,
+                outside
+            );
+            let ids = lost.into_iter().map(|l| l.run_id).collect();
+            dep.note("lifecycle", what, None, crate::events::Detail { loaded: Some(loaded), lost: ids, ..Default::default() });
+            continue;
+        }
+        let Some(loaded) = head.map(|h| h.hex) else { continue };
         // The run verify takes a run after it to have begun from: the last that ran and didn't fail.
         let last = dep.log.with(|log| log.newest().find(|e| !e.run_id.is_empty() && e.error.is_none()).map(|e| (e.seq, e.state_after.clone())));
         let Some((seq, Some(left))) = last else { continue };
@@ -996,6 +1087,88 @@ pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String,
         );
         dep.note("lifecycle", what, None, crate::events::Detail { loaded: Some(loaded), ..Default::default() });
     }
+}
+
+/// A run whose line a stop kept and whose state it lost (`lost_runs`).
+#[derive(Debug, PartialEq)]
+pub(crate) struct LostRun {
+    pub(crate) run_id: String,
+    pub(crate) seq: u64,
+    /// It sent mail or queue messages (spooled, now removed unsent).
+    pub(crate) sends: bool,
+    /// It wrote files in bound folders or database rows: those landed at its commit, and stay.
+    pub(crate) outside: bool,
+}
+
+/// The runs of `dep` whose line is in its log and whose state isn't on disk, `head` being its
+/// state head as the start read it: those its events don't name already. How it tells:
+///
+/// - **A head naming its commit** (`HeadRead::commit`: the state's id and number). Its place in
+///   the log is the last line of that state with a number no higher; failing that, just before
+///   the state's first line (a head a restore or a session's start wrote, `StateCell::keep`, before
+///   any run of it); failing that, at the last event that put a state in place. Every line after
+///   it that committed (`Commit::n`) and left a state other than the head's is lost: its state was
+///   saved lazily, and its head held, never written. One that left the head's state lost nothing.
+/// - **No head at all**: no state was ever written, so the state loaded is the empty one, and
+///   every line that committed and left another is lost (only lazy runs wrote it, and the stop
+///   lost each).
+/// - **A head with its hash alone** (one from before heads named their commit): nothing can be
+///   told, none is named.
+pub(crate) fn lost_runs(dep: &Deployment, head: Option<&HeadRead>) -> Vec<LostRun> {
+    struct Line {
+        run_id: String,
+        seq: u64,
+        cell: Option<String>,
+        n: Option<u64>,
+        state_after: Option<String>,
+        sends: bool,
+        outside: bool,
+    }
+    let mut lines = Vec::new();
+    dep.log.with(|log| log.each_kept(|e| {
+        if e.run_id.is_empty() {
+            return;
+        }
+        let has = |kinds: &[&str]| e.performed.iter().any(|p| kinds.iter().any(|k| p.capability.starts_with(k)));
+        lines.push(Line {
+            sends: has(&["MailSend(", "QueueSend("]),
+            outside: has(&["FileWrite(", "DbWrite("]),
+            cell: e.commit.as_ref().map(|c| c.cell.clone()),
+            n: e.commit.as_ref().and_then(|c| c.n),
+            run_id: e.run_id,
+            seq: e.seq,
+            state_after: e.state_after,
+        });
+    }));
+    let (loaded, from) = match head {
+        None => match crate::restore::snapshot_hash(&State::new()) {
+            Ok(empty) => (empty, 0),
+            Err(_) => return Vec::new(),
+        },
+        Some(HeadRead { commit: None, .. }) => return Vec::new(),
+        Some(HeadRead { hex, commit: Some((cell, n)) }) => {
+            let of_it = |l: &Line| l.cell.as_deref() == Some(cell.as_str());
+            let from = match lines.iter().rposition(|l| of_it(l) && l.n.is_some_and(|k| k <= *n)) {
+                Some(at) => at + 1,
+                None => match lines.iter().position(of_it) {
+                    Some(first) => first,
+                    None => {
+                        let put = dep.events.entries().iter().rev().find(|ev| ev.kind == "restore" || ev.kind == "deploy" || (ev.kind == "lifecycle" && ev.session.is_some()));
+                        let Some(put) = put else { return Vec::new() };
+                        lines.iter().position(|l| l.seq >= put.run_seq).unwrap_or(lines.len())
+                    }
+                },
+            };
+            (hex.clone(), from)
+        }
+    };
+    let said = dep.events.lost_runs();
+    lines
+        .into_iter()
+        .skip(from)
+        .filter(|l| l.n.is_some() && l.state_after.as_deref() != Some(loaded.as_str()) && !said.contains(&l.run_id))
+        .map(|l| LostRun { run_id: l.run_id, seq: l.seq, sends: l.sends, outside: l.outside })
+        .collect()
 }
 
 /// Persist the flows table — same write-through discipline and opt-out (kept nowhere) as

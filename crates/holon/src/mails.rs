@@ -725,15 +725,19 @@ impl Mails {
     /// unlogged one, queued again; each other one of a deployment that is `deployed`, by its run
     /// among the deployment's kept runs (`runs`, read only for one of those): queued, removed, or
     /// kept unsent and said; one of a deployment that isn't, removed.
-    pub(crate) fn recover(&self, deployed: impl Fn(&str) -> bool, mut runs: impl FnMut(&str) -> KeptRuns) {
-        let Some(dir) = &self.0.spool else { return };
+    /// What it returns: for the timeline of each deployment, a note of each mail removed unsent as
+    /// its run was found lost (`KeptRuns::lost`): its deployment, the mail it went through, what to
+    /// say.
+    pub(crate) fn recover(&self, deployed: impl Fn(&str) -> bool, mut runs: impl FnMut(&str) -> KeptRuns) -> Vec<(String, String, String)> {
+        let mut notes = Vec::new();
+        let Some(dir) = &self.0.spool else { return notes };
         let files = match crate::at_rest::disk::read_dir(dir) {
             Ok(files) => files,
-            Err(e) if holon_host::no_file_at(dir, &e) => return,
+            Err(e) if holon_host::no_file_at(dir, &e) => return notes,
             Err(e) => {
                 eprintln!("holon: the mail spool {} can't be listed, so no mail spooled before the server started is sent or removed: {e}", dir.display());
                 self.0.kept_back.folder(format!("{}: {e}", dir.display()));
-                return;
+                return notes;
             }
         };
         let mut kept: BTreeMap<String, KeptRuns> = BTreeMap::new();
@@ -791,6 +795,9 @@ impl Mails {
                     self.queue(Queued { key, spooled, message, file: Some(file), tries: 0, not_before: Instant::now() });
                 }
                 AtStart::Remove => {
+                    if kept.get(&spooled.slug).is_some_and(|k| k.lost.contains(&spooled.run)) {
+                        notes.push((spooled.slug.clone(), spooled.mail.clone(), format!("didn't mail {:?} through {}: the run that sent it ({}) lost its state with the stop, so it isn't sent", spooled.subject, spooled.mail, spooled.run)));
+                    }
                     let _ = std::fs::remove_file(&file);
                 }
                 AtStart::Keep(why) => {
@@ -799,6 +806,7 @@ impl Mails {
                 }
             }
         }
+        notes
     }
 
     /// The admin's warnings of what the server's start kept back, unsent (spools.rs).
@@ -1470,8 +1478,9 @@ pub(crate) mod tests {
         mails.0.bound.write().unwrap().server.insert("ops".into(), Binding { smtp: "env:HOLON_SECRET_OPS_SMTP".into(), from: "t@acme.com".into(), to: vec!["*".into()], ..Default::default() });
         mails.hold("app", 1, mails.spool_logged("app", &entry("landed"), vec![("ops".into(), message(&["a@acme.com"], "landed"))]).unwrap());
         mails.hold("app", 2, mails.spool_logged("app", &entry("lost"), vec![("ops".into(), message(&["a@acme.com"], "lost"))]).unwrap());
+        mails.hold("app", 3, mails.spool_logged("app", &entry("stateless"), vec![("ops".into(), message(&["a@acme.com"], "its state lost"))]).unwrap());
         mails.send_unlogged("app", &entry("unlogged"), vec![("ops".into(), message(&["a@acme.com"], "unlogged"))]);
-        assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 3);
+        assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 4);
         // Each sealed under the deployment's keys (at_rest.rs §5.5): no recipient, no subject in
         // clear. One written plain (the landed run's, as it was before it was sealed) is left as it
         // is, never sent.
@@ -1481,9 +1490,12 @@ pub(crate) mod tests {
         }
         let plain = crate::at_rest::read_sealed(&spool.join("app.landed.0.mail"), crate::at_rest::role::SPOOL_MAIL).unwrap().unwrap();
         std::fs::write(spool.join("app.plain.0.mail"), &*plain).unwrap();
-        // The log holds the first run only: the second's record a crash lost.
+        // The log holds the first run and the third: the second's record a crash lost, and the
+        // third's state (a lazy run's, its line kept: persist.rs's `lost_runs`), which is said.
         let again = Mails::open(dir.join("mails.json").to_str().unwrap()).unwrap();
-        again.recover(|slug| slug == "app", |_| KeptRuns { runs: BTreeMap::from([("landed".to_string(), true)]), unread: None });
+        let kept = || KeptRuns { runs: BTreeMap::from([("landed".to_string(), true), ("stateless".to_string(), false)]), lost: ["stateless".to_string()].into(), ..Default::default() };
+        let notes = again.recover(|slug| slug == "app", |_| kept());
+        assert_eq!(notes, [("app".to_string(), "ops".to_string(), "didn't mail \"its state lost\" through ops: the run that sent it (stateless) lost its state with the stop, so it isn't sent".to_string())]);
         let mut left: Vec<String> = std::fs::read_dir(&spool).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["app.landed.0.mail", "app.plain.0.mail", "app.unlogged.0.mail"]);

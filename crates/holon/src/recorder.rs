@@ -1885,6 +1885,9 @@ pub(crate) const IN_MEMORY: usize = 32;
 pub struct KeptRuns {
     pub runs: BTreeMap<String, bool>,
     pub unread: Option<String>,
+    /// The runs a start found lost (persist.rs's `lost_runs`): their lines are here, their state
+    /// isn't on disk, so they count as not finished, and what they spooled is removed unsent.
+    pub lost: std::collections::BTreeSet<String>,
 }
 
 /// What the admin's warnings say of a deployment's run log a read of which failed (its file's path

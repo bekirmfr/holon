@@ -1886,7 +1886,9 @@ the run's answer: the handler is *strict*. Its option `log` says otherwise:
   collections (the deployment starts again from the state before them), not what it did outside:
   its requests had gone out, and its files in bound folders and its database rows were written as
   a strict run's are. Its mail, queue and channel sends wait for both its state and its line to be
-  on disk. A strict handler is strict for its own writes: before it answers, its flow's state is on
+  on disk, so a run lost that way sent none of them. The next start names each run lost on the
+  flow's timeline: its line stays in the log, as what it did, and the timeline says its state
+  didn't land and what it would have sent didn't go. A strict handler is strict for its own writes: before it answers, its flow's state is on
   disk, a lazy run's of the same flow that it began from included. It doesn't make a lazy route or
   action of another flow that it calls strict: what that one saved may still be lost with its
   last second.

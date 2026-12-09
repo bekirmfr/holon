@@ -149,11 +149,15 @@ impl fmt::Debug for Channels {
 }
 
 impl Channels {
-    /// The channels as the log left them: each one's newest packs kept.
-    pub(crate) fn from_log(log: &Log, limits: &ChannelLimits) -> Channels {
+    /// The channels as the log left them: each one's newest packs kept, but none of a run in `lost`
+    /// (a start found its state never reached the disk: persist.rs's `lost_runs`), never released.
+    pub(crate) fn from_log(log: &Log, limits: &ChannelLimits, lost: &std::collections::BTreeSet<String>) -> Channels {
         let channels = Channels::default();
         // A run at a time: a log's runs aren't held whole as a server starts (release audit D11).
         log.each_kept(|entry| {
+            if lost.contains(&entry.run_id) {
+                return;
+            }
             for (name, pack) in channels.packs_of(&entry, entry.seq) {
                 channels.send(&name, pack, limits);
             }

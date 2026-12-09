@@ -75,8 +75,10 @@
   unrecorded one save as before. A strict handler is strict for its own writes: before it answers,
   its flow's state is on disk, a lazy run's of the same flow that it began from included. It does
   not make a lazy route or action of another flow that it calls strict. Files in bound
-  folders and database rows are written as before. Who notices: flows with lazy handlers that
-  write, which now answer without waiting for the disk.
+  folders and database rows are written as before. When a crash loses a lazy run's state but
+  keeps its record, the next start says so once on the flow's timeline, naming the runs; their
+  mail, queue and channel sends are not sent. Who notices: flows with lazy handlers that write,
+  which now answer without waiting for the disk.
 
 ## 0.1.0-rc.40
 

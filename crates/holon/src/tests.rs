@@ -19026,7 +19026,7 @@ allow_private_addresses = true").unwrap());
 
     let table = state.deployments.lock().unwrap();
     let dep = &table[&slug];
-    let rebuilt = dep.log.with(|log| channels::Channels::from_log(log, &dep.permit.channels));
+    let rebuilt = dep.log.with(|log| channels::Channels::from_log(log, &dep.permit.channels, &Default::default()));
     let again: Vec<String> = rebuilt.kept("orders", true).iter().map(|p| format!("{} {}", p.id.unwrap(), p.json)).collect();
     assert_eq!(again, both);
 }

@@ -63,41 +63,49 @@ pub(crate) struct Head {
 
 #[derive(Default)]
 struct HeldHead {
-    /// The newest head a lazy run left, not yet on disk, and the store its values are in.
-    pending: Option<(String, SharedStore)>,
+    /// The newest head a lazy run left, not yet on disk: its snapshot's hash, the head file's text
+    /// (`head_text`), and the store its values are in.
+    pending: Option<(String, String, SharedStore)>,
     /// Its deployment was removed ([`StateCell::retire`]): no head is written for it again.
     retired: bool,
 }
 
+/// What a head file holds: the snapshot's hash, then the commit it is, by its state's id and number
+/// (`recorder::Commit`'s `cell` and `n`), so a start can tell which runs' lines came after it
+/// (persist.rs's `lost_runs`).
+fn head_text(hex: &str, cell: &str, n: u64) -> String {
+    format!("{hex} {cell} {n}")
+}
+
 /// Write the head file: whole and synced (`write_private`) before this returns.
-fn write_head_file(path: &std::path::Path, hex: &str) -> Result<(), String> {
-    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::persist::write_state_head(path, hex));
+fn write_head_file(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::persist::write_state_head(path, text));
     written.map_err(|e| crate::failing::Failed::new("it wasn't kept on the server's disk", format!("the state's head {}: {e}", path.display())).said())
 }
 
 impl Head {
     /// Write `hex` now, replacing any head held: a strict run's, or a state put in place. Its
     /// values are on disk already (the caller synced the journal).
-    fn write_now(&self, hex: &str) -> Result<(), String> {
+    fn write_now(&self, text: &str) -> Result<(), String> {
         let mut held = self.held.lock().unwrap();
         // A run that outlived its deployment's removal: its head would be left for a deployment of
         // the same name to start from (`retire`).
         if held.retired {
             return Err("its deployment was removed as it ran".into());
         }
-        write_head_file(&self.path, hex)?;
+        write_head_file(&self.path, text)?;
         held.pending = None;
         Ok(())
     }
 
     /// Hold `hex`, a lazy run's, to be written by the next flush (its values in `store`, not yet
     /// synced): newer than any held, which it replaces.
-    fn hold(&self, hex: &str, store: &SharedStore) -> Result<(), String> {
+    fn hold(&self, hex: &str, text: String, store: &SharedStore) -> Result<(), String> {
         let mut held = self.held.lock().unwrap();
         if held.retired {
             return Err("its deployment was removed as it ran".into());
         }
-        held.pending = Some((hex.to_string(), store.clone()));
+        held.pending = Some((hex.to_string(), text, store.clone()));
         Ok(())
     }
 
@@ -109,20 +117,20 @@ impl Head {
 
     /// `flush`, its lock held.
     fn flush_held(&self, held: &mut HeldHead) -> Result<(), String> {
-        let Some((hex, store)) = held.pending.take() else { return Ok(()) };
+        let Some((hex, text, store)) = held.pending.take() else { return Ok(()) };
         if held.retired {
             return Ok(());
         }
-        let written = store.end_batch().map_err(|e| format!("the values a lazy run saved weren't kept: {e:?}")).and_then(|()| write_head_file(&self.path, &hex));
+        let written = store.end_batch().map_err(|e| format!("the values a lazy run saved weren't kept: {e:?}")).and_then(|()| write_head_file(&self.path, &text));
         if written.is_err() {
-            held.pending = Some((hex, store));
+            held.pending = Some((hex, text, store));
         }
         written
     }
 
     /// The head held, not yet written.
     fn pending(&self) -> Option<String> {
-        self.held.lock().unwrap().pending.as_ref().map(|(hex, _)| hex.clone())
+        self.held.lock().unwrap().pending.as_ref().map(|(hex, ..)| hex.clone())
     }
 }
 
@@ -162,15 +170,17 @@ impl StateCell {
     /// C3 b). `Err`: that it wasn't, for the caller to say: the state in place is then not the one
     /// the server starts from again. Where the head is, and the error's own text, go to the admin
     /// (stderr), not into the run's record (audit R72).
-    pub(crate) fn write_head(&self, hex: &str) -> Result<(), String> {
-        self.head.as_ref().map_or(Ok(()), |head| head.write_now(hex))
+    /// The head names the commit it is: `n`, this state's commit number (`commits` + 1 for a run's
+    /// about to be counted, `commits` for one counted already).
+    pub(crate) fn write_head(&self, hex: &str, n: u64) -> Result<(), String> {
+        self.head.as_ref().map_or(Ok(()), |head| head.write_now(&head_text(hex, &self.id, n)))
     }
 
     /// Hold the snapshot `hex` as the head a lazy run left (its values put in `store`, not yet
     /// synced): written within a second, or sooner by a strict run of its deployment ([`Head`]).
     /// The state's lock is held, as for `write_head`.
-    pub(crate) fn hold_head(&self, hex: &str, store: &SharedStore) -> Result<(), String> {
-        self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, store))
+    pub(crate) fn hold_head(&self, hex: &str, n: u64, store: &SharedStore) -> Result<(), String> {
+        self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, head_text(hex, &self.id, n), store))
     }
 
     /// Write the head a lazy run left, if one is held (its values synced first).
@@ -218,7 +228,7 @@ impl StateCell {
         }
         // Synced even when it put nothing: the values may be a lazy run's, not yet on disk.
         let saved = self.save(live, store).and_then(|hex| store.end_batch().map(|()| hex).map_err(|e| format!("{e:?}")));
-        if let Err(e) = saved.and_then(|hex| self.write_head(&hex)) {
+        if let Err(e) = saved.and_then(|hex| self.write_head(&hex, self.commits())) {
             eprintln!("holon: the state put in place wasn't kept: {e}");
         }
     }

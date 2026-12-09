@@ -225,3 +225,84 @@ fn every_place_that_starts_a_run_decides_how_it_saves() {
     }
     assert!(starts >= 9, "the places that start runs weren't found ({starts})");
 }
+
+fn lost_flow_text(port: u16) -> String {
+    format!(
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport news from \"channel:news\"\n\nflow(\"lost-runs\", {{ port: {port} }})\n\nroute.post(\n  \"/lazy\",\n  () => {{\n    const n = ++state.n\n    news.send({{ n }})\n    return `lazy ${{n}}`\n  }},\n  {{ log: \"lazy\" }},\n)\n\nroute.post(\"/strict\", () => `strict ${{++state.n}}`)\n"
+    )
+}
+
+/// A start after a stop that wasn't one: the deployments read back from disk as a server starting
+/// reads them, and every step it takes with them (`made_ready`). What the stop left of each held
+/// head is what the disk has: none of those not written.
+fn start_after_a_kill(state: &AppState) {
+    let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false);
+    *state.deployments.lock().unwrap() = loaded;
+}
+
+/// The events of `slug` that name runs lost, each as the seqs of the runs it names.
+fn lost_said(state: &AppState, slug: &str) -> Vec<Vec<u64>> {
+    let table = state.deployments.lock().unwrap();
+    let dep = &table[slug];
+    let seqs: BTreeMap<String, u64> = dep.log.with(|log| {
+        let mut seqs = BTreeMap::new();
+        log.each_kept(|e| {
+            seqs.insert(e.run_id.clone(), e.seq);
+        });
+        seqs
+    });
+    dep.events.entries().iter().filter(|e| !e.lost.is_empty()).map(|e| e.lost.iter().map(|id| seqs[id]).collect()).collect()
+}
+
+/// **Guards:** a start after a stop that wasn't one names, once, each lazy run whose line the stop
+/// kept and whose state it lost (persist.rs's `lost_runs`, by the commit the head names), with no
+/// head on disk (only lazy runs wrote: the state loaded is the empty one) and with one (a strict
+/// run's, or the sync's); the state loaded is the one the head names; a channel's kept packs leave
+/// out the lost runs' (channels.rs's `from_log`); a second start names none again; a stop that
+/// lost none names none.
+///
+/// **Why:** the owner's rule (2026-12-09): a lazy run's state may be lost with its last second, but
+/// nothing is sent or reported whose state isn't on disk, and a person reading the flow must see
+/// which runs were lost, not take their lines for what happened.
+///
+/// **If it fails:** a lost run is taken as landed (its packs served again, nothing said), or a run
+/// that landed is named lost, or the same runs are named at every start.
+#[test]
+fn a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs() {
+    let dir = unique_temp_path("lost-runs");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8198));
+    let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
+    let packs = || state.deployments.lock().unwrap()[&slug].channels.kept("news", true).iter().map(|p| p.json.clone()).collect::<Vec<_>>();
+
+    // Only lazy runs wrote, and the stop lost both: no head, the empty state.
+    assert_eq!((call("/lazy"), call("/lazy")), ("lazy 1".into(), "lazy 2".into()));
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), [vec![0, 1]], "both named");
+    assert_eq!(head_state(&state, &state.store, &slug), None);
+    assert!(packs().is_empty(), "no pack of a lost run kept: {:?}", packs());
+    assert_eq!(call("/strict"), "strict 1", "it starts from the empty state");
+    // Named once: a start after another kill, with nothing lost since, names none again.
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), [vec![0, 1]]);
+
+    // A head on disk: the sync writes one lazy run's, the next is lost.
+    assert_eq!(call("/lazy"), "lazy 2");
+    crate::recorder::sync_logs(&state.deployments).unwrap();
+    assert_eq!(call("/lazy"), "lazy 3");
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug), [vec![0, 1], vec![4]], "only the run after the head");
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("n", 2.0)]));
+    assert_eq!(packs(), [r#"{"n":2}"#], "the landed run's pack kept, the lost one's not");
+    assert_eq!(call("/lazy"), "lazy 3", "it starts from the state the head names");
+
+    // The sync after the last lazy run: none lost, none said.
+    crate::recorder::sync_logs(&state.deployments).unwrap();
+    start_after_a_kill(&state);
+    assert_eq!(lost_said(&state, &slug).len(), 2, "nothing more named");
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[("n", 3.0)]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
