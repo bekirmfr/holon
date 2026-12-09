@@ -319,6 +319,15 @@ In `crates/holon/src/tests.rs`:
   `an_unrecorded_run_leaves_no_entry_failed_or_not_and_is_counted`,
   `a_policy_without_allow_unrecorded_refuses_the_deploy`; in `holon-core`'s `declare.rs`, a handler
   that writes refused as `lazy`.
+- Lazy saving (`tests/lazy_saving.rs`): the class test
+  `after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said` (a walk of lazy,
+  strict and called runs on a keeper and a stateless caller, the sync, then a kill or a clean stop
+  and a start), `a_strict_run_never_stands_on_a_lazy_ones_writes`,
+  `a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs`,
+  `a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_retire`,
+  `a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken`,
+  `a_lazy_run_commits_itself_while_the_journal_fails`,
+  `every_place_that_starts_a_run_decides_how_it_saves`.
 
 End to end: every sample deploys (`editor/e2e/sweep.e2e.ts`); in `samples.e2e.ts`, `ticker's clock ticks beside its
 routes…` (tick now, the action from the editor and the deployed page, each run replayed);

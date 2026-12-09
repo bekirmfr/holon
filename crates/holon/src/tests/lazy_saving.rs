@@ -206,7 +206,8 @@ fn a_lazy_routes_state_reaches_the_disk_with_the_sync_and_a_strict_ones_at_once(
 /// says. A default of lazy would be worse: a strict handler's state lost to a crash.
 ///
 /// **If it fails:** a file calls `fire_with_state` more often than it calls `recorded_at` (decide
-/// the level there, as listeners.rs does), or `RunWaits`' default isn't strict.
+/// the level there, as listeners.rs does), decides it by something other than the level its
+/// permit logs the handler at (`permit.log_level`), or `RunWaits`' default isn't strict.
 #[test]
 fn every_place_that_starts_a_run_decides_how_it_saves() {
     assert!(!RunWaits::default().lazy && !RunWaits::default().unrecorded, "a run nothing decided is strict");
@@ -222,6 +223,14 @@ fn every_place_that_starts_a_run_decides_how_it_saves() {
         let decided = text.matches(".recorded_at(").count();
         starts += fired;
         assert!(decided >= fired, "{name} starts {fired} run(s) and decides how {decided} save: call `waits.recorded_at(level)` before each `fire_with_state`");
+        // Each decides by the level its run is logged at: the permit's, for its handler.
+        for (at, _) in text.match_indices(".recorded_at(") {
+            let arg = &text[at + ".recorded_at(".len()..];
+            let arg = &arg[..arg.find(')').unwrap_or(arg.len())];
+            let by_permit = arg.starts_with("permit.log_level(")
+                || (arg.chars().all(|c| c.is_alphanumeric() || c == '_') && text.contains(&format!("let {arg} = permit.log_level(")));
+            assert!(by_permit, "{name}: a run's saving is decided by {arg:?}, not by the level the permit logs its handler at (`permit.log_level`)");
+        }
     }
     assert!(starts >= 9, "the places that start runs weren't found ({starts})");
 }
@@ -409,4 +418,335 @@ fn a_lazy_run_commits_itself_while_the_journal_fails() {
     failing.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(run_lazily(3.0), None);
     assert_eq!(commits.load(std::sync::atomic::Ordering::SeqCst), 1, "well again: no commit of its own");
+}
+
+/// One step of the class test's walk (`after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Walk {
+    /// A lazy route of the keeper: its state, a pack on its channel, a message to its queue.
+    Lazy,
+    /// A strict route of the keeper that writes its state.
+    Strict,
+    /// A strict route of the keeper that only reads it.
+    Read,
+    /// A strict route of the stateless caller that runs the keeper's lazy action (which writes the
+    /// keeper's state and sends a message to its queue).
+    Call,
+    /// The server's sync every second.
+    Tick,
+}
+
+/// How the server stops at the end of a walk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    /// A kill: what was written stays, what was held in memory (heads, values not synced: in this
+    /// process, the heads) is gone; the next start is told the stop wasn't one.
+    Kill,
+    /// The stop's own: `sync_to_disk`, then a start told it was clean.
+    Clean,
+}
+
+const WALK: [Walk; 5] = [Walk::Lazy, Walk::Strict, Walk::Read, Walk::Call, Walk::Tick];
+
+fn keeper_text(port: u16) -> String {
+    [
+        "import { action, flow, route } from \"holon\"",
+        "import state from \"state\"",
+        "import news from \"channel:news\"",
+        "import out from \"queue:out\"",
+        "",
+        &format!("flow(\"keeper\", {{ port: {port} }})"),
+        "",
+        "route.post(",
+        "  \"/lazy\",",
+        "  () => {",
+        "    const n = ++state.n",
+        "    news.send({ n })",
+        "    out.send({ data: { n } })",
+        "    return n",
+        "  },",
+        "  { log: \"lazy\" },",
+        ")",
+        "",
+        "route.post(\"/strict\", () => ++state.n)",
+        "",
+        "route.post(\"/read\", () => state.n ?? 0)",
+        "",
+        "export const bump = action(",
+        "  () => {",
+        "    const n = ++state.n",
+        "    out.send({ data: { n } })",
+        "    return n",
+        "  },",
+        "  { log: \"lazy\" },",
+        ")",
+        "",
+    ]
+    .join("\n")
+}
+
+fn caller_text(port: u16) -> String {
+    [
+        "import { flow, route } from \"holon\"",
+        "import { bump } from \"flow:keeper\"",
+        "",
+        &format!("flow(\"caller\", {{ port: {port} }})"),
+        "",
+        "route.post(\"/call\", async () => {",
+        "  const r = await bump()",
+        "  return r.answer",
+        "})",
+        "",
+    ]
+    .join("\n")
+}
+
+/// The class test's server: an on-disk store, deployments file and queue spool, its queue bound to
+/// a stand-in, the two flows deployed.
+struct Walker {
+    dir: PathBuf,
+    state: AppState,
+    sqs: sqs::stand_in::StandIn,
+    queues_file: String,
+    env: PathBuf,
+}
+
+impl Walker {
+    fn start() -> Walker {
+        let dir = std::env::temp_dir().join(format!("holon-lazy-walk-{}-{}", std::process::id(), rand::random::<u32>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sqs = sqs::stand_in::StandIn::start();
+        sqs.make("outbox");
+        let env = dir.join(".env");
+        std::fs::write(&env, format!("HOLON_SECRET_OUT_URL={}\n", sqs.url("outbox"))).unwrap();
+        let disk = FileStore::new(dir.join("store"), crate::at_rest::store()).unwrap();
+        let values = disk.values_dir();
+        let mut state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&dir.join("deployments.json").to_string_lossy()));
+        *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
+        let queues_file = dir.join("queues.json").to_string_lossy().into_owned();
+        state.folders = walk_folders(&queues_file, &env);
+        let walker = Walker { dir, state, sqs, queues_file, env };
+        walker.state.folders.queues.serve(Arc::clone(&walker.state.deployments));
+        let bind = serde_json::json!({ "name": "out", "url": "env:HOLON_SECRET_OUT_URL" });
+        assert_eq!(route(&walker.state, &req("POST", "/admin/queues", serde_json::to_vec(&bind).unwrap())).status_code, 200);
+        deploy_text(&walker.state, &keeper_text(8199), "127.0.0.1");
+        deploy_text(&walker.state, &caller_text(8200), "127.0.0.1");
+        walker
+    }
+
+    /// The server starts again after `stop`.
+    fn start_again(&mut self, stop: Stop) {
+        let state = &mut self.state;
+        if stop == Stop::Clean {
+            crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
+        }
+        // What the old server sent is out, so the new one finds only what it never let go.
+        let spool = Path::new(&self.queues_file).with_file_name("queue-spool");
+        eventually("the old server's released messages delivered", || std::fs::read_dir(&spool).map_or(true, |d| d.flatten().all(|f| !crate::spools::is_landed(&f.path()))));
+        state.folders = walk_folders(&self.queues_file, &self.env);
+        let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, stop == Stop::Clean);
+        *state.deployments.lock().unwrap() = loaded;
+        state.folders.queues.serve(Arc::clone(&state.deployments));
+    }
+
+    fn delivered(&self) -> Vec<f64> {
+        self.sqs.messages("outbox").iter().map(|m| serde_json::from_str::<serde_json::Value>(&m.body).unwrap()["n"].as_f64().unwrap()).collect()
+    }
+
+    fn packs(&self) -> Vec<f64> {
+        self.state.deployments.lock().unwrap()["keeper"].channels.kept("news", true).iter().map(|p| serde_json::from_str::<serde_json::Value>(&p.json).unwrap()["n"].as_f64().unwrap()).collect()
+    }
+
+    fn keeper_next_seq(&self) -> u64 {
+        self.state.deployments.lock().unwrap()["keeper"].log.next_seq()
+    }
+}
+
+/// The class test server's folders as a start opens them: its queues read from their file, their
+/// spool beside it.
+fn walk_folders(queues_file: &str, env: &Path) -> Arc<folders::Folders> {
+    let sources = secret_sources::Sources::new(Some(env.to_path_buf())).unwrap();
+    let queues = queues::Queues::open(queues_file).unwrap().with_sources(sources).with_retry([Duration::from_millis(50); 4], Duration::from_secs(60));
+    Arc::new(folders::Folders::memory().with_queues(queues))
+}
+
+/// What the class test expects of the keeper: its state as the runs left it, the state its head
+/// on disk names, its lazy runs not yet on disk (each: its seq, its `n`, whether it sent a pack),
+/// what its queue and channel let go of, and the runs each start named lost.
+#[derive(Debug, Default)]
+struct Kept {
+    live: f64,
+    disk: Option<f64>,
+    pending: Vec<(u64, f64, bool)>,
+    delivered: Vec<f64>,
+    packs: Vec<f64>,
+    lost: Vec<Vec<u64>>,
+}
+
+impl Kept {
+    /// The keeper's state is on disk as it is now: what was held lands, and what it sent goes.
+    fn lands(&mut self) {
+        if !self.pending.is_empty() {
+            self.disk = Some(self.live);
+        }
+        for (_, n, pack) in self.pending.drain(..) {
+            self.delivered.push(n);
+            if pack {
+                self.packs.push(n);
+            }
+        }
+    }
+}
+
+/// **Guards:** after any stop, nothing was sent, answered strict, or said whose state isn't on
+/// disk. A walk of steps on two deployments, a keeper with a state (a lazy route that writes,
+/// sends on its channel and to its queue; a strict route that writes; a strict one that reads; a
+/// lazy action that writes and sends) and a stateless caller whose strict route runs the keeper's
+/// action, with the server's sync between; then a kill (what is written stays, every head held is
+/// lost) or a clean stop, and a start. Every walk of up to two steps, and some of three, each
+/// ending in each stop, one after another on one server:
+/// - a strict run of the keeper answers with its state on disk, a lazy one's it began from
+///   included (`keep_state`, `log_run`'s strict arm);
+/// - a strict run of the caller writes none of the keeper's: it doesn't wait on another
+///   deployment (a strict route is strict for its own writes only, the owner's rule);
+/// - the sync writes each held head before letting go of what its runs sent (`sync_logs`), and the
+///   stop's sync too (`sync_to_disk`);
+/// - after a kill, the start loads the state the head names, names exactly the lazy runs whose
+///   state didn't land, once (`persist::lost_runs`), removes their queue messages unsent
+///   (`KeptRuns::lost`) and keeps none of their packs (`Channels::from_log`); after a clean stop,
+///   none is lost.
+///
+/// **Why:** the owner's rule (2026-12-09): "lazy savings go with the lazy routes"; a strict route
+/// saves only its own flow's data; a lazy run may lose its last second, but nothing goes out, or is
+/// answered as kept, on a state the disk doesn't have.
+///
+/// **If it fails:** the step and the walk name where: a strict answer on a state not on disk, a
+/// strict caller flushing (waiting on) the keeper, a message or pack of a run whose state was
+/// lost sent or kept, a lost run not named or one that landed named, or a state loaded other than
+/// the one the disk holds.
+#[test]
+fn after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said() {
+    let mut walks: Vec<Vec<Walk>> = WALK.iter().map(|w| vec![*w]).collect();
+    walks.extend(WALK.iter().flat_map(|a| WALK.iter().map(move |b| vec![*a, *b])));
+    walks.extend([vec![Walk::Lazy, Walk::Tick, Walk::Lazy], vec![Walk::Call, Walk::Read, Walk::Call], vec![Walk::Lazy, Walk::Call, Walk::Strict], vec![Walk::Tick, Walk::Lazy, Walk::Call]]);
+    let mut w = Walker::start();
+    let mut kept = Kept::default();
+    for walk in &walks {
+        for stop in [Stop::Kill, Stop::Clean] {
+            let at = format!("{walk:?} then {stop:?}");
+            for (i, step) in walk.iter().enumerate() {
+                let at = format!("{at}, step {i} ({step:?})");
+                let seq = w.keeper_next_seq();
+                let call = |slug: &str, path: &str| {
+                    let (status, body, _) = data_call(&w.state, slug, "POST", path, "");
+                    assert_eq!(status, 200, "{at}: {body}");
+                    body
+                };
+                match step {
+                    Walk::Lazy => {
+                        kept.live += 1.0;
+                        assert_eq!(call("keeper", "/lazy"), format!("{}", kept.live), "{at}");
+                        kept.pending.push((seq, kept.live, true));
+                    }
+                    Walk::Call => {
+                        kept.live += 1.0;
+                        assert_eq!(call("caller", "/call"), format!("{}", kept.live), "{at}");
+                        kept.pending.push((seq, kept.live, false));
+                    }
+                    Walk::Strict => {
+                        kept.live += 1.0;
+                        assert_eq!(call("keeper", "/strict"), format!("{}", kept.live), "{at}");
+                        kept.lands();
+                        kept.disk = Some(kept.live);
+                    }
+                    Walk::Read => {
+                        assert_eq!(call("keeper", "/read"), format!("{}", kept.live), "{at}");
+                        kept.lands();
+                    }
+                    Walk::Tick => {
+                        crate::recorder::sync_logs(&w.state.deployments).unwrap();
+                        kept.lands();
+                    }
+                }
+                assert_eq!(head_state(&w.state, &w.state.store, "keeper").map(|s| s["n"]), kept.disk, "{at}: the keeper's head on disk");
+                let delivered = kept.delivered.clone();
+                eventually(&format!("{at}: what was let go delivered"), || w.delivered().len() >= delivered.len());
+            }
+            w.start_again(stop);
+            match stop {
+                Stop::Kill => {
+                    let lost: Vec<u64> = kept.pending.drain(..).map(|(seq, ..)| seq).collect();
+                    if !lost.is_empty() {
+                        kept.lost.push(lost);
+                    }
+                    kept.live = kept.disk.unwrap_or(0.0);
+                }
+                Stop::Clean => kept.lands(),
+            }
+            assert_eq!(head_state(&w.state, &w.state.store, "keeper").map(|s| s["n"]), kept.disk, "{at}: the state loaded");
+            assert_eq!(lost_said(&w.state, "keeper"), kept.lost, "{at}: the runs said lost");
+            assert_eq!(w.packs(), kept.packs, "{at}: the packs kept");
+            std::thread::sleep(Duration::from_millis(150));
+            assert_eq!(w.delivered(), kept.delivered, "{at}: the messages sent");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// **Guards:** the head a lazy run left held (`StateCell::hold_head`): listed for the sweep to spare
+/// while held (`head_names`); kept when its write fails, and written by the next flush; replaced
+/// by a state put in place (`StateCell::keep`, a restore's or a session's), whose head names the
+/// commit it counted; dropped, and its file removed, when the deployment is (`retire`), and none
+/// held after. Each head written names its commit (`persist::read_head`).
+///
+/// **Why:** each is a way a head held could be lost, outlive its deployment, land over a newer
+/// state, or name values a sweep removed: a start would then load a state no run left, or refuse.
+///
+/// **If it fails:** the step named: a held head the sweep doesn't see, one dropped by a failed
+/// write, one written over a state put in place, or one a removed deployment wrote.
+#[test]
+fn a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_retire() {
+    let root = PathBuf::from(unique_temp_path("held-head"));
+    let disk = FileStore::new(root.join("store"), crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let store = SharedStore::on_disk(Box::new(disk), values);
+    let path = root.join("heads").join("a");
+    let cell = claims::StateCell::kept_at(State::new(), Some(path.clone()));
+    let (one, two) = ("11".repeat(32), "22".repeat(32));
+    let commit = || crate::persist::read_head(&path).unwrap().map(|h| (h.hex, h.commit.map(|(c, n)| (c == cell.id, n))));
+
+    cell.hold_head(&one, 1, &store).unwrap();
+    assert_eq!(cell.head_names().unwrap(), [one.clone()], "held: the sweep spares it");
+    assert_eq!(commit(), None, "held, not written");
+
+    // Its write fails (where the file goes is a folder): it stays held, and the next flush writes it.
+    std::fs::create_dir_all(path.join("in-the-way")).unwrap();
+    assert!(cell.flush_head().is_err(), "the write failed");
+    std::fs::remove_dir_all(&path).unwrap();
+    cell.flush_head().unwrap();
+    assert_eq!(commit(), Some((one.clone(), Some((true, 1)))), "kept through the failure, written with its commit");
+
+    // A state put in place replaces the one held.
+    cell.hold_head(&two, 2, &store).unwrap();
+    let mut put = State::new();
+    put.insert("restored".into(), Value::Number(1.0)).unwrap();
+    {
+        let _live = cell.state.lock().unwrap();
+        cell.keep(&put, &store);
+    }
+    let kept = crate::restore::snapshot_hash(&put).unwrap();
+    assert_eq!(commit(), Some((kept.clone(), Some((true, 1)))), "the state put in place, its commit counted");
+    cell.flush_head().unwrap();
+    assert_eq!(commit(), Some((kept, Some((true, 1)))), "the head held before it isn't written after it");
+
+    // Removed: its head goes, none held is written, none is held again.
+    cell.hold_head(&two, 3, &store).unwrap();
+    cell.retire();
+    assert!(!path.exists());
+    cell.flush_head().unwrap();
+    assert!(!path.exists(), "a removed deployment's held head written");
+    assert!(cell.hold_head(&two, 4, &store).is_err());
+    drop(store);
+    let _ = std::fs::remove_dir_all(&root);
 }
