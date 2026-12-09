@@ -400,7 +400,16 @@ fn fire_one_mail(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
     let parked_any = !entry.parked.is_empty();
     // How it ended, for its count: the one rule every kind of run is counted by.
     let ended = run.counted(recorder::Ending::of(&entry));
-    if let Some(l) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
+    if let Some(mut l) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
+        // A lazy run's state and line are held a second; its message is noted seen and moved as
+        // soon as this returns, and a mailbox doesn't give it again. So they are put on disk
+        // first, as a queue's message is deleted and a feed's position moved only once its run's
+        // are (`firing::landed`): a crash then never loses a mail's run with the mail taken.
+        if waits.lazy
+            && let (Some(seq), Ok(())) = (l.seq, &l.kept)
+        {
+            l.kept = crate::firing::landed(deployments, slug, seq);
+        }
         l.said(slug);
     }
     println!("new mail [{slug}] {label}: {} effect(s) performed", run.performed.len());

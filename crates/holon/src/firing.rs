@@ -1366,6 +1366,19 @@ pub(crate) fn log_run(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &
     Some(Logged { seq: Some(seq), kept, unsent })
 }
 
+/// Put a run's line (`seq`) on disk with the state it left: its deployment's held head written
+/// (claims.rs's `Head`), then its log synced through it. For a lazy run whose trigger is taken as
+/// soon as the run returns and isn't given again (a mail moved out of its folder: inbox.rs), so a
+/// crash doesn't lose the run with its trigger gone. What it spooled is let go at the next sync.
+pub(crate) fn landed(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, seq: u64) -> Result<(), String> {
+    let (log, state) = {
+        let table = deployments.lock().unwrap();
+        let Some(dep) = table.get(slug) else { return Ok(()) };
+        (Arc::clone(&dep.log), dep.state.clone())
+    };
+    state.as_ref().map_or(Ok(()), |s| s.flush_head()).and_then(|()| log.sync_through(seq))
+}
+
 /// The tally a request that ran nothing is counted in (no route took it, or its body wasn't
 /// text): such a request is never logged (release audit D10). Not a route's label, which starts
 /// with its method.

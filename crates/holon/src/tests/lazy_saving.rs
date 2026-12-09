@@ -306,3 +306,40 @@ fn a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs() 
     assert_eq!(head_state(&state, &state.store, &slug), counts(&[("n", 3.0)]));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** a lazy mail handler's run has its state and its line on disk before it returns
+/// (inbox.rs, `firing::landed`), as the mailbox takes the message (noted seen, moved to its done
+/// folder) as soon as it does, and never gives it again; a lazy route's waits for the sync.
+///
+/// **Why:** a queue's message is deleted and a feed's position moved only once their run's line
+/// and state are down; a mail moved before them would be lost with its run's state by a crash,
+/// never run again.
+///
+/// **If it fails:** a lazy mail run's head isn't written, or its line isn't synced, when the look
+/// goes on to move its message.
+#[test]
+fn a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken() {
+    let dir = std::env::temp_dir().join(format!("holon-lazy-mail-{}-{}", std::process::id(), rand::random::<u32>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let imap = imap::stand_in::start("remit", "s3cret", true);
+    let env = dir.join(".env");
+    std::fs::write(&env, format!("HOLON_SECRET_REMIT_IMAP=imap://remit:s3cret@127.0.0.1:{}\n", imap.port)).unwrap();
+    let disk = FileStore::new(dir.join("store"), crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let mut state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&dir.join("deployments.json").to_string_lossy()));
+    let sources = secret_sources::Sources::new(Some(env.clone())).unwrap();
+    state.folders = Arc::new(folders::Folders::memory().with_mails(mails::Mails::memory().with_sources(sources)));
+    let bind = serde_json::json!({ "name": "remit", "imap": "env:HOLON_SECRET_REMIT_IMAP", "verdict_from": "mx.acme.com" });
+    assert_eq!(route(&state, &req("POST", "/admin/mails", serde_json::to_vec(&bind).unwrap())).status_code, 200);
+    let text = "import { flow, on } from \"holon\"\nimport state from \"state\"\nimport remit from \"mail:remit\"\n\nflow(\"lazy-mail\", {})\n\non.mail(\n  remit,\n  (m) => {\n    state.n = (state.n ?? 0) + 1\n  },\n  { log: \"lazy\" },\n)\n";
+    let slug = deploy_plain_text(&state, text);
+    let message = |n: u32| holon_core::parse_json(&serde_json::json!({ "from": "a@acme.com", "name": "A", "to": ["ops@acme.com"], "cc": [], "subject": "s", "date": 0, "message_id": format!("<{n}@acme.com>"), "text": "hi", "attachments": [], "authenticated": true, "verdict": "pass" }).to_string()).unwrap();
+    for n in 1..=2 {
+        assert!(inbox::fire_for_test(&state.store, &state.deployments, &state.deployments_path, &slug, "remit", message(n)));
+        // No sync between: what the look finds once the run returns.
+        assert_eq!(head_state(&state, &state.store, &slug), counts(&[("n", n as f64)]), "mail {n}: its state is on disk");
+        let log = Arc::clone(&state.deployments.lock().unwrap()[&slug].log);
+        assert_eq!(log.synced(), log.next_seq(), "mail {n}: its line is synced");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

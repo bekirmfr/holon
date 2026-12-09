@@ -236,7 +236,10 @@ start after a stop that wasn't one finds the lazy runs whose lines it kept and w
 (`persist::lost_runs`: the lines after the head's commit that left another state; with no head,
 every line that left a state other than the empty one). One `lifecycle` event names them
 (`Event::lost`), once; the spools remove what they sent unsent, each said on the timeline, and a
-channel's kept packs leave theirs out (`Channels::from_log`).
+channel's kept packs leave theirs out (`Channels::from_log`). A lazy mail handler's run puts its
+state and line on disk before its message is noted and moved (`firing::landed`), as a queue's
+message is deleted and a feed's position moved only after its run's are: the mailbox never gives
+the message again.
 
 ## 3. Why it is this way
 
