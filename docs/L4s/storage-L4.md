@@ -41,8 +41,10 @@ server does when the disk is full, and places to send old runs before they are l
   head is held in memory, the newest winning. The sync every second (`recorder::sync_logs`)
   writes it, the journal synced first, before the deployment's log, so a head on disk never names
   a value that isn't, and a lazy run's sends wait for both. A strict run's commit syncs the journal
-  (a lazy run's values with its own) and writes every head held before it answers: a strict run
-  never stands on a lazy one's writes. A sweep spares what a held head names; a removal drops it.
+  and writes its own deployment's head (one that changed nothing writes the head held for it), so
+  it never stands on a lazy run's writes of its own flow; it writes no other deployment's. That
+  the journal's sync also covers values lazy runs put before it is a side effect, not a promise.
+  A sweep spares what a held head names; a removal drops it.
   Files in bound folders, databases and the mail and queue spools are not saved lazily.
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses

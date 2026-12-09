@@ -10,7 +10,7 @@
 //               read, what is called so often it would only fill the log. A person approves it
 //               at deploy, "keep runs of GET /health out of its log, failed or not".
 // A handler that writes may be either: what it did is then as recorded as it says. A strict run
-// never stands on a lazy one's writes: before it answers, what lazy runs saved is on disk too.
+// is strict for its own flow: before it answers, what lazy runs of this flow saved is on disk too.
 //
 // Try it: deploy it (holon deploy status-board.holon.ts, approving what it asks), then
 //   curl http://127.0.0.1:8170/health                                       "ok", counted

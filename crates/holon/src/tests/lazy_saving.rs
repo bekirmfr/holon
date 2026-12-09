@@ -1,8 +1,9 @@
 //! A handler marked `log: "lazy"` saves its state lazily (claims.rs's `Head`, firing.rs's
 //! `keep_state`): its values put and not synced, its state head held, both written within a second
-//! (recorder.rs's `sync_logs`) or by the next strict run. A strict run keeps today's promise, and
-//! never stands on a lazy one's writes (the owner's rule, 2026-12-09): whatever a strict run could
-//! have begun from is on disk before it answers.
+//! (recorder.rs's `sync_logs`) or by the next strict run of its deployment. A strict run keeps
+//! today's promise for its own writes, and never stands on a lazy one's writes of its deployment
+//! (the owner's rule, 2026-12-09): the state it began from is on disk before it answers. It writes
+//! no other deployment's: a strict route doesn't make a lazy one it calls strict.
 //!
 //! A crash is modelled as a power loss: every value file written since the store was last settled
 //! is gone (written unsynced, it may be), and only what a sync made durable is left (the journal's
@@ -47,21 +48,22 @@ enum Step {
 const STEPS: [Step; 5] = [Step::Lazy(0), Step::Lazy(1), Step::Strict, Step::Read, Step::Tick];
 
 /// **Guards:** what a state head on disk names is on disk, whatever runs, lazy and strict, came
-/// before a power loss; a strict run never stands on a lazy one's writes: once a strict run
-/// returns (`keep_state`), every state's head on disk is the newest it was left, of its own
-/// deployment and of every other on the store (`claims::Held::flush`), and its values are synced
-/// (the journal's commit covers a lazy run's records too); a lazy run's head isn't written until
-/// the sync every second or a strict run (`StateCell::hold_head`); a head a lazy run left held never
-/// lands over a newer one a strict run wrote (`Head::write_now` drops it); and the sync writes a
-/// held head only after the values it names are synced (`Head::flush_held`: `end_batch` first).
-/// Every sequence of up to three steps of lazy and strict runs on two states and the sync.
+/// before a power loss; a strict run never stands on a lazy one's writes of its own deployment:
+/// once a strict run returns (`keep_state`), its deployment's head on disk is the newest it was
+/// left, and its values are synced; it writes no other deployment's head (a strict route is strict
+/// for its own writes only, the owner's rule); a lazy run's head isn't written until the sync
+/// every second or a strict run of its deployment (`StateCell::hold_head`); a head a lazy run left
+/// held never lands over a newer one a strict run wrote (`Head::write_now` drops it); and the sync
+/// writes a held head only after the values it names are synced (`Head::flush_held`: `end_batch`
+/// first). Every sequence of up to three steps of lazy and strict runs on two states and the sync.
 ///
 /// **Why:** the owner's decision of 2026-12-09: a lazy handler's state reaches the disk within a
 /// second of its answer, as its line does, so a crash may lose that second; a strict one's is on
 /// disk before it answers, and nothing it stands on may be lost after.
 ///
-/// **If it fails:** a strict run answered before what it began from was on disk (the barrier or
-/// the journal's sync was missed), a held head was written over a newer one, a head was written
+/// **If it fails:** a strict run answered before what it began from was on disk (its own held head
+/// or the journal's sync was missed), a strict run wrote another deployment's held head (it would
+/// wait on that deployment's writes), a held head was written over a newer one, a head was written
 /// before its values, or a lazy run's head was written at once. After a crash such a server
 /// refuses to start that flow (its head names values the store doesn't have) or starts it from
 /// an older state than a strict run answered from.
@@ -112,8 +114,8 @@ fn a_strict_run_never_stands_on_a_lazy_ones_writes() {
             let hex = run.state_after.clone().unwrap();
             left.insert(hex.clone(), live[cell].clone());
             if !lazy {
-                // Its own head, and every head held before it.
-                on_disk = [0, 1].map(|c| (!live[c].is_empty()).then(|| crate::restore::snapshot_hash(&live[c]).unwrap()));
+                // Its own head (written, or the one held flushed), and no other deployment's.
+                on_disk[cell] = (!live[cell].is_empty()).then(|| crate::restore::snapshot_hash(&live[cell]).unwrap());
             }
             for (c, head) in heads.iter().enumerate() {
                 let there = crate::persist::read_state_head(head).unwrap();

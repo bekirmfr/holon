@@ -82,7 +82,7 @@ mod only;
 mod sweep_start;
 /// One deployment's damaged files hold it, and no other.
 mod held;
-/// A lazy handler's state reaches the disk within a second; a strict run never stands on it.
+/// A lazy handler's state reaches the disk within a second; a strict run of its flow never stands on it.
 mod lazy_saving;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.

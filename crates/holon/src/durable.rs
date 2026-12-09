@@ -177,8 +177,8 @@ pub(crate) struct RunWaits {
     /// (docs/L4s/request-path-L4.md §4.5 a).
     pub(crate) unrecorded: bool,
     /// Its run saves lazily (its handler is marked `log: "lazy"`): its values aren't synced and its
-    /// state head is held, both written within a second or by the next strict run's commit
-    /// (firing.rs's `keep_state`). False, strict, unless whoever starts it says so
+    /// state head is held, both written within a second or by the next strict run of its
+    /// deployment (firing.rs's `keep_state`). False, strict, unless whoever starts it says so
     /// (`recorded_at`): a run started where no one decided saves as strictly as ever.
     pub(crate) lazy: bool,
     /// Who started the run, signed in: a control-plane call's caller, or an action's; for a run a

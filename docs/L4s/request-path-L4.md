@@ -608,9 +608,11 @@ lose the newest lines**, and that has two consequences:
   - **A lazy run's state rides on the same sync** (2026-12-09). A lazy run's values aren't synced
     at its commit and its state head is held (`claims::Head`); before each deployment's log is
     synced, `sync_logs` syncs the store's journal and writes the head held, and lets go only the
-    sends of lines pushed before it did. A strict run writes every head held, after one sync of
-    the journal, before it answers, and its own log sync writes its deployment's first, so it never
-    stands on a lazy run's writes. A crash may lose a lazy run's last second of state as of its line.
+    sends of lines pushed before it did. A strict run writes only its own deployment's: its own
+    head replaces the one held, one that changed nothing writes the one held, and its log sync
+    writes it first, so it never stands on a lazy run's writes of its own flow. It writes no other
+    deployment's (main's strict side, unchanged). A crash may lose a lazy run's last second of
+    state as of its line.
 
   *Considered and rejected: writing the log in the background,* answering first and appending later
   from a queue:

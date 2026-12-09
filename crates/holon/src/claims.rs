@@ -51,11 +51,11 @@ pub(crate) struct StateCell {
 /// held here (`hold`), the newest winning, not written. What writes it (`flush`) first syncs the
 /// store's journal, so a head on disk never names a value that isn't: the server's sync every
 /// second (recorder.rs's `sync_logs`, before the deployment's log, so a lazy run's line and the
-/// sends that wait for it never reach the disk or the world before its state), a strict run's log
-/// sync, and a strict run's commit, which writes every head held (`Held::flush`): a strict run
-/// never stands on a lazy one's writes. A strict run's own head (`write_now`) replaces the one
-/// held. Every write of the file is made under `held`'s lock, so an older head never lands over a
-/// newer one.
+/// sends that wait for it never reach the disk or the world before its state), and a strict run of
+/// the same deployment (its log sync, or its commit when it changed nothing: it stands on the
+/// state held). A strict run's own head (`write_now`) replaces the one held. A strict run of
+/// another deployment writes none of it: a strict route is strict for its own writes only. Every
+/// write of the file is made under `held`'s lock, so an older head never lands over a newer one.
 pub(crate) struct Head {
     path: std::path::PathBuf,
     held: Mutex<HeldHead>,
@@ -67,34 +67,6 @@ struct HeldHead {
     pending: Option<(String, SharedStore)>,
     /// Its deployment was removed ([`StateCell::retire`]): no head is written for it again.
     retired: bool,
-    /// It is in its store's list of heads held (`Held`): put there once, whatever is held after.
-    listed: bool,
-}
-
-/// The heads lazy runs left that aren't written yet, of every deployment of one store: what a
-/// strict run's commit writes before it answers (`Head` says why).
-#[derive(Default)]
-pub(crate) struct Held(Mutex<Vec<Arc<Head>>>);
-
-impl Held {
-    /// Write every head held (each after the store's journal is synced): none is left once a
-    /// strict run's commit returns. One that fails stays held, for the next to try; the first
-    /// failure is answered.
-    pub(crate) fn flush(&self) -> Result<(), String> {
-        let taken = std::mem::take(&mut *self.0.lock().unwrap());
-        let mut failed = None;
-        for head in taken {
-            let mut held = head.held.lock().unwrap();
-            held.listed = false;
-            if let Err(e) = head.flush_held(&mut held) {
-                held.listed = true;
-                drop(held);
-                self.0.lock().unwrap().push(head);
-                failed.get_or_insert(e);
-            }
-        }
-        failed.map_or(Ok(()), Err)
-    }
 }
 
 /// Write the head file: whole and synced (`write_private`) before this returns.
@@ -120,16 +92,12 @@ impl Head {
 
     /// Hold `hex`, a lazy run's, to be written by the next flush (its values in `store`, not yet
     /// synced): newer than any held, which it replaces.
-    fn hold(self: &Arc<Self>, hex: &str, store: &SharedStore) -> Result<(), String> {
+    fn hold(&self, hex: &str, store: &SharedStore) -> Result<(), String> {
         let mut held = self.held.lock().unwrap();
         if held.retired {
             return Err("its deployment was removed as it ran".into());
         }
         held.pending = Some((hex.to_string(), store.clone()));
-        if !held.listed {
-            held.listed = true;
-            store.6.0.lock().unwrap().push(Arc::clone(self));
-        }
         Ok(())
     }
 
@@ -199,8 +167,8 @@ impl StateCell {
     }
 
     /// Hold the snapshot `hex` as the head a lazy run left (its values put in `store`, not yet
-    /// synced): written within a second, or sooner by a strict run ([`Head`]). The state's lock is
-    /// held, as for `write_head`.
+    /// synced): written within a second, or sooner by a strict run of its deployment ([`Head`]).
+    /// The state's lock is held, as for `write_head`.
     pub(crate) fn hold_head(&self, hex: &str, store: &SharedStore) -> Result<(), String> {
         self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, store))
     }

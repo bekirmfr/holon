@@ -874,8 +874,9 @@ would only fill the log. `"lazy"` is for a handler that must answer fast, where 
 second of records and state writes to a crash is fine: a crash then may lose what a lazy run wrote
 to its state and collections in its last second (the flow starts again from the state before), not
 its files in bound folders or its database rows, which are written as a strict run's are. A strict
-run never stands on a lazy one's writes: before it answers, every state a lazy run saved before
-it is on disk too. An unrecorded handler saves its state as a strict one does. A handler that
+handler is strict for its own writes: before it answers, its flow's state is on disk, what a lazy
+run of the same flow saved before it included. It doesn't make a lazy route or action of another
+flow that it calls strict. An unrecorded handler saves its state as a strict one does. A handler that
 writes, calls out or waits may say either,
 and is what it says: an unrecorded one's writes, calls and messages are in no run, and a crash
 may lose a lazy one's last second. `holon verify` leaves the state they may have moved unchecked

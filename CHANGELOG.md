@@ -72,8 +72,9 @@
   a second: a crash in that second may lose the state a lazy run saved, as well as its record, and
   the flow starts again from the state before it. Its mail, queue and channel sends still go out
   only once both its state and its record are on disk. A strict handler, the default, and an
-  unrecorded one save as before, and a strict run never stands on a lazy one's writes: before a
-  strict run answers, every state a lazy run saved before it is on disk too. Files in bound
+  unrecorded one save as before. A strict handler is strict for its own writes: before it answers,
+  its flow's state is on disk, a lazy run's of the same flow that it began from included. It does
+  not make a lazy route or action of another flow that it calls strict. Files in bound
   folders and database rows are written as before. Who notices: flows with lazy handlers that
   write, which now answer without waiting for the disk.
 

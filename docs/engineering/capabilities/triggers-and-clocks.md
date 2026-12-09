@@ -228,8 +228,10 @@ syncs the same way but has no one to answer.
 The state a run saves goes with its level (`RunWaits::recorded_at`, decided wherever a run is
 started; strict when nothing decided). A lazy run's values aren't synced and its state head is held
 (`claims::Head`), written by `sync_logs` before its log, the journal synced first, or by the next
-strict run: a strict run syncs the journal and writes every head held before it answers, so it
-never stands on a lazy one's writes. An unrecorded run saves as a strict one does.
+strict run of its deployment: a strict run writes its own head (one that changed nothing writes the
+one held), so it never stands on a lazy run's writes of its own flow. It writes no other
+deployment's: a strict route calling a lazy action of another flow doesn't make it strict. An
+unrecorded run saves as a strict one does.
 
 ## 3. Why it is this way
 

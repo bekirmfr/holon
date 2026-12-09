@@ -769,8 +769,8 @@ reference](../language/reference.md#clocks-files-and-actions)): its runs' entrie
 before the answer and synced within a second, as the deployment's events are, so a power loss can
 lose the last second of them, never more (a stop syncs them first: [Stopping it](#stopping-it)).
 The state a lazy run saved is kept the same way, on disk within a second, before its entry is
-synced and before what it sends goes out; a strict run's answer waits until every state a lazy
-run saved before it is on disk. A run
+synced and before what it sends goes out; a strict run's answer waits until its own flow's state
+is on disk, not another flow's. A run
 whose entry couldn't be written or synced is answered with a 500: it ran, but isn't known to be
 on record. The next entry written says which runs before it weren't, so `holon verify` reads them
 as lost, not as the log changed.

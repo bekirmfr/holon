@@ -748,11 +748,14 @@ fn count_commit(cell: &claims::StateCell, run: &mut FiredRun) {
 ///
 /// How, by its level (`lazy`: its handler is marked `log: "lazy"`, as its log line is kept,
 /// `RunWaits::recorded_at`). A strict run's values are kept on disk with one sync (the store's
-/// journal: every value put before it too, a lazy run's among them), then its head is written;
-/// then every head a lazy run left held is written (claims.rs's `Head`), so a strict run never
-/// stands on a lazy one's writes: once it answers, every state it could have begun from is on
-/// disk. A lazy run's values are put, not synced, and its head held, all written within a second
-/// (recorder.rs's `sync_logs`) or by the next strict run, whichever is first.
+/// journal), then its head is written, which replaces a head a lazy run of its deployment left
+/// held. One that changed nothing writes the head a lazy run of its deployment left held, if one
+/// is (claims.rs's `Head`): it began from that state, so it never answers on a state of its own
+/// deployment that isn't on disk. It writes no other deployment's: a strict run is strict for its
+/// own writes, and doesn't make a lazy route it called strict. (The journal's sync also covers
+/// values lazy runs put before it; a side effect, not a promise.) A lazy run's values are put, not
+/// synced, and its head held, all written within a second (recorder.rs's `sync_logs`) or by the
+/// next strict run of its deployment, whichever is first.
 pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &State, store: &SharedStore, lazy: bool) {
     let changed = run.start_state.as_ref().is_some_and(|start| changed_from(start, live));
     // Its values (the run's commit's, and the snapshot's) are put as a run's, then, for a strict
@@ -762,12 +765,13 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
     match saved {
         Ok(hex) => {
             let head = match (changed, lazy) {
-                (false, _) => Ok(()),
-                (true, false) => cell.write_head(&hex),
-                (true, true) => cell.hold_head(&hex, &batch),
+                (false, false) => cell.flush_head().map_err(|e| format!("the state it began from, a lazy run's: {e}")),
+                (false, true) => Ok(()),
+                (true, false) => cell.write_head(&hex).map_err(|e| format!("the state it left: {e}")),
+                (true, true) => cell.hold_head(&hex, &batch).map_err(|e| format!("the state it left: {e}")),
             };
             if let Err(e) = head {
-                not_all_written(run, vec![(Unwritten::State, format!("the state it left: {e}"))]);
+                not_all_written(run, vec![(Unwritten::State, e)]);
             }
             run.state_after = Some(hex);
         }
@@ -778,9 +782,6 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
             }
             run.state_after = crate::restore::snapshot_hash(live).ok();
         }
-    }
-    if !lazy && let Err(e) = store.flush_held_heads() {
-        not_all_written(run, vec![(Unwritten::State, format!("a state a lazy run left before it wasn't kept: {e}"))]);
     }
 }
 
