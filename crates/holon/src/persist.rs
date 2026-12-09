@@ -638,11 +638,12 @@ fn secrets_not_opened(failing: &crate::at_rest::Failing, what: &str, file: &std:
 }
 
 /// What a start that `e` ends says, and the line after it, if there is one: the one place the
-/// advice is picked, by the kind `e` carries, never its words. A file whole under a key the key
-/// file doesn't have is the key file's to mend, whichever file it is: it is never said to be
-/// fixed or moved aside, which would lose what it holds (every account, every secret). That
-/// refusal, and one for what the server holds for all its flows (`Unread::whole`), opens with
-/// "The server did not start:" and says what to do: no line follows it.
+/// advice is picked, by the kind `e` carries, never its words. Secrets in a file that opened, any
+/// of which don't, first: every one named, with the way out ([`secrets_not_opened`]). A file
+/// whole under a key the key file doesn't have is the key file's to mend, whichever file it is:
+/// it is never said to be fixed or moved aside, which would lose what it holds (every account,
+/// every secret). Those refusals, and one for what the server holds for all its flows
+/// (`Unread::whole`), open with "The server did not start:" and say what to do: no line follows.
 pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, Option<&'static str>) {
     if let (Some((what, file)), Some(failing)) = (e.in_file(), e.secrets.as_deref()) {
         return (secrets_not_opened(failing, what, file), None);

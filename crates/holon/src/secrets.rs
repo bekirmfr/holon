@@ -401,7 +401,8 @@ fn open_kept(keys: &Keyring, owner: &str, name: &str, v: &Stored) -> Result<Zero
 /// How a person removes `owner`'s secret `name` from the secrets file at `secrets`, in the data
 /// folder `data`, with the server stopped ([`remove_stopped`]), its root where `root` says when
 /// that isn't where it would be looked for: the one place the command is spelled. A start
-/// refused for a value of it that doesn't open says it (persist.rs), and `holon secret` takes it.
+/// refused for a value of it, or a record kept for checking runs against one, that doesn't open
+/// says it (persist.rs), and `holon secret` takes it.
 pub(crate) fn remove_stopped_command(owner: &str, name: &str, data: &Path, secrets: &Path, root: Option<&str>) -> String {
     let quoted = |s: String| if s.contains(char::is_whitespace) { format!("\"{s}\"") } else { s };
     let mut command = if owner == SERVER { format!("holon secret unbind {name}") } else { format!("holon secret remove {owner} {name}") };
@@ -714,8 +715,8 @@ impl SecretStore {
         Ok(store)
     }
 
-    /// [`SecretStore::read`], no value opened: for what mends a file one of whose values doesn't
-    /// open ([`remove_stopped`]).
+    /// [`SecretStore::read`], no value opened: for what mends a file one of whose values, or of
+    /// whose records kept for checking runs, doesn't open ([`remove_stopped`]).
     fn read_as_written(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
         if path == ":memory:" {
             return Ok(SecretStore { keys, ..SecretStore::memory() });

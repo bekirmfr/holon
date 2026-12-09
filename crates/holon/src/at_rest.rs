@@ -1739,15 +1739,14 @@ fn unreadable_of(e: std::io::Error) -> Unreadable {
     e.get_ref().and_then(|inner| inner.downcast_ref::<Unreadable>()).cloned().unwrap_or_else(|| Unreadable::Damaged(format!("it can't be read: {e}")))
 }
 
-/// The file at `path`, sealed for `role`, opened: `Ok(None)` if there is none. A file that
-/// doesn't open says why in holon's own words ([`Unreadable`]: not sealed, sealed for another
-/// role, its key gone), never where: the path goes to stderr (audit R87).
-/// Why a file or a value of the server's wasn't read: what whoever asked is told, and whether it
-/// is whole under a key the keys don't have. That is a kind, for what decides what a person does
-/// about it (put back the key file, never move the file away): never read back out of the words.
+/// Why a file or a value of the server's wasn't read: what whoever asked is told, and its kind,
+/// for what decides what a person does about it (put back the key file, never move the file
+/// away): never read back out of the words.
 #[derive(Debug)]
 pub(crate) struct Unread {
     pub(crate) said: String,
+    /// Whether it is under a key the keys don't have: the file whole, or, for a file that opened
+    /// with secrets in it that don't ([`Unread::secrets`]), every one of those.
     pub(crate) key_missing: bool,
     /// The file that didn't open, and the role it is sealed for: which of the server's own it
     /// is ([`OWN_FILES`]). None for what isn't a file read here (a value of the store's).
@@ -1849,6 +1848,9 @@ impl From<&str> for Unread {
     }
 }
 
+/// The file at `path`, sealed for `role`, opened: `Ok(None)` if there is none. A file that
+/// doesn't open says why in holon's own words ([`Unreadable`]: not sealed, sealed for another
+/// role, its key gone), never where: the path goes to stderr (audit R87).
 /// It says which kind of failure it was ([`Unread`]), beside the words.
 pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
     match disk::read(path) {
