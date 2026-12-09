@@ -4912,7 +4912,7 @@ fn unloadable_records_are_an_error_and_state_always_survives_a_restart() {
         assert!(loaded.len() == 1 && loaded.values().all(|dep| dep.held.is_some()), "must hold, not skip");
         assert_eq!(std::fs::read(&path).unwrap(), on_disk, "file left as it was");
         let kept: serde_json::Value = serde_json::from_str(contents).unwrap();
-        persist_deployments(&Place::parse(&path), &Mutex::new(loaded)).unwrap();
+        persist_deployments(&Place::parse(&path), &Mutex::new(loaded), None).unwrap();
         let saved: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(Path::new(&path), crate::at_rest::role::DEPLOYMENTS)).unwrap();
         assert_eq!(saved, kept, "a save writes its record back as it was");
     }
@@ -20053,7 +20053,7 @@ fn an_unrecorded_run_leaves_no_entry_failed_or_not_and_is_counted() {
         levels
     };
     assert_eq!(levels(&state), ["GET /broken unrecorded", "GET /health unrecorded", "POST /notes strict"]);
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     let kept: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(state.deployments_path.at().unwrap(), crate::at_rest::role::DEPLOYMENTS)).unwrap();
     let record = kept.as_array().unwrap().iter().find(|r| r["slug"] == slug.as_str()).unwrap();
     assert_eq!(record["tallies"]["GET /health"]["runs"], 3, "{record}");
@@ -20253,7 +20253,7 @@ route.post("/b/:token", () => "ok", { resumes: "b" })
     };
     let waiting = || state.deployments.lock().unwrap()[&slug].parked.clone();
     let part = |run_id: &str| waiting()[run_id].sealed_part.clone().expect("sealed as it parked");
-    let save = || persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    let save = || persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     let on_disk = |run_id: &str| -> serde_json::Value {
         let kept: serde_json::Value = serde_json::from_str(&crate::at_rest::opened(state.deployments_path.at().unwrap(), crate::at_rest::role::DEPLOYMENTS)).unwrap();
         let record = kept.as_array().unwrap().iter().find(|r| r["slug"] == slug.as_str()).unwrap().clone();
@@ -20587,7 +20587,7 @@ fn a_run_writes_only_its_state_head_and_only_when_it_changed_the_state() {
     assert_ne!(head(&counter).as_deref(), Some(first.as_str()), "a write keeps its new head");
     assert_eq!(file(), deployed, "and no run rewrote the deployments file");
     assert_eq!(counted(&counter), (5, 0), "the runs are counted in memory");
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     assert_eq!(counted(&counter), (5, 5), "and kept with the next write of the file");
 
     call(&same, "POST", "/k");

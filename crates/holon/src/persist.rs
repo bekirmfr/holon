@@ -24,7 +24,7 @@ use crate::*;
 ///
 /// How it went is noted for the admin's warnings and `/health` (failing.rs): a write that fails,
 /// or a waiting run left out, until a write keeps everything.
-pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<String, Deployment>>) -> Result<(), String> {
+pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<String, Deployment>>, own: Option<&str>) -> Result<(), String> {
     static PERSIST: Mutex<()> = Mutex::new(());
     let place = path;
     let Some(path) = path.at() else { return Ok(()) };
@@ -39,14 +39,21 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     // its head is no business of another's save (a strict handler answers for its own deployment
     // only). Taken again until none is due under the same lock the records are made under, so a
     // record that changed meanwhile is never written past its head.
+    //
+    // And a save never waits on, nor fails for, another deployment's state (review R2): the head
+    // of `own`, the deployment the save is for, is waited for and its failure fails the save; any
+    // other's is written only if its head is free now and goes down, else that deployment's record
+    // is written as the last save that went through wrote it (`Deployment::saved_record`, a state
+    // on disk then), its new one left for a later save, and the admin warned.
     let mut flushed: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+    let mut as_saved: BTreeMap<String, String> = BTreeMap::new();
     let mut names: Vec<(String, [u8; 32])>;
     let mut table = loop {
         let table = deployments.lock().unwrap();
         names = table.iter().filter(|(_, d)| d.held.is_none()).map(|(slug, d)| (slug.clone(), names_states(d))).collect();
         let due: Vec<(String, Option<Arc<claims::StateCell>>, [u8; 32])> = names
             .iter()
-            .filter(|(slug, now)| table[slug].states_saved != Some(*now) && flushed.get(slug) != Some(now))
+            .filter(|(slug, now)| table[slug].states_saved != Some(*now) && flushed.get(slug) != Some(now) && !as_saved.contains_key(slug))
             .map(|(slug, now)| (slug.clone(), table[slug].state.clone(), *now))
             .collect();
         if due.is_empty() {
@@ -54,23 +61,37 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         }
         drop(table);
         for (slug, cell, now) in due {
-            if let Some(Err(e)) = cell.map(|c| c.flush_head()) {
+            let own = own == Some(slug.as_str());
+            if let Some(Err(e)) = cell.map(|c| c.flush_head_waiting(own)) {
                 let why = format!("{slug:?}'s state, which a lazy run changed, couldn't be put on disk before its record names it: {e}");
-                return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
+                if own {
+                    return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
+                }
+                as_saved.insert(slug, why);
+                continue;
             }
             flushed.insert(slug, now);
         }
     };
-    let records: Vec<Kept> = table
+    let records = table
         .iter_mut()
         // One being removed (`Held::removing`) is in the table still, and not in the file.
         .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
         .map(|(slug, dep)| {
             // One held: its record as the file had it, whatever of it this server reads.
             if let Some(held) = &dep.held {
-                return Kept::AsRead(held.record.clone());
+                return Some(Kept::AsRead(held.record.clone()));
             }
-            Kept::Record(Box::new(DeploymentRecord {
+            // One whose state can't go down now: as the last save wrote it; one never saved, left
+            // out until a save can write it.
+            if let Some(why) = as_saved.get(slug) {
+                // A head being written is a moment's wait, not a disk that fails: not warned.
+                if !why.ends_with(claims::HEAD_BUSY) {
+                    left_out.push(format!("{why}: its record is kept as last saved until it can be"));
+                }
+                return dep.saved_record.as_ref().map(|r| Kept::Saved(Arc::clone(r)));
+            }
+            Some(Kept::Record(Box::new(DeploymentRecord {
                 slug: slug.clone(),
                 unit: to_hex(&dep.unit),
                 deployed_at_epoch_seconds: dep
@@ -129,11 +150,26 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
                         })
                         .collect()
                 },
-            }))
+            })))
         })
-        .collect();
+        .flatten()
+        .map(|kept| match kept {
+            // Each written as a value, kept as its deployment's last saved once the write goes.
+            Kept::Record(record) => {
+                let slug = record.slug.clone();
+                serde_json::to_value(&*record).map(|v| (Some(slug), Arc::new(v)))
+            }
+            Kept::AsRead(v) => Ok((None, Arc::new(v))),
+            Kept::Saved(v) => Ok((None, v)),
+        })
+        .collect::<Result<Vec<_>, _>>();
     drop(table);
-    let written = match serde_json::to_vec_pretty(&records) {
+    let records = match records {
+        Ok(records) => records,
+        Err(e) => return Err(crate::failing::Failed::new(UNWRITTEN, format!("it can't be made: {e}")).said()),
+    };
+    let values: Vec<&serde_json::Value> = records.iter().map(|(_, v)| &**v).collect();
+    let written = match serde_json::to_vec_pretty(&values) {
         // Sealed under the server's keys, owner-only: it holds the flows' documents, grants and
         // what their waiting runs need. A test makes it fail where the disk would
         // (`crate::faults`).
@@ -150,9 +186,14 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     crate::failing::note(place, crate::failing::Writer::Deployments, &kept);
     if written.is_ok() {
         let mut table = deployments.lock().unwrap();
-        for (slug, now) in names {
+        for (slug, now) in names.into_iter().filter(|(slug, _)| !as_saved.contains_key(slug)) {
             if let Some(dep) = table.get_mut(&slug) {
                 dep.states_saved = Some(now);
+            }
+        }
+        for (slug, record) in records.into_iter().filter_map(|(slug, r)| Some((slug?, r))) {
+            if let Some(dep) = table.get_mut(&slug) {
+                dep.saved_record = Some(record);
             }
         }
     }
@@ -185,11 +226,11 @@ fn names_states(dep: &Deployment) -> [u8; 32] {
 
 /// A deployment's record as a save writes it: made from what the server holds of it, or, for one
 /// held ([`Held`]), as the file had it.
-#[derive(serde::Serialize)]
-#[serde(untagged)]
 enum Kept {
     Record(Box<DeploymentRecord>),
     AsRead(serde_json::Value),
+    /// As the last save that went through wrote it (`Deployment::saved_record`).
+    Saved(Arc<serde_json::Value>),
 }
 
 /// What whoever asked for a write of the deployments file is told when it fails: that, and no
@@ -619,8 +660,9 @@ pub(crate) fn load_deployments(
     }
     for (slug, raw) in slugs.into_iter().zip(records) {
         match load_one(path, file, store, policy, &slug, &raw) {
-            Ok(Some(dep)) => {
+            Ok(Some(mut dep)) => {
                 count(&Shared::ASKED, None);
+                dep.saved_record = Some(Arc::new(raw.clone()));
                 loaded.insert(slug, dep);
             }
             // Not loaded for having no handler: its unit read, its events and log not opened.
@@ -824,6 +866,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
         held: Some(Held { why, record: raw, port, removing: false }),
         states_saved: None,
+        saved_record: None,
     }
 }
 
@@ -1049,6 +1092,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 agents_deploy_at_once: record.agents_deploy_at_once,
                 held: None,
                 states_saved: None,
+                saved_record: None,
             },
         ))
     }

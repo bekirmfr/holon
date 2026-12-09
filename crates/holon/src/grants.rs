@@ -143,7 +143,7 @@ pub(crate) fn change_grant(state: &AppState, slug: &str, change: &ChangeRequest,
         recheck(dep, &caps, &policy, now);
         grant_view(dep)
     };
-    let saved = persist_deployments(&state.deployments_path, &state.deployments);
+    let saved = persist_deployments(&state.deployments_path, &state.deployments, Some(slug.as_ref()));
     sync_listeners(state);
     saved.map_err(|e| err(500, format!("{slug:?}'s grant is changed, but {e}: after a restart it is as it was before")))?;
     Ok(reply)
@@ -198,7 +198,7 @@ pub(crate) fn reload_policy(state: &AppState, _file: &crate::policy_file::Held<'
     };
     eprintln!("holon: policy reloaded from {:?}", state.policy_path);
     // Not saved, nothing is lost: a restart reads the policy again and holds each deployment to it.
-    let _ = persist_deployments(&state.deployments_path, &state.deployments);
+    let _ = persist_deployments(&state.deployments_path, &state.deployments, None);
     sync_listeners(state);
     let mut reply = permissions_view(&policy, sees_host);
     reply["attention"] = serde_json::to_value(attention).unwrap_or_default();

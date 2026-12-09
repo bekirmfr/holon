@@ -1085,6 +1085,68 @@ fn a_saved_record_never_names_a_state_the_disk_lacks_nor_waits_on_another_deploy
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a save of the deployments file never fails for another deployment's state
+/// (persist.rs's `persist_deployments`, review R2): while B's record names a state whose head
+/// can't go down, every save writes B's record as the last save that went through wrote it, and
+/// goes through for the rest (A's park, deploy and resume); B's own park is told it isn't saved;
+/// once B's disk mends, B's record is saved as it is.
+///
+/// **Why:** each save flushed every deployment whose record changed and failed if one couldn't be,
+/// so one deployment whose head couldn't be written failed every other deployment's park, deploy
+/// and decision until it mended.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_save_writes_a_deployment_whose_state_cant_go_down_as_last_saved_and_fails_only_its_own() {
+    let dir = unique_temp_path("as-saved");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let a = deploy_plain_text(&state, &parks_text(8205).replace("flow(\"parks\"", "flow(\"parks-a\""));
+    let b = deploy_plain_text(&state, &parks_text(8206).replace("flow(\"parks\"", "flow(\"parks-b\""));
+    let call = |slug: &str, path: &str| data_call(&state, slug, "POST", path, "");
+    let park = |slug: &str| {
+        let r = run_action_named(&state, slug, "w", serde_json::json!(null));
+        (r.status_code, body_json(r))
+    };
+    // How many waiting runs the file on disk keeps of `slug`.
+    let on_disk = |slug: &str| -> usize {
+        let at = state.deployments_path.at().unwrap();
+        let bytes = crate::at_rest::read_sealed(at, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+        let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        let record = records.iter().find(|r| r["slug"] == slug).unwrap_or_else(|| panic!("{slug} is in the file"));
+        record["parked"].as_array().map_or(0, Vec::len)
+    };
+
+    // B's head can't be written, and B's record changes: its park, a lazy run's state held.
+    assert_eq!(call(&b, "/inc").1, "inc 1");
+    let b_head = state_head_for(&state.deployments_path, &b).unwrap();
+    let _ = std::fs::remove_file(&b_head);
+    std::fs::create_dir_all(b_head.join("in-the-way")).unwrap();
+    let (status, reply) = park(&b);
+    assert!(status >= 500, "B's own park is told it isn't saved: {status} {reply}");
+    assert_eq!(on_disk(&b), 0, "B's record as last saved");
+
+    // A's saves go through all the same, each writing B's record as last saved.
+    assert_eq!(call(&a, "/inc").1, "inc 1");
+    let (status, reply) = park(&a);
+    assert!(status < 300, "A parks: {status} {reply}");
+    assert_eq!((on_disk(&a), on_disk(&b)), (1, 0), "A's park saved, B's record as last saved");
+    assert_eq!(deploy_plain_text(&state, &parks_text(8205).replace("flow(\"parks\"", "flow(\"parks-a\"")), a, "A deploys");
+    let run = state.deployments.lock().unwrap()[&a].parked.keys().next().cloned().unwrap();
+    assert_eq!(call(&a, &format!("/ok/{}", durable::token_for(&run, "ok"))).0, 200, "A resumes");
+    eventually("A's waiting run goes on", || state.deployments.lock().unwrap()[&a].parked.is_empty());
+    eventually("A's resume saved", || on_disk(&a) == 0);
+    assert_eq!(on_disk(&b), 0, "B's record as last saved");
+
+    // B's disk mends: the next save writes B's record as it is.
+    std::fs::remove_dir_all(&b_head).unwrap();
+    let (status, reply) = park(&a);
+    assert!(status < 300, "A parks again: {status} {reply}");
+    assert_eq!(on_disk(&b), state.deployments.lock().unwrap()[&b].parked.len(), "B's record saved as it is");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** every try to put a deployment's state on disk says how it went, in one place
 /// (claims.rs's `tried`): a strict run's sync of its values that fails sets the condition its
 /// lazy runs save strictly under, as a held head's write does; and the server's sync tries again

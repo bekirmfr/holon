@@ -1399,7 +1399,7 @@ pub(crate) fn resume_parked(
         }
     };
     going_on(Some(name));
-    if let Err(e) = persist_deployments(deployments_path, deployments) {
+    if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug.as_ref())) {
         going_on(None);
         return Err(format!("{NOT_SAVED_GOING_ON}, so it waits on: {e}"));
     }
@@ -1469,7 +1469,7 @@ pub(crate) fn resume_parked(
             }
         }
     }
-    let saved = persist_deployments(deployments_path, deployments);
+    let saved = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
     match (run.error.or(not_kept), saved) {
         (Some(e), _) => Err(e),
         (None, Err(e)) => Err(format!("{WENT_ON_UNSAVED} {e}")),
@@ -1623,7 +1623,7 @@ fn end_unresumable(deployments: &Mutex<BTreeMap<String, Deployment>>, deployment
     if let Some(l) = log_run(deployments, slug, entry, Redactor::tokens(&run.tokens), declared) {
         l.said(slug);
     }
-    let _ = persist_deployments(deployments_path, deployments);
+    let _ = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
 }
 
 /// `GET /deployments/<slug>/runs` — the runs waiting in it, without their tokens; each approval
@@ -1946,7 +1946,7 @@ pub(crate) fn handle_post_decide(state: &AppState, slug: &str, run_id: &str, cal
         Err((code, why)) => err(code, why),
         Ok(Outcome::Waits { slot, slots }) => {
             recorded(state, slot);
-            if let Err(e) = persist_deployments(path, deployments) {
+            if let Err(e) = persist_deployments(path, deployments, Some(slug.as_ref())) {
                 return err(500, format!("your decision is taken, but {e}: after a restart it isn't"));
             }
             Response::json(&reply(slot, &slots, "waiting"))
@@ -1960,7 +1960,7 @@ pub(crate) fn handle_post_decide(state: &AppState, slug: &str, run_id: &str, cal
             // Saved again here, where the decision is answered by whether it holds: the resume's
             // own saves answer it only as `run_error`, and one with the run's error (or one that
             // wasn't saved as going on, so didn't run) says nothing of whether the table took it.
-            if let Err(e) = persist_deployments(path, deployments) {
+            if let Err(e) = persist_deployments(path, deployments, Some(slug.as_ref())) {
                 return err(500, format!("your decision is taken, but {e}: after a restart it isn't"));
             }
             Response::json(&answer)

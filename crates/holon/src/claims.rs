@@ -119,6 +119,10 @@ fn head_text(hex: &str, cell: &str, n: u64, from: u64) -> String {
     format!("{hex} {cell} {n} {from}")
 }
 
+/// Why a save for another deployment didn't write this one's head: a write of it was under way
+/// (`Head::flush_waiting`). Not a failure of the disk: nothing is warned.
+pub(crate) const HEAD_BUSY: &str = "its head was being written";
+
 /// Write the head file: whole and synced (`write_private`) before this returns.
 fn write_head_file(path: &std::path::Path, text: &str) -> Result<(), String> {
     // A test holds a head's write here, keyed by its file's name (its slug): deploy.rs's `HELD`.
@@ -186,7 +190,21 @@ impl Head {
     /// Write the head held, if one is: the store's journal synced first, so every value it names
     /// is on disk before it does. One that fails stays held, unless a newer one came meanwhile.
     pub(crate) fn flush(&self) -> Result<(), String> {
-        let mut written = self.writing.lock().unwrap();
+        self.flush_waiting(true)
+    }
+
+    /// The same, but if `wait` is false and another write of this head is under way, nothing is
+    /// waited for: it fails at once, the head held kept (a save for another deployment, which
+    /// never waits on this one's state: persist.rs).
+    fn flush_waiting(&self, wait: bool) -> Result<(), String> {
+        let mut written = if wait {
+            self.writing.lock().unwrap()
+        } else {
+            match self.writing.try_lock() {
+                Some(w) => w,
+                None => return Err(HEAD_BUSY.into()),
+            }
+        };
         let pending = {
             let mut held = self.held.lock().unwrap();
             if held.retired {
@@ -353,6 +371,11 @@ impl StateCell {
     /// Write the head a lazy run left, if one is held (its values synced first).
     pub(crate) fn flush_head(&self) -> Result<(), String> {
         self.head.as_ref().map_or(Ok(()), |head| head.flush())
+    }
+
+    /// The same, waiting for a write of its head under way only if `wait` (`Head::flush_waiting`).
+    pub(crate) fn flush_head_waiting(&self, wait: bool) -> Result<(), String> {
+        self.head.as_ref().map_or(Ok(()), |head| head.flush_waiting(wait))
     }
 
     /// The snapshots the next start may read first: the one its head on disk names now, read as a

@@ -560,6 +560,9 @@ struct Deployment {
     /// What of its record named a state as the last save that went through wrote it
     /// (persist.rs's `names_states`): a save writes its head held first when that changed.
     states_saved: Option<[u8; 32]>,
+    /// Its record as the last save that went through wrote it, or the file had it as the server
+    /// started: what a save writes for it while its state can't go down (persist.rs).
+    saved_record: Option<Arc<serde_json::Value>>,
 }
 
 const USAGE: &str = "usage: holon <command>
@@ -1432,7 +1435,7 @@ fn serve(args: Vec<String>) {
     let proposals = opened.proposals;
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));
     if ended_cut_off {
-        let _ = persist_deployments(&deployments_at, &deployments);
+        let _ = persist_deployments(&deployments_at, &deployments, None);
     }
     folders.mails.serve(Arc::clone(&deployments));
     folders.queues.serve(Arc::clone(&deployments));
@@ -1586,7 +1589,7 @@ fn sync_to_disk(deployments: &Mutex<BTreeMap<String, Deployment>>, kept_at: &Pla
     for d in deployments.lock().unwrap().values_mut() {
         counted |= std::mem::take(&mut d.counts_changed);
     }
-    let saved = if counted { persist_deployments(kept_at, deployments) } else { Ok(()) };
+    let saved = if counted { persist_deployments(kept_at, deployments, None) } else { Ok(()) };
     let synced = recorder::sync_logs(deployments).and_then(|()| heads::sync());
     // A warning to an admin, and /health "not ok", until a sync goes through (failing.rs).
     failing::note(kept_at, failing::Writer::Logs, &synced);

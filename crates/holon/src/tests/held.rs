@@ -333,7 +333,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         }
         // The healthy one's state is its own: no line of the damaged one names it.
         assert_eq!(data_call(&state, "other", "GET", "/hit", "").1, "hit 2", "{what}");
-        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         for dep in state.deployments.lock().unwrap().values() {
             dep.log.sync().unwrap();
         }
@@ -410,10 +410,10 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         state.deployments.lock().unwrap().get_mut("broken").unwrap().held.as_mut().unwrap().removing = true;
         held_refusal(deploy_answer(&state, &text, false), "a deploy as it is being removed");
         assert_eq!(route(&state, &req("DELETE", "/deployments/broken", vec![])).status_code, 409, "{what}: removed twice at once");
-        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         assert!(records(&state).iter().all(|r| r["slug"] != "broken"), "{what}: being removed, and its record is written");
         state.deployments.lock().unwrap().get_mut("broken").unwrap().held.as_mut().unwrap().removing = false;
-        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         held_refusal(deploy_answer(&state, &text, false), "a deploy over it");
         // Its port is its own while its unit says which: no other deployment is given it.
         // (Another unit than its own: staging its very unit again would put it back in the store.)
@@ -453,7 +453,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         assert!(sweep::sweep(&state.store, &state.deployments, later, 0, false, false).is_err(), "{what}: a sweep went on beside it");
         assert!(sweep::Scheduled::default().sweep(&state.store, &state.deployments, later).is_err(), "{what}: the server's own sweep went on beside it");
         assert_eq!(values(&state), had, "{what}: a sweep removed a value beside it");
-        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
         held(&state);
 
@@ -483,7 +483,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             assert_eq!(r.status_code, 500, "{what}: removed though {fails} failed (partway: {partway})");
             assert_eq!(its_files(&state, "broken"), files, "{what}: {fails} failed (partway: {partway}), and its files aren't as they were");
             assert!(std::fs::read_dir(&aside_folder).map_or(true, |mut d| d.next().is_none()), "{what}: {fails} failed, and something is left aside");
-            persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+            persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
             assert_eq!(record(&state, "broken"), kept, "{what}: {fails} failed, and its record isn't as it was");
             start(&mut state);
             held(&state);
@@ -510,7 +510,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             assert_eq!(deploy_plain_text(&state, &text), "broken", "{what}");
             assert_eq!(data_call(&state, "broken", "GET", "/hit", "").1, "hit 1", "{what}: deployed again, it starts afresh");
         }
-        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         start(&mut state);
         assert!(state.deployments.lock().unwrap().values().all(|dep| dep.held.is_none()), "{what}: held after it was removed and deployed again");
 
@@ -538,7 +538,7 @@ fn a_held_deployment_runs_again_once_its_file_is_moved_aside_and_the_server_star
     let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
     let slug = deploy_plain_text(&state, &flow("lost"));
     assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     let head = head_file(&state, &slug);
     persist::write_state_head(&head, &"cd".repeat(32)).unwrap();
     let start = |state: &mut AppState| {
@@ -547,7 +547,7 @@ fn a_held_deployment_runs_again_once_its_file_is_moved_aside_and_the_server_star
     };
     start(&mut state);
     assert!(state.deployments.lock().unwrap()[&slug].held.is_some());
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
 
     std::fs::rename(&head, head.with_extension("aside")).unwrap();
     start(&mut state);
@@ -583,7 +583,7 @@ fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_th
     assert_eq!(deploy_plain_text(&state, &flow("near")), "near");
     let slug = deploy_plain_text(&state, &text);
     assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     state.deployments.lock().unwrap()[&slug].log.sync().unwrap();
     std::fs::remove_file(unit_file(&dir, &state, &slug)).unwrap();
     let start = |state: &mut AppState| {
@@ -597,7 +597,7 @@ fn a_deployment_held_for_a_unit_gone_runs_again_once_the_unit_is_put_back_and_th
     let again = deploy_answer(&state, &text, true);
     assert_eq!((again.status_code, body_json(again)["held"].clone()), (409, serde_json::json!(true)));
     assert!(state.deployments.lock().unwrap()[&slug].held.is_some(), "held until the server starts again");
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
 
     start(&mut state);
     {
@@ -727,7 +727,7 @@ fn a_start_is_refused_only_when_the_store_or_the_key_file_has_nothing_of_the_dep
         for slug in &slugs {
             assert_eq!(data_call(&state, slug, "GET", "/hit", "").1, "hit 1", "{what}");
         }
-        persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+        persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         for dep in state.deployments.lock().unwrap().values() {
             dep.log.sync().unwrap();
         }
@@ -1350,7 +1350,7 @@ fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_o
     for name in ["other", "deep"] {
         deploy_plain_text(&state, &flow(name));
     }
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     // A waiting run whose input is a record 256 deep, and nothing else a waiting run has: read
     // all the way down before what it lacks is found.
     let mut value = serde_json::json!({ "type": "Number", "value": 1.0 });
@@ -1364,7 +1364,7 @@ fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_o
         .spawn(move || {
             let loaded = load_settled(&path, &store, &policy).unwrap();
             let shared = Mutex::new(loaded);
-            persist_deployments(&path, &shared).unwrap();
+            persist_deployments(&path, &shared, None).unwrap();
             shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect::<Vec<_>>()
         })
         .unwrap()

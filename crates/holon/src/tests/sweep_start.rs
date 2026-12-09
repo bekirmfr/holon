@@ -109,7 +109,7 @@ fn a_sweep_at_any_age_leaves_every_deployment_able_to_start_with_its_state() {
         then(&state, &slug);
         slugs.push((slug, *what));
     }
-    persist_deployments(&state.deployments_path, &state.deployments).unwrap();
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
     let live = |slug: &str| {
         let table = state.deployments.lock().unwrap();
         let cell = table[slug].state.as_ref().unwrap();

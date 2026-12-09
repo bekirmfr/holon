@@ -705,7 +705,7 @@ fn fire_one_feed(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
     record_trigger(deployments, slug, ended);
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
-        let _ = persist_deployments(deployments_path, deployments);
+        let _ = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
     }
     held_for
 }

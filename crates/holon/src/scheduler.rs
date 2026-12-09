@@ -241,7 +241,7 @@ pub(crate) fn fire_one_clock_tick(
     // file is written here only for its waiting runs, the tick's count by the periodic sync.
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
-        let _ = persist_deployments(deployments_path, deployments);
+        let _ = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
     }
 }
 
