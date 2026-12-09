@@ -893,9 +893,18 @@ impl Keyring {
             return Err(format!("{} was opened to read only, and isn't written", path.display()));
         }
         // The root this keyring was made with kept first, once: nothing is written under it before.
+        // Read again first: another server, started at the same time with the same root's place
+        // that held none, may have kept the one it made since this keyring found it empty. Kept
+        // over it, the folder that server made would open no more. Between this read and the
+        // keep the window is short, not closed: nothing locks a root's place.
         {
             let mut to_keep = self.root_to_keep.lock().unwrap();
             if let Some((source, root)) = to_keep.as_ref() {
+                if source.read()?.is_some_and(|there| root_check(&there) != root_check(root)) {
+                    return Err(format!(
+                        "{source} holds a root key now that it didn't hold as this server started: another server, started at the same time with the same --root-key, made it. Nothing was written. Start this server again: it uses that root key."
+                    ));
+                }
                 source.keep(root)?;
                 *to_keep = None;
             }
@@ -2716,6 +2725,42 @@ mod tests {
         let third = Keyring::open(&path, Some(&arg), &[]).unwrap();
         assert!(list.exists(), "the list written again");
         assert_eq!(third.open_file("table: test", &table).unwrap().as_slice(), b"kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** two new folders started at the same time with one root's place that holds
+    /// none (`--root-key file:…`): the second to keep its root finds the first's there, and is
+    /// refused with nothing written, the first's root kept; started again, it uses that root.
+    ///
+    /// **Why:** each made a root in memory as it read the place empty, and the second kept its
+    /// own over the first's: the first folder opened nothing after.
+    ///
+    /// **Break:** keep the root in `persist` without reading its place again: the second's root
+    /// is kept over the first's.
+    #[test]
+    fn a_new_root_kept_by_another_start_meanwhile_is_never_kept_over() {
+        let dir = temp("root-meanwhile");
+        let (first, second) = (dir.join("first"), dir.join("second"));
+        let arg = root_arg(&dir, "root.key");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let a = Keyring::open_held(&first.join("keys.json"), Some(&arg), &[]).unwrap();
+        let b = Keyring::open_held(&second.join("keys.json"), Some(&arg), &[]).unwrap();
+        assert!(a.made() && b.made() && !dir.join("root.key").exists(), "both made a root, neither kept yet");
+        a.settle().unwrap();
+        let kept = std::fs::read(dir.join("root.key")).unwrap();
+        let refused = b.settle().expect_err("the second keeps its root over the first's");
+        assert!(refused.contains("another server, started at the same time"), "{refused}");
+        assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), kept, "the first's root kept");
+        assert!(!second.join("keys.json").exists(), "nothing written for the second");
+        let sealed = a.seal_file(SERVER, "table: test", b"kept").unwrap();
+        let a_again = Keyring::open(&first.join("keys.json"), Some(&arg), &[]).unwrap();
+        assert_eq!(a_again.open_file("table: test", &sealed).unwrap().as_slice(), b"kept", "the first folder opens");
+        let b_again = Keyring::open(&second.join("keys.json"), Some(&arg), &[]).unwrap();
+        assert!(second.join("keys.json").exists(), "started again, the second's key file written");
+        assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), kept, "under the first's root");
+        let theirs = b_again.seal_file(SERVER, "table: test", b"theirs").unwrap();
+        assert_eq!(b_again.open_file("table: test", &theirs).unwrap().as_slice(), b"theirs");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
