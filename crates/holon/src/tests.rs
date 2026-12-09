@@ -13031,7 +13031,7 @@ fn a_run_a_crash_cut_off_before_its_line_is_said_and_a_state_changed_while_stopp
         for _ in 0..if crashed { 2 } else { 1 } {
             reloaded = load_settled(&at, &state.store, &state.policy()).unwrap();
             if crashed {
-                persist::note_cut_off_runs(&at, &mut reloaded);
+                persist::note_cut_off_runs(&at, &mut reloaded, false);
             }
         }
         if changed {
@@ -20575,7 +20575,7 @@ fn a_run_writes_only_its_state_head_and_only_when_it_changed_the_state() {
         (state.deployments.lock().unwrap()[slug].trigger_count, kept)
     };
     let deployed = file();
-    assert_eq!(head(&counter), None, "no state kept yet");
+    assert_eq!(head(&counter), crate::restore::snapshot_hash(&State::new()).ok(), "its deploy keeps the empty state, as its first head");
 
     call(&counter, "GET", "/hit");
     let first = head(&counter).expect("a write keeps its head");

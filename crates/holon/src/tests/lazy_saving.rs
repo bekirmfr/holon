@@ -180,7 +180,7 @@ fn a_lazy_routes_state_reaches_the_disk_with_the_sync_and_a_strict_ones_at_once(
     let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
 
     assert_eq!(call("/lazy"), "lazy 1");
-    assert_eq!(head_state(&state, &state.store, &slug), None, "a lazy run's head isn't written as it answers");
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[]), "a lazy run's head isn't written as it answers: the one its deploy wrote");
     crate::recorder::sync_logs(&state.deployments).unwrap();
     assert_eq!(head_state(&state, &state.store, &slug), counts(&[("lazy", 1.0)]), "the sync writes it");
 
@@ -250,24 +250,16 @@ fn start_after_a_kill(state: &AppState) {
     *state.deployments.lock().unwrap() = loaded;
 }
 
-/// The events of `slug` that name runs lost, each as the seqs of the runs it names.
+/// The events of `slug` that name lines lost, each as the seqs of the lines it names.
 fn lost_said(state: &AppState, slug: &str) -> Vec<Vec<u64>> {
     let table = state.deployments.lock().unwrap();
-    let dep = &table[slug];
-    let seqs: BTreeMap<String, u64> = dep.log.with(|log| {
-        let mut seqs = BTreeMap::new();
-        log.each_kept(|e| {
-            seqs.insert(e.run_id.clone(), e.seq);
-        });
-        seqs
-    });
-    dep.events.entries().iter().filter(|e| !e.lost.is_empty()).map(|e| e.lost.iter().map(|id| seqs[id]).collect()).collect()
+    table[slug].events.entries().iter().filter(|e| !e.lost.is_empty()).map(|e| e.lost.iter().map(|l| l.seq).collect()).collect()
 }
 
 /// **Guards:** a start after a stop that wasn't one names, once, each lazy run whose line the stop
-/// kept and whose state it lost (persist.rs's `lost_runs`, by the commit the head names), with no
-/// head on disk (only lazy runs wrote: the state loaded is the empty one) and with one (a strict
-/// run's, or the sync's); the state loaded is the one the head names; a channel's kept packs leave
+/// kept and whose state it lost (persist.rs's `lost_lines`, by the commit the head names), with
+/// the head its deploy wrote (only lazy runs wrote: the state loaded is the empty one) and with a
+/// run's (a strict run's, or the sync's); the state loaded is the one the head names; a channel's kept packs leave
 /// out the lost runs' (channels.rs's `from_log`); a second start names none again; a stop that
 /// lost none names none.
 ///
@@ -287,11 +279,11 @@ fn a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs() 
     let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
     let packs = || state.deployments.lock().unwrap()[&slug].channels.kept("news", true).iter().map(|p| p.json.clone()).collect::<Vec<_>>();
 
-    // Only lazy runs wrote, and the stop lost both: no head, the empty state.
+    // Only lazy runs wrote, and the stop lost both: the head its deploy wrote, the empty state.
     assert_eq!((call("/lazy"), call("/lazy")), ("lazy 1".into(), "lazy 2".into()));
     start_after_a_kill(&state);
     assert_eq!(lost_said(&state, &slug), [vec![0, 1]], "both named");
-    assert_eq!(head_state(&state, &state.store, &slug), None);
+    assert_eq!(head_state(&state, &state.store, &slug), counts(&[]));
     assert!(packs().is_empty(), "no pack of a lost run kept: {:?}", packs());
     assert_eq!(call("/strict"), "strict 1", "it starts from the empty state");
     // Named once: a start after another kill, with nothing lost since, names none again.
@@ -613,7 +605,7 @@ impl Kept {
 /// - the sync writes each held head before letting go of what its runs sent (`sync_logs`), and the
 ///   stop's sync too (`sync_to_disk`);
 /// - after a kill, the start loads the state the head names, names exactly the lazy runs whose
-///   state didn't land, once (`persist::lost_runs`), removes their queue messages unsent
+///   state didn't land, once (`persist::lost_lines`), removes their queue messages unsent
 ///   (`KeptRuns::lost`) and keeps none of their packs (`Channels::from_log`); after a clean stop,
 ///   none is lost.
 ///
@@ -669,7 +661,7 @@ fn after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said() {
                         kept.lands();
                     }
                 }
-                assert_eq!(head_state(&w.state, &w.state.store, "keeper").map(|s| s["n"]), kept.disk, "{at}: the keeper's head on disk");
+                assert_eq!(head_state(&w.state, &w.state.store, "keeper").and_then(|s| s.get("n").copied()), kept.disk, "{at}: the keeper's head on disk");
                 let delivered = kept.delivered.clone();
                 eventually(&format!("{at}: what was let go delivered"), || w.delivered().len() >= delivered.len());
             }
@@ -684,7 +676,7 @@ fn after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said() {
                 }
                 Stop::Clean => kept.lands(),
             }
-            assert_eq!(head_state(&w.state, &w.state.store, "keeper").map(|s| s["n"]), kept.disk, "{at}: the state loaded");
+            assert_eq!(head_state(&w.state, &w.state.store, "keeper").and_then(|s| s.get("n").copied()), kept.disk, "{at}: the state loaded");
             assert_eq!(lost_said(&w.state, "keeper"), kept.lost, "{at}: the runs said lost");
             assert_eq!(w.packs(), kept.packs, "{at}: the packs kept");
             std::thread::sleep(Duration::from_millis(150));
@@ -714,7 +706,7 @@ fn a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_reti
     let path = root.join("heads").join("a");
     let cell = claims::StateCell::kept_at(State::new(), Some(path.clone()));
     let (one, two) = ("11".repeat(32), "22".repeat(32));
-    let commit = || crate::persist::read_head(&path).unwrap().map(|h| (h.hex, h.commit.map(|(c, n)| (c == cell.id, n))));
+    let commit = || crate::persist::read_head(&path).unwrap().map(|h| (h.hex, h.commit.map(|c| (c.cell == cell.id, c.n))));
 
     cell.hold_head(&one, 1, &store).unwrap();
     assert_eq!(cell.head_names().unwrap(), std::slice::from_ref(&one), "held: the sweep spares it");
@@ -749,4 +741,119 @@ fn a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_reti
     assert!(cell.hold_head(&two, 4, &store).is_err());
     drop(store);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// **Guards:** the rule a start names lost lines by (`persist::lost_by_head`), row by row: a line
+/// is lost by its own commit against the head's, never by its place in the log nor by its run; and
+/// what a start does with what such a line spooled (`spools::unmarked`).
+///
+/// **Why:** a line is pushed after its commit with the state's lock let go, so two runs can push
+/// out of commit order, and a waiting run's parts share its id: by place, a lazy line pushed
+/// before the strict line its head is passed as landed and its sends went out; by run, a part that
+/// landed lost its packs with a later one. A restore's head, put after runs of its state, is no
+/// loss.
+///
+/// **If it fails:** the row named: a line whose state isn't on disk taken as landed, or one that
+/// landed named lost, or a lost line's mail sent, or removed while the event naming it isn't on
+/// disk.
+#[test]
+fn which_lines_are_lost_is_told_by_their_commit_against_the_heads() {
+    use crate::events::LostWhy::{self, AfterHead, LaterState};
+    use crate::spools::AtStart;
+    let head = |cell: &str, n: u64, from: u64| persist::HeadCommit { cell: cell.into(), n, from };
+    // Each line: its seq, its state's id, its commit number, the state it left ("H": the head's).
+    type Line = (u64, &'static str, u64, &'static str);
+    let rows: Vec<(&str, persist::HeadCommit, Vec<Line>, Vec<(u64, LostWhy)>)> = vec![
+        ("out of order: a lazy line pushed before the strict line the head is", head("A", 5, 0), vec![(10, "A", 4, "s4"), (11, "A", 6, "s6"), (12, "A", 5, "H")], vec![(11, AfterHead)]),
+        ("two parts of one run: the first landed, the second after the head", head("A", 3, 0), vec![(1, "A", 2, "s2"), (2, "A", 3, "H"), (3, "A", 4, "s4")], vec![(3, AfterHead)]),
+        ("a restore's head, put after runs of its state: they landed", head("A", 4, 0), vec![(1, "A", 1, "s1"), (2, "A", 2, "s2"), (3, "A", 3, "s3")], vec![]),
+        ("a restore's head, a lazy line after it", head("A", 4, 0), vec![(1, "A", 3, "s3"), (2, "A", 5, "s5")], vec![(2, AfterHead)]),
+        ("a line after the head that left the head's state lost nothing", head("A", 2, 0), vec![(5, "A", 3, "H")], vec![]),
+        ("a trimmed log: none of the head's state's lines left, a later state's are", head("A", 7, 20), vec![(25, "B", 1, "b1"), (26, "B", 2, "b2")], vec![(25, LaterState), (26, LaterState)]),
+        ("an earlier state's lines come before the head's state was made", head("B", 1, 20), vec![(18, "A", 9, "a9"), (19, "A", 10, "a10"), (21, "B", 1, "H"), (22, "B", 2, "b2")], vec![(22, AfterHead)]),
+        ("the head a deploy wrote (commit 0, no line of its own), a later start's lines", head("A", 0, 0), vec![(0, "A", 1, "a1"), (1, "B", 1, "b1")], vec![(0, AfterHead), (1, LaterState)]),
+        ("a head a start's own run wrote, none of its lines kept, an earlier state's after it", head("B", 1, 9), vec![(7, "A", 3, "a3"), (8, "A", 4, "a4")], vec![]),
+    ];
+    for (row, at, lines, lost) in rows {
+        let found: Vec<(u64, LostWhy)> = lines
+            .iter()
+            .filter_map(|&(seq, cell, n, left)| {
+                let left = if left == "H" { "hex" } else { left };
+                persist::lost_by_head(&at, "hex", seq, cell, n, Some(left)).map(|why| (seq, why))
+            })
+            .collect();
+        assert_eq!(found, lost, "{row}");
+    }
+
+    // What a line spooled: by its commit, whatever its run's other lines say; kept unsent while
+    // the event naming it isn't on disk.
+    let mut kept = crate::recorder::KeptRuns { runs: BTreeMap::from([("r".to_string(), true)]), lost: [("A".to_string(), 4)].into(), ..Default::default() };
+    let at = |kept: &crate::recorder::KeptRuns, n: u64| match crate::spools::unmarked(kept, "r", Some(&("A".to_string(), n))) {
+        AtStart::Send => "send",
+        AtStart::Remove => "remove",
+        AtStart::Keep(_) => "keep",
+    };
+    assert_eq!((at(&kept, 3), at(&kept, 4)), ("send", "remove"), "a landed part's sent, the lost part's removed");
+    kept.lost_unsaid = Some("the events couldn't be synced".into());
+    assert_eq!((at(&kept, 3), at(&kept, 4)), ("send", "keep"), "the lost part's kept while unsaid");
+}
+
+/// **Guards:** a start judges a deployment's lines at every start, a clean one too (a deployment
+/// held at the start before is judged at the one that loads it), names nothing by a head with its
+/// hash alone (an older build's) and says that once, and names nothing with no head (one a person
+/// moved aside: it starts empty, as the load says).
+///
+/// **Why:** judged only after a crash, a deployment held through the crash's start and loaded at a
+/// clean one never had its lost lines named, and their mail went out; with no head every line that
+/// ever committed would be named.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
+    let dir = unique_temp_path("judged");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8196));
+    let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
+    let start = |clean: bool| {
+        let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+        persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, clean);
+        *state.deployments.lock().unwrap() = loaded;
+    };
+    let cant_tell = || state.deployments.lock().unwrap()[&slug].events.entries().iter().filter(|e| e.what.starts_with(persist::CANT_TELL)).count();
+
+    // A clean start finds the line whose head was never written.
+    assert_eq!(call("/lazy"), "lazy 1");
+    start(true);
+    assert_eq!(lost_said(&state, &slug), [vec![0]], "judged at a clean start");
+    // The runs listing marks it, and `holon verify` reads the same list: not checked as what it
+    // left, nor the run after as where it began.
+    assert_eq!(call("/strict"), "strict 1");
+    let page = body_json(route(&state, &req("GET", &format!("/deployments/{slug}/log/heads"), vec![])));
+    assert_eq!(page["lost"]["0"]["why"], "after_head", "the listing marks it: {page}");
+    assert!(page["lost"].get("1").is_none(), "the strict run after it isn't marked");
+    let export: crate::verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let report = crate::verify::check(&export, None, &BTreeMap::new());
+    let text = crate::verify::describe(&report, None);
+    let states = report.states.as_ref().unwrap();
+    assert_eq!(states.unchecked.get(crate::verify::LOST_AT_START), Some(&vec![0]), "{text}");
+    assert_eq!(states.unchecked.get(crate::verify::AFTER_LOST), Some(&vec![1]), "{text}");
+    assert!(report.ok(), "{text}");
+
+    // A head with its hash alone: none named, said once.
+    assert_eq!(call("/lazy"), "lazy 2");
+    let path = state_head_for(&state.deployments_path, &slug).unwrap();
+    let hex = persist::read_state_head(&path).unwrap().unwrap();
+    persist::write_state_head(&path, &hex).unwrap();
+    start(false);
+    start(false);
+    assert_eq!((lost_said(&state, &slug).len(), cant_tell()), (1, 1), "none named by a hash alone, said once");
+
+    // No head: none named.
+    assert_eq!(call("/lazy"), "lazy 2");
+    std::fs::remove_file(&path).unwrap();
+    start(false);
+    assert_eq!(lost_said(&state, &slug).len(), 1, "none named with no head");
+    let _ = std::fs::remove_dir_all(&dir);
 }

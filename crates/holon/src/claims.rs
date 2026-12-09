@@ -35,6 +35,12 @@ pub(crate) struct StateCell {
     /// What a run's log entry names this state by (`recorder::Commit`): random, made as the
     /// server loads the state or a deploy first makes it, so counts begun afresh don't meet.
     pub(crate) id: String,
+    /// Its deployment's next run log seq as it was made ([`StateCell::begun_at`]): every line
+    /// another state's runs pushed from there on is a later state's, since a state is made only
+    /// where no run of an earlier one is still going (a load, a deploy's first state). A head
+    /// names it, so a start can tell those lines from the earlier states' (persist.rs's
+    /// `lost_lines`), whether or not this state's own runs left any line.
+    from: u64,
     /// The commits to it so far, its runs' and the states put in place; read and counted with
     /// the state's lock held, so they count in the order they land.
     commits: AtomicU64,
@@ -71,10 +77,11 @@ struct HeldHead {
 }
 
 /// What a head file holds: the snapshot's hash, then the commit it is, by its state's id and number
-/// (`recorder::Commit`'s `cell` and `n`), so a start can tell which runs' lines came after it
-/// (persist.rs's `lost_runs`).
-fn head_text(hex: &str, cell: &str, n: u64) -> String {
-    format!("{hex} {cell} {n}")
+/// (`recorder::Commit`'s `cell` and `n`), and the log seq its state was made at
+/// ([`StateCell::from`]), so a start can tell which lines came after it (persist.rs's
+/// `lost_lines`).
+fn head_text(hex: &str, cell: &str, n: u64, from: u64) -> String {
+    format!("{hex} {cell} {n} {from}")
 }
 
 /// Write the head file: whole and synced (`write_private`) before this returns.
@@ -139,7 +146,25 @@ impl StateCell {
     pub(crate) fn kept_at(state: State, head: Option<std::path::PathBuf>) -> StateCell {
         let id = format!("{:016x}", rand::random::<u64>());
         let head = head.map(|path| Arc::new(Head { path, held: Mutex::new(HeldHead::default()) }));
-        StateCell { state: Mutex::new(state), claims: Claims::default(), head, id, commits: AtomicU64::new(0), kept: Mutex::new(State::new()) }
+        StateCell { state: Mutex::new(state), claims: Claims::default(), head, id, from: 0, commits: AtomicU64::new(0), kept: Mutex::new(State::new()) }
+    }
+
+    /// Made where its deployment's run log is to number its next line `seq` (`from`).
+    pub(crate) fn begun_at(self, seq: u64) -> StateCell {
+        StateCell { from: seq, ..self }
+    }
+
+    /// Write the head of a state just made, before any run of it: `live` (the state it begins
+    /// with) as commit 0, nothing counted. A deploy's first state writes it, so that a deployment
+    /// with a state always has a head a start can judge its lines by (persist.rs's `lost_lines`):
+    /// with none, its lines can't be told from a head moved aside.
+    pub(crate) fn write_first_head(&self, live: &State, store: &SharedStore) -> Result<(), String> {
+        if self.head.is_none() {
+            return Ok(());
+        }
+        let hex = self.save(live, store)?;
+        store.end_batch().map_err(|e| format!("{e:?}"))?;
+        self.write_head(&hex, 0)
     }
 
     /// Keep `live` (the state's lock held) as a snapshot in the store: its hash. The values put
@@ -173,14 +198,14 @@ impl StateCell {
     /// The head names the commit it is: `n`, this state's commit number (`commits` + 1 for a run's
     /// about to be counted, `commits` for one counted already).
     pub(crate) fn write_head(&self, hex: &str, n: u64) -> Result<(), String> {
-        self.head.as_ref().map_or(Ok(()), |head| head.write_now(&head_text(hex, &self.id, n)))
+        self.head.as_ref().map_or(Ok(()), |head| head.write_now(&head_text(hex, &self.id, n, self.from)))
     }
 
     /// Hold the snapshot `hex` as the head a lazy run left (its values put in `store`, not yet
     /// synced): written within a second, or sooner by a strict run of its deployment ([`Head`]).
     /// The state's lock is held, as for `write_head`.
     pub(crate) fn hold_head(&self, hex: &str, n: u64, store: &SharedStore) -> Result<(), String> {
-        self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, head_text(hex, &self.id, n), store))
+        self.head.as_ref().map_or(Ok(()), |head| head.hold(hex, head_text(hex, &self.id, n, self.from), store))
     }
 
     /// Write the head a lazy run left, if one is held (its values synced first).

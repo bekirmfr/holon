@@ -231,12 +231,16 @@ started; strict when nothing decided). A lazy run's values aren't synced and its
 strict run of its deployment: a strict run writes its own head (one that changed nothing writes the
 one held), so it never stands on a lazy run's writes of its own flow. It writes no other
 deployment's: a strict route calling a lazy action of another flow doesn't make it strict. An
-unrecorded run saves as a strict one does. A head names the commit it is (`hex cell n`), so a
-start after a stop that wasn't one finds the lazy runs whose lines it kept and whose state it lost
-(`persist::lost_runs`: the lines after the head's commit that left another state; with no head,
-every line that left a state other than the empty one). One `lifecycle` event names them
-(`Event::lost`), once; the spools remove what they sent unsent, each said on the timeline, and a
-channel's kept packs leave theirs out (`Channels::from_log`). A lazy mail handler's run puts its
+unrecorded run saves as a strict one does. A head names the commit it is and where its state was
+made (`hex cell n from`), and a deployment's first deploy writes one, so every start, clean or not,
+finds the lines whose state isn't on disk by each line's own commit, never its place in the log or
+its run (`persist::lost_lines`, `persist::lost_by_head`: its state the head's and its number past
+the head's, or its state made after the head's); a head with its hash alone names none and says so
+once, and no head names none. One `lifecycle` event names them, each by its line
+(`Event::lost`), once, and is synced before the start acts on it; the spools remove what they sent
+unsent by the line's commit, each said on the timeline (kept unsent while the event can't be
+synced), a channel's kept packs leave theirs out (`Channels::from_log`), and the runs listing,
+`explain` and `holon verify` mark them. A lazy mail handler's run puts its
 state and line on disk before its message is noted and moved (`firing::landed`), as a queue's
 message is deleted and a feed's position moved only after its run's are: the mailbox never gives
 the message again.
@@ -327,6 +331,8 @@ In `crates/holon/src/tests.rs`:
   `a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_retire`,
   `a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken`,
   `a_lazy_run_commits_itself_while_the_journal_fails`,
+  `which_lines_are_lost_is_told_by_their_commit_against_the_heads`,
+  `a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell`,
   `every_place_that_starts_a_run_decides_how_it_saves`.
 
 End to end: every sample deploys (`editor/e2e/sweep.e2e.ts`); in `samples.e2e.ts`, `ticker's clock ticks beside its

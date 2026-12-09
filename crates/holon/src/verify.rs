@@ -1274,6 +1274,14 @@ pub(crate) const GIVEN_UP_BEFORE: &str = "where it began: runs between it and th
 pub(crate) const CUT_OFF: &str =
     "where it began: from the state the server loaded after a crash, which a run the crash cut off between its commit and its line may have left (its events say so)";
 
+/// What a run a start named lost is said for what it left (`Event::lost`, persist.rs's
+/// `lost_lines`): the state it committed isn't the one on disk. A draft: the words are the owner's.
+pub(crate) const LOST_AT_START: &str = "what it left: the state it saved didn't reach the disk before the server stopped, and a start named it (its events say so)";
+
+/// Why a run after one a start named lost, begun from the state on disk, isn't checked where it
+/// began. A draft: the words are the owner's.
+pub(crate) const AFTER_LOST: &str = "where it began: from the state on disk after a run before it whose state didn't reach the disk (a start named it, its events say so)";
+
 /// Whether each run's state follows from the one before (docs/L4s/history-L4.md §6): it began
 /// from the state the run before it left, and left what its writes make of the state it began
 /// with. States compare by their snapshot's hash (`restore::snapshot_hash`), made again from each
@@ -1342,6 +1350,8 @@ fn check_states(
         .collect();
     let hash = |i: usize| began[i].as_ref().map(|(h, _)| h);
     let lost: Vec<(u64, u64)> = entries.iter().filter_map(|(e, _)| lost_before(e)).collect();
+    // The lines a start named lost: their state isn't on disk (`Event::lost`).
+    let named_lost: BTreeSet<u64> = events.iter().flat_map(|ev| ev.lost.iter().map(|l| l.seq)).collect();
     for (i, (b, _)) in entries.iter().enumerate() {
         if !ran(b) {
             continue;
@@ -1417,6 +1427,8 @@ fn check_states(
                                 states.beside.push(b.seq);
                             } else if before_the_first(entries, b) {
                                 states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq);
+                            } else if named_lost.contains(&p.seq) && events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {
+                                states.unchecked(AFTER_LOST, b.seq);
                             } else if let Some(why) = began[i]
                                 .as_ref()
                                 .and_then(|(_, now)| moved(p, lefts[pi].as_ref(), now))
@@ -1440,6 +1452,10 @@ fn check_states(
 
         // What it left. An unrecorded handler's runs may have written the cells it writes beside
         // it, as another run may any.
+        if named_lost.contains(&b.seq) {
+            states.unchecked(LOST_AT_START, b.seq);
+            continue;
+        }
         let (Some(after), Some(left)) = (&b.state_after, &lefts[i]) else { continue };
         let unrecorded = &light(b).unrecorded;
         // Numbered, an unrecorded handler's commits are counted too.

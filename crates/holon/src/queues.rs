@@ -216,6 +216,11 @@ struct Spooled {
     /// Its run isn't logged (an unrecorded handler's): a restart sends it all the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unlogged: bool,
+    /// The commit of the line that spooled it (`recorder::Commit`'s `cell` and `n`), when its run
+    /// committed a state: a start removes it unsent if that line is named lost
+    /// (`spools::unmarked`), by the line, not its run, whose other parts may have landed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<(String, u64)>,
 }
 
 pub(crate) struct Queued {
@@ -425,7 +430,7 @@ impl Queues {
     /// performed them), spooled before its record is written. One whose queue isn't bound now is
     /// noted and dropped. With them, why one couldn't be spooled, if one couldn't: it is noted and
     /// dropped too.
-    fn spool(&self, slug: &str, run: &str, at_ms: u64, messages: Vec<(String, Value)>, unlogged: bool) -> (Vec<Queued>, Option<String>) {
+    fn spool(&self, slug: &str, run: &str, at_ms: u64, messages: Vec<(String, Value)>, unlogged: bool, commit: Option<(String, u64)>) -> (Vec<Queued>, Option<String>) {
         let mut out = Vec::new();
         let mut unspooled = None;
         for (n, (queue, message)) in messages.into_iter().enumerate() {
@@ -441,7 +446,7 @@ impl Queues {
                 },
                 _ => None,
             };
-            let spooled = Spooled { slug: slug.to_string(), queue, run: run.to_string(), n, at_ms, group, unlogged };
+            let spooled = Spooled { slug: slug.to_string(), queue, run: run.to_string(), n, at_ms, group, unlogged, commit: commit.clone() };
             let file = self.0.spool.as_ref().map(|dir| dir.join(format!("{slug}.{run}.{n}.msg")));
             // Sealed under the deployment's keys (at_rest.rs, §5.5): the message as it is sent.
             let written = match (&self.0.spool, &file) {
@@ -473,7 +478,8 @@ impl Queues {
         if messages.is_empty() || entry.error.is_some() || !entry.parked.is_empty() {
             return Ok(Vec::new());
         }
-        match self.spool(slug, &entry.run_id, entry.at_ms, messages, false) {
+        let commit = entry.commit.as_ref().and_then(|c| Some((c.cell.clone(), c.n?)));
+        match self.spool(slug, &entry.run_id, entry.at_ms, messages, false, commit) {
             (spooled, None) => Ok(spooled),
             (spooled, Some(why)) => {
                 self.drop_spooled(slug, spooled, "another of its run's messages couldn't be spooled");
@@ -548,7 +554,7 @@ impl Queues {
         if messages.is_empty() || entry.error.is_some() || !entry.parked.is_empty() {
             return;
         }
-        for q in self.spool(slug, &entry.run_id, entry.at_ms, messages, true).0 {
+        for q in self.spool(slug, &entry.run_id, entry.at_ms, messages, true, None).0 {
             self.queue(q);
         }
     }
@@ -616,18 +622,18 @@ impl Queues {
             } else if spools::is_landed(&file) {
                 AtStart::Send
             } else {
-                spools::unmarked(kept.entry(spooled.slug.clone()).or_insert_with(|| runs(&spooled.slug)), &spooled.run)
+                spools::unmarked(kept.entry(spooled.slug.clone()).or_insert_with(|| runs(&spooled.slug)), &spooled.run, spooled.commit.as_ref())
             };
             match at_start {
                 AtStart::Send => found.push((spooled, body, file)),
                 AtStart::Remove => {
-                    if kept.get(&spooled.slug).is_some_and(|k| k.lost.contains(&spooled.run)) {
-                        notes.push((spooled.slug.clone(), spooled.queue.clone(), format!("didn't send a message to {}: the run that sent it ({}) lost its state with the stop, so it isn't sent", spooled.queue, spooled.run)));
+                    if spooled.commit.as_ref().is_some_and(|c| kept.get(&spooled.slug).is_some_and(|k| k.lost.contains(c))) {
+                        notes.push((spooled.slug.clone(), spooled.queue.clone(), format!("didn't send a message to {}: the run that sent it ({}) committed a state that didn't reach the disk, so it isn't sent", spooled.queue, spooled.run)));
                     }
                     let _ = std::fs::remove_file(&file);
                 }
                 AtStart::Keep(why) => {
-                    eprintln!("holon: a message spooled by {:?} is kept unsent: whether its run landed can't be told, since its run log can't all be read ({why}); restart the server once it can", spooled.slug);
+                    eprintln!("holon: a message spooled by {:?} is kept unsent: whether its run landed can't be told now ({why}); restart the server once it can", spooled.slug);
                     self.0.kept_back.item(&spooled.slug, why);
                 }
             }

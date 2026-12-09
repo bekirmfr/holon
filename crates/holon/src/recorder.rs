@@ -1885,9 +1885,13 @@ pub(crate) const IN_MEMORY: usize = 32;
 pub struct KeptRuns {
     pub runs: BTreeMap<String, bool>,
     pub unread: Option<String>,
-    /// The runs a start found lost (persist.rs's `lost_runs`): their lines are here, their state
-    /// isn't on disk, so they count as not finished, and what they spooled is removed unsent.
-    pub lost: std::collections::BTreeSet<String>,
+    /// The lines its deployment's events name lost (persist.rs's `lost_lines`), by their commit
+    /// (`Commit`'s `cell` and `n`): their state isn't on disk, so what they spooled is removed
+    /// unsent (`spools::unmarked`), whatever their run's other lines say.
+    pub lost: std::collections::BTreeSet<(String, u64)>,
+    /// Why what those lines spooled is kept unsent instead, if it is: the event naming them couldn't
+    /// be put on disk at this start (persist.rs's `made_ready`).
+    pub lost_unsaid: Option<String>,
 }
 
 /// What the admin's warnings say of a deployment's run log a read of which failed (its file's path

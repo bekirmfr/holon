@@ -810,6 +810,28 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 (Arc::new(LogCell::new(log)), Vec::new(), events)
             }
         };
+        let state = match carried.clone() {
+            Some(arc) => Some(arc),
+            // Its first state, with its head written at once (commit 0, the empty state): a start
+            // judges its runs' lines by the head (persist.rs's `lost_lines`), and one without a
+            // head can't be told from one whose head a person moved aside. Made where its log
+            // numbers its next line, so its lines are told from an earlier state's.
+            None if is_state => {
+                let cell = claims::StateCell::kept_at(State::new(), state_head_for(deployments_path, &body.slug)).begun_at(log.next_seq());
+                if let Err(e) = cell.write_first_head(&State::new(), store) {
+                    // Nothing of the deployment it replaces is changed yet: what was taken from
+                    // it goes back.
+                    if let Some(old) = deployments.get_mut(&body.slug) {
+                        old.versions = versions;
+                        old.events = events;
+                    }
+                    eprintln!("holon: {}: its first state head wasn't written: {e}", body.slug);
+                    return err(500, format!("{:?}'s state couldn't be kept on the server's disk, so it isn't deployed", body.slug));
+                }
+                Some(Arc::new(cell))
+            }
+            None => None,
+        };
         log.with(|log| log.retain(permit.log.keep_runs as usize, permit.log.max_age_ms()));
         // Every deploy is a version, kept for good with what it asked, so it can be deployed
         // again. One deployed as a unit alone has no text: it never shows another version's.
@@ -853,11 +875,6 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         // And whether agents may propose its versions is as a person left it.
         let agents_propose_off = deployments.get(&body.slug).is_some_and(|old| old.agents_propose_off);
         let agents_deploy_at_once = deployments.get(&body.slug).is_some_and(|old| old.agents_deploy_at_once);
-        let state = match carried {
-            Some(arc) => Some(arc),
-            None if is_state => Some(Arc::new(claims::StateCell::kept_at(State::new(), state_head_for(deployments_path, &body.slug)))),
-            None => None,
-        };
         arrivals.baseline(&seen);
         deployments.insert(
             body.slug.clone(),
@@ -2489,7 +2506,7 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     let brief = request.get_param("brief").is_some_and(|b| b == "1" || b == "true");
     // The table only to find the log (and the counts of its unrecorded handlers' runs, which
     // the log doesn't hold), so a page reading it never holds up another deployment.
-    let Some((log, tallies)) = deployments.lock().unwrap().get(slug).map(|dep| (Arc::clone(&dep.log), dep.tallies.clone())) else {
+    let Some((log, tallies, lost)) = deployments.lock().unwrap().get(slug).map(|dep| (Arc::clone(&dep.log), dep.tallies.clone(), lost_marks(dep, after))) else {
         return err(404, format!("no deployment {slug:?}"));
     };
     // Planned under one lock, so the entries, the head and the breaks agree; the older runs read
@@ -2508,7 +2525,7 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     };
     macro_rules! page {
         ($entries:expr, $earlier:expr) => {
-            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier }
+            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier, lost: &lost }
         };
     }
     let read = match wanted {
@@ -2541,6 +2558,37 @@ struct LogPage<'a, E: Serialize> {
     /// `through=<earlier>` asks for the next page. Absent when it holds every run asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     earlier: Option<u64>,
+    /// The runs after `after` a start named lost (`Event::lost`), by seq: their line is what they
+    /// did, their state isn't on disk. Absent when none was.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    lost: &'a BTreeMap<u64, LostMark>,
+}
+
+/// How a page of runs marks one a start named lost ([`LogPage::lost`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct LostMark {
+    /// The event that names it (`Event::seq`).
+    pub(crate) event: u64,
+    pub(crate) why: crate::events::LostWhy,
+    /// How it is said. A draft: the words are the owner's to set.
+    pub(crate) said: String,
+}
+
+/// What a page of runs says of a run a start named lost. A draft: the words are the owner's.
+pub(crate) fn lost_said(why: crate::events::LostWhy) -> &'static str {
+    match why {
+        crate::events::LostWhy::AfterHead => "the state it saved didn't reach the disk before the server stopped; the server started again from the state before it",
+        crate::events::LostWhy::LaterState => "the state it saved didn't reach the disk before the server stopped; the server started again from an earlier state",
+    }
+}
+
+/// The marks of `dep`'s runs after `after` that a start named lost.
+fn lost_marks(dep: &Deployment, after: Option<u64>) -> BTreeMap<u64, LostMark> {
+    dep.events
+        .lost_lines()
+        .filter(|(_, l)| after.is_none_or(|a| l.seq > a))
+        .map(|(e, l)| (l.seq, LostMark { event: e.seq, why: l.why, said: lost_said(l.why).to_string() }))
+        .collect()
 }
 
 /// Keep a flow's text in the content store, as a text value: its hash (hex).

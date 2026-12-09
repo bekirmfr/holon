@@ -71,16 +71,41 @@ pub(crate) struct Event {
     /// off between its commit and its line may have (persist.rs, `note_cut_off_runs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) loaded: Option<String>,
-    /// The runs whose state didn't reach the disk before a stop that wasn't one: lazy runs whose
-    /// lines the stop kept and whose state it lost (persist.rs, `lost_runs`), by run id. Said once,
-    /// at the start after; what reads a run's line as landed skips them (the spools, a channel's
-    /// kept packs).
+    /// The run lines whose state isn't the one on disk as the server started: each committed a
+    /// state the head on disk doesn't name and none after it does (persist.rs, `lost_lines`). By
+    /// the line, not the run: a waiting run's parts are lines of their own. Said once, at the start
+    /// that found them; what reads a line as landed skips them (the spools, a channel's kept
+    /// packs), and the runs listing, `explain` and `holon verify` mark them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) lost: Vec<String>,
+    pub(crate) lost: Vec<LostLine>,
     /// What the person who deployed it said, kept with the grant it made: why they approved it,
     /// what they checked (a deploy's `note`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) note: Option<String>,
+}
+
+/// A run line a start found whose state isn't on disk (`Event::lost`): its place in the log, its run,
+/// the commit it is (`recorder::Commit`'s `cell` and `n`), and why it counts (`LostWhy`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LostLine {
+    pub(crate) seq: u64,
+    pub(crate) run_id: String,
+    pub(crate) cell: String,
+    pub(crate) n: u64,
+    pub(crate) why: LostWhy,
+}
+
+/// Why a line's state counts as not on disk: where its commit falls against the head a start read.
+/// Facts only, as the start can tell them; how they are said to a person is the owner's.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LostWhy {
+    /// Its state is the head's and it committed after the head (a higher number): a lazy run's head
+    /// held and never written, or a strict run whose head write failed (its line says so).
+    AfterHead,
+    /// Its state was made after the head's (a later start, or its deploy), and no head of it was
+    /// ever written.
+    LaterState,
 }
 
 /// What an event says beyond its kind and words.
@@ -92,7 +117,7 @@ pub(crate) struct Detail {
     pub(crate) from: Option<String>,
     pub(crate) restores: Vec<String>,
     pub(crate) loaded: Option<String>,
-    pub(crate) lost: Vec<String>,
+    pub(crate) lost: Vec<LostLine>,
     pub(crate) note: Option<String>,
 }
 
@@ -329,9 +354,32 @@ impl Events {
         &self.breaks
     }
 
-    /// The runs its events name lost: their state never reached the disk (`Event::lost`).
-    pub(crate) fn lost_runs(&self) -> std::collections::BTreeSet<String> {
-        self.entries.iter().flat_map(|e| e.lost.iter().cloned()).collect()
+    /// The lines its events name lost, each with the event that names it (`Event::lost`).
+    pub(crate) fn lost_lines(&self) -> impl Iterator<Item = (&Event, &LostLine)> {
+        self.entries.iter().flat_map(|e| e.lost.iter().map(move |l| (e, l)))
+    }
+
+    /// The seqs of the lines its events name lost.
+    pub(crate) fn lost_seqs(&self) -> std::collections::BTreeSet<u64> {
+        self.lost_lines().map(|(_, l)| l.seq).collect()
+    }
+
+    /// The commits of the lines its events name lost, by their state's id and number.
+    pub(crate) fn lost_commits(&self) -> std::collections::BTreeSet<(String, u64)> {
+        self.lost_lines().map(|(_, l)| (l.cell.clone(), l.n)).collect()
+    }
+
+    /// Sync its file now, if events were written since it last was: `Err` if that fails (it stays
+    /// to sync). What a start acts on, it has said on disk first (persist.rs, `made_ready`).
+    pub(crate) fn sync_now(&mut self) -> Result<(), String> {
+        if let Some(seq) = self.lost_since {
+            return Err(format!("event {seq}'s line couldn't be written"));
+        }
+        let Some(path) = self.take_dirty() else { return Ok(()) };
+        crate::recorder::sync_file(&path).map_err(|e| {
+            self.still_dirty();
+            format!("{}: {e}", path.display())
+        })
     }
 
     /// Delete the file: its deployment was deleted.
