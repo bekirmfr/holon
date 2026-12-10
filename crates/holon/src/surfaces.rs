@@ -170,6 +170,9 @@ pub(crate) const COMMANDS: &[Surface] = &[
     routes("secret bound", &["GET /admin/secrets"], &[]),
     routes("secret unbind", &["DELETE /admin/secrets/{name}"], &[]),
     routes("secret env", &["GET /admin/secrets/env"], &[]),
+    // One row for the two stopped-server forms; the name is written so the manual's cell reads
+    // `holon secret remove … --data`, `unbind … --data`.
+    local("secret remove … --data`, `unbind … --data", "a stopped server's secrets file, and its secrets' change history", "the OS's permissions on the data folder, and the root key it is sealed under; refused while a server holds the folder"),
     routes("flows list", &["GET /deployments", "GET /flows"], &[]),
     both("flows show", &["GET /flows/{slug}"], "with --out, writes the flow's text to a file", OWN, &[]),
     both("flows save", &["GET /auth/me", "GET /flows/{slug}", "POST /flows"], "the flow's file it is given", OWN, &[]),

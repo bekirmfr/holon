@@ -323,7 +323,9 @@ deleting a deployment answers anyone else where its records are within the data 
 witness is (`GET /summary`'s `witness.address`): anyone else is told that one is set, when it
 last took the heads and how many wait. `GET /summary`, and the answer to a
 check of the run logs (`POST /summary/check`), name only the deployments whose runs their caller
-may view.
+may view. The check also reads every line of the activity list and the secrets' change history, and
+tells only whoever views the host how many lines of each can't be read, and why
+(`chain.checked.lists`).
 
 A role is bound to a principal on the server when it is invited or added with one, and in place
 of it when it is changed. What is bound is kept apart from the accounts, in `access.json` beside
@@ -617,6 +619,17 @@ refused. Nothing of a paused flow's log is read past, numbered over or cut; rest
 `keys.json` that goes with the folder (a backup folder keeps a copy). A mailbox, queue, feed or folder watch whose record of what
 it has seen doesn't open holds the same way: it runs nothing and marks nothing seen, and says so.
 A root key file in the data folder is refused: a copy of the folder would open itself.
+Whichever file is sealed under a key the key file doesn't have, the server says the key file
+is the cause and asks for the right one back; it never says to move a file away that only the
+right key file opens. A start that is refused for something it read changes nothing in the
+folders it was given: everything it writes waits until nothing can stop it, and a new key file
+is made only in a folder that holds nothing sealed. A stored secret that doesn't open stops
+the start too, and the refusal lists each one (never its value) with why. If the right key
+file is lost, or the secret was changed, the refusal prints the command that removes what of
+it doesn't open, with the server stopped ([`holon secret remove … --data`](cli.md#holon-secret));
+every part that opens is kept. The activity list and the secrets' change history never stop a
+start: a line of them that can't be read is shown where the list is read, and counted by the
+check of the run logs.
 
 Back the root up apart from the data: one without the other opens nothing. `holon key export --to
 file:PATH` copies it, from wherever it is kept, to a file only you can read (the OS key store shows
