@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+- **The wrong key file is named as the cause, wherever it is.** When a file the server kept is
+  sealed under a key the key file doesn't have (an older key file put back after a key was
+  rotated, for example), the server now says so and asks for the right key file back, for every
+  kind of file: a flow's saved state, its run log and events, the store's values (packed ones
+  too), and each of the server's own files (accounts, secrets, access, saved flows, bindings,
+  the host key). Before, it often said to fix the file or move it aside, which would have thrown
+  away whole files that were fine. A flow paused for a file that really is damaged is now also
+  told what moving that file away costs: its saved state, its past runs, or its history. Who
+  notices: anyone who restores a backup or moves a data folder with the wrong key file.
+
+- **A start that is refused changes nothing.** A start that ends because of something it read
+  (the wrong key file, the key file missing, a storage folder that isn't there, a policy file that
+  can't be read, a folder another server holds) now leaves every folder it was given exactly as
+  it was: no key file or root key made, no lock file or storage folder left behind, no mail sent,
+  no log cut, no question sent to Vault or the heads' witness. Everything a start writes waits
+  until nothing can refuse it. A new key file is never made in a folder that holds anything an
+  earlier key file sealed. And the refusal is the last line printed. Who notices: anyone whose
+  server once refused to start; the next start finds the folder as they left it.
+
+- **A stored secret that can't be opened stops the start, and can be removed with the server
+  stopped.** The start opens every stored secret (each value and each record kept for checking
+  runs) and, if one doesn't open, lists every such secret, never its value, says why, and stops
+  before anything runs. Under a missing key, the way out is the right key file. Otherwise, the
+  refusal prints a command that removes what of that secret doesn't open, with the server
+  stopped: `holon secret remove <flow> <name> --data DIR` (`holon secret unbind <name> --data
+  DIR` for one of the server's own). It keeps every part that still opens, prints what went and
+  what is kept, and notes the removal in the secrets' change history. A secret whose current
+  value went must be set again. Who notices: anyone whose secrets file was changed or comes from
+  another copy of the folder's keys.
+
+- **A start that can't write says what it wrote and what to do.** If a start can't write the
+  storage folder, the key file, its root key or the host key, it says in three lines what it
+  couldn't write and the system's reason, what it had already written (the next start uses it),
+  and what to do. Who notices: a start on a full disk or a folder it may not write.
+
+- **A line of the activity list or the secrets' change history that can't be read is said, not
+  lost without a word.** Neither list stops a start for a line it can't read; the start
+  only looks at the end of each, to remove a last line left unfinished when the server stopped
+  while writing it, and says so once. The activity list (`holon activity`, the terminal
+  workbench) shows a line that can't be read where it is, with why, to whoever views every flow.
+  Under a secret's history, whoever views the host is told how many lines of the whole history
+  can't be read. The check of the run logs ("Check now", `POST /summary/check`) now also reads
+  both lists, and tells whoever views the host how many lines of each can't be read. A new line
+  is never written onto an unfinished one. Who notices: only someone whose key file lacks a key
+  those lines were written under, or whose files were changed.
+
+- **The activity list and a secret's history are read a line at a time.** Showing either held
+  the whole file in memory; now only what is shown is held, so a long list costs no more memory
+  to show than a short one. Who notices: servers with a long activity list.
+
 ## 0.1.0-rc.40
 
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
