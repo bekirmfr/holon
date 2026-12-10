@@ -847,8 +847,6 @@ const OWN_FILES: &[OwnFile] = &[
     (crate::at_rest::role::ACCESS, "access.json", true),
     (crate::at_rest::role::ACCESS_HISTORY, "access.versions.jsonl", false),
     (crate::at_rest::role::ACCESS_PROPOSALS, "access.proposals.json", true),
-    (crate::at_rest::role::ACTIVITY, "deployments.activity.jsonl", false),
-    (crate::at_rest::role::SECRETS_AUDIT, "secrets.audit.jsonl", false),
 ];
 
 /// **Guards:** a file of the server's own that the key file can't open (whole, under a key it
@@ -920,36 +918,35 @@ fn a_file_of_the_servers_own_the_key_file_cant_open_ends_the_start_with_nothing_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **Guards:** a file of the server's own kept a line at a time (the activity list, the secrets'
-/// change history) is read whole as a start reads its files, every line opened. A whole line that
-/// doesn't open, wherever it is, ends the start with nothing changed, saying how many and the way
-/// out; that way out (`LineSeal::remove_unopened`) takes off only those lines, and the start then
-/// goes on. A last line cut short (being written when the server stopped) is no such line: the
-/// start goes on, lists it, and it is taken off (`at_rest::cut_short_line`, main.rs once nothing
-/// can refuse the start), every other line as it was. And a line appended is never joined onto
-/// a cut one. A line under a key the key file doesn't have is the wrong key file's refusal, held
-/// with every other file of the server's own (`a_file_of_the_servers_own_the_key_file_cant_open…`).
+/// **Guards:** a file of the server's own that is only a record, kept a line at a time (the
+/// activity list, the secrets' change history), is not read at a start but for its end: no line
+/// of it is opened and none of it read whole, so a line that can't be read never stops a start
+/// (it is said where the list is read, and in the check). A last line cut short (being written
+/// when the server stopped) is taken off (`at_rest::cut_short_line`, main.rs once nothing can
+/// refuse the start), every other line as it was. And a line appended is never joined onto a cut
+/// one.
 ///
-/// **Why:** neither file was read at a start: with a key file that lacked their key, lines were
-/// left out of the activity list and the history without a word. And a line cut short by a stop,
-/// with the next one joined onto it, would have refused every start after it.
+/// **Why:** a line of a record that can't be read is a thing to say, not a reason to stop the
+/// server (the owner, 2026-12-09); and a start that read every line of a list nothing bounds
+/// would grow with it.
 ///
-/// **Break:** count a cut last line in `LineSeal::check_file`: the cut row is refused. Append in
-/// `LineSeal::append` without taking a cut line off first, or keep the file's end vouched for
-/// after an append that failed: the append rows find a joined line. Look at the end on every
-/// append: the row of appends after one that went through whole counts the looks. Take
-/// `WHOLE_TAIL`'s lock only around the vouch, not across the append: the row of threads appending
-/// at once finds more than one under way.
-/// Pass over a line that doesn't open in `check_file`: the joined and the changed rows start.
+/// **Break:** open the lines of the two files in `persist::opened` (check them there): the start
+/// rows count the lines read. Append in `LineSeal::append` without taking a cut line off first,
+/// or keep the file's end vouched for after an append that failed: the append rows find a joined
+/// line. Look at the end on every append: the row of appends after one that went through whole
+/// counts the looks. Take `WHOLE_TAIL`'s lock only around the vouch, not across the append: the
+/// row of threads appending at once finds more than one under way.
 #[test]
-fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_short() {
-    use crate::at_rest::{role, LineSeal, SECRETS, SERVER};
+fn a_record_kept_a_line_at_a_time_is_read_at_a_start_only_at_its_end() {
+    use crate::at_rest::{disk, role, testing, LineSeal, SECRETS, SERVER};
     let state = test_state();
     for (role, scope, name) in [(role::ACTIVITY, SERVER, "deployments.activity.jsonl"), (role::SECRETS_AUDIT, SECRETS, "secrets.audit.jsonl")] {
         let seal = LineSeal::new(scope, role);
         let line = |n: usize| seal.seal(&format!("{{\"n\":{n}}}")).unwrap();
         let whole = |lines: &[String]| lines.iter().map(|l| format!("{l}\n")).collect::<String>();
         let good = [line(1), line(2), line(3)];
+        // Enough before them that reading it whole would show (a few hundred KB).
+        let before: String = (0..2000).map(|n| line(100 + n) + "\n").collect();
         let torn = line(4)[..20].to_string();
         let changed = {
             let mut l = good[1].clone().into_bytes();
@@ -957,40 +954,34 @@ fn a_file_kept_a_line_at_a_time_opens_whole_at_a_start_but_for_a_last_line_cut_s
             l[at] = if l[at] == b'A' { b'B' } else { b'A' };
             String::from_utf8(l).unwrap()
         };
+        // Sealed under a version of the key this key file doesn't have.
+        let under_another_key = format!("a1.99.{}", "A".repeat(80));
         let rows = [
-            ("a last line cut short", format!("{}{torn}", whole(&good)), false),
-            ("a line cut short, the next joined onto it (an older server's append)", format!("{}{torn}{}", whole(&good[..1]), whole(&good[1..])), true),
-            ("a line changed in the middle", whole(&[good[0].clone(), changed, good[2].clone()]), true),
+            ("a last line cut short", format!("{}{torn}", whole(&good)), true),
+            ("a line cut short, the next joined onto it (an older server's append)", format!("{}{torn}{}", whole(&good[..1]), whole(&good[1..])), false),
+            ("a line changed in the middle", whole(&[good[0].clone(), changed, good[2].clone()]), false),
+            ("a line under a key this key file doesn't have", whole(&[good[0].clone(), under_another_key, good[2].clone()]), false),
+            ("every line readable", whole(&good), false),
         ];
-        for (row, bytes, refused) in rows {
+        for (row, bytes, cut) in rows {
             let dir = PathBuf::from(unique_temp_path("lines"));
             std::fs::create_dir_all(&dir).unwrap();
             let list = Place::parse(&dir.join("deployments.json").to_string_lossy());
             let file = dir.join(name);
+            let bytes = format!("{before}{bytes}");
             std::fs::write(&file, &bytes).unwrap();
-            let start = || with_files_in(&dir, &list, |files| persist::opened(files, &[], crate::at_rest::keys(), &state.store, &state.policy()).map(|(own, _, _)| own.cut));
             let was = all_of(&dir);
-            let opened = start();
-            assert!(was == all_of(&dir), "{name}, {row}: reading it changed the folder");
-            let lines = || std::fs::read_to_string(&file).unwrap();
-            match (opened, refused) {
-                (Err(e), true) => {
-                    let (said, then) = persist::refused_start(&e);
-                    assert_eq!(then, None, "{name}, {row}: a line follows the refusal");
-                    assert!(said.starts_with("The server did not start: 1 line of ") && said.contains(&file.display().to_string()) && said.contains(" remove-unreadable --data "), "{name}, {row}: {said}");
-                    let removed = seal.remove_unopened(&file).unwrap();
-                    assert_eq!((removed.removed, removed.cut, removed.kept), (1, false, 2), "{name}, {row}");
-                    assert_eq!(lines(), whole(&[good[0].clone(), good[2].clone()]), "{name}, {row}: the way out kept the others as they were");
-                    assert!(start().is_ok_and(|cut| cut.is_empty()), "{name}, {row}: the start after the way out");
-                }
-                (Ok(cut), false) => {
-                    assert_eq!(cut, [(crate::at_rest::OWN_FILES.iter().find(|(r, _)| *r == role).unwrap().1, file.clone())], "{name}, {row}");
-                    assert_eq!(crate::at_rest::cut_short_line(&file).unwrap(), 20, "{name}, {row}");
-                    assert_eq!(lines(), whole(&good), "{name}, {row}: only the cut line went");
-                }
-                (Ok(_), true) => panic!("{name}, {row}: started"),
-                (Err(e), false) => panic!("{name}, {row}: refused: {}", persist::refused_start(&e).0),
-            }
+            let (_, _) = (testing::lines_read(), disk::largest_whole_read());
+            let opened = with_files_in(&dir, &list, |files| persist::opened(files, &[], crate::at_rest::keys(), &state.store, &state.policy()).map(|_| files.record_lines()));
+            let (read, largest) = (testing::lines_read(), disk::largest_whole_read());
+            assert!(was == all_of(&dir), "{name}, {row}: the start changed the folder");
+            assert!(read == 0 && largest < bytes.len() / 2, "{name}, {row}: the start read {read} lines of it, and {largest} bytes at once");
+            let record_lines = opened.unwrap_or_else(|e| panic!("{name}, {row}: refused: {}", persist::refused_start(&e).0));
+            assert!(record_lines.iter().any(|(_, p)| *p == file), "{name}, {row}: the start looks at its end: {record_lines:?}");
+            // What main.rs does once nothing can refuse the start.
+            assert_eq!(crate::at_rest::cut_short_line(&file).unwrap(), if cut { 20 } else { 0 }, "{name}, {row}");
+            let left = if cut { format!("{before}{}", whole(&good)) } else { bytes.clone() };
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), left, "{name}, {row}: only a cut last line goes");
             let _ = std::fs::remove_dir_all(&dir);
         }
         // An append onto a cut last line (a write that failed before) starts a line of its own.
@@ -1099,7 +1090,7 @@ fn the_activity_list_is_shown_a_line_at_a_time_as_it_was_shown_whole() {
 /// key file, on a data folder holding one file of the server's own, or a storage folder holding
 /// one file (a pack), is refused for the missing key file, and has written nothing: no key file,
 /// no root key, every file as it was. One row per file `at_rest::OWN_FILES` names, and one per
-/// place a flow's own files, the spools and the store are kept, each alone
+/// place a flow's own files, the activity, the secrets' audit and the store are kept, each alone
 /// in its folder, through the start's own steps in their order
 /// (`persist::keys_at`, which `main` calls: the look, the folder's lock, the keys), so not even
 /// the lock's file is made. A folder that holds nothing, its storage folder there and empty
@@ -1120,17 +1111,19 @@ fn the_activity_list_is_shown_a_line_at_a_time_as_it_was_shown_whole() {
 /// at the storage folder itself without following it: the one given as a link is refused.
 #[test]
 fn no_key_file_is_made_in_a_folder_that_holds_what_one_sealed() {
-    // What is kept under a key that isn't a file of the server's own: a flow's, the spools', the
-    // store's. Each by one file of it, as the server names them.
-    let others: [OwnFile; 9] = [
+    // What is kept under a key that isn't a file of the server's own: a flow's, the activity,
+    // the secrets' audit, the store's. Each by one file of it, as the server names them.
+    let others: [OwnFile; 11] = [
         ("a run log", "deployments.logs/kept.jsonl", false),
         ("a state head", "deployments.state/kept", true),
         ("the files seen", "deployments.arrivals/kept.json", true),
         ("the mail seen", "deployments.mail-seen/kept/in.json", true),
         ("a feed's entries seen", "deployments.feed-seen/kept/news.json", true),
         ("a queue's messages seen", "deployments.queue-seen/kept/jobs.json", true),
+        ("the activity", "deployments.activity.jsonl", false),
         ("mail on its way", "mail-spool/kept.1.0.mail", true),
         ("a queue message on its way", "queue-spool/kept.1.0.msg", true),
+        ("the secrets' audit", "secrets.audit.jsonl", false),
         ("the storage folder", "store/values/packs/one.pack", true),
     ];
     let keys_in = |dir: &Path, root: &Path| {
@@ -1378,4 +1371,68 @@ fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_o
         let _ = std::fs::remove_dir_all(at.with_extension(folder));
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** the check (`POST /summary/check`) reads every line of the server's records kept a
+/// line at a time, the activity list and the secrets' change history, and says of each how many
+/// lines it read and how many can't be read, by cause (under a key the key file doesn't have, or
+/// changed): in its answer and in the summary's `chain.checked`, to whoever views the host and
+/// no one else. Every case: none can't be read, one list's line under a missing key, one changed,
+/// both lists at once.
+///
+/// **Why:** a line of either that can't be read is said, not refused (the owner, 2026-12-09):
+/// where the list is read, and in the check, which reads the whole of each on asking only.
+///
+/// **Break:** leave a list out of `summary::check_all`, or count a line that can't be read as
+/// read: the row of that list fails. Give `lists` to a caller who doesn't view the host in
+/// `Check::seen`: the last row fails.
+#[test]
+fn the_check_reads_every_line_of_the_servers_records() {
+    use crate::at_rest::{role, LineSeal, SECRETS, SERVER};
+    let activity = LineSeal::new(SERVER, role::ACTIVITY);
+    let history = LineSeal::new(SECRETS, role::SECRETS_AUDIT);
+    let lines = |seal: &LineSeal, spoiled: &[String]| {
+        let mut all: Vec<String> = (0..3).map(|n| seal.seal(&format!("{{\"n\":{n}}}")).unwrap()).collect();
+        all.splice(1..1, spoiled.iter().cloned());
+        all.iter().map(|l| format!("{l}\n")).collect::<String>()
+    };
+    let missing = || format!("a1.99.{}", "A".repeat(80));
+    let changed = |seal: &LineSeal| {
+        let mut l = seal.seal("{\"n\":9}").unwrap().into_bytes();
+        let at = l.len() - 5;
+        l[at] = if l[at] == b'A' { b'B' } else { b'A' };
+        String::from_utf8(l).unwrap()
+    };
+    // Each row: the activity list's lines that can't be read, the history's, and what the check
+    // says of each: (lines, unreadable, key_missing).
+    type Said = (u64, u64, u64);
+    type Row = (&'static str, Vec<String>, Vec<String>, Said, Said);
+    let rows: [Row; 4] = [
+        ("every line readable", vec![], vec![], (3, 0, 0), (3, 0, 0)),
+        ("the activity list, a line under a key this key file doesn't have", vec![missing()], vec![], (4, 1, 1), (3, 0, 0)),
+        ("the history, a line changed", vec![], vec![changed(&history)], (3, 0, 0), (4, 1, 0)),
+        ("both lists, each cause", vec![missing(), changed(&activity)], vec![changed(&history), missing(), missing()], (5, 2, 1), (6, 3, 2)),
+    ];
+    for (row, in_activity, in_history, said_activity, said_history) in rows {
+        let dir = PathBuf::from(unique_temp_path("check-lists"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("deployments.activity.jsonl"), lines(&activity, &in_activity)).unwrap();
+        std::fs::write(dir.join("secrets.audit.jsonl"), lines(&history, &in_history)).unwrap();
+        let mut state = test_state();
+        state.activity = crate::activity::Activity::beside(&Place::parse(&dir.join("deployments.json").to_string_lossy()));
+        state.secrets = Arc::new(crate::secrets::SecretStore::open(&dir.join("secrets.json").to_string_lossy(), Arc::clone(crate::at_rest::keys()), crate::secret_sources::Sources::none()).unwrap());
+        let check = body_json(route(&state, &req("POST", "/summary/check", vec![])));
+        let summary = body_json(route(&state, &req("GET", "/summary", vec![])));
+        assert_eq!(summary["chain"]["checked"]["lists"], check["lists"], "{row}: the summary keeps what the check found");
+        for (list, said) in [("activity", said_activity), ("secrets history", said_history)] {
+            let found = check["lists"].as_array().and_then(|l| l.iter().find(|l| l["list"] == list)).unwrap_or_else(|| panic!("{row}: the check didn't read {list}: {check}"));
+            let got = (found["lines"].as_u64().unwrap(), found["unreadable"].as_u64().unwrap(), found["key_missing"].as_u64().unwrap());
+            assert_eq!(got, said, "{row}, {list}: {found}");
+        }
+        // To a caller who doesn't view the host: no list.
+        let kept = state.checked.lock().unwrap().clone().unwrap();
+        let shown = serde_json::to_value(kept.seen(|_| true, false)).unwrap();
+        assert!(shown.get("lists").is_none(), "{row}: {shown}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1305,7 +1305,7 @@ fn serve(args: Vec<String>) {
     }
     // A last line cut short in a file kept a line at a time (being written when the server
     // stopped): taken off, so the next line is never joined onto it, and said once.
-    for (called, path) in &opened.cut {
+    for (called, path) in &files.record_lines() {
         match at_rest::cut_short_line(path) {
             Ok(0) => {}
             Ok(_) => println!("holon: the last line of {called} ({}) was unfinished: the server stopped while writing it. It was removed, and what it recorded is lost; every other line is kept.", path.display()),

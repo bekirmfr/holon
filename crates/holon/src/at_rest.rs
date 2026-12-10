@@ -1871,9 +1871,6 @@ pub(crate) struct Unread {
     /// anything of what it holds. Boxed: every read of the server's own files returns this, and
     /// it is seldom there.
     pub(crate) secrets: Option<Box<Failing>>,
-    /// The lines of `file` (one kept a line at a time) that didn't open, when the file is there:
-    /// how many, never what they hold.
-    pub(crate) lines: Option<LinesChecked>,
 }
 
 /// The secrets something of which didn't open ([`Unread::secrets`]): every one, each once.
@@ -1913,8 +1910,6 @@ pub(crate) const OWN_FILES: &[(&str, &str)] = &[
     (role::ACCESS, "the access file"),
     (role::ACCESS_HISTORY, "the access history"),
     (role::ACCESS_PROPOSALS, "the access proposals"),
-    (role::ACTIVITY, "the activity list"),
-    (role::SECRETS_AUDIT, "the secrets' change history"),
 ];
 
 impl Unread {
@@ -1956,7 +1951,7 @@ impl From<Unread> for String {
 
 impl From<String> for Unread {
     fn from(said: String) -> Unread {
-        Unread { said, key_missing: false, file: None, whole: false, secrets: None, lines: None }
+        Unread { said, key_missing: false, file: None, whole: false, secrets: None }
     }
 }
 
@@ -1978,7 +1973,6 @@ pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zer
             file: Some((role.to_string(), path.to_path_buf())),
             whole: false,
             secrets: None,
-            lines: None,
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         // disk's error, where and why on stderr already.
@@ -2392,7 +2386,10 @@ impl LineSeal {
         each_line(path, |line, whole| {
             if !whole {
                 checked.cut = true;
-            } else if let Err(e) = self.read_bytes(line) {
+                return Ok(());
+            }
+            checked.lines += 1;
+            if let Err(e) = self.read_bytes(line) {
                 checked.failing += 1;
                 checked.key_missing += usize::from(e.is_some_and(|e| e.key_missing()));
             }
@@ -2420,34 +2417,6 @@ impl LineSeal {
         self.read(text.strip_suffix('\r').unwrap_or(text)).map_err(Some)
     }
 
-    /// The file at `path` written again with only its whole lines that open, as they are (none
-    /// sealed again), and without a last line cut short: atomically, so it is whole or as it
-    /// was. What was taken off, and how many lines are kept; nothing written when nothing fails.
-    pub(crate) fn remove_unopened(&self, path: &Path) -> std::io::Result<LinesRemoved> {
-        use std::io::Write;
-        let checked = self.check_file(path)?;
-        let mut removed = LinesRemoved { removed: checked.failing, cut: checked.cut, kept: 0 };
-        if checked.failing == 0 && !checked.cut {
-            return Ok(removed);
-        }
-        data_folder(Some(path))?;
-        let kept = &mut removed.kept;
-        crate::sealing::write_private_with(path, move |out| {
-            let mut out = std::io::BufWriter::new(out);
-            each_line(path, |line, whole| {
-                if whole && self.read_bytes(line).is_ok() {
-                    out.write_all(line)?;
-                    out.write_all(b"\n")?;
-                    *kept += 1;
-                }
-                Ok(())
-            })?;
-            out.flush()?;
-            Ok(true)
-        })?;
-        Ok(removed)
-    }
-
     /// A whole file of the same scope (a segment), sealed for `role`.
     pub(crate) fn seal_file(&self, role: &str, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
         self.keys.seal_file(&self.scope, role, bytes).map_err(std::io::Error::other)
@@ -2460,23 +2429,15 @@ impl LineSeal {
     }
 }
 
-/// What a file kept a line at a time holds that doesn't open ([`LineSeal::check_file`]): how
-/// many whole lines don't, how many of those for a key the key file doesn't have, and whether
-/// its last line is cut short.
+/// What a file kept a line at a time holds ([`LineSeal::check_file`]): how many whole lines,
+/// how many of those don't open, how many of those for a key the key file doesn't have, and
+/// whether its last line is cut short.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(crate) struct LinesChecked {
+    pub(crate) lines: usize,
     pub(crate) failing: usize,
     pub(crate) key_missing: usize,
     pub(crate) cut: bool,
-}
-
-/// What [`LineSeal::remove_unopened`] took off a file: the whole lines that didn't open, and a
-/// last line cut short; and how many lines it kept.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub(crate) struct LinesRemoved {
-    pub(crate) removed: usize,
-    pub(crate) cut: bool,
-    pub(crate) kept: usize,
 }
 
 /// Each line of the file at `path`, read a block at a time, handed to `f` without its newline,
@@ -2496,6 +2457,8 @@ pub(crate) fn each_line(path: &Path, mut f: impl FnMut(&[u8], bool) -> std::io::
         if reader.read_until(b'\n', &mut line)? == 0 {
             return Ok(());
         }
+        #[cfg(test)]
+        testing::LINES_READ.with(|n| n.set(n.get() + 1));
         match line.strip_suffix(b"\n") {
             Some(whole) => f(whole, true)?,
             None => return f(&line, false),
@@ -2603,6 +2566,16 @@ pub(crate) fn opened(path: impl AsRef<Path>, role: &str) -> String {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
+
+    thread_local! {
+        /// How many lines of a file kept a line at a time this thread read ([`each_line`]).
+        pub(crate) static LINES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many lines of a file kept a line at a time this thread read since the last ask.
+    pub(crate) fn lines_read() -> usize {
+        LINES_READ.with(|n| n.replace(0))
+    }
 
     thread_local! {
         /// How many times this thread looked at a line file's end ([`cut_tail`]).

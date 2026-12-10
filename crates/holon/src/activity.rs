@@ -98,6 +98,12 @@ impl Activity {
         }
     }
 
+    /// Every line of the list read again, streamed (the check, summary.rs): how many, and how many
+    /// can't be read and why. None for a list kept in memory.
+    pub(crate) fn check(&self) -> Option<std::io::Result<crate::at_rest::LinesChecked>> {
+        self.path.as_ref().map(|path| seal().check_file(path))
+    }
+
     /// The newest `limit` entries that `keep` keeps, newest first. The list is read a line at a
     /// time, and only the newest `limit` kept so far are held: never the whole list, which
     /// nothing bounds.

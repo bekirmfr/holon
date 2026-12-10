@@ -625,6 +625,14 @@ impl Audit {
     }
 }
 
+impl SecretStore {
+    /// Every line of the secrets' change history read again, streamed (the check, summary.rs):
+    /// how many, and how many can't be read and why. None for a history kept in memory.
+    pub(crate) fn check_history(&self) -> Option<std::io::Result<at_rest::LinesChecked>> {
+        self.audit.path.as_ref().map(|(path, seal)| seal.check_file(path))
+    }
+}
+
 /// Every deployment's secrets, by slug. A slug may have secrets before it is first deployed.
 pub(crate) struct SecretStore {
     path: String,
@@ -812,7 +820,6 @@ impl SecretStore {
             file: Some((at_rest::role::SECRETS.to_string(), PathBuf::from(&self.path))),
             whole: false,
             secrets: Some(Box::new(at_rest::Failing { parts })),
-            lines: None,
         })
     }
 

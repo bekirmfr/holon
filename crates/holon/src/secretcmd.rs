@@ -10,7 +10,6 @@ use crate::cmdline::{self, seg, table, when, SIGN_IN};
 
 const USAGE: &str = "usage: holon secret list <slug>
        holon secret history <slug> <name>
-       holon secret history remove-unreadable --data DIR [--file FILE] [--root-key SOURCE]
        holon secret set <slug> <name> [--from env:HOLON_SECRET_X | --from vault:PATH#FIELD]
        holon secret rollback <slug> <name> --to VERSION [--dry-run]
        holon secret remove <slug> <name>
@@ -30,12 +29,6 @@ const USAGE: &str = "usage: holon secret list <slug>
   A deployment's:
   list <slug>              the secrets it reads, and the version, source and age of each one set
   history <slug> <name>    one secret's kept versions, and what was done to it, by whom
-  history remove-unreadable
-    --data DIR             with the server stopped: remove from the secrets' change history in
-                           DIR the lines that can't be opened (a start refused for them says how
-                           many). Every other line is kept, as it is. Give --file if the history
-                           isn't the folder's own, and --root-key as the server was started
-                           with it.
   set <slug> <name>        a new version, its value piped in
     --from SOURCE          or read by the server: env:HOLON_SECRET_X (its environment or
                            --dotenv file) or vault:PATH#FIELD
@@ -78,7 +71,7 @@ examples:
 pub(crate) fn cli(args: &[String]) -> i32 {
     const WHO: &str = "holon secret";
     let usage = format!("{USAGE}\n{SIGN_IN}");
-    let args = match cmdline::parse(WHO, &usage, args, &["--from", "--to", "--data", "--secrets", "--root-key", "--file"], &["--dry-run", "--json", "--anywhere"]) {
+    let args = match cmdline::parse(WHO, &usage, args, &["--from", "--to", "--data", "--secrets", "--root-key"], &["--dry-run", "--json", "--anywhere"]) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -109,13 +102,6 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             }
             shown(v, list_lines)
         }
-        (Some("history"), Some("remove-unreadable"), None) if args.value("--data").is_some() => crate::persist::remove_unreadable(
-            WHO,
-            crate::at_rest::role::SECRETS_AUDIT,
-            std::path::Path::new(args.value("--data").unwrap_or_default()),
-            args.value("--file"),
-            args.value("--root-key"),
-        ),
         (Some("history"), Some(slug), Some(name)) => cmdline::json(WHO, &args, "GET", &path(slug, Some(name)), None).map_or_else(|c| c, |v| shown(v, history_lines)),
         (Some("env"), None, None) => cmdline::json(WHO, &args, "GET", "/admin/secrets/env", None).map_or_else(|c| c, |v| shown(v, env_lines)),
         (Some("bound"), None, None) => cmdline::json(WHO, &args, "GET", "/admin/secrets", None).map_or_else(|c| c, |v| shown(v, bound_lines)),
