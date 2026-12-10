@@ -334,7 +334,7 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
     let policy = state.policy();
     let at = policy.storage.warn_at;
     let size = |b: u64| folders::size_text(b);
-    let mut out: Vec<Warning> = crate::failing::now(&state.deployments_path).into_iter().map(|(w, e)| writer_warning(w, &e)).collect();
+    let mut out: Vec<Warning> = crate::failing::now(&state.deployments_path).into_iter().map(|(w, e, todo)| writer_warning(w, &e, todo)).collect();
     out.extend(crate::heads::failing().map(|(w, why)| witness_warning(&w, &why)));
     // Each flow whose state can't be put on disk now (claims.rs's `cant_keep`): said once as it
     // starts and once as it ends (`Sweeps::watch`), not at each run.
@@ -491,10 +491,14 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
     out
 }
 
-/// The warning a writer that fails is (failing.rs): what it is, why, and what is lost meanwhile.
-pub(crate) fn writer_warning(writer: crate::failing::Writer, why: &str) -> Warning {
+/// The warning a writer that fails is (failing.rs): what it is, why, and what is lost meanwhile;
+/// what to do is the cause's own (`own_todo`) where it has one, else the writer's.
+pub(crate) fn writer_warning(writer: crate::failing::Writer, why: &str, own_todo: Option<&str>) -> Warning {
     use crate::failing::Writer;
-    let todo = |again: &str| format!("make room, or make the data folder writable again (holon host shows its disks); {again}; GET /health answers 503 until then");
+    let todo = |again: &str| match own_todo {
+        Some(own) => format!("{own}; GET /health answers 503 until then"),
+        None => format!("make room, or make the data folder writable again (holon host shows its disks); {again}; GET /health answers 503 until then"),
+    };
     match writer {
         Writer::Deployments => Warning {
             key: "write:deployments".into(),

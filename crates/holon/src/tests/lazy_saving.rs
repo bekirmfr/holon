@@ -1176,15 +1176,114 @@ fn a_save_that_cant_read_back_the_last_saved_record_writes_nothing() {
 
     // A's save must write B as last saved, and the read back fails: nothing written.
     crate::faults::fail(crate::persist::READ_BACK_FAILS, false);
-    assert!(persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).is_err(), "the save fails as unwritten");
+    let told = persist_deployments(&state.deployments_path, &state.deployments, Some(&a));
+    assert_eq!(told, Err(crate::persist::UNWRITTEN.to_string()), "the save fails as unwritten, told nothing of where or why");
     crate::faults::heal();
     assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
+    // The admin is told it couldn't be read, and that the next save tries again: no room to make.
+    let failing = crate::failing::now(&state.deployments_path);
+    assert!(
+        failing.iter().any(|(_, why, todo)| why.contains("it couldn't be read (") && *todo == Some(crate::persist::READ_BACK_AGAIN)),
+        "the warning names the read and says it is tried again: {failing:?}"
+    );
 
     // The next save that reads it writes, B's record kept.
     persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
     let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
     let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
     assert!(records.iter().any(|r| r["slug"] == b.as_str()), "B's record kept");
+    let _ = std::fs::remove_dir_all(&b_head);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** a save whose read back finds the deployments file damaged writes nothing, and says
+/// so with advice that fits (persist.rs's `last_saved`, `READ_BACK_DAMAGED`): not "make room",
+/// which a damaged file doesn't need; and what the advice says holds: once every flow's state can
+/// be put on disk, the next save writes the whole file again.
+///
+/// **Why:** the warning's usual to-do is for a disk that won't take a write; read for a damaged
+/// file, it sends the admin to free room that changes nothing.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_save_that_reads_back_a_damaged_file_writes_nothing_and_says_it_is_damaged() {
+    let dir = unique_temp_path("read-back-damaged");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let a = deploy_plain_text(&state, &parks_text(8216).replace("flow(\"parks\"", "flow(\"rd-a\""));
+    let b = deploy_plain_text(&state, &parks_text(8217).replace("flow(\"parks\"", "flow(\"rd-b\""));
+    let file = state.deployments_path.at().unwrap().to_path_buf();
+    assert_eq!(data_call(&state, &b, "POST", "/inc", "").1, "inc 1");
+    let b_head = state_head_for(&state.deployments_path, &b).unwrap();
+    let _ = std::fs::remove_file(&b_head);
+    std::fs::create_dir_all(b_head.join("in-the-way")).unwrap();
+    let r = run_action_named(&state, &b, "w", serde_json::json!(null));
+    assert!(r.status_code >= 500, "B's park isn't saved");
+    // The file damaged: sealed, but not a list of flows.
+    crate::at_rest::write_table(&file, crate::at_rest::role::DEPLOYMENTS, b"not a list").unwrap();
+    let as_it_was = std::fs::read(&file).unwrap();
+
+    assert!(persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).is_err(), "the save fails as unwritten");
+    assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
+    let failing = crate::failing::now(&state.deployments_path);
+    assert!(
+        failing.iter().any(|(_, why, todo)| why.contains("it was read, but it can't be used as the list of flows") && *todo == Some(crate::persist::READ_BACK_DAMAGED)),
+        "the warning says it is damaged, with its own advice: {failing:?}"
+    );
+    let warning = crate::storage::writer_warning(crate::failing::Writer::Deployments, "x", Some(crate::persist::READ_BACK_DAMAGED));
+    assert!(!warning.todo.contains("make room"), "no room to make: {}", warning.todo);
+
+    // B's head free again: the next save writes the whole file, B's record in it.
+    let _ = std::fs::remove_dir_all(&b_head);
+    persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
+    let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert!(records.iter().any(|r| r["slug"] == b.as_str()) && records.iter().any(|r| r["slug"] == a.as_str()), "the whole file written again");
+    assert!(crate::failing::now(&state.deployments_path).is_empty(), "nothing failing once it is written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** a flow whose state can't go down now and that isn't in the deployments file at all
+/// is said as what it is: not in the saved list yet, added once its state can be saved; never
+/// "kept as last saved", which nothing is (persist.rs's `persist_deployments`).
+///
+/// **Why:** an admin told its record is kept would take a restart for safe; it would start
+/// without that flow.
+///
+/// **If it fails:** the warning's words, or the record found in the file.
+#[test]
+fn a_flow_not_in_the_file_is_said_not_saved_yet_not_kept_as_last_saved() {
+    let dir = unique_temp_path("not-in-file");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let a = deploy_plain_text(&state, &parks_text(8218).replace("flow(\"parks\"", "flow(\"nf-a\""));
+    let b = deploy_plain_text(&state, &parks_text(8219).replace("flow(\"parks\"", "flow(\"nf-b\""));
+    let file = state.deployments_path.at().unwrap().to_path_buf();
+    // The file as if B's deploy had never reached it: A's record alone.
+    let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    let only_a: Vec<&serde_json::Value> = records.iter().filter(|r| r["slug"] == a.as_str()).collect();
+    crate::at_rest::write_table(&file, crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&only_a).unwrap()).unwrap();
+    // B's state changes while its head can't go down.
+    assert_eq!(data_call(&state, &b, "POST", "/inc", "").1, "inc 1");
+    let b_head = state_head_for(&state.deployments_path, &b).unwrap();
+    let _ = std::fs::remove_file(&b_head);
+    std::fs::create_dir_all(b_head.join("in-the-way")).unwrap();
+    let r = run_action_named(&state, &b, "w", serde_json::json!(null));
+    assert!(r.status_code >= 500, "B's park isn't saved");
+
+    persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
+    let failing = crate::failing::now(&state.deployments_path);
+    assert!(
+        failing.iter().any(|(_, why, _)| why.contains("it isn't in the saved list of flows yet, and is added once its state can be put on disk")),
+        "said not saved yet: {failing:?}"
+    );
+    assert!(!failing.iter().any(|(_, why, _)| why.contains("kept as last saved")), "never said kept: {failing:?}");
+    let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert!(!records.iter().any(|r| r["slug"] == b.as_str()), "B isn't in the file");
     let _ = std::fs::remove_dir_all(&b_head);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -41,24 +41,36 @@ impl Writer {
 /// What `/health` answers while something fails: this, then what fails.
 pub(crate) const NOT_OK: &str = "not ok";
 
-static FAILING: Mutex<BTreeMap<(PathBuf, Writer), String>> = Mutex::new(BTreeMap::new());
+/// Each writer failing now, by the deployments file's place: why, and what to do when the cause
+/// has advice of its own (else the writer's: storage.rs's `writer_warning`).
+static FAILING: Mutex<BTreeMap<(PathBuf, Writer), Failing>> = Mutex::new(BTreeMap::new());
+
+/// Why a writer fails, and its cause's own advice if it has one.
+type Failing = (String, Option<&'static str>);
 
 /// Note how the last write of `writer` went for the server whose deployments file is `at`.
 pub(crate) fn note(at: &Place, writer: Writer, result: &Result<(), String>) {
+    note_with(at, writer, result, None);
+}
+
+/// [`note`], a failure with what to do about its cause, where the writer's usual advice doesn't
+/// fit it (the deployments file read back damaged: no room to make).
+pub(crate) fn note_with(at: &Place, writer: Writer, result: &Result<(), String>, todo: Option<&'static str>) {
     let Some(path) = at.at() else { return };
     let key = (PathBuf::from(path.clone()), writer);
     let mut failing = FAILING.lock().unwrap();
     match result {
         Ok(()) => drop(failing.remove(&key)),
-        Err(e) => drop(failing.insert(key, e.clone())),
+        Err(e) => drop(failing.insert(key, (e.clone(), todo))),
     }
 }
 
-/// What fails now for the server whose deployments file is `at`, with why.
-pub(crate) fn now(at: &Place) -> Vec<(Writer, String)> {
+/// What fails now for the server whose deployments file is `at`, with why, and its cause's own
+/// advice if it has one.
+pub(crate) fn now(at: &Place) -> Vec<(Writer, String, Option<&'static str>)> {
     let Some(path) = at.at() else { return Vec::new() };
     let path = PathBuf::from(path.clone());
-    FAILING.lock().unwrap().iter().filter(|((p, _), _)| *p == path).map(|((_, w), e)| (*w, e.clone())).collect()
+    FAILING.lock().unwrap().iter().filter(|((p, _), _)| *p == path).map(|((_, w), (e, todo))| (*w, e.clone(), *todo)).collect()
 }
 
 /// `GET /health`'s answer for the server whose deployments file is `at`, `held` of whose
@@ -71,7 +83,7 @@ pub(crate) fn health(at: &Place, held: usize) -> (u16, String) {
     let (status, mut says) = if failing.is_empty() {
         (200, OK.to_string())
     } else {
-        let what: Vec<&str> = failing.iter().map(|(w, _)| w.health()).collect();
+        let what: Vec<&str> = failing.iter().map(|(w, _, _)| w.health()).collect();
         (503, format!("{NOT_OK}: {}", what.join("; ")))
     };
     // "ok, but": the server is well and a flow isn't. After what fails, it is one more thing.

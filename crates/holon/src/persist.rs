@@ -80,10 +80,10 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         false => match last_saved(path) {
             Ok(on_disk) => on_disk,
             // Written without it, the file would lose a record it has: nothing is written.
-            Err(why) => {
+            Err((why, todo)) => {
                 drop(table);
                 let why = format!("{}: {why}", path.display());
-                crate::failing::note(place, crate::failing::Writer::Deployments, &Err(why.clone()));
+                crate::failing::note_with(place, crate::failing::Writer::Deployments, &Err(why.clone()), Some(todo));
                 return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
             }
         },
@@ -102,7 +102,11 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
             if let Some(why) = as_saved.get(slug) {
                 // A head being written is a moment's wait, not a disk that fails: not warned.
                 if !why.ends_with(claims::HEAD_BUSY) {
-                    left_out.push(format!("{why}: its record is kept as last saved until it can be"));
+                    left_out.push(match on_disk.contains_key(slug) {
+                        true => format!("{why}: its record is kept as last saved until it can be"),
+                        // Not in the file (a deploy whose save didn't go through): nothing kept.
+                        false => format!("{why}: it isn't in the saved list of flows yet, and is added once its state can be put on disk"),
+                    });
                 }
                 return on_disk.get(slug).cloned().map(Kept::AsRead);
             }
@@ -231,20 +235,36 @@ enum Kept {
 /// Each record of the deployments file at `path` as it is on disk, by its name: what a save writes
 /// for a deployment whose state can't go down now (`persist_deployments`). No file: nothing saved
 /// yet, so none (such a deployment is left out, as one never saved is: nothing on disk to lose).
-/// A file that can't be read or parsed is an error, and the save writes nothing: a save never
-/// removes a record it didn't mean to (review F), and the next save tries again.
-fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Value>, String> {
+/// A file that can't be read, or that is read but can't be used, is an error, and the save writes
+/// nothing: a save never removes a record it didn't mean to (review F). The error is why, and
+/// what to do, which differs by cause: one that can't be read is tried again by the next save;
+/// one read damaged is written whole again only by a save that reads nothing back.
+fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Value>, (String, &'static str)> {
     #[cfg(test)]
     READ_BACK.with(|n| n.set(n.get() + 1));
+    let unread = |e: &dyn std::fmt::Display| (format!("it couldn't be read ({e}), so nothing was written: a save keeps the record of a flow whose state can't be saved now as this file has it"), READ_BACK_AGAIN);
     if crate::faults::failing(READ_BACK_FAILS).is_some() {
-        return Err(crate::faults::error(READ_BACK_FAILS).to_string());
+        return Err(unread(&crate::faults::error(READ_BACK_FAILS)));
     }
-    let Some(bytes) = crate::at_rest::read_sealed(path, crate::at_rest::role::DEPLOYMENTS).map_err(|e| format!("it couldn't be read back: {e}"))? else {
-        return Ok(BTreeMap::new());
+    let bytes = match crate::at_rest::disk::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(unread(&e)),
     };
-    let records = crate::wire::read_json::<Vec<serde_json::Value>>(&bytes).map_err(|e| format!("it couldn't be read back: {e}"))?;
+    let damaged = |e: &dyn std::fmt::Display| (format!("it was read, but it can't be used as the list of flows ({e}), so nothing was written: a save keeps the record of a flow whose state can't be saved now as this file has it"), READ_BACK_DAMAGED);
+    let opened = crate::at_rest::keys().open_file(crate::at_rest::role::DEPLOYMENTS, &bytes).map_err(|e| damaged(&e))?;
+    let records = crate::wire::read_json::<Vec<serde_json::Value>>(&opened).map_err(|e| damaged(&e))?;
     Ok(records.into_iter().filter_map(|r| Some((r.get("slug")?.as_str()?.to_string(), r))).collect())
 }
+
+/// What to do when the deployments file can't be read back: nothing, it is tried again. A draft.
+pub(crate) const READ_BACK_AGAIN: &str = "the next save tries again by itself, at the next change and every second while runs are counted";
+
+/// What to do when the deployments file is read back but can't be used. A save that doesn't read
+/// it back (one where every flow's state goes down) writes it whole from what the server holds;
+/// a start can't read it (`load_deployments_after` refuses one that doesn't open or parse). A
+/// draft.
+pub(crate) const READ_BACK_DAMAGED: &str = "the next save once every flow's state can be put on disk writes the whole file again by itself; until then the server won't start again, since it can't read this file";
 
 /// What a test fails to make `last_saved`'s read fail (`crate::faults`).
 pub(crate) const READ_BACK_FAILS: &str = "the deployments file read back";
@@ -1065,7 +1085,9 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             #[cfg(test)]
             LOGS_SYNCED_AT_LOAD.with(|n| n.set(n.get() + 1));
             if let Err(e) = crate::recorder::sync_file(&file) {
-                return Err(Problem::in_its_own(format!("its run log couldn't be synced before its state was numbered from it ({e})"), Own::Runs, file.display()));
+                let folder = file.parent().unwrap_or(&file).display().to_string();
+                return Err(Problem::new(format!("the server stopped unexpectedly, and it couldn't make sure this flow's run log is on disk ({e}); nothing of the flow is removed"))
+                    .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,")));
             }
         }
         let state = state.map(|state| Arc::new(claims::StateCell::kept_at(state, head).begun_at(log.next_seq())));
