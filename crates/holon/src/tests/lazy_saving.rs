@@ -1196,6 +1196,69 @@ fn a_save_that_cant_read_back_the_last_saved_record_writes_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** only a deployments file that isn't there is "nothing saved yet" to a save that
+/// reads it back (persist.rs's `last_saved`): a real error reading it (a sharing violation on
+/// Windows, a folder where the file belongs elsewhere) fails the save, which writes nothing, and
+/// the file is as it was. The fault-made row stops before the real read; this one goes through it.
+///
+/// **Why:** an error read as "no file" writes the table without the record of a flow whose state
+/// can't go down now: a save removes a record it didn't mean to (review F), for a moment's lock
+/// held by a backup or a virus scanner.
+///
+/// **If it fails:** the save went through on a file it couldn't read, or failed for another reason.
+#[test]
+fn a_save_that_meets_a_real_read_error_writes_nothing_and_never_takes_it_for_no_file() {
+    let dir = unique_temp_path("read-back-real");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let a = deploy_plain_text(&state, &parks_text(8220).replace("flow(\"parks\"", "flow(\"rr-a\""));
+    let b = deploy_plain_text(&state, &parks_text(8221).replace("flow(\"parks\"", "flow(\"rr-b\""));
+    let file = state.deployments_path.at().unwrap().to_path_buf();
+    assert_eq!(data_call(&state, &b, "POST", "/inc", "").1, "inc 1");
+    let b_head = state_head_for(&state.deployments_path, &b).unwrap();
+    let _ = std::fs::remove_file(&b_head);
+    std::fs::create_dir_all(b_head.join("in-the-way")).unwrap();
+    let r = run_action_named(&state, &b, "w", serde_json::json!(null));
+    assert!(r.status_code >= 500, "B's park isn't saved");
+    let as_it_was = std::fs::read(&file).unwrap();
+
+    // The file there, and unreadable now: held open by another with no one let read it, as a
+    // backup or a scanner may (Windows); a folder in its place elsewhere.
+    #[cfg(windows)]
+    let held = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_DELETE alone: a read is a sharing violation; a rename over it isn't refused.
+        std::fs::OpenOptions::new().read(true).share_mode(0x4).open(&file).unwrap()
+    };
+    #[cfg(not(windows))]
+    {
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(&file).unwrap();
+    }
+    let told = persist_deployments(&state.deployments_path, &state.deployments, Some(&a));
+    let failing = crate::failing::now(&state.deployments_path);
+    #[cfg(windows)]
+    drop(held);
+    #[cfg(not(windows))]
+    {
+        assert!(file.is_dir(), "the folder as it was");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, &as_it_was).unwrap();
+    }
+    assert_eq!(told, Err(crate::persist::UNWRITTEN.to_string()), "the save fails as unwritten");
+    assert!(
+        failing.iter().any(|(_, why, todo)| why.contains("it couldn't be read (") && *todo == Some(crate::persist::READ_BACK_AGAIN)),
+        "it failed for the read, not taken for no file: {failing:?}"
+    );
+    assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
+    let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert!(records.iter().any(|r| r["slug"] == b.as_str()), "B's record still in it");
+    let _ = std::fs::remove_dir_all(&b_head);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** a save whose read back finds the deployments file damaged writes nothing, and says
 /// so with advice that fits (persist.rs's `last_saved`, `READ_BACK_DAMAGED`): not "make room",
 /// which a damaged file doesn't need; and what the advice says holds: once every flow's state can
