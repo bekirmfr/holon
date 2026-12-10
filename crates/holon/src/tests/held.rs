@@ -1515,3 +1515,67 @@ fn a_line_of_a_record_that_cant_be_read_is_said_where_it_is_read() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// **Guards:** what can't be read of the server's records goes only to whom it may: a line of
+/// the activity list that can't be read, to whoever may view every flow; the count of the
+/// secrets' change history's lines that can't be read, to whoever views the host. A person bound
+/// at only some flows sees neither (their own flow's entries and history, yes); the host's admin
+/// sees both.
+///
+/// **Why:** which flow or secret such a line is about can't be told, so showing it to someone
+/// bound at one flow would tell them of what may not be theirs.
+///
+/// **Break:** show the line to any caller in `handle_get_activity` (`shown(…, true)`), or the
+/// count to any caller in `deploy::secrets_of`: the row of the person bound at one flow fails.
+#[test]
+fn what_cant_be_read_of_the_records_goes_only_to_whom_it_may() {
+    use super::access_table::ask;
+    use crate::accounts::Accounts;
+    use serde_json::{json, Value};
+    const PW: &str = "correct horse battery";
+    let dir = PathBuf::from(unique_temp_path("records-who-sees"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut state = test_state();
+    state.activity = crate::activity::Activity::beside(&Place::parse(&dir.join("deployments.json").to_string_lossy()));
+    state.secrets = Arc::new(crate::secrets::SecretStore::open(&dir.join("secrets.json").to_string_lossy(), Arc::clone(crate::at_rest::keys()), crate::secret_sources::Sources::none()).unwrap());
+    let book = Arc::new(Accounts::memory());
+    let (ada, _) = book.setup(&book.setup_code().unwrap(), "ada", PW).unwrap();
+    let (bob, _) = book.accept(&book.invite("bob", "viewer", None, "ada").unwrap(), PW).unwrap();
+    state.access = crate::access::Access::new(book, vec![], vec![]);
+    let admin = |method: &str, path: &str, body: Value| {
+        let (code, said) = ask(&state, Some(&ada), method, path, serde_json::to_vec(&body).unwrap());
+        assert!((200..300).contains(&code), "{method} {path}: {said}");
+    };
+    admin("POST", "/bindings", json!({ "who": { "principal": "bob" }, "role": "editor", "scope": { "flows": { "slug": "pay" } } }));
+    let on_host = state.access.accounts().unwrap().bindings_of("bob").into_iter().find(|b| b.scope == crate::bindings::Scope::Host).unwrap();
+    admin("DELETE", &format!("/bindings/{}", on_host.id), Value::Null);
+    // The secret's three changes, and an activity entry about pay, then a line of each spoiled.
+    for v in ["sk_test_value_one", "sk_test_value_two", "sk_test_value_three"] {
+        admin("POST", "/deployments/pay/secrets/token", json!({ "value": v }));
+    }
+    for _ in 0..3 {
+        state.activity.record("deployed", "pay", Some("ada"));
+    }
+    let spoil = |name: &str| {
+        let file = dir.join(name);
+        let mut lines: Vec<String> = std::fs::read_to_string(&file).unwrap().lines().map(String::from).collect();
+        lines.insert(1, format!("a1.99.{}", "A".repeat(80)));
+        std::fs::write(&file, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    };
+    spoil("deployments.activity.jsonl");
+    spoil("secrets.audit.jsonl");
+    for (who, token, sees) in [("the host's admin", &ada, true), ("a person bound at pay only", &bob, false)] {
+        let (code, said) = ask(&state, Some(token), "GET", "/activity?limit=50", vec![]);
+        assert_eq!(code, 200, "{who}: {said}");
+        let entries: Value = serde_json::from_str(&said).unwrap();
+        let entries = entries["entries"].as_array().unwrap();
+        assert!(!entries.is_empty(), "{who} sees pay's entries: {said}");
+        assert_eq!(entries.iter().any(|e| e.get("unreadable").is_some()), sees, "{who}: {said}");
+        let (code, said) = ask(&state, Some(token), "GET", "/deployments/pay/secrets/token", vec![]);
+        assert_eq!(code, 200, "{who}: {said}");
+        let history: Value = serde_json::from_str(&said).unwrap();
+        assert!(!history["events"].as_array().unwrap().is_empty(), "{who} sees the secret's history: {said}");
+        assert_eq!(history["unreadable"].as_u64(), sees.then_some(1), "{who}: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
