@@ -229,7 +229,11 @@ impl Head {
             held.pending.take()
         };
         let Some(p) = pending else { return Ok(()) };
-        // Older than the head written since it was held (a strict run's): nothing to write.
+        // Older than the head written since it was held (a strict run's): nothing to write. It never
+        // arises, for three reasons: the whole write is under the head's write lock (`writing`);
+        // the hold and the strict write are ordered under the state's lock (`made`); and the
+        // strict write drops an older held head there (`write_now`). Kept as a guard all the same.
+        debug_assert!(written.made.is_none_or(|m| m <= p.made), "a head held older than the one written");
         if written.made.is_some_and(|m| m > p.made) {
             return Ok(());
         }
