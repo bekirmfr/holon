@@ -1436,3 +1436,82 @@ fn the_check_reads_every_line_of_the_servers_records() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// **Guards:** a line of the server's records that can't be read is said where it is read, never
+/// left out without a word. In the activity list (`GET /activity`, as the command line and the
+/// terminal print it): an entry at its place with why, counted toward the limit, to whoever views
+/// every flow. In a secret's history (`GET …/secrets/<name>`, as printed): how many lines of the
+/// whole history can't be read, to whoever views the host. Every case: under a key the key file
+/// doesn't have, changed, and none.
+///
+/// **Why:** a line of a record that can't be read is said, not refused (the owner, 2026-12-09):
+/// before, either list left it out, and no one could tell anything was missing.
+///
+/// **Break:** pass over a line that can't be read in `Activity::shown` or `Audit::read`: the
+/// rows find nothing said. Show it in place of an entry but not count it toward the limit: the
+/// limit row finds more than asked.
+#[test]
+fn a_line_of_a_record_that_cant_be_read_is_said_where_it_is_read() {
+    let missing = format!("a1.99.{}", "A".repeat(80));
+    let changed = |line: &str| {
+        let mut l = line.as_bytes().to_vec();
+        let at = l.len() - 5;
+        l[at] = if l[at] == b'A' { b'B' } else { b'A' };
+        String::from_utf8(l).unwrap()
+    };
+    // Put `bad` in place of the file's second line, keeping the others.
+    let spoil = |file: &Path, bad: &dyn Fn(&str) -> String| {
+        let text = std::fs::read_to_string(file).unwrap();
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
+        lines[1] = bad(&lines[1]);
+        std::fs::write(file, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    };
+    let rows: [(&str, Option<&str>, &str); 3] = [
+        ("every line readable", None, ""),
+        ("a line under a key this key file doesn't have", Some("key_missing"), "it was written under a key this key file doesn't have"),
+        ("a line changed", Some("changed"), "it was changed, or wasn't written by this server"),
+    ];
+    for (row, cause, words) in rows {
+        let dir = PathBuf::from(unique_temp_path("said-where-read"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = test_state();
+        state.activity = crate::activity::Activity::beside(&Place::parse(&dir.join("deployments.json").to_string_lossy()));
+        state.secrets = Arc::new(crate::secrets::SecretStore::open(&dir.join("secrets.json").to_string_lossy(), Arc::clone(crate::at_rest::keys()), crate::secret_sources::Sources::none()).unwrap());
+        let bad = |l: &str| if cause == Some("key_missing") { missing.clone() } else { changed(l) };
+        // The activity list: four entries, the second spoiled.
+        for n in 0..4 {
+            state.activity.record("saved", &format!("f{n}"), None);
+        }
+        if cause.is_some() {
+            spoil(&dir.join("deployments.activity.jsonl"), &bad);
+        }
+        let shown = body_json(route(&state, &req("GET", "/activity?limit=10", vec![])));
+        let entries = shown["entries"].as_array().unwrap();
+        let at_place: Vec<String> = entries.iter().map(|e| e["target"].as_str().map_or_else(|| format!("?{}", e["unreadable"].as_str().unwrap_or("nothing")), String::from)).collect();
+        let want: Vec<String> = match cause {
+            None => ["f3", "f2", "f1", "f0"].map(String::from).to_vec(),
+            Some(c) => vec!["f3".into(), "f2".into(), format!("?{c}"), "f0".into()],
+        };
+        assert_eq!(at_place, want, "{row}: {shown}");
+        let printed = crate::flowscmd::activity_lines(&shown).join("\n");
+        assert_eq!(printed.contains(&format!("(this line can't be read: {words})")), cause.is_some(), "{row}: {printed}");
+        // Counted toward the limit: the newest two are the two above it.
+        let two = body_json(route(&state, &req("GET", "/activity?limit=2", vec![])));
+        assert_eq!(two["entries"].as_array().map(Vec::len), Some(2), "{row}: {two}");
+        let three = body_json(route(&state, &req("GET", "/activity?limit=3", vec![])));
+        assert_eq!(three["entries"][2].get("unreadable").is_some(), cause.is_some(), "{row}: {three}");
+        // A secret's history: three changes, the second line spoiled.
+        for v in ["sk_test_value_one", "sk_test_value_two", "sk_test_value_three"] {
+            assert_eq!(route(&state, &req("POST", "/deployments/pay/secrets/token", serde_json::to_vec(&serde_json::json!({ "value": v })).unwrap())).status_code, 200, "{row}");
+        }
+        if cause.is_some() {
+            spoil(&dir.join("secrets.audit.jsonl"), &bad);
+        }
+        let history = body_json(route(&state, &req("GET", "/deployments/pay/secrets/token", vec![])));
+        assert_eq!(history["unreadable"].as_u64(), cause.map(|_| 1), "{row}: {history}");
+        assert_eq!(history["events"].as_array().map(Vec::len), Some(if cause.is_some() { 2 } else { 3 }), "{row}: {history}");
+        let printed = crate::secretcmd::history_lines(&history).join("\n");
+        assert_eq!(printed.contains("1 line of the secrets' change history can't be read, so which secret it is about can't be told."), cause.is_some(), "{row}: {printed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

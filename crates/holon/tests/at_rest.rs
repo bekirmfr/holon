@@ -1549,7 +1549,7 @@ const THROUGH: &[(&str, &str)] = &[
     ("LineSeal::open_lines", "LineSeal::open"),
     ("LineSeal::open_file", "Keyring::open_file"),
     ("LineSeal::check_file", "each_line"),
-    ("LineSeal::each_opened", "each_line"),
+    ("LineSeal::each_read", "each_line"),
     ("StoreKeys::seal", "Keyring::seal_file"),
     ("StoreKeys::open", "Keyring::open_file"),
 ];

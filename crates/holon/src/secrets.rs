@@ -614,14 +614,32 @@ impl Audit {
         }
     }
 
-    /// The last `limit` events for `slug`'s `name` (and its deployment-wide ones), oldest first.
-    fn read(&self, slug: &str, name: &str, limit: usize) -> Vec<SecretEvent> {
-        let all: Vec<SecretEvent> = match &self.path {
-            None => self.kept.lock().unwrap().clone(),
-            Some((path, seal)) => seal.read_lines(path).iter().filter_map(|l| serde_json::from_str(l).ok()).collect(),
+    /// The last `limit` events for `slug`'s `name` (and its deployment-wide ones), oldest first,
+    /// and how many lines of the whole history can't be read (which secret each is about can't
+    /// be told). Read a line at a time, holding only the last `limit` of its events.
+    fn read(&self, slug: &str, name: &str, limit: usize) -> (Vec<SecretEvent>, usize) {
+        let mut mine = std::collections::VecDeque::with_capacity(limit);
+        let mut unreadable = 0;
+        let mut take = |e: SecretEvent| {
+            if limit > 0 && e.slug == slug && (e.name == name || e.name == "*") {
+                if mine.len() == limit {
+                    mine.pop_front();
+                }
+                mine.push_back(e);
+            }
         };
-        let mine: Vec<SecretEvent> = all.into_iter().filter(|e| e.slug == slug && (e.name == name || e.name == "*")).collect();
-        mine[mine.len().saturating_sub(limit)..].to_vec()
+        match &self.path {
+            None => self.kept.lock().unwrap().iter().cloned().for_each(&mut take),
+            Some((path, seal)) => seal.each_read(path, |l| match l {
+                Ok(l) => {
+                    if let Ok(e) = serde_json::from_str(&l) {
+                        take(e);
+                    }
+                }
+                Err(_) => unreadable += 1,
+            }),
+        }
+        (mine.into(), unreadable)
     }
 }
 
@@ -994,8 +1012,9 @@ impl SecretStore {
         Ok((old, current))
     }
 
-    /// `slug`'s secret `name`: its kept versions, newest first, and its last audit events.
-    pub(crate) fn history(&self, slug: &str, name: &str) -> Option<(Vec<VersionInfo>, Vec<SecretEvent>)> {
+    /// `slug`'s secret `name`: its kept versions, newest first, its last audit events, and how
+    /// many lines of the whole history can't be read.
+    pub(crate) fn history(&self, slug: &str, name: &str) -> Option<(Vec<VersionInfo>, Vec<SecretEvent>, usize)> {
         let versions: Vec<VersionInfo> = {
             let slugs = self.slugs.lock().unwrap();
             let versions = slugs.get(slug).and_then(|s| s.secrets.get(name));
@@ -1007,8 +1026,8 @@ impl SecretStore {
                 .map(|v| VersionInfo { version: v.version, source: v.source.clone(), set_at: v.set_at, current: Some(v.version) == last })
                 .collect()
         };
-        let events = self.audit.read(slug, name, 50);
-        (!versions.is_empty() || !events.is_empty()).then_some((versions, events))
+        let (events, unreadable) = self.audit.read(slug, name, 50);
+        (!versions.is_empty() || !events.is_empty()).then_some((versions, events, unreadable))
     }
 
     /// `by`: who asked for it (access.rs's caller), when someone did.
@@ -2925,7 +2944,7 @@ mod tests {
             } else {
                 assert!(store.caps.lock().unwrap().is_empty(), "{case}: where it may go gone with it");
             }
-            let (_, events) = store.history(owner, name).expect("its history kept");
+            let (_, events, _) = store.history(owner, name).expect("its history kept");
             assert!(events.iter().any(|e| e.action == "removed" && e.detail.as_deref().is_some_and(|d| d.contains("server stopped"))), "{case}: {events:?}");
             drop(store);
 
@@ -3094,7 +3113,7 @@ mod tests {
         assert_eq!(store.rollback("api", "k", 2, None).unwrap(), 5);
         assert_eq!(store.list("api")[0].source, "env:HOLON_SECRET_K");
 
-        let (versions, events) = store.history("api", "k").unwrap();
+        let (versions, events, _) = store.history("api", "k").unwrap();
         assert_eq!(versions.iter().map(|v| (v.version, v.current)).collect::<Vec<_>>(), [(5, true), (4, false), (3, false), (2, false), (1, false)]);
         let actions: Vec<(&str, Option<u32>)> = events.iter().map(|e| (e.action.as_str(), e.version)).collect();
         assert_eq!(actions, [("set", Some(1)), ("set", Some(2)), ("set", Some(3)), ("rolled back", Some(4)), ("rolled back", Some(5))]);
@@ -3103,7 +3122,7 @@ mod tests {
         assert!(!log.contains("first-value") && !log.contains("third-value") && !log.contains("from-the-env"), "never a value: {log}");
 
         store.remove("api", "k", None).unwrap();
-        let (versions, events) = store.history("api", "k").unwrap();
+        let (versions, events, _) = store.history("api", "k").unwrap();
         assert!(versions.is_empty());
         assert_eq!(events.last().unwrap().action, "removed");
         assert!(store.history("api", "never").is_none());
@@ -3120,7 +3139,7 @@ mod tests {
         }
         store.refresh();
         store.refresh();
-        let (_, events) = store.history("pay", "s").unwrap();
+        let (_, events, _) = store.history("pay", "s").unwrap();
         assert_eq!(events.iter().map(|e| e.action.as_str()).collect::<Vec<_>>(), ["unreadable"]);
         assert!(events[0].detail.as_deref().unwrap().contains("can't be reached"));
     }

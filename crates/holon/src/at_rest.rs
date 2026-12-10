@@ -2398,14 +2398,15 @@ impl LineSeal {
         Ok(checked)
     }
 
-    /// Each line of the file at `path` that opens, opened, in its order, handed to `f` one at a
-    /// time ([`each_line`]: never the whole file held); a line that doesn't open, a last one cut
-    /// short among them, is passed over, as [`LineSeal::read_lines`] passes over it. No file
-    /// there, or one that can't be read: none.
-    pub(crate) fn each_opened(&self, path: &Path, mut f: impl FnMut(String)) {
-        let _ = each_line(path, |line, _| {
-            if let Ok(plain) = self.read_bytes(line) {
-                f(plain);
+    /// Each whole line of the file at `path`, in its order, handed to `f` one at a time
+    /// ([`each_line`]: never the whole file held): opened, or why it can't be (`LineCant`), at
+    /// its place, so a reader says it there. A last line cut short (being written, or left by a
+    /// stop a start takes off) is no line yet: passed over. No file there, or one that can't be
+    /// read: none.
+    pub(crate) fn each_read(&self, path: &Path, mut f: impl FnMut(Result<String, LineCant>)) {
+        let _ = each_line(path, |line, whole| {
+            if whole {
+                f(self.read_bytes(line).map_err(|e| if e.is_some_and(|e| e.key_missing()) { LineCant::KeyMissing } else { LineCant::Changed }));
             }
             Ok(())
         });
@@ -2427,6 +2428,16 @@ impl LineSeal {
         // The reason kept inside, for [`key_missing_in`].
         self.keys.open_file(role, bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
+}
+
+/// Why a whole line of a file kept a line at a time can't be read ([`LineSeal::each_read`]): it
+/// is sealed under a key the key file doesn't have, or it was changed (or not written by this
+/// server, or isn't text). Shown as its name in an answer.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LineCant {
+    KeyMissing,
+    Changed,
 }
 
 /// What a file kept a line at a time holds ([`LineSeal::check_file`]): how many whole lines,

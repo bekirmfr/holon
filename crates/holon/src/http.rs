@@ -359,10 +359,10 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
             return refused;
         }
         if let Some(slug) = rest.strip_suffix("/secrets") {
-            return handle_secrets(&state.secrets, &state.deployments, slug, None, method, request, by);
+            return handle_secrets(&state.secrets, &state.deployments, slug, None, method, request, &caller);
         }
         if let Some((slug, name)) = rest.split_once("/secrets/") {
-            return handle_secrets(&state.secrets, &state.deployments, slug, Some(name), method, request, by);
+            return handle_secrets(&state.secrets, &state.deployments, slug, Some(name), method, request, &caller);
         }
         if let Some((slug, name)) = rest.split_once("/collections/")
             && method == "GET"

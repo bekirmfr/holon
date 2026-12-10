@@ -104,30 +104,55 @@ impl Activity {
         self.path.as_ref().map(|path| seal().check_file(path))
     }
 
-    /// The newest `limit` entries that `keep` keeps, newest first. The list is read a line at a
-    /// time, and only the newest `limit` kept so far are held: never the whole list, which
-    /// nothing bounds.
+    /// The newest `limit` entries that `keep` keeps, newest first (what tests look for).
+    #[cfg(test)]
     pub(crate) fn newest(&self, limit: usize, keep: impl Fn(&ActivityEntry) -> bool) -> Vec<ActivityEntry> {
+        self.shown(limit, keep, false).into_iter().filter_map(|s| match s {
+            Shown::Entry(e) => Some(e),
+            Shown::Unreadable { .. } => None,
+        }).collect()
+    }
+
+    /// The newest `limit` of what is shown, newest first: each entry `keep` keeps, and, when
+    /// `unreadable`, each line that can't be read, at its place, with why (it can't be told
+    /// whose it is, so only to whoever views every flow). The list is read a line at a time, and
+    /// only the newest `limit` kept so far are held: never the whole list, which nothing bounds.
+    pub(crate) fn shown(&self, limit: usize, keep: impl Fn(&ActivityEntry) -> bool, unreadable: bool) -> Vec<Shown> {
         let limit = limit.min(MAX_READ);
         let mut newest = std::collections::VecDeque::with_capacity(limit);
-        let mut take = |e: ActivityEntry| {
-            if limit > 0 && keep(&e) {
+        let mut take = |s: Shown| {
+            if limit > 0 {
                 if newest.len() == limit {
                     newest.pop_front();
                 }
-                newest.push_back(e);
+                newest.push_back(s);
             }
         };
         match &self.path {
-            None => self.kept.lock().unwrap().iter().cloned().for_each(&mut take),
-            Some(path) => seal().each_opened(path, |l| {
-                if let Ok(e) = serde_json::from_str(&l) {
-                    take(e);
+            None => self.kept.lock().unwrap().iter().filter(|e| keep(e)).cloned().map(Shown::Entry).for_each(&mut take),
+            Some(path) => seal().each_read(path, |l| match l {
+                Ok(l) => {
+                    if let Ok(e) = serde_json::from_str::<ActivityEntry>(&l)
+                        && keep(&e)
+                    {
+                        take(Shown::Entry(e));
+                    }
                 }
+                Err(cause) if unreadable => take(Shown::Unreadable { unreadable: cause }),
+                Err(_) => {}
             }),
         }
         newest.into_iter().rev().collect()
     }
+}
+
+/// What `GET /activity` shows at one place of the list: an entry, or a line that can't be read
+/// and why (`{"unreadable": "key_missing" | "changed"}`).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(untagged)]
+pub(crate) enum Shown {
+    Entry(ActivityEntry),
+    Unreadable { unreadable: crate::at_rest::LineCant },
 }
 
 /// How the activity's lines are sealed.
@@ -159,5 +184,5 @@ pub(crate) fn handle_get_activity(activity: &Activity, request: &Request, who: &
         WARNED => host,
         _ => all || flow_of(e).is_some_and(|slug| can(who, Action::FlowView, &Resource::Flow(slug)).is_ok()),
     };
-    Response::json(&serde_json::json!({ "entries": activity.newest(limit, keep) }))
+    Response::json(&serde_json::json!({ "entries": activity.shown(limit, keep, all) }))
 }

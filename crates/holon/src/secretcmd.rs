@@ -362,6 +362,12 @@ pub(crate) fn history_lines(v: &Value) -> Vec<String> {
         }
         lines.push(line);
     }
+    // Lines of the whole history that can't be read (to whoever views the host).
+    match v["unreadable"].as_u64() {
+        Some(1) => lines.push("  1 line of the secrets' change history can't be read, so which secret it is about can't be told.".into()),
+        Some(n) if n > 1 => lines.push(format!("  {n} lines of the secrets' change history can't be read, so which secret each is about can't be told.")),
+        _ => {}
+    }
     lines
 }
 
