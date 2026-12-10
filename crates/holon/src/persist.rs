@@ -75,7 +75,19 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         }
     };
     // The file as it is, read only if a deployment must be written as last saved.
-    let on_disk: BTreeMap<String, serde_json::Value> = if as_saved.is_empty() { BTreeMap::new() } else { last_saved(path) };
+    let on_disk: BTreeMap<String, serde_json::Value> = match as_saved.is_empty() {
+        true => BTreeMap::new(),
+        false => match last_saved(path) {
+            Ok(on_disk) => on_disk,
+            // Written without it, the file would lose a record it has: nothing is written.
+            Err(why) => {
+                drop(table);
+                let why = format!("{}: {why}", path.display());
+                crate::failing::note(place, crate::failing::Writer::Deployments, &Err(why.clone()));
+                return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
+            }
+        },
+    };
     let records: Vec<Kept> = table
         .iter_mut()
         // One being removed (`Held::removing`) is in the table still, and not in the file.
@@ -217,15 +229,25 @@ enum Kept {
 }
 
 /// Each record of the deployments file at `path` as it is on disk, by its name: what a save writes
-/// for a deployment whose state can't go down now (`persist_deployments`). None if it can't be
-/// read: such a deployment is then left out of the save, as one never saved is.
-fn last_saved(path: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
+/// for a deployment whose state can't go down now (`persist_deployments`). No file: nothing saved
+/// yet, so none (such a deployment is left out, as one never saved is: nothing on disk to lose).
+/// A file that can't be read or parsed is an error, and the save writes nothing: a save never
+/// removes a record it didn't mean to (review F), and the next save tries again.
+fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Value>, String> {
     #[cfg(test)]
     READ_BACK.with(|n| n.set(n.get() + 1));
-    let Ok(Some(bytes)) = crate::at_rest::read_sealed(path, crate::at_rest::role::DEPLOYMENTS) else { return BTreeMap::new() };
-    let Ok(records) = crate::wire::read_json::<Vec<serde_json::Value>>(&bytes) else { return BTreeMap::new() };
-    records.into_iter().filter_map(|r| Some((r.get("slug")?.as_str()?.to_string(), r))).collect()
+    if crate::faults::failing(READ_BACK_FAILS).is_some() {
+        return Err(crate::faults::error(READ_BACK_FAILS).to_string());
+    }
+    let Some(bytes) = crate::at_rest::read_sealed(path, crate::at_rest::role::DEPLOYMENTS).map_err(|e| format!("it couldn't be read back: {e}"))? else {
+        return Ok(BTreeMap::new());
+    };
+    let records = crate::wire::read_json::<Vec<serde_json::Value>>(&bytes).map_err(|e| format!("it couldn't be read back: {e}"))?;
+    Ok(records.into_iter().filter_map(|r| Some((r.get("slug")?.as_str()?.to_string(), r))).collect())
 }
+
+/// What a test fails to make `last_saved`'s read fail (`crate::faults`).
+pub(crate) const READ_BACK_FAILS: &str = "the deployments file read back";
 
 #[cfg(test)]
 thread_local! {

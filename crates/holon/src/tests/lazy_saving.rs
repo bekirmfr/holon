@@ -1148,6 +1148,47 @@ fn a_save_writes_a_deployment_whose_state_cant_go_down_as_last_saved_and_fails_o
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a save never removes a record it didn't mean to (persist.rs's `last_saved`, review
+/// F): when it must write a deployment as last saved and the file can't be read back, it writes
+/// nothing, the file as it was, and fails as unwritten; the next save that reads it writes.
+///
+/// **Why:** a failed read was taken for a file with no records, and the save wrote the file
+/// without that deployment's record: a crash then started a server without it.
+///
+/// **If it fails:** the step named.
+#[test]
+fn a_save_that_cant_read_back_the_last_saved_record_writes_nothing() {
+    let dir = unique_temp_path("read-back-fails");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let a = deploy_plain_text(&state, &parks_text(8214).replace("flow(\"parks\"", "flow(\"rb-a\""));
+    let b = deploy_plain_text(&state, &parks_text(8215).replace("flow(\"parks\"", "flow(\"rb-b\""));
+    let file = state.deployments_path.at().unwrap().to_path_buf();
+    // B's record changes while its head can't go down: B's own park isn't saved.
+    assert_eq!(data_call(&state, &b, "POST", "/inc", "").1, "inc 1");
+    let b_head = state_head_for(&state.deployments_path, &b).unwrap();
+    let _ = std::fs::remove_file(&b_head);
+    std::fs::create_dir_all(b_head.join("in-the-way")).unwrap();
+    let r = run_action_named(&state, &b, "w", serde_json::json!(null));
+    assert!(r.status_code >= 500, "B's park isn't saved");
+    let as_it_was = std::fs::read(&file).unwrap();
+
+    // A's save must write B as last saved, and the read back fails: nothing written.
+    crate::faults::fail(crate::persist::READ_BACK_FAILS, false);
+    assert!(persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).is_err(), "the save fails as unwritten");
+    crate::faults::heal();
+    assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
+
+    // The next save that reads it writes, B's record kept.
+    persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
+    let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+    let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert!(records.iter().any(|r| r["slug"] == b.as_str()), "B's record kept");
+    let _ = std::fs::remove_dir_all(&b_head);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** a save with every head free costs what it did before R2: it never reads the
 /// deployments file back (persist.rs's `last_saved`, only for a deployment whose state can't go
 /// down now) and holds no copy of any record.
