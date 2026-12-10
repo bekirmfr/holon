@@ -1176,6 +1176,37 @@ fn a_save_with_every_head_free_reads_nothing_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a start after a stop that wasn't clean syncs each log with a state before it
+/// numbers the state from it (persist.rs's `load_one`, review R1); a start after a clean stop
+/// syncs none (the stop synced them all), so the cost never creeps onto every start.
+///
+/// **Why:** the log read after a kill may be in the computer's memory only. The state's `from`
+/// was taken from it, its head written, and a power loss then took the lines below `from`: a later
+/// state numbered its lines there again, where no start could name them lost, their mail sent.
+///
+/// **If it fails:** the count of logs synced at the start named.
+#[test]
+fn a_start_after_a_crash_syncs_each_log_before_numbering_from_it_and_a_clean_one_none() {
+    let dir = unique_temp_path("synced-at-load");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &lost_flow_text(8213));
+    assert_eq!(data_call(&state, &slug, "POST", "/lazy", "").1, "lazy 1");
+    crate::sync_to_disk(&state.deployments, &state.deployments_path).unwrap();
+    let synced = || crate::persist::LOGS_SYNCED_AT_LOAD.with(std::cell::Cell::get);
+    let start = |clean: bool| {
+        let before = synced();
+        let loaded = crate::persist::load_deployments_after(&state.deployments_path, &state.store, &state.policy(), clean).unwrap();
+        assert!(loaded.contains_key(&slug));
+        drop(loaded);
+        synced() - before
+    };
+    assert_eq!(start(false), 1, "after a crash: its log synced before its state is numbered");
+    assert_eq!(start(true), 0, "after a clean stop: none");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** one try, one outcome (claims.rs's `tried`, review R3): a strict run whose values
 /// sync but whose head can't be written sets the can't-keep condition once, never clearing it at
 /// one step and setting it again at the next; and the server's sync, with no head to write (none
@@ -1324,7 +1355,7 @@ fn a_start_refused_for_the_file_writes_nothing_first() {
     };
     let before = snapshot();
     let refused = load_deployments(&state.deployments_path, &state.store, &state.policy());
-    assert!(refused.as_ref().is_err_and(|e| e.contains("two records")), "refused: {:?}", refused.as_ref().err());
+    assert!(refused.as_ref().is_err_and(|e| e.said.contains("two records")), "refused: {:?}", refused.as_ref().err().map(|e| &e.said));
     assert!(before == snapshot(), "nothing of a deployment written before the refusal");
     let _ = std::fs::remove_dir_all(&dir);
 }

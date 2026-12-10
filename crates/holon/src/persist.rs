@@ -231,6 +231,8 @@ fn last_saved(path: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
 thread_local! {
     /// How many times this thread's saves read the deployments file back (`last_saved`): a test's.
     pub(crate) static READ_BACK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many logs this thread's loads synced before numbering a state from them (`load_one`).
+    pub(crate) static LOGS_SYNCED_AT_LOAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// What whoever asked for a write of the deployments file is told when it fails: that, and no
@@ -615,10 +617,19 @@ impl Deployment {
 /// capability, matching `/deploy`, which keeps a slug's state across a stateless version; a
 /// state-capable unit with no persisted state (an old file predating this feature) starts from
 /// an empty map, same as a fresh `/deploy`.
-pub(crate) fn load_deployments(
+#[cfg(test)]
+pub(crate) fn load_deployments(path: &Place, store: &SharedStore, policy: &Policy) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
+    load_deployments_after(path, store, policy, false)
+}
+
+/// The same, told whether the server before stopped cleanly (`stopping::stopped_cleanly`): after
+/// one that didn't, each log with a state is synced before its state's `from` is taken from it
+/// (`load_one`). Not after a clean stop, which synced every log as it stopped.
+pub(crate) fn load_deployments_after(
     path: &Place,
     store: &SharedStore,
     policy: &Policy,
+    stopped_cleanly: bool,
 ) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
     let mut loaded = BTreeMap::new();
     let Some(file) = path.at() else { return Ok(loaded) };
@@ -659,7 +670,7 @@ pub(crate) fn load_deployments(
         slugs.push(slug);
     }
     for (slug, raw) in slugs.into_iter().zip(records) {
-        match load_one(path, file, store, policy, &slug, &raw) {
+        match load_one(path, file, store, policy, &slug, &raw, stopped_cleanly) {
             Ok(Some(dep)) => {
                 count(&Shared::ASKED, None);
                 loaded.insert(slug, dep);
@@ -872,7 +883,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
 /// handler), or what of its own couldn't be loaded, and where. What can't be loaded is found
 /// before anything of it is opened to be written: its unit, then its state, then its events, and
 /// its run log last (opening a log that reads cuts back what it no longer keeps).
-fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value) -> Result<Option<Deployment>, Problem> {
+fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value, stopped_cleanly: bool) -> Result<Option<Deployment>, Problem> {
     let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the storage folder it was deployed into".to_string(), |dir| format!("the storage folder at {}", dir.display()));
     // Its code put back: deploying its text again sends it, though that deploy is refused.
     let code_back = || format!("put its code back in {} (deploying its text again sends it)", in_store());
@@ -1015,7 +1026,23 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             );
         }
         // Its state's cell, made where its log numbers its next line: every line before it is an
-        // earlier state's (claims.rs's `StateCell::from`).
+        // earlier state's (claims.rs's `StateCell::from`). After a stop that wasn't clean, the
+        // lines read may be in the computer's memory only, not yet on disk: a power loss after
+        // this state's first head was written would take them, and a later state would number
+        // its lines below `from` again, where a start can't name them lost (review R1). So the log
+        // is synced first. Not after a clean stop: its mark is left only once the stop's
+        // `sync_to_disk` (main.rs's `serve`, -> recorder.rs's `sync_logs`) synced every log, and
+        // with nothing cut off (`stopping::mark_stopped`).
+        if state.is_some()
+            && !stopped_cleanly
+            && let Some(file) = crate::recorder::file_for(path, slug).filter(|f| f.exists())
+        {
+            #[cfg(test)]
+            LOGS_SYNCED_AT_LOAD.with(|n| n.set(n.get() + 1));
+            if let Err(e) = crate::recorder::sync_file(&file) {
+                return Err(Problem::in_its_own(format!("its run log couldn't be synced before its state was numbered from it ({e})"), Own::Runs, file.display()));
+            }
+        }
         let state = state.map(|state| Arc::new(claims::StateCell::kept_at(state, head).begun_at(log.next_seq())));
         // Its log read once, as on every start: its channels' kept packs, and the lines that
         // committed, for the start to judge which of them have their state on disk.
@@ -1561,8 +1588,12 @@ pub(crate) fn opened(
     policy: &Policy,
 ) -> Result<(OwnFiles, BTreeMap<String, Deployment>, stopping::StopMark), crate::at_rest::Unread> {
     let own = own_files(at, apart, keys)?;
-    let deployments = load_deployments(at.deployments, store, policy)?;
-    Ok((own, deployments, stopping::StopMark::read(at.deployments)))
+    // Whether the server before stopped with every line on disk: after a crash, each flow's log
+    // is synced before its state's place in it is taken (`load_one`). Only read here; the mark is
+    // taken away once nothing can refuse the start.
+    let stop_mark = stopping::StopMark::read(at.deployments);
+    let deployments = load_deployments_after(at.deployments, store, policy, stop_mark.cleanly())?;
+    Ok((own, deployments, stop_mark))
 }
 
 /// [`load_deployments`], what each flow's log held back settled at once ([`settle_logs`]): the
