@@ -43,8 +43,9 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     // And a save never waits on, nor fails for, another deployment's state (review R2): the head
     // of `own`, the deployment the save is for, is waited for and its failure fails the save; any
     // other's is written only if its head is free now and goes down, else that deployment's record
-    // is written as the last save that went through wrote it (`Deployment::saved_record`, a state
-    // on disk then), its new one left for a later save, and the admin warned.
+    // is written as the file on disk has it (the last save that went through wrote it, naming a
+    // state on disk then: read back only on this path, so no copy is held and a save with every
+    // head free reads nothing), its new one left for a later save, and the admin warned.
     let mut flushed: BTreeMap<String, [u8; 32]> = BTreeMap::new();
     let mut as_saved: BTreeMap<String, String> = BTreeMap::new();
     let mut names: Vec<(String, [u8; 32])>;
@@ -73,7 +74,9 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
             flushed.insert(slug, now);
         }
     };
-    let records = table
+    // The file as it is, read only if a deployment must be written as last saved.
+    let on_disk: BTreeMap<String, serde_json::Value> = if as_saved.is_empty() { BTreeMap::new() } else { last_saved(path) };
+    let records: Vec<Kept> = table
         .iter_mut()
         // One being removed (`Held::removing`) is in the table still, and not in the file.
         .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
@@ -82,14 +85,14 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
             if let Some(held) = &dep.held {
                 return Some(Kept::AsRead(held.record.clone()));
             }
-            // One whose state can't go down now: as the last save wrote it; one never saved, left
-            // out until a save can write it.
+            // One whose state can't go down now: as the file has it; one not in it, left out until
+            // a save can write it.
             if let Some(why) = as_saved.get(slug) {
                 // A head being written is a moment's wait, not a disk that fails: not warned.
                 if !why.ends_with(claims::HEAD_BUSY) {
                     left_out.push(format!("{why}: its record is kept as last saved until it can be"));
                 }
-                return dep.saved_record.as_ref().map(|r| Kept::Saved(Arc::clone(r)));
+                return on_disk.get(slug).cloned().map(Kept::AsRead);
             }
             Some(Kept::Record(Box::new(DeploymentRecord {
                 slug: slug.clone(),
@@ -152,23 +155,9 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
                 },
             })))
         })
-        .map(|kept| match kept {
-            // Each written as a value, kept as its deployment's last saved once the write goes.
-            Kept::Record(record) => {
-                let slug = record.slug.clone();
-                serde_json::to_value(&*record).map(|v| (Some(slug), Arc::new(v)))
-            }
-            Kept::AsRead(v) => Ok((None, Arc::new(v))),
-            Kept::Saved(v) => Ok((None, v)),
-        })
-        .collect::<Result<Vec<_>, _>>();
+        .collect();
     drop(table);
-    let records = match records {
-        Ok(records) => records,
-        Err(e) => return Err(crate::failing::Failed::new(UNWRITTEN, format!("it can't be made: {e}")).said()),
-    };
-    let values: Vec<&serde_json::Value> = records.iter().map(|(_, v)| &**v).collect();
-    let written = match serde_json::to_vec_pretty(&values) {
+    let written = match serde_json::to_vec_pretty(&records) {
         // Sealed under the server's keys, owner-only: it holds the flows' documents, grants and
         // what their waiting runs need. A test makes it fail where the disk would
         // (`crate::faults`).
@@ -188,11 +177,6 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         for (slug, now) in names.into_iter().filter(|(slug, _)| !as_saved.contains_key(slug)) {
             if let Some(dep) = table.get_mut(&slug) {
                 dep.states_saved = Some(now);
-            }
-        }
-        for (slug, record) in records.into_iter().filter_map(|(slug, r)| Some((slug?, r))) {
-            if let Some(dep) = table.get_mut(&slug) {
-                dep.saved_record = Some(record);
             }
         }
     }
@@ -225,11 +209,28 @@ fn names_states(dep: &Deployment) -> [u8; 32] {
 
 /// A deployment's record as a save writes it: made from what the server holds of it, or, for one
 /// held ([`Held`]), as the file had it.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
 enum Kept {
     Record(Box<DeploymentRecord>),
     AsRead(serde_json::Value),
-    /// As the last save that went through wrote it (`Deployment::saved_record`).
-    Saved(Arc<serde_json::Value>),
+}
+
+/// Each record of the deployments file at `path` as it is on disk, by its name: what a save writes
+/// for a deployment whose state can't go down now (`persist_deployments`). None if it can't be
+/// read: such a deployment is then left out of the save, as one never saved is.
+fn last_saved(path: &std::path::Path) -> BTreeMap<String, serde_json::Value> {
+    #[cfg(test)]
+    READ_BACK.with(|n| n.set(n.get() + 1));
+    let Ok(Some(bytes)) = crate::at_rest::read_sealed(path, crate::at_rest::role::DEPLOYMENTS) else { return BTreeMap::new() };
+    let Ok(records) = crate::wire::read_json::<Vec<serde_json::Value>>(&bytes) else { return BTreeMap::new() };
+    records.into_iter().filter_map(|r| Some((r.get("slug")?.as_str()?.to_string(), r))).collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread's saves read the deployments file back (`last_saved`): a test's.
+    pub(crate) static READ_BACK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// What whoever asked for a write of the deployments file is told when it fails: that, and no
@@ -659,9 +660,8 @@ pub(crate) fn load_deployments(
     }
     for (slug, raw) in slugs.into_iter().zip(records) {
         match load_one(path, file, store, policy, &slug, &raw) {
-            Ok(Some(mut dep)) => {
+            Ok(Some(dep)) => {
                 count(&Shared::ASKED, None);
-                dep.saved_record = Some(Arc::new(raw.clone()));
                 loaded.insert(slug, dep);
             }
             // Not loaded for having no handler: its unit read, its events and log not opened.
@@ -865,7 +865,6 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
         held: Some(Held { why, record: raw, port, removing: false }),
         states_saved: None,
-        saved_record: None,
     }
 }
 
@@ -1091,7 +1090,6 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 agents_deploy_at_once: record.agents_deploy_at_once,
                 held: None,
                 states_saved: None,
-                saved_record: None,
             },
         ))
     }

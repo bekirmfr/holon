@@ -560,9 +560,6 @@ struct Deployment {
     /// What of its record named a state as the last save that went through wrote it
     /// (persist.rs's `names_states`): a save writes its head held first when that changed.
     states_saved: Option<[u8; 32]>,
-    /// Its record as the last save that went through wrote it, or the file had it as the server
-    /// started: what a save writes for it while its state can't go down (persist.rs).
-    saved_record: Option<Arc<serde_json::Value>>,
 }
 
 const USAGE: &str = "usage: holon <command>

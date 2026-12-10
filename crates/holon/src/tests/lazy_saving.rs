@@ -1148,6 +1148,34 @@ fn a_save_writes_a_deployment_whose_state_cant_go_down_as_last_saved_and_fails_o
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a save with every head free costs what it did before R2: it never reads the
+/// deployments file back (persist.rs's `last_saved`, only for a deployment whose state can't go
+/// down now) and holds no copy of any record.
+///
+/// **Why:** keeping the last saved record of each deployment in memory, and building each record
+/// twice per save, would be paid on every server for a case that needs a head to be unwritable.
+///
+/// **If it fails:** a save read the file back with every head free.
+#[test]
+fn a_save_with_every_head_free_reads_nothing_back() {
+    let dir = unique_temp_path("free-save");
+    let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+    let read_back = || crate::persist::READ_BACK.with(std::cell::Cell::get);
+    let before = read_back();
+    let a = deploy_plain_text(&state, &parks_text(8211).replace("flow(\"parks\"", "flow(\"free-a\""));
+    let b = deploy_plain_text(&state, &parks_text(8212).replace("flow(\"parks\"", "flow(\"free-b\""));
+    for slug in [&a, &b] {
+        assert_eq!(data_call(&state, slug, "POST", "/inc", "").1, "inc 1");
+        let r = run_action_named(&state, slug, "w", serde_json::json!(null));
+        assert!(r.status_code < 300, "{slug} parks");
+    }
+    persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
+    assert_eq!(read_back() - before, 0, "no save read the file back");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **Guards:** one try, one outcome (claims.rs's `tried`, review R3): a strict run whose values
 /// sync but whose head can't be written sets the can't-keep condition once, never clearing it at
 /// one step and setting it again at the next; and the server's sync, with no head to write (none
