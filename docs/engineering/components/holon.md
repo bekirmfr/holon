@@ -34,7 +34,7 @@ and listeners start beside the first one's. Then: the store (`FileStore`, or `Me
 `:memory:`) wrapped in a `SharedStore`, the cache budgets, the `Registry` and `SharedCache`, the
 policy (`Policy::load`), the secrets key and store, the named folders and databases (never the
 server's own files: `server_files`), the host key for resume tokens (`durable::load_host_key`),
-the deployments (`load_deployments`) and flows (`load_flows`), the background threads (§2.4),
+the deployments (`load_deployments_after`) and flows (`load_flows`), the background threads (§2.4),
 the accounts and their setup code, `access::Access`, the activity log, and `AppState`. It brings
 the listeners in line (`sync_listeners`), writes the run file the user's own commands sign in
 with (`local::publish`), sets the state, starts the housekeeping (`storage::start`) and runs,
@@ -141,7 +141,7 @@ A MongoDB binding keeps a lease thread of its own (mongo.rs).
 WebSocket connections and waiting runs, adds a `Version`, and starts the deployment again. Then `persist_deployments`
 writes the whole table (`write_private`), and `sync_listeners` runs. A stateful deployment's state
 is kept apart, as a head file per slug (`state_head_for`: `<deployments>.state/<slug>`, written by
-`StateCell::write_head` as each change lands). `load_deployments` re-derives what was never
+`StateCell::write_head` as each change lands). `load_deployments_after` re-derives what was never
 persisted (triggers, `server`, `permit`) and pauses a deployment whose grant no longer covers its
 manifest (`attention`). lifecycle.rs holds running, paused and stopped, and the sessions; a
 deployment is deleted only once stopped.

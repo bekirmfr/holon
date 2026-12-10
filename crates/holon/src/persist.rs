@@ -601,6 +601,13 @@ impl Deployment {
     }
 }
 
+/// The deployments as a start after a stop that wasn't clean loads them (`load_deployments_after`):
+/// the tests' entry.
+#[cfg(test)]
+pub(crate) fn load_deployments(path: &Place, store: &SharedStore, policy: &Policy) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
+    load_deployments_after(path, store, policy, false)
+}
+
 /// Load deployments from `path` at startup — the inverse of `persist_deployments`. Returns an
 /// empty table for one kept nowhere or a missing file (first run). A file that exists
 /// but can't be read or parsed is an `Err`, and the server refuses to start: starting empty
@@ -617,13 +624,9 @@ impl Deployment {
 /// capability, matching `/deploy`, which keeps a slug's state across a stateless version; a
 /// state-capable unit with no persisted state (an old file predating this feature) starts from
 /// an empty map, same as a fresh `/deploy`.
-#[cfg(test)]
-pub(crate) fn load_deployments(path: &Place, store: &SharedStore, policy: &Policy) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
-    load_deployments_after(path, store, policy, false)
-}
-
-/// The same, told whether the server before stopped cleanly (`stopping::stopped_cleanly`): after
-/// one that didn't, each log with a state is synced before its state's `from` is taken from it
+///
+/// Told whether the server before stopped cleanly (`stopping::stopped_cleanly`): after one that
+/// didn't, each log with a state is synced before its state's `from` is taken from it
 /// (`load_one`). Not after a clean stop, which synced every log as it stopped.
 pub(crate) fn load_deployments_after(
     path: &Place,
