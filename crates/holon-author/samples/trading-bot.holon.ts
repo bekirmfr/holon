@@ -3,17 +3,20 @@
 // A market's ticker streams over a WebSocket, as Coinbase Exchange's public feed does: each price,
 // {"type":"ticker","product_id":"BTC-USD","price":"64250.17","sequence":41,…}, runs the handler,
 // one at a time. While runs are slower than the prices, the binding keeps only each product's
-// newest (--on-full latest --key product_id), so no run acts on a stale price, and e.replaced
-// says how many it replaced. The handler is lazy: its record is synced within a second, and after
-// a crash the prices of its last second may run again.
+// newest (--on-full latest --key product_id), so no run acts on a stale price, and e.replaced says
+// how many it replaced. The handler is lazy: its record and what it saved reach the disk within a
+// second, and after a crash the prices of its last second may run again, from the state before
+// them.
 //
-// A level, set at PUT /levels/:product, is a price to buy at and how much, with the order's
-// client id, made once, when the level is set. A price at or under the level starts the order's
-// run, an action, which is strict: it signs the order with the exchange's secret (HMAC-SHA256)
-// and places it. A price a crash runs again, or the action run again by hand, sends the same
-// order with the same client id: the exchange places it once. An order worth more than 1000 waits
-// for a person's approval first, in a run of its own: GET /orders lists its link. The action
-// reconcile, run by hand, reads the exchange's open orders back, as after a restart.
+// A level, set at PUT /levels/:product, is a price to buy at and how much, with the order's client
+// id, made once, when the level is set. A price at or under the level starts the order's run, an
+// action, which is strict: it signs the order with the exchange's secret (HMAC-SHA256) and places
+// it. A price a crash runs again, or the action run again by hand, sends the same order with the
+// same client id: the exchange places it once. An order worth more than 1000 waits for a person's
+// approval first, in a run of its own: GET /orders lists its link. If a crash runs its price again,
+// approval is asked a second time, and the first link is no longer listed; the order is still
+// placed once. The action reconcile, run by hand, reads the exchange's open orders back, as after a
+// restart.
 //
 // Before it works, an admin binds the feed:
 //   HOLON_SECRET_TICKER_URL=wss://ws-feed.exchange.coinbase.com
