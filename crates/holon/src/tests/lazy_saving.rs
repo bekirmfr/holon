@@ -392,7 +392,9 @@ fn a_deployment_that_cant_keep_its_state_saves_its_lazy_runs_strictly_until_it_c
             }
         };
         assert_eq!(call("/lazy"), (200, "lazy 1".to_string()), "{blocked}: answered before it is known");
-        assert!(crate::recorder::sync_logs(&state.deployments).is_err(), "{blocked}: the tick's try fails");
+        let failed = crate::recorder::sync_logs(&state.deployments).expect_err("the tick's try fails");
+        // In the owner's words (settled 2026-12-11), exactly, what follows the colon the cause.
+        assert!(failed.starts_with("what a lazy run saved couldn't be kept, so its run record isn't safely on disk yet: "), "{blocked}: {failed}");
         assert!(warned(), "{blocked}: the admin's warnings say it");
         // The head the run before left stays held: the tick tries it again (none held, it would
         // have nothing to fail at).

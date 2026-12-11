@@ -1415,7 +1415,8 @@ pub(crate) fn sync_logs(deployments: &crate::sync::Mutex<BTreeMap<String, crate:
             s.try_again();
         }
         if let Some(Err(e)) = state.map(|s| s.flush_head()) {
-            failed.get_or_insert(format!("a state a lazy run left couldn't be kept, so its log isn't synced yet: {e}"));
+            // The owner's words, settled 2026-12-11.
+            failed.get_or_insert(format!("what a lazy run saved couldn't be kept, so its run record isn't safely on disk yet: {e}"));
             continue;
         }
         // Through the cell, so a strict run waiting on its sync knows when it is done.
