@@ -729,7 +729,9 @@ fn after_the_store_opens(main: &str) -> Vec<(&'static str, &'static [&'static st
 /// Two more rows: a start refused after the list of flows loaded, by a host key that can't be
 /// written (a flow's log holding what a crashed cut left aside, and the last stop's mark, as
 /// they were); and a folder no server ran on, refused after its keys were opened (no key file,
-/// root key or list made).
+/// root key or list made). And a folder a crash left whose lazy flow's log holds runs whose
+/// state isn't on disk, refused past the flows' load: what the start says of those runs (on the
+/// flow's timeline) waits until nothing can refuse it, so its timeline is as it was too.
 /// The known exceptions, not shown here: a folder that had no `keys.lock` gets one, empty (the
 /// lock is taken before the key file is opened; every folder a server ran on has it), and a
 /// data folder that isn't there is made, empty. And a start that can't write what it must once
@@ -785,6 +787,22 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     for _ in 0..5 {
         assert_eq!(status(&post(flow_port, "/bump", "{}")), 200);
     }
+    // A flow with a lazy handler, and its state head as its first run left it: put back after the
+    // stop, its log holds runs whose state isn't on disk, as a crash in a lazy run's last second
+    // leaves it, and the start that loads it names them (holon's persist.rs, `judge_lines`).
+    let notes_port = free_port();
+    let notes = texts.join("notes.holon.ts");
+    std::fs::write(&notes, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"notes\", {{ port: {notes_port} }})\n\nroute.post(\n  \"/note\",\n  () => {{\n    state.n = (state.n ?? 0) + 1\n    return state.n\n  }},\n  {{ log: \"lazy\" }},\n)\n")).unwrap();
+    server.holon(&["deploy", &notes.display().to_string(), "--approve"]);
+    until("notes answers", 60, || status(&post(notes_port, "/note", "{}")) == 200);
+    let notes_head = data.join("deployments.state").join("notes");
+    // A lazy run's head is written within a second.
+    std::thread::sleep(Duration::from_secs(3));
+    let notes_head_was = std::fs::read(&notes_head).expect("the lazy run's head is written");
+    for _ in 0..2 {
+        assert_eq!(status(&post(notes_port, "/note", "{}")), 200);
+    }
+    until("the lazy runs' head is written", 30, || std::fs::read(&notes_head).is_ok_and(|now| now != notes_head_was));
     // The key file as it is now, then the server's key rotated and the accounts written again
     // under the new one: the older key file can't open them.
     let older = std::fs::read(data.join("keys.json")).unwrap();
@@ -982,6 +1000,17 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     }
     if files_of(&journal).iter().any(|p| left.iter().any(|(l, _)| l == p)) || std::fs::read(&put[0]).unwrap() != cut_whole {
         past_the_line.push("the host key row: past the line, the journal wasn't written back".into());
+    }
+    // A folder as a crash left it (no mark of a clean stop), its journal empty, whose lazy flow's
+    // log holds runs the start names lost: refused past the flows' load, by the host key, it
+    // changed nothing, its timeline included. What a start says of the runs it names waits, with
+    // the rest of what it writes of the flows, until nothing can refuse it (`made_ready`).
+    std::fs::remove_file(data.join("deployments.stopped")).unwrap();
+    std::fs::write(&notes_head, &notes_head_was).unwrap();
+    refused("a lazy flow's log naming runs a crash lost, refused past the flows' load", &home, &root, &["--host-key", &host_key], "couldn't write the host key at", &[&base]);
+    let said = std::fs::read_to_string(&said_at).unwrap_or_default();
+    if !said.contains("\"notes\": 2 run line(s) committed a state that isn't on disk") {
+        past_the_line.push(format!("the lazy flow's row: the start didn't name the two lazy runs lost: {said}"));
     }
     crashed();
     // The write-back itself can't write (a folder where the cut value's file is): the start ends
