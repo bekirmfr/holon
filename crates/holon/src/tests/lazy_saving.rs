@@ -1015,7 +1015,16 @@ fn a_start_that_cant_write_the_lines_it_names_lost_holds_the_deployment() {
         let table = state.deployments.lock().unwrap();
         let dep = &table[&slug];
         let held = dep.held.as_ref().expect("held: its events can't be written");
-        assert!(held.why.contains("timeline"), "{}", held.why);
+        // In the owner's words (settled 2026-12-11), exactly, the error between the brackets.
+        let folder = events.parent().unwrap().display().to_string();
+        let error = held.why.split_once(" lost (").and_then(|(_, rest)| rest.split_once("); nothing")).map(|(e, _)| e.to_string()).unwrap_or_default();
+        assert!(error.starts_with("event ") && error.ends_with("'s line couldn't be written"), "the error: {}", held.why);
+        assert_eq!(
+            held.why,
+            format!(
+                "Paused: it couldn't write to this flow's timeline which of its runs were lost ({error}); nothing of the flow is removed. Holon will not read or write anything of \"{slug}\" until this is fixed. To fix it, free some room on the disk that holds {folder}, or make that folder writable again, and restart the server. To remove it instead, run: holon remove {slug}"
+            )
+        );
         assert!(dep.log.kept_runs().unread.is_some(), "its spool items are kept: its log isn't read");
     }
     writable(true);

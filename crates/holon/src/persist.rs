@@ -1101,8 +1101,15 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
             // whose events can't be read is: nothing of it runs, so no head of its state is
             // written over the lines it named, and the next start names them again.
             if let Err(e) = events.sync_now() {
-                let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
-                return Err(Problem::in_its_own(format!("the server couldn't write to its timeline, which must say which of its runs a crash lost before it runs again ({e})"), Own::Changes, at).after_its_keys());
+                // The owner's words, settled 2026-12-11. The cause is the disk at this point in
+                // practice: the line's seal needs the flow's key, open here since its events were
+                // just read (at_rest.rs's `Keyring::current`). One that wasn't would be told "event
+                // N's line couldn't be written", the key's cause on stderr alone.
+                let events_file = crate::recorder::file_for(path, slug).map(|f| f.with_extension("events.jsonl"));
+                let folder = events_file.as_ref().and_then(|f| f.parent()).map_or_else(String::new, |d| d.display().to_string());
+                return Err(Problem::new(format!("it couldn't write to this flow's timeline which of its runs were lost ({e}); nothing of the flow is removed"))
+                    .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,"))
+                    .after_its_keys());
             }
             channels = channels::Channels::from_log(&log, &permit.channels, &events.lost());
         }
