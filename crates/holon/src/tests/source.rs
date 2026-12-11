@@ -6,6 +6,8 @@
 //! code: the writers scan cut each file at its first one, and main.rs declares `mod surfaces;`, a
 //! test module, near its top, so nine hundred lines of main.rs went unread. A test module in a
 //! file of its own ([`test_files`]) is test code to each of them too, and what it declares.
+//!
+//! **Marks:** docs/engineering/components/holon.md#5; docs/engineering/themes/testing.md#1
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
