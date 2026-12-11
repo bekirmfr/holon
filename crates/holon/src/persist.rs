@@ -1231,7 +1231,8 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
 ///   an older build made) where its log holds lines that committed: which lines are lost can't be
 ///   told, and that is said, once for the state it loads.
 ///
-/// Every word an event here says is a draft, for the owner to word.
+/// The words an event here says, the lost runs' and the can't-tell ones ([`CANT_TELL`]), are the
+/// owner's, settled 2026-12-11.
 fn judge_lines(slug: &str, events: &mut crate::events::Events, run_seq: u64, head: Option<&HeadRead>, lines: &[CommitLine]) -> bool {
     match lost_lines(lines, &events.lost(), head) {
         Err(CantTell) => {
@@ -1241,8 +1242,8 @@ fn judge_lines(slug: &str, events: &mut crate::events::Events, run_seq: u64, hea
             let said = events.entries().iter().any(|ev| ev.kind == "lifecycle" && ev.what.starts_with(CANT_TELL) && ev.loaded == loaded);
             if !said {
                 let why = match head {
-                    Some(_) => "its state head was written by an older build, which didn't name the run it came from",
-                    None => "it has no state head (moved aside, or its runs never wrote one), so it starts from an empty state",
+                    Some(_) => "its saved state was written by an older version of Holon, which didn't record which run saved it",
+                    None => "no saved state was found for it (it was moved away, or its runs never saved any), so it starts with an empty state",
                 };
                 eprintln!("holon: {slug:?}: which run lines' state isn't on disk can't be told: {why}");
                 events.push("lifecycle", format!("{CANT_TELL}: {why}"), None, run_seq, crate::events::Detail { loaded, ..Default::default() });
@@ -1323,8 +1324,8 @@ pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String,
 }
 
 /// How the event a start writes when its head names no commit begins: a start finds it to say it
-/// once.
-pub(crate) const CANT_TELL: &str = "started again without telling which runs' state reached the disk";
+/// once. The owner's words (settled 2026-12-11), with the two reasons in `judge_lines`.
+pub(crate) const CANT_TELL: &str = "started again, but it can't be told which runs' saved changes reached the disk";
 
 /// A head that names no commit: which lines are lost can't be told.
 #[derive(Debug, PartialEq)]

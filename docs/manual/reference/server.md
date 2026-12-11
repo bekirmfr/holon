@@ -774,9 +774,9 @@ is on disk, not another flow's. When a stop that wasn't one (a crash, a kill) lo
 the next start says so once on the flow's timeline: which runs' state didn't land (their entries
 stay, as what they did), that their mail, queue and channel sends were not sent, and that their
 files in bound folders, database rows and requests out stay. It names no run whose state
-did land. Where it can't tell (a flow whose state was saved by an older build, or that has no
-saved state while its log has runs that saved one), it says once that it started without telling
-which runs' state reached the disk. If it can't write that to the timeline, it holds the flow,
+did land. Where it can't tell (a flow whose state was saved by an older version of Holon, or
+that has no saved state while its log has runs that saved one), it says once that it started
+again, but it can't be told which runs' saved changes reached the disk. If it can't write that to the timeline, it holds the flow,
 with the reason, rather than run it before its timeline says so. While the disk won't take a
 flow's state, its lazy handlers save as strict ones do, and their runs fail, until a save goes
 through: the server warns of it, and says when it passes. The server's own list of its flows

@@ -897,6 +897,13 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     let states = report.states.as_ref().unwrap();
     assert_eq!(states.unchecked.get(crate::verify::LOST_AT_START), Some(&vec![0]), "{text}");
     assert_eq!(states.unchecked.get(crate::verify::AFTER_LOST), Some(&vec![1]), "{text}");
+    // In the owner's words (settled 2026-12-11), exactly, as verify says them.
+    for said in [
+        "what it left: the state it saved didn't reach the disk before the server stopped; the next start recorded this in the flow's timeline",
+        "where it began: from the state on disk, after an earlier run whose saved state didn't reach the disk; the next start recorded this in the flow's timeline",
+    ] {
+        assert!(text.contains(said), "verify says {said:?}: {text}");
+    }
     assert!(report.ok(), "{text}");
 
     // A head with its hash alone: none named, said once.
@@ -907,6 +914,12 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     start(false);
     start(false);
     assert_eq!((lost_said(&state, &slug).len(), cant_tell()), (1, 1), "none named by a hash alone, said once");
+    // In the owner's words (settled 2026-12-11), exactly.
+    let said = |n: usize| state.deployments.lock().unwrap()[&slug].events.entries().iter().filter(|e| e.what.starts_with(persist::CANT_TELL)).nth(n).map(|e| e.what.clone());
+    assert_eq!(
+        said(0).as_deref(),
+        Some("started again, but it can't be told which runs' saved changes reached the disk: its saved state was written by an older version of Holon, which didn't record which run saved it")
+    );
 
     // No head (moved aside): none named, said once.
     assert_eq!(call("/lazy"), "lazy 2");
@@ -914,6 +927,10 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     start(false);
     start(false);
     assert_eq!((lost_said(&state, &slug).len(), cant_tell()), (1, 2), "none named with no head, said once");
+    assert_eq!(
+        said(1).as_deref(),
+        Some("started again, but it can't be told which runs' saved changes reached the disk: no saved state was found for it (it was moved away, or its runs never saved any), so it starts with an empty state")
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

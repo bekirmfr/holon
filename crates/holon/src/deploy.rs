@@ -2594,7 +2594,7 @@ pub(crate) struct LostMark {
     pub(crate) said: String,
 }
 
-/// What a page of runs says of a run a start named lost. A draft: the words are the owner's.
+/// What a page of runs says of a run a start named lost: the owner's words, settled 2026-12-11.
 pub(crate) fn lost_said(why: crate::events::LostWhy) -> &'static str {
     match why {
         crate::events::LostWhy::AfterHead => "the state it saved didn't reach the disk before the server stopped; the server started again from the state before it",

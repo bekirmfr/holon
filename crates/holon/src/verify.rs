@@ -1275,12 +1275,12 @@ pub(crate) const CUT_OFF: &str =
     "where it began: from the state the server loaded after a crash, which a run the crash cut off between its commit and its line may have left (its events say so)";
 
 /// What a run a start named lost is said for what it left (`Event::lost`, persist.rs's
-/// `lost_lines`): the state it committed isn't the one on disk. A draft: the words are the owner's.
-pub(crate) const LOST_AT_START: &str = "what it left: the state it saved didn't reach the disk before the server stopped, and a start named it (its events say so)";
+/// `lost_lines`): the state it committed isn't the one on disk. The owner's words, settled 2026-12-11.
+pub(crate) const LOST_AT_START: &str = "what it left: the state it saved didn't reach the disk before the server stopped; the next start recorded this in the flow's timeline";
 
 /// Why a run after one a start named lost, begun from the state on disk, isn't checked where it
-/// began. A draft: the words are the owner's.
-pub(crate) const AFTER_LOST: &str = "where it began: from the state on disk after a run before it whose state didn't reach the disk (a start named it, its events say so)";
+/// began. The owner's words, settled 2026-12-11.
+pub(crate) const AFTER_LOST: &str = "where it began: from the state on disk, after an earlier run whose saved state didn't reach the disk; the next start recorded this in the flow's timeline";
 
 /// Whether each run's state follows from the one before (docs/L4s/history-L4.md §6): it began
 /// from the state the run before it left, and left what its writes make of the state it began

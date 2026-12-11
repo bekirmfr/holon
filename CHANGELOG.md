@@ -78,7 +78,7 @@
   folders and database rows are written as before. When a crash loses a lazy run's state but
   keeps its record, the next start says so once on the flow's timeline, naming the runs; their
   mail, queue and channel sends are not sent. Where it can't tell which runs those are (a flow
-  saved by an older build), it says that once instead. If it can't write that to the timeline,
+  saved by an older version of Holon, or with no saved state), it says that once instead. If it can't write that to the timeline,
   the flow is held, with the reason, until it can. While the disk won't take a flow's state, its
   lazy handlers save as strict ones do, and their runs fail, until a save goes through. Who
   notices: flows with lazy handlers that write, which now answer without waiting for the disk.

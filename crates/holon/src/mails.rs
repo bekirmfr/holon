@@ -802,7 +802,7 @@ impl Mails {
                 }
                 AtStart::Remove => {
                     if spooled.commit.as_ref().is_some_and(|c| kept.get(&spooled.slug).is_some_and(|k| k.lost.contains(c))) {
-                        notes.push((spooled.slug.clone(), spooled.mail.clone(), format!("didn't mail {:?} through {}: the run that sent it ({}) committed a state that didn't reach the disk, so it isn't sent", spooled.subject, spooled.mail, spooled.run)));
+                        notes.push((spooled.slug.clone(), spooled.mail.clone(), format!("didn't mail {:?} through {}: what the run that sent it ({}) saved didn't reach the disk before the server stopped, so it isn't sent", spooled.subject, spooled.mail, spooled.run)));
                     }
                     let _ = std::fs::remove_file(&file);
                 }
@@ -1503,7 +1503,7 @@ pub(crate) mod tests {
         let again = Mails::open(dir.join("mails.json").to_str().unwrap()).unwrap();
         let kept = || KeptRuns { runs: BTreeMap::from([("landed".to_string(), true), ("stateless".to_string(), true)]), lost: [("c".to_string(), 3)].into(), ..Default::default() };
         let notes = again.recover(|slug| slug == "app", |_| kept());
-        assert_eq!(notes, [("app".to_string(), "ops".to_string(), "didn't mail \"its state lost\" through ops: the run that sent it (stateless) committed a state that didn't reach the disk, so it isn't sent".to_string())]);
+        assert_eq!(notes, [("app".to_string(), "ops".to_string(), "didn't mail \"its state lost\" through ops: what the run that sent it (stateless) saved didn't reach the disk before the server stopped, so it isn't sent".to_string())]);
         let mut left: Vec<String> = std::fs::read_dir(&spool).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["app.landed.0.mail", "app.plain.0.mail", "app.unlogged.0.mail"]);
