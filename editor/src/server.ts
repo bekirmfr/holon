@@ -1006,9 +1006,15 @@ export async function getAuthConfig(): Promise<AuthConfig | null> {
   return res && res.ok ? ((await res.json()) as AuthConfig) : null;
 }
 
-/** One thing done on the server: a save, deploy, run, pause, stop, grant or delete, and by whom. */
-/** One thing done; a deploy's with its note, when one was kept with its grant. */
-export type ActivityEntry = { at: number; action: string; target: string; by?: string; note?: string };
+/** One thing done on the server: a save, deploy, run, pause, stop, grant or delete, and by whom;
+ *  a deploy's with its note, when one was kept with its grant. */
+export type ActivityDone = { at: number; action: string; target: string; by?: string; note?: string };
+/** A line of the activity list that can't be read, at its place (activity.rs's `Shown`): under a
+ *  key this key file doesn't have, or changed (or not written by this server). Nothing else of it
+ *  is known: no time, no action, no target. Only to whoever views every flow. */
+export type ActivityUnreadable = { unreadable: "key_missing" | "changed" };
+/** An entry of `GET /activity`: told apart by its `unreadable` key. */
+export type ActivityEntry = ActivityDone | ActivityUnreadable;
 
 /** `GET /activity`: what was done, newest first. */
 export async function getActivity(limit = 30): Promise<ActivityEntry[]> {

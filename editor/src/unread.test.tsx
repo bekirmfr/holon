@@ -7,6 +7,12 @@
 // was to decide them (R44). If it fails: the sweep names the handler that empties a list on a
 // failed read (keep why, and say it with ui/Unread.tsx); a row names the page that shows a list
 // not read as empty.
+//
+// And the activity list draws each entry the server may send, of every shape, at its place, and
+// the page it is on stands: a line of the list the server can't read comes as
+// `{"unreadable": why}`, with no time or target, and drawing it as a done thing threw and took the
+// Overview and every host page down to the crash card. If it fails: the row names the shape not
+// drawn, or the page that fell (say it in Pages.tsx's ActivityList, never by leaving it out).
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,8 +25,10 @@ import { resetCan } from "./can";
 import { SecretRow } from "./DeploySettings";
 import { DialogProvider } from "./Dialog";
 import { Waiting } from "./FlowSettings";
+import { HostPage } from "./HostPages";
 import { OverviewPage } from "./OverviewPage";
-import { ActivityList } from "./Pages";
+import { ActivityList, UNREADABLE_FALLBACK } from "./Pages";
+import { PageBoundary } from "./ui/Boundary";
 import { getActivity, listAccessChanges, listAllWaitingRuns, listFlows, listProposals, listWaitingRuns, ServerError } from "./server";
 import { useApprovals, type Unread } from "./useApprovals";
 
@@ -182,6 +190,37 @@ describe("a list that couldn't be read", () => {
     await show(approvals("deploys", { deploys: WHY, runs: WHY, access: "" }));
     const counts = [...container!.querySelectorAll('nav[aria-label="approvals tabs"] .hl-flow__count')].map((c) => c.textContent);
     expect(counts).toEqual(["?", "?", "0"]);
+  });
+});
+
+/** Each shape an entry of `GET /activity` comes in, and what its row says. A why the editor
+ *  doesn't know (a newer server's) is said with the plain fallback. */
+const SHAPES: { shape: string; entry: unknown; says: string[] }[] = [
+  { shape: "a thing done", entry: { at: 1_700_000_000, action: "deploy", target: "refunds v2", by: "mira", note: "new limits" }, says: ["deploy", "refunds v2", "by mira", "“new limits”"] },
+  { shape: "a line under a key this key file doesn't have", entry: { unreadable: "key_missing" }, says: ["(this line can't be read: it was written under a key this key file doesn't have)"] },
+  { shape: "a changed line", entry: { unreadable: "changed" }, says: ["(this line can't be read: it was changed, or wasn't written by this server)"] },
+  { shape: "a line unreadable for a why the editor doesn't know", entry: { unreadable: "torn" }, says: [UNREADABLE_FALLBACK] },
+];
+/** Each page the activity list is on, held by the page boundary as App holds it. */
+const ON: { page: string; render: () => ReactNode }[] = [
+  { page: "the overview", render: () => <OverviewPage name="ada" admin={false} deployments={[]} approvals={[]} runs={[]} unread={none} navigate={() => {}} onNew={() => {}} /> },
+  { page: "a host page", render: () => <HostPage title="Resources" about="what flows may use" tab={null} host={{ msg: "", version: 1 }}>{null}</HostPage> },
+];
+
+describe("the activity list, given entries of every shape", () => {
+  it.each(ON.map((o) => [o.page, o] as const))("on %s: draws each at its place, and the page stands", async (_, on) => {
+    vi.mocked(getActivity).mockResolvedValue(SHAPES.map((s) => s.entry) as Awaited<ReturnType<typeof getActivity>>);
+    const failed = vi.spyOn(console, "error").mockImplementation(() => {});
+    await show(<PageBoundary what="This page">{on.render()}</PageBoundary>);
+    failed.mockRestore();
+    expect(container!.querySelector(".hl-crash"), `${on.page} fell: ${container!.querySelector(".hl-crash__message")?.textContent}`).toBeNull();
+    let from = 0;
+    for (const s of SHAPES)
+      for (const words of s.says) {
+        const at = text().indexOf(words, from);
+        expect(at, `${s.shape}: "${words}", after the entry before it`).toBeGreaterThanOrEqual(0);
+        from = at + words.length;
+      }
   });
 });
 

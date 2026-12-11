@@ -93,8 +93,23 @@ export function shownAt(r: Route): Route | null {
   }
 }
 
+/** What an activity line that can't be read says, at its place, by why. A why the editor doesn't
+ *  know yet (a newer server's) says only that it can't be read: an entry of any shape is drawn,
+ *  never thrown on, since a throw here takes the whole page it is on down (the Overview, every host
+ *  page). */
+export const UNREADABLE_SAID: Record<string, string> = {
+  key_missing: "(this line can't be read: it was written under a key this key file doesn't have)",
+  changed: "(this line can't be read: it was changed, or wasn't written by this server)",
+};
+export const UNREADABLE_FALLBACK = "(this line can't be read)";
+const unreadableSaid = (why: string) => (Object.hasOwn(UNREADABLE_SAID, why) ? UNREADABLE_SAID[why] : UNREADABLE_FALLBACK);
+
+/** How a row of the activity list looks, read or not. */
+const row = { color: "var(--muted)", fontSize: "var(--fs-sm)", padding: "3px 0", overflowWrap: "anywhere" } as const;
+
 /** What was done on the server, newest first, and by whom (activity.rs): read again whenever the
- *  deployments change (`version`). */
+ *  deployments change (`version`). A line that can't be read is said at its place, muted as a row
+ *  is, with no time. */
 /** `bare`: without its own heading (inside a home pane, which has one). */
 export function ActivityList({ version, bare = false }: { version: string; bare?: boolean }) {
   const [entries, setEntries] = useState<ActivityEntry[] | null>(null);
@@ -113,18 +128,24 @@ export function ActivityList({ version, bare = false }: { version: string; bare?
   return (
     <div style={{ marginTop: bare ? 0 : 20 }}>
       {!bare && <h2 className="hl-host-page__head">Activity</h2>}
-      {entries.map((e, i) => (
-        // A long id (a run's hash) is said by its first eight, whole in the title; anything else
-        // too long for the column wraps rather than widening the page.
-        <div key={i} style={{ color: "var(--muted)", fontSize: "var(--fs-sm)", padding: "3px 0", overflowWrap: "anywhere" }}>
-          <span style={{ color: "var(--faint)" }}>{new Date(e.at * 1000).toLocaleString()}</span> · {e.action}{" "}
-          <span style={{ color: "var(--accent)" }} title={shortIds(e.target) === e.target ? undefined : e.target}>
-            {shortIds(e.target)}
-          </span>
-          {e.by && <span style={{ color: "var(--faint)" }}> · by {e.by}</span>}
-          {e.note && <span style={{ color: "var(--body)" }}>: “{e.note}”</span>}
-        </div>
-      ))}
+      {entries.map((e, i) =>
+        "unreadable" in e ? (
+          <div key={i} style={row}>
+            {unreadableSaid(String(e.unreadable))}
+          </div>
+        ) : (
+          // A long id (a run's hash) is said by its first eight, whole in the title; anything else
+          // too long for the column wraps rather than widening the page.
+          <div key={i} style={row}>
+            <span style={{ color: "var(--faint)" }}>{new Date(e.at * 1000).toLocaleString()}</span> · {e.action}{" "}
+            <span style={{ color: "var(--accent)" }} title={shortIds(e.target) === e.target ? undefined : e.target}>
+              {shortIds(e.target)}
+            </span>
+            {e.by && <span style={{ color: "var(--faint)" }}> · by {e.by}</span>}
+            {e.note && <span style={{ color: "var(--body)" }}>: “{e.note}”</span>}
+          </div>
+        ),
+      )}
     </div>
   );
 }
