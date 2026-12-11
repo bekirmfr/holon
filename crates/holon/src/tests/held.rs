@@ -1613,3 +1613,41 @@ fn a_runs_state_head_waits_for_its_values_journal() {
     let after = head();
     assert!(after.is_some() && after != before, "the journal writable again, the change is kept");
 }
+
+/// **Guards:** the line the server prints when its store's journal can't be emptied
+/// (main.rs's `unsettled`: every two seconds, at a stop, before a clean-up) says the error in
+/// plain words, as a person reads it: never Rust's debug form (`Io(Os { … })`).
+///
+/// **Why:** the owner's rule: plain words, with the system's reason as a person reads it.
+///
+/// **If it fails:** the line, as printed.
+#[test]
+fn a_journal_that_cant_be_emptied_is_said_in_plain_words() {
+    let dir = unique_temp_path("unsettled");
+    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow("unsettled"));
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+    // The run's value files refuse their sync: read-only, so opening one to sync it is denied.
+    let values = std::path::PathBuf::from(&dir).join("values");
+    let files: Vec<std::path::PathBuf> = std::fs::read_dir(&values).unwrap().flatten().map(|f| f.path()).filter(|p| p.is_file()).collect();
+    assert!(!files.is_empty(), "the run's values are files of their own: {}", values.display());
+    let writable = |yes: bool| {
+        for f in &files {
+            let mut perms = std::fs::metadata(f).unwrap().permissions();
+            perms.set_readonly(!yes);
+            std::fs::set_permissions(f, perms).unwrap();
+        }
+    };
+    writable(false);
+    let failed = state.store.settle_journal();
+    writable(true);
+    let e = failed.expect_err("the move fails");
+    for when in [crate::Settling::Tick, crate::Settling::Stop, crate::Settling::Sweep] {
+        let line = crate::unsettled(when, &e);
+        eprintln!("{line}");
+        assert!(!line.contains("Io(") && !line.contains("Os {"), "plain words: {line}");
+    }
+    // Once the files can be synced, the next move goes through.
+    state.store.settle_journal().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

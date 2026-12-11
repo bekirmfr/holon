@@ -254,6 +254,9 @@ impl SharedStore {
     /// the store's lock, then every value its segments list synced to its own file with no lock
     /// held. Every two seconds, before a sweep (which packs and removes value files: none left in
     /// a journal to replay), and as the server stops.
+    /// Its error is in plain words, never a debug form: a disk's error as the store says it (a
+    /// `StoreError`'s Debug is its Display, holon-host's lib.rs) or the system's reason
+    /// (`unsettled`'s row: tests/held.rs).
     fn settle_journal(&self) -> Result<(), String> {
         let settle = {
             let mut store = self.0.lock().unwrap();
@@ -261,6 +264,25 @@ impl SharedStore {
             store.journal_settle()
         };
         settle.map_or(Ok(()), |s| s.settle().map(|_| ()).map_err(|e| e.to_string()))
+    }
+}
+
+/// When the store's journal couldn't be emptied (`SharedStore::settle_journal`): every two
+/// seconds, as the server stops, or before a storage clean-up.
+#[derive(Clone, Copy)]
+pub(crate) enum Settling {
+    Tick,
+    Stop,
+    Sweep,
+}
+
+/// The line the server prints when the store's journal couldn't be emptied, `e` its error in plain
+/// words: one place for the three.
+pub(crate) fn unsettled(when: Settling, e: &str) -> String {
+    match when {
+        Settling::Tick => format!("holon: some recently saved data couldn't be moved into its own files yet. It is safe in the journal, and Holon tries again in a moment: {e}"),
+        Settling::Stop => format!("holon: stopping: some recently saved data couldn't be moved into its own files. It is safe in the journal, and the next start finishes moving it: {e}"),
+        Settling::Sweep => format!("holon: some recently saved data couldn't be moved into its own files before the storage clean-up. It is safe in the journal; the clean-up goes ahead: {e}"),
     }
 }
 
@@ -1236,7 +1258,7 @@ fn serve(args: Vec<String>) {
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
             if let Err(e) = settling.settle_journal() {
-                eprintln!("holon: some recently saved data couldn't be moved into its own files yet. It is safe in the journal, and Holon tries again in a moment: {e}");
+                eprintln!("{}", unsettled(Settling::Tick, &e));
             }
         });
         store
@@ -1510,7 +1532,7 @@ fn serve(args: Vec<String>) {
     let drained = stopping::drain(&stopping::DOOR, Duration::from_secs(5), stop_within, |left| println!("holon: stopping: {left} run(s) still going on"));
     // The values its runs put, each synced to its own file, so the next start has none to replay.
     if let Err(e) = state.store.settle_journal() {
-        eprintln!("holon: stopping: some recently saved data couldn't be moved into its own files. It is safe in the journal, and the next start finishes moving it: {e}");
+        eprintln!("{}", unsettled(Settling::Stop, &e));
     }
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the

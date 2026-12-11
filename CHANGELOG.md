@@ -52,7 +52,7 @@
   the whole file in memory; now only what is shown is held, so a long list costs no more memory
   to show than a short one. Who notices: servers with a long activity list.
 
-- **A flow that writes answers about twice as fast on Windows.** Each value a run kept was written
+- **A flow that writes answers faster on Windows.** Each value a run kept was written
   as a file of its own and forced to disk before the run answered: about 30 of them for a run
   that changes a few entries in a collection, each costing about 7 ms on Windows, most of the
   run's time. Now a run's values are written without forcing each, and also added to one journal
