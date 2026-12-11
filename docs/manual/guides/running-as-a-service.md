@@ -17,15 +17,15 @@ Four things are the same everywhere:
   A run still going on at the end of `--stop-within` is cut off as a crash cuts it, and the next
   start says which deployments it may have left part-done.
 - **What `/health` says.** `GET /health` answers `ok`, or 503 `not ok: ` and what fails: the
-  deployments file can't be written, or the run logs can't be synced to disk. It answers 503 while
-  the server stops too. While a flow is paused because its files can't be read, the answer still
-  starts with `ok` and adds how many are paused, never which. A monitor should read how the
-  answer starts, not compare it with `ok`. It is a readiness check: a load balancer sends requests elsewhere while it
-  fails. Don't restart the server on it: a restart doesn't make room on a disk, and a deploy that
-  couldn't be written is lost by it. The admin's warnings say why, and what to do
-  ([warnings](../reference/server.md#warnings)). The control plane answers only to a Host it
-  knows, so a check from outside the machine sends `Host: localhost:<port>` or uses a name given
-  to `--allow-host`.
+  deployments file can't be written, a flow's state can't be saved, or the run logs can't be synced
+  to disk. It answers 503 while the server stops too. While a flow is paused because its files can't
+  be read, the answer still starts with `ok` and adds how many are paused, never which. A monitor
+  should read how the answer starts, not compare it with `ok`. It is a readiness check: a load
+  balancer sends requests elsewhere while it fails. Don't restart the server on it: a restart
+  doesn't make room on a disk, and a deploy that couldn't be written is lost by it. The admin's
+  warnings say why, and what to do ([warnings](../reference/server.md#warnings)). The control plane
+  answers only to a Host it knows, so a check from outside the machine sends `Host:
+  localhost:<port>` or uses a name given to `--allow-host`.
 - **Who may reach it.** It speaks plain HTTP; TLS ends at a proxy in front of it
   ([a public HTTPS address](public-https.md)). Keep `--at` on loopback unless the proxy is on
   another machine.

@@ -67,21 +67,21 @@
   syncs were cheaper.
 
 - **A handler marked `log: "lazy"` now also saves its state lazily.** Such a handler already
-  answered before its record reached the disk; the state and collection entries it saved were
-  still forced to disk before it answered. Now they reach the disk with its record, within about
-  a second: a crash in that second may lose the state a lazy run saved, as well as its record, and
-  the flow starts again from the state before it. Its mail, queue and channel sends still go out
-  only once both its state and its record are on disk. A strict handler, the default, and an
-  unrecorded one save as before. A strict handler is strict for its own writes: before it answers,
-  its flow's state is on disk, a lazy run's of the same flow that it began from included. It does
-  not make a lazy route or action of another flow that it calls strict. Files in bound
-  folders and database rows are written as before. When a crash loses a lazy run's state but
-  keeps its record, the next start says so once on the flow's timeline, naming the runs; their
-  mail, queue and channel sends are not sent. Where it can't tell which runs those are (a flow
-  saved by an older version of Holon, or with no saved state), it says that once instead. If it can't write that to the timeline,
-  the flow is held, with the reason, until it can. While the disk won't take a flow's state, its
-  lazy handlers save as strict ones do, and their runs fail, until a save goes through. Who
-  notices: flows with lazy handlers that write, which now answer without waiting for the disk.
+  answered before its record reached the disk; the state and collection entries it saved were still
+  forced to disk before it answered. Now they reach the disk with its record, within about a second:
+  a crash in that second may lose the state a lazy run saved, as well as its record, and the flow
+  starts again from the state before it. Its mail, queue and channel sends still go out only once
+  both its state and its record are on disk. A strict handler, the default, and an unrecorded one
+  save as before. A strict handler is strict for its own writes: before it answers, its flow's state
+  is on disk, a lazy run's of the same flow that it began from included. It does not make a lazy
+  route or action of another flow that it calls strict. Files in bound folders and database rows are
+  written as before. When a crash loses a lazy run's state but keeps its record, the next start says
+  so once on the flow's timeline, naming the runs; their mail, queue and channel sends are not sent.
+  Where it can't tell which runs those are (a flow saved by an older version of Holon, or with no
+  saved state), it says that once instead. If it can't write that to the timeline, the flow is
+  paused, with the reason, until it can. While the disk won't take a flow's state, its lazy handlers
+  save as strict ones do, and their runs fail, until a save goes through. Who notices: flows with
+  lazy handlers that write, which now answer without waiting for the disk.
 
 ## 0.1.0-rc.40
 
