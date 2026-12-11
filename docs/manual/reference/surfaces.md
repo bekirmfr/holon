@@ -85,6 +85,7 @@ only those who hold `run.steps` on its flow can read it.
 | `holon secret bound` | `GET /admin/secrets` | the grants of whoever signs in | - |
 | `holon secret unbind` | `DELETE /admin/secrets/{name}` | the grants of whoever signs in | - |
 | `holon secret env` | `GET /admin/secrets/env` | the grants of whoever signs in | - |
+| `holon secret remove … --data`, `unbind … --data` | a stopped server's secrets file, and its secrets' change history | the OS's permissions on the data folder, and the root key it is sealed under; refused while a server holds the folder | - |
 | `holon flows list` | `GET /deployments`, `GET /flows` | the grants of whoever signs in | - |
 | `holon flows show` | `GET /flows/{slug}`, with --out, writes the flow's text to a file | the grants of whoever signs in; besides, nothing: it is the user's own file | - |
 | `holon flows save` | `GET /auth/me`, `GET /flows/{slug}`, `POST /flows`, the flow's file it is given | the grants of whoever signs in; besides, nothing: it is the user's own file | - |

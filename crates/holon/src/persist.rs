@@ -235,10 +235,10 @@ pub(crate) fn write_state_head(head: &std::path::Path, hex: &str) -> std::io::Re
 
 /// The snapshot hash the state head at `head` names: `Ok(None)` if there is none; an error if it
 /// doesn't open (a plain one, another deployment's, or damaged).
-pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, String> {
+pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, crate::at_rest::Unread> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let opened = crate::at_rest::read_sealed(head, &crate::at_rest::role::state_head(&slug))?;
-    opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()))).transpose()
+    opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()).into())).transpose()
 }
 
 /// A deployment the server holds, not started: something of its own on disk can't be loaded (its
@@ -325,6 +325,42 @@ struct Problem {
     /// version of which scope), where `what` says it in plainer words: for the server's own
     /// output as it starts, not for what a person reads of the deployment.
     detail: Option<String>,
+    /// Which file of its own `fix` says to move away, if it says so: what that costs is said
+    /// with it ([`Own::moved_away`]).
+    moving_away: Option<Own>,
+}
+
+/// A file (or folder) that is one deployment's own, which a person can move away to get it
+/// running again: each at a cost of its own, said beside the advice so nobody finds it out after.
+#[derive(Clone, Copy)]
+enum Own {
+    /// Its state head: what names the state it saved.
+    State,
+    /// Its run log, with its folder of sealed segments.
+    Runs,
+    /// Its events: what was done to it (deployed, paused, restored) and by whom.
+    Changes,
+}
+
+impl Own {
+    /// What `slug` has and has lost once this is moved away and the server started. Each was
+    /// done to a deployment with runs and state before it was worded: its state
+    /// moved away, a later `holon verify` fails at the next run; its run log, its next run is
+    /// numbered 0 and the check ends incomplete; its events, the check passes and `holon history`
+    /// begins at the move.
+    fn moved_away(self, slug: &str) -> String {
+        match self {
+            Own::State => format!(
+                "If you move it away, \"{slug}\" starts again with nothing saved. Its past runs are kept, but a later check of them (holon verify) will fail at the first run after the move."
+            ),
+            Own::Runs => format!(
+                "If you move it away, \"{slug}\" keeps what it saved, but its past runs are gone from the lists, its next run is numbered 0 again, and a later check of its runs (holon verify) will say they are incomplete."
+            ),
+            Own::Changes => format!(
+                "If you move it away, \"{slug}\" keeps what it saved and its runs. Its history no longer shows what happened to it before, such as when it was deployed and by whom."
+            ),
+        }
+    }
 }
 
 /// What the server holds for every deployment, and each one's load asks of it in turn: what tells
@@ -346,30 +382,45 @@ impl Shared {
 }
 
 impl Problem {
-    /// A problem found once the store had the deployment's unit. One whose reason is a key
-    /// `keys.json` doesn't have (whatever of its own was being opened: `RESTORE_KEYS`, said by
-    /// whoever found it) is the key file's, not that file's: moving the file aside would lose
+    /// A problem found once the store had the deployment's unit, mended as [`Problem::fixed_by`]
+    /// says.
+    fn new(what: impl Into<String>) -> Problem {
+        Problem { what: what.into(), fix: String::new(), had: &[Shared::Code], lacked: None, detail: None, moving_away: None }
+    }
+
+    /// A problem found in a file or folder of its own, `own`, `at` this place: repaired or moved
+    /// away, at the cost moving that one away has.
+    fn in_its_own(what: impl Into<String>, own: Own, at: impl std::fmt::Display) -> Problem {
+        Problem { fix: format!("repair or move away {at}"), moving_away: Some(own), ..Problem::new(what) }
+    }
+
+    /// What was `found` when something of its own, whole, is sealed under a key `keys.json`
+    /// doesn't have: the key file's fault, not that file's. Moving the file aside would lose
     /// what it holds, so it says to put the key file back, and never to move anything away.
-    fn new(what: impl Into<String>, at: impl std::fmt::Display) -> Problem {
-        let what = what.into();
-        match what.split_once(crate::at_rest::RESTORE_KEYS) {
-            Some((found, rest)) => Problem {
-                what: match crate::at_rest::keys().file() {
-                    Some(keys) => format!("it was saved with a key that is not in the key file ({})", keys.display()),
-                    None => "it was saved with a key this server does not have (its keys are kept in memory only)".to_string(),
-                },
-                fix: "put back the right key file".to_string(),
-                had: &[Shared::Code],
-                lacked: Some(Shared::Keys),
-                detail: Some(format!("{}{rest}", found.trim_end().trim_end_matches(':'))),
+    /// Whoever found it says so as a kind (`key_missing`); nothing is read out of its words.
+    fn for_a_key(found: String) -> Problem {
+        Problem {
+            what: match crate::at_rest::keys().file() {
+                Some(keys) => format!("it was saved with a key that is not in the key file ({})", keys.display()),
+                None => "it was saved with a key this server does not have (its keys are kept in memory only)".to_string(),
             },
-            None => Problem { what, fix: format!("repair or move away {at}"), had: &[Shared::Code], lacked: None, detail: None },
+            fix: "put back the right key file".to_string(),
+            had: &[Shared::Code],
+            lacked: Some(Shared::Keys),
+            detail: Some(found),
+            moving_away: None,
         }
+    }
+
+    /// [`Problem::for_a_key`] if `key_missing`, else [`Problem::in_its_own`]: the one rule every
+    /// reader of something of a deployment's own goes by.
+    fn found(what: String, own: Own, at: impl std::fmt::Display, key_missing: bool) -> Problem {
+        if key_missing { Problem::for_a_key(what) } else { Problem::in_its_own(what, own, at) }
     }
 
     /// The same, fixed another way than by repairing or moving away a file of its own.
     fn fixed_by(self, fix: String) -> Problem {
-        Problem { fix, ..self }
+        Problem { fix, moving_away: None, ..self }
     }
 
     /// The same, found before the store was asked for its unit.
@@ -384,8 +435,9 @@ impl Problem {
 
     /// What its deployment says while it is held.
     fn said(&self, slug: &str) -> String {
+        let cost = self.moving_away.map(|own| format!(" {}", own.moved_away(slug))).unwrap_or_default();
         format!(
-            "Paused: {}. Holon will not read or write anything of \"{slug}\" until this is fixed. To fix it, {} and restart the server. To remove it instead, run: holon remove {slug}",
+            "Paused: {}. Holon will not read or write anything of \"{slug}\" until this is fixed. To fix it, {} and restart the server.{cost} To remove it instead, run: holon remove {slug}",
             self.what, self.fix
         )
     }
@@ -427,11 +479,17 @@ pub(crate) fn load_deployments(
     path: &Place,
     store: &SharedStore,
     policy: &Policy,
-) -> Result<BTreeMap<String, Deployment>, String> {
+) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
     let mut loaded = BTreeMap::new();
     let Some(file) = path.at() else { return Ok(loaded) };
 
-    let Some(bytes) = crate::at_rest::read_sealed(file, crate::at_rest::role::DEPLOYMENTS)? else { return Ok(loaded) };
+    let bytes = match crate::at_rest::read_sealed(file, crate::at_rest::role::DEPLOYMENTS) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(loaded),
+        // The same key file's fault as when it opens none of the flows, found one file sooner.
+        Err(e) if e.key_missing => return Err(crate::at_rest::Unread::whole(refused_start(&e).0)),
+        Err(e) => return Err(e),
+    };
     // Each record as the file has it: one this server can't read is held with the rest of what
     // is its own, not the end of them all.
     let records: Vec<serde_json::Value> = crate::wire::read_json(&bytes)
@@ -447,15 +505,20 @@ pub(crate) fn load_deployments(
         }
     };
     let mut said = Vec::new();
-    for raw in records {
-        // A record is held by its name: one with none (or another's) can't be, and a start
-        // without it would let the next save drop it.
+    // A record is held by its name: one with none (or another's) can't be, and a start without
+    // it would let the next save drop it. Every record's name first, before anything of any
+    // flow is opened: a start this refuses has opened no flow's files.
+    let mut slugs = Vec::with_capacity(records.len());
+    for raw in &records {
         let Some(slug) = raw.get("slug").and_then(|s| s.as_str()).filter(|s| is_valid_slug(s)).map(str::to_string) else {
-            return Err(format!("{file:?} holds a deployment's record with no name to hold it by"));
+            return Err(format!("{file:?} holds a deployment's record with no name to hold it by").into());
         };
-        if loaded.contains_key(&slug) {
-            return Err(format!("{file:?} holds two records of deployment {slug:?}"));
+        if slugs.contains(&slug) {
+            return Err(format!("{file:?} holds two records of deployment {slug:?}").into());
         }
+        slugs.push(slug);
+    }
+    for (slug, raw) in slugs.into_iter().zip(records) {
         match load_one(path, file, store, policy, &slug, &raw) {
             Ok(Some(dep)) => {
                 count(&Shared::ASKED, None);
@@ -482,7 +545,7 @@ pub(crate) fn load_deployments(
     // well, which counts its keys as there).
     for (i, shared) in Shared::ASKED.iter().enumerate() {
         if lacked[i] > 0 && had[i] == 0 {
-            return Err(not_started(*shared, lacked[i], store, file));
+            return Err(crate::at_rest::Unread::whole(not_started(*shared, lacked[i], store, file)));
         }
     }
     for line in said {
@@ -513,8 +576,90 @@ fn not_started(shared: Shared, lacked: usize, store: &SharedStore, file: &HostPa
     }
 }
 
+/// The key file a start was given, as a person reads where it is.
+fn key_file_said() -> String {
+    crate::at_rest::keys().file().map_or("this server's keys, which are kept in memory only".to_string(), |path| path.display().to_string())
+}
+
+/// What a person runs, the server stopped, to remove what of `part`'s secret doesn't open from
+/// the secrets file at `file` (`secrets::remove_stopped_command`), its root named only where it
+/// isn't where the folder's would be looked for by default.
+fn way_out(part: &crate::at_rest::Part, file: &std::path::Path) -> String {
+    let keys = crate::at_rest::keys();
+    let data = keys.file().and_then(std::path::Path::parent).or(file.parent()).unwrap_or(std::path::Path::new("."));
+    let root = keys.source().filter(|s| crate::sealing::KeySource::parse(None, &keys.key_id()).ok().as_ref() != Some(s)).map(|s| s.arg());
+    crate::secrets::remove_stopped_command(&part.owner, &part.name, data, file, root.as_deref())
+}
+
+/// What a start is refused with when a file of the server's own (`what`, at `file`) is whole
+/// under a key the key file doesn't have: the wrong key file's refusal ([`not_started`]), said
+/// of that file.
+fn not_opened(what: &str, file: &std::path::Path) -> String {
+    let mut what = what.to_string();
+    what[..1].make_ascii_uppercase();
+    format!(
+        "{WRONG_KEYS}. {what} ({}) can't be opened with {}. Nothing was started and nothing was changed. Put back the right key file and start it again. If you set up a backup folder, it holds a copy named {}.",
+        file.display(),
+        key_file_said(),
+        crate::at_rest::BACKUP_KEYS
+    )
+}
+
+/// What a start is refused with when something of secrets kept in a file of the server's own
+/// (`what`, at `file`) doesn't open: one form, whether one secret or many, a value or a record
+/// kept for checking runs, under a key the key file doesn't have or one it has. Each secret is
+/// named with why (never anything of a value), every one: what happened and what to do first,
+/// then the list. The file is never said to be moved aside, which would lose every other secret
+/// in it: the way out is the key file they were sealed with, or what of each doesn't open removed
+/// with the server stopped (`secrets::remove_stopped`), one secret at a time, the command shown
+/// once, for the first listed (and for the first of the server's own, when the first is a
+/// flow's, or the other way round: it is spelled another way). When every one listed is under a
+/// key the key file doesn't have, that is certainly the cause, and it opens as the wrong key
+/// file's refusal does ([`WRONG_KEYS`]); any other mix says only what is known.
+fn secrets_not_opened(failing: &crate::at_rest::Failing, what: &str, file: &std::path::Path) -> String {
+    let first = &failing.parts[0];
+    let server = |p: &&crate::at_rest::Part| p.owner == crate::secrets::SERVER;
+    let other = failing.parts.iter().find(|p| server(p) != server(&first)).map(|p| {
+        format!(" For {}: {}.", if server(&p) { "the server's own" } else { "a flow's" }, way_out(p, file))
+    });
+    let opening = if failing.parts.iter().all(|p| p.key_missing) { format!("{WRONG_KEYS}. Not everything") } else { "The server did not start: not everything".to_string() };
+    let mut said = format!(
+        "{opening} kept in {what} ({}) opens with this key file ({}). Nothing was started and nothing was changed. If you have the key file they were sealed with, put that back and start it again. If you set up a backup folder, it holds a copy named {}. If not, remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: {}.{} A secret whose current value can't be opened is removed whole, older values included, and must be set again once the server starts. Every secret not listed below is kept. What doesn't open:",
+        file.display(),
+        key_file_said(),
+        crate::at_rest::BACKUP_KEYS,
+        way_out(first, file),
+        other.unwrap_or_default()
+    );
+    for part in &failing.parts {
+        let whose = crate::secrets::whose(&part.owner, &part.name);
+        let which = if part.value { "its value" } else { "a record kept for checking runs against it" };
+        let why = if part.key_missing { "is under a key this key file doesn't have" } else { "doesn't open with it: it was changed, or sealed by another copy of this folder's keys" };
+        said += &format!("\n  - {whose}: {which} {why}");
+    }
+    said
+}
+
+/// What a start that `e` ends says, and the line after it, if there is one: the one place the
+/// advice is picked, by the kind `e` carries, never its words. Secrets in a file that opened, any
+/// of which don't, first: every one named, with the way out ([`secrets_not_opened`]). A file
+/// whole under a key the key file doesn't have is the key file's to mend, whichever file it is:
+/// it is never said to be fixed or moved aside, which would lose what it holds (every account,
+/// every secret). Those refusals, and one for what the server holds for all its flows
+/// (`Unread::whole`), open with "The server did not start:" and say what to do: no line follows.
+pub(crate) fn refused_start(e: &crate::at_rest::Unread) -> (String, Option<&'static str>) {
+    if let (Some((what, file)), Some(failing)) = (e.in_file(), e.secrets.as_deref()) {
+        return (secrets_not_opened(failing, what, file), None);
+    }
+    if let Some((what, file)) = e.under_a_key_missing() {
+        return (not_opened(what, file), None);
+    }
+    (e.said.clone(), (!e.whole).then_some("refusing to start rather than overwrite it — fix the file or move it aside"))
+}
+
 /// How every refusal of a start for what the server holds for all its deployments begins: what
 /// to do is in the refusal itself, there being no file of a deployment's to fix (main.rs).
+#[cfg(test)]
 pub(crate) const DID_NOT_START: &str = "The server did not start: ";
 
 /// How the refusal of a start on a store with none of the deployments' units begins.
@@ -593,19 +738,22 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
     let in_record = || format!("repair its record in {}", file.display());
     {
         let record: DeploymentRecord =
-            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})"), "").fixed_by(in_record()).before_its_code())?;
+            read_record(raw).map_err(|e| Problem::new(format!("its record can't be read ({e})")).fixed_by(in_record()).before_its_code())?;
         let Some(unit_hash) = parse_hash(&record.unit) else {
-            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit), "").fixed_by(in_record()).before_its_code());
+            return Err(Problem::new(format!("its record doesn't say which code it runs ({:?} is not a valid hash)", record.unit)).fixed_by(in_record()).before_its_code());
         };
         // A unit this server doesn't run (core's `validate` refuses it: deployed before a rule it
         // breaks) isn't served: it is loaded paused, saying why, with no handler, its record, runs
         // and state kept as they are, until a person deploys it again (`unrunnable`).
         let (server, caps, file_triggers, unrunnable) = match closure(store, unit_hash) {
             Err(crate::units::Closure::Invalid(why)) => (None, holon_core::Capabilities::default(), Vec::new(), Some(why)),
-            Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
+            Err(crate::units::Closure::Store(e)) if crate::at_rest::key_missing_in_store(&e) => {
+                return Err(Problem::for_a_key(format!("its code can't be read from the storage folder ({e:?})")));
+            }
+            Err(e) => return Err(Problem::new(format!("its code can't be read from the storage folder ({e:?})")).fixed_by(format!("repair {}", in_store()))),
             Ok(resolver) => {
                 let Some(root_unit) = resolver.resolve(&unit_hash) else {
-                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit), "").fixed_by(code_back()).for_want_of_its_code());
+                    return Err(Problem::new(format!("its code is missing from the storage folder (code {})", record.unit)).fixed_by(code_back()).for_want_of_its_code());
                 };
                 // A deployment from before every flow was a server (one run by an interval or by
                 // hand, with no handler) isn't loaded: nothing would start it now (Holon is in
@@ -616,7 +764,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                         eprintln!("holon: deployment {slug:?} isn't loaded: it has no route, clock, file handler or action, so nothing would start a run. Deploy it again with one.");
                         return Ok(None);
                     }
-                    Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})"), "").fixed_by(format!("repair {}", in_store()))),
+                    Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})")).fixed_by(format!("repair {}", in_store()))),
                 };
                 (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None)
             }
@@ -657,14 +805,17 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Moved aside, it starts with an empty state: what a person does when the state is lost.
         let head_at = || head.as_deref().map_or_else(String::new, |h| h.display().to_string());
         let named = match head.as_deref() {
-            Some(h) => read_state_head(h).map_err(|e| Problem::new(format!("its saved state can't be read ({e})"), head_at()))?,
+            Some(h) => read_state_head(h).map_err(|e| Problem::found(format!("its saved state can't be read ({e})"), Own::State, head_at(), e.key_missing))?,
             None => None,
         };
         let state = match named {
             Some(hex) => {
                 let refs = crate::restore::snapshot_refs(&hex, store)
-                    .map_err(|e| Problem::new(format!("its saved state is missing from the storage folder ({e})"), head_at()))?;
-                let state = State::load(&refs, store).map_err(|e| Problem::new(format!("its saved state can't be read from the storage folder ({e:?})"), head_at()))?;
+                    .map_err(|e| Problem::found(format!("its saved state is missing from the storage folder ({e})"), Own::State, head_at(), e.key_missing))?;
+                let state = State::load(&refs, store).map_err(|e| {
+                    let key_missing = matches!(&e, holon_host::LoadError::Store(e) if crate::at_rest::key_missing_in_store(e));
+                    Problem::found(format!("its saved state can't be read from the storage folder ({e:?})"), Own::State, head_at(), key_missing)
+                })?;
                 Some(Arc::new(claims::StateCell::kept_at(state, head)))
             }
             None if derives_state(caps.iter()) => Some(Arc::new(claims::StateCell::kept_at(State::new(), head))),
@@ -697,18 +848,21 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         let events = crate::events::Events::for_deployment(path, &record.slug);
         if let Some(why) = events.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
-            return Err(Problem::new(format!("its events can't be read ({why})"), at));
+            return Err(Problem::found(format!("its events can't be read ({why})"), Own::Changes, at, events.refused_for_a_key()));
         }
-        let mut log = Log::for_deployment(path, &record.slug);
+        // Opened as a start opens it: what it would write is held until nothing can refuse the
+        // start (`settle_logs`).
+        let mut log = Log::for_deployment_held(path, &record.slug);
         if let Some(why) = log.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| format!("{} (with its folder of sealed segments, {})", f.display(), f.with_extension("sealed").display()));
-            return Err(Problem::new(format!("its run log can't be read ({why})"), at));
+            return Err(Problem::found(format!("its run log can't be read ({why})"), Own::Runs, at, log.is_refused_for_a_key()));
         }
         println!("loaded deployment {:?} from {file:?} (triggers: {triggers:?})", record.slug);
         // Writing what it lets go of to the backup from its first run, as a new deployment's does
         // (deploy.rs), not only from the housekeeping's first look; and before its retention,
         // which cuts back a file past its age at once: set after, the aged runs a restart found
-        // were let go of with no backup written (release audit R46).
+        // were let go of with no backup written (release audit R46). The cut on disk waits with
+        // the log's other writes (`settle_logs`); what it keeps is pruned in memory at once.
         log.set_backup(policy.storage.backup.dir().cloned().map(|dir| (dir.into(), false)));
         log.retain(permit.log.keep_runs as usize, permit.log.max_age_ms());
         if !log.breaks().is_empty() {
@@ -862,7 +1016,7 @@ pub(crate) fn persist_flows(path: &Place, flows: &BTreeMap<String, FlowRecord>) 
 /// server refuses to start, for the same reason as `load_deployments`: the next save would
 /// overwrite every flow with the empty table. A record whose name fails `is_valid_slug` is an
 /// `Err` too, for the same reason.
-pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, String> {
+pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, crate::at_rest::Unread> {
     let Some(path) = path.at() else { return Ok(BTreeMap::new()) };
     let Some(bytes) = crate::at_rest::read_sealed(path, crate::at_rest::role::FLOWS)? else { return Ok(BTreeMap::new()) };
     let records: Vec<FlowRecord> =
@@ -871,9 +1025,217 @@ pub(crate) fn load_flows(path: &Place) -> Result<BTreeMap<String, FlowRecord>, S
     for record in records {
         if !is_valid_slug(&record.name) {
             // Skipping it would let the next save drop it; refuse instead, like a parse error.
-            return Err(format!("{path:?} has a flow with an invalid name: {:?}", record.name));
+            return Err(format!("{path:?} has a flow with an invalid name: {:?}", record.name).into());
         }
         loaded.insert(record.name.clone(), record);
     }
     Ok(loaded)
+}
+
+/// What the server keeps beside its list of flows, each named after it (`deployments.logs`), and
+/// whether it is kept under a key: the flows' logs (run logs, their sealed segments, events,
+/// console lines, what a removal or a hold set aside), their state heads, what each has seen of
+/// its folders, mailboxes, feeds and queues, and the activity record. In clear on purpose: the
+/// heads published to a witness, and the mark of a clean stop. No folder an admin binds may be
+/// one of them (main.rs `server_files`); no key file is made over a kept one ([`Files::sealed`]).
+pub(crate) const BESIDE_DEPLOYMENTS: &[(&str, bool)] = &[
+    ("logs", true),
+    ("state", true),
+    ("arrivals", true),
+    ("mail-seen", true),
+    ("feed-seen", true),
+    ("queue-seen", true),
+    ("activity.jsonl", true),
+    ("heads", false),
+    ("stopped", false),
+];
+
+/// Where the files of the server's own are kept, as it was started.
+pub(crate) struct Files<'a> {
+    /// The storage folder: the flows' units and the values of their state.
+    pub(crate) store: &'a str,
+    pub(crate) secrets: &'a str,
+    pub(crate) folders: &'a str,
+    pub(crate) databases: &'a str,
+    pub(crate) mails: &'a str,
+    pub(crate) feeds: &'a str,
+    pub(crate) queues: &'a str,
+    pub(crate) host_key: &'a str,
+    pub(crate) accounts: &'a str,
+    pub(crate) flows: &'a Place,
+    pub(crate) deployments: &'a Place,
+    /// The file a secret's, a database's or a mail server's source is read from, beside the
+    /// environment.
+    pub(crate) dotenv: Option<PathBuf>,
+}
+
+impl Files<'_> {
+    /// Where the file sealed for `role` is kept, for each row of `at_rest::OWN_FILES`: none for
+    /// one kept nowhere (`:memory:`).
+    fn of(&self, role: &str) -> Option<PathBuf> {
+        use crate::at_rest::role;
+        let kept = |at: &str| (at != ":memory:").then(|| PathBuf::from(at));
+        let place = |at: Option<&HostPath>| at.map(|p| PathBuf::from(p.clone()));
+        let access = || kept(self.accounts).map(|accounts| crate::bindings::beside(&accounts));
+        match role {
+            role::DEPLOYMENTS => place(self.deployments.at()),
+            role::FLOWS => place(self.flows.at()),
+            role::FLOW_PROPOSALS => place(self.flows.beside("proposals.json").as_ref()),
+            role::SECRETS => kept(self.secrets),
+            role::FOLDERS => kept(self.folders),
+            role::DATABASES => kept(self.databases),
+            role::MAILS => kept(self.mails),
+            role::FEEDS => kept(self.feeds),
+            role::QUEUES => kept(self.queues),
+            crate::durable::HOST_KEY_ROLE => kept(self.host_key),
+            role::ACCOUNTS => kept(self.accounts),
+            role::ACCESS => access(),
+            role::ACCESS_HISTORY => access().map(|access| crate::bindings::history(&access)),
+            role::ACCESS_PROPOSALS => access().map(|access| crate::access_proposals::beside(&access)),
+            _ => None,
+        }
+    }
+
+    /// Every place the server keeps something under its keys, the server's or a flow's: each
+    /// file `at_rest::OWN_FILES` names; what is kept beside the list of flows
+    /// ([`BESIDE_DEPLOYMENTS`]); the mail and the queue messages on their way, beside the
+    /// mailboxes and the queues files (mails.rs, queues.rs); the secrets' audit, beside the
+    /// secrets file (secrets.rs); and the storage folder. Paths only: nothing is read to tell
+    /// them.
+    pub(crate) fn sealed(&self) -> Vec<PathBuf> {
+        let kept = |at: &str| (at != ":memory:").then(|| PathBuf::from(at));
+        let own = crate::at_rest::OWN_FILES.iter().filter_map(|(role, _)| self.of(role));
+        let list = self.deployments.at().map(|p| PathBuf::from(p.clone()));
+        let beside = BESIDE_DEPLOYMENTS.iter().filter(|(_, kept)| *kept).filter_map(|(name, _)| list.as_ref().map(|list| list.with_extension(name)));
+        let spools = [kept(self.mails).map(|p| p.with_file_name("mail-spool")), kept(self.queues).map(|p| p.with_file_name("queue-spool"))];
+        let audit = kept(self.secrets).map(|p| p.with_extension("audit.jsonl"));
+        own.chain(beside).chain(spools.into_iter().flatten()).chain(audit).chain(kept(self.store)).collect()
+    }
+
+    /// The server's files kept a line at a time that are only a record (the activity list, the
+    /// secrets' change history), each with what a person calls it: a start reads nothing of them
+    /// but the end of each, to take off a last line left unfinished (main.rs); a line that can't
+    /// be read is said where they are read, and in the check (summary.rs).
+    pub(crate) fn record_lines(&self) -> Vec<(&'static str, PathBuf)> {
+        let activity = self.deployments.beside("activity.jsonl").map(PathBuf::from);
+        let history = (self.secrets != ":memory:").then(|| std::path::Path::new(self.secrets).with_extension("audit.jsonl"));
+        [("the activity list", activity), ("the secrets' change history", history)].into_iter().filter_map(|(called, path)| path.map(|p| (called, p))).collect()
+    }
+}
+
+/// The server's keys, from the key file of the data folder `dir` (`keys.json`), as a start takes
+/// them, in its order. With no key file, a new one is made only in a folder that holds nothing
+/// kept under one: none of `at`'s files, and no file in the storage folder ([`Files::sealed`]).
+/// Over any of them a new key file would open none of it, and the start would go on to blame the
+/// wrong file; it is refused instead. That, and a root key kept in the folder it opens, are
+/// looked for before the folder's lock is taken, which makes a file (`keys.lock`): a start
+/// refused for either leaves the folder as it was. Then the lock, held for as long as the server
+/// runs (a second server on the folder is refused there), and the keys opened or made.
+pub(crate) fn keys_at(dir: &Path, root: Option<&str>, at: &Files) -> Result<crate::at_rest::Keyring, String> {
+    let path = dir.join("keys.json");
+    let sealed = at.sealed();
+    let sealed: Vec<&Path> = sealed.iter().map(PathBuf::as_path).collect();
+    crate::at_rest::Keyring::none_to_make(&path, &sealed)?;
+    // A root key file kept in the folder it opens: a copy of the folder would open itself.
+    if let Some(root) = root.and_then(|a| a.strip_prefix("file:"))
+        && sealing::inside(Path::new(root), dir)
+    {
+        return Err(format!(
+            "--root-key {root} is in the data folder {}: a root kept with what it opens protects nothing. Keep it apart (holon key rotate --root --to file:PATH moves it)",
+            dir.display()
+        ));
+    }
+    crate::at_rest::hold_folder(dir)?;
+    // What opening a key file that is there would write waits for `Keyring::settle`, which the
+    // start calls once nothing can refuse it.
+    crate::at_rest::Keyring::open_held(&path, root, &sealed)
+}
+
+/// What a start read of the server's own: every file `at_rest::OWN_FILES` names but the list of
+/// flows.
+pub(crate) struct OwnFiles {
+    pub(crate) secrets: SecretStore,
+    /// With the databases, mailboxes, feeds and queues an admin bound.
+    pub(crate) folders: folders::Folders,
+    pub(crate) flows: BTreeMap<String, FlowRecord>,
+    pub(crate) proposals: proposals::Proposals,
+    pub(crate) accounts: accounts::Accounts,
+    /// Whether there is no host key yet (`durable::make_host_key`, once nothing can refuse the
+    /// start).
+    pub(crate) no_host_key: bool,
+}
+
+/// Every file of the server's own but the list of flows, opened: the first thing a start does
+/// with the data folder, so that one of them the server can't read ends the start before anything
+/// of a flow is read. It only reads: nothing is written to the data folder, nothing is sent
+/// (`Accounts::find_provider` and `SecretStore::resolve_now` are the caller's, later), and no
+/// thread is started.
+fn own_files(at: &Files, apart: &[PathBuf], keys: &Arc<crate::at_rest::Keyring>) -> Result<OwnFiles, crate::at_rest::Unread> {
+    let sources = || secret_sources::Sources::new(at.dotenv.clone());
+    let secrets = SecretStore::read(at.secrets, Arc::clone(keys), sources()?)?;
+    // The folders an admin bound (folders.rs), and beside them the databases, the mail resources,
+    // the feeds and the queues: each one's URL with its login is fetched from the environment and
+    // dotenv file a secret's source is.
+    let folders = folders::Folders::open(at.folders, apart)?
+        .with_databases(databases::Databases::open(at.databases, apart)?.with_sources(sources()?))
+        .with_mails(mails::Mails::open(at.mails)?.with_sources(sources()?))
+        .with_feeds(feeds::Feeds::open(at.feeds)?.with_sources(sources()?))
+        .with_queues(queues::Queues::open(at.queues)?.with_sources(sources()?));
+    let no_host_key = durable::load_host_key(at.host_key, keys)?;
+    let flows = load_flows(at.flows)?;
+    let proposals = proposals::Proposals::beside(at.flows)?;
+    // Who may sign in, with the access document, its history and its proposals beside them.
+    let accounts = accounts::Accounts::open(at.accounts)?;
+    Ok(OwnFiles { secrets, folders, flows, proposals, accounts, no_host_key })
+}
+
+/// The start's steps on the data folder up to the first write, in their order: the server's own
+/// files are opened ([`own_files`]), then the list of flows is loaded with each flow's files
+/// ([`load_deployments`]). Either may refuse the start, and has then written nothing: "nothing was
+/// changed" is true of every refusal. It only reads: what the start must then write (the host key
+/// where there is none, each flow's log mended and cut back, the mark of the last stop taken away:
+/// the third value) is the caller's, once nothing can refuse the start (main.rs).
+///
+/// `apart` is what no folder or database an admin bound may be, or hold (folders.rs).
+pub(crate) fn opened(
+    at: &Files,
+    apart: &[PathBuf],
+    keys: &Arc<crate::at_rest::Keyring>,
+    store: &SharedStore,
+    policy: &Policy,
+) -> Result<(OwnFiles, BTreeMap<String, Deployment>, stopping::StopMark), crate::at_rest::Unread> {
+    let own = own_files(at, apart, keys)?;
+    let deployments = load_deployments(at.deployments, store, policy)?;
+    Ok((own, deployments, stopping::StopMark::read(at.deployments)))
+}
+
+/// [`load_deployments`], what each flow's log held back settled at once ([`settle_logs`]): the
+/// flows loaded as a start leaves them once nothing can refuse it, for a test that loads them
+/// with no start around it. A log left held is never cut back for its age, nor its file mended,
+/// which a started server's is.
+#[cfg(test)]
+pub(crate) fn load_settled(path: &Place, store: &SharedStore, policy: &Policy) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
+    let loaded = load_deployments(path, store, policy)?;
+    settle_logs(&loaded);
+    Ok(loaded)
+}
+
+/// The heads' sender started (`export`, nothing when heads aren't exported), then what the
+/// flows' logs held back settled (`settle`, [`settle_logs`]): in that order, the one place it is
+/// kept, so the witness is told of a trim a settle makes, not sent a log with runs gone and no
+/// word of it. Neither is begun if the sender can't start.
+pub(crate) fn export_then_settle(export: impl FnOnce() -> Result<(), String>, settle: impl FnOnce()) -> Result<(), String> {
+    export()?;
+    settle();
+    Ok(())
+}
+
+/// What opening each flow's log held back ([`Log::for_deployment_held`]), done: its file mended
+/// and cut back for its age. Once nothing can refuse the start, and after the heads' sender
+/// starts ([`export_then_settle`]), so the witness is told of a trim. One that can't be done is
+/// said, and the start goes on.
+pub(crate) fn settle_logs(deployments: &BTreeMap<String, Deployment>) {
+    for dep in deployments.values() {
+        dep.log.with(Log::settle);
+    }
 }

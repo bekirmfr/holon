@@ -790,7 +790,7 @@ impl App {
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             // A new file: start it, and saving writes it.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if holon_host::no_file_at(&path, &e) => {
                 let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("flow");
                 let name = file.strip_suffix(".holon.ts").or_else(|| file.strip_suffix(".ts")).unwrap_or(file);
                 format!("import {{ flow }} from \"holon\"\n\nflow(\"{name}\")\n")

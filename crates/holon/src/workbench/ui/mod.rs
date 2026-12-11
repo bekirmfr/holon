@@ -483,6 +483,14 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
             if let Some(at) = c.summary["chain"]["checked"]["at_ms"].as_u64() {
                 let broke = c.summary["chain"]["checked"]["breaks"].as_array().map_or(0, Vec::len);
                 health.push(Line::from(if broke == 0 { dim(format!("    checked {}", flow::ago(at))) } else { coloured(format!("    {broke} found {}", flow::ago(at)), BAD) }));
+                // The server's records, to whoever views the host: a line each that can't be
+                // read, by list; one line when every one can.
+                let lists = c.summary["chain"]["checked"]["lists"].as_array().cloned().unwrap_or_default();
+                let unreadable: Vec<String> = lists.iter().filter_map(list_unreadable).collect();
+                if !lists.is_empty() && unreadable.is_empty() {
+                    health.push(Line::from(dim("    records: every line readable")));
+                }
+                health.extend(unreadable.into_iter().map(|said| Line::from(coloured(format!("    {said}"), BAD))));
             }
             if c.may("host.check", None).is_ok() {
                 check_at = Some(health.len());
@@ -1244,5 +1252,23 @@ fn draw_library(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::default());
         lines.push(Line::from(dim("Enter (or a second click) opens a copy in a tab: it is yours to edit, save and deploy.")));
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).block(panel(s.name, false)), about);
+    }
+}
+
+/// What the check found of one of the server's records kept a line at a time (`chain.checked.lists`
+/// of `GET /summary`), when some of it can't be read: "activity list: 2 lines can't be read".
+fn list_unreadable(list: &Value) -> Option<String> {
+    let called = match list["list"].as_str()? {
+        "activity" => "activity list",
+        "secrets history" => "secrets' change history",
+        other => other,
+    };
+    if list["not_read"] == true {
+        return Some(format!("{called}: couldn't be read"));
+    }
+    match list["unreadable"].as_u64()? {
+        0 => None,
+        1 => Some(format!("{called}: 1 line can't be read")),
+        n => Some(format!("{called}: {n} lines can't be read")),
     }
 }

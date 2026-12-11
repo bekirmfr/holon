@@ -132,12 +132,43 @@ pub(crate) struct Check {
     /// see only some.
     #[serde(skip)]
     each: Vec<(String, u64)>,
+    /// The server's records kept a line at a time (the activity list, the secrets' change
+    /// history), each line read again: how many can't be read, and why. Only to whoever views the
+    /// host: a line that can't be read can't be told to be any flow's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lists: Vec<ListCheck>,
+}
+
+/// One of the server's records kept a line at a time, as the check read it: its lines, how many
+/// can't be read, how many of those under a key the key file doesn't have (the others were
+/// changed, or not written by this server), and whether it couldn't be read at all (why is on
+/// the server's output, never in an answer).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+struct ListCheck {
+    list: &'static str,
+    lines: usize,
+    unreadable: usize,
+    key_missing: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    not_read: bool,
+}
+
+impl ListCheck {
+    fn of(list: &'static str, checked: Option<std::io::Result<crate::at_rest::LinesChecked>>) -> Option<ListCheck> {
+        match checked? {
+            Ok(c) => Some(ListCheck { list, lines: c.lines, unreadable: c.failing, key_missing: c.key_missing, not_read: false }),
+            Err(e) => {
+                eprintln!("holon: the check couldn't read {list}: {e}");
+                Some(ListCheck { list, lines: 0, unreadable: 0, key_missing: 0, not_read: true })
+            }
+        }
+    }
 }
 
 impl Check {
     /// What it found of the logs whose deployments `sees` says a caller may see the runs of: no
     /// other deployment's name, head or count goes to them (audit R51).
-    fn seen(&self, sees: impl Fn(&str) -> bool) -> Check {
+    pub(crate) fn seen(&self, sees: impl Fn(&str) -> bool, sees_host: bool) -> Check {
         let each: Vec<(String, u64)> = self.each.iter().filter(|(slug, _)| sees(slug)).cloned().collect();
         Check {
             at_ms: self.at_ms,
@@ -145,6 +176,7 @@ impl Check {
             breaks: self.breaks.iter().filter(|b| sees(&b.slug)).cloned().collect(),
             heads: self.heads.iter().filter(|(slug, _)| sees(slug)).cloned().collect(),
             each,
+            lists: if sees_host { self.lists.clone() } else { Vec::new() },
         }
     }
 }
@@ -213,7 +245,7 @@ fn summary(state: &AppState, at_ms: u64, hours: usize, sees: impl Fn(&str) -> bo
         on_record: deployments.iter().map(|d| d.on_record).sum(),
         breaks: deployments.iter().map(|d| d.breaks.len()).sum(),
         witness: crate::heads::witness().map(|w| WitnessShown { address: sees_host.then_some(w.address), taken_ms: w.taken_ms, waiting: w.waiting }),
-        checked: state.checked.lock().unwrap().as_ref().map(|c| c.seen(&sees)),
+        checked: state.checked.lock().unwrap().as_ref().map(|c| c.seen(&sees, sees_host)),
     };
     Summary { at_ms, hours, totals, deployments, latest, chain }
 }
@@ -224,12 +256,12 @@ pub(crate) fn handle_post_check(state: &AppState, who: &crate::access::Caller) -
     let check = check_all(state, now_ms());
     *state.checked.lock().unwrap() = Some(check.clone());
     let sees = |slug: &str| crate::can::can(who, crate::can::Action::RunView, &crate::can::Resource::Flow(slug)).is_ok();
-    Response::json(&check.seen(sees))
+    Response::json(&check.seen(sees, crate::can::sees_data(who)))
 }
 
 fn check_all(state: &AppState, at_ms: u64) -> Check {
     let logs: Vec<(String, Arc<LogCell>)> = state.deployments.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), Arc::clone(&dep.log))).collect();
-    let mut check = Check { at_ms, runs: 0, breaks: Vec::new(), heads: Vec::with_capacity(logs.len()), each: Vec::with_capacity(logs.len()) };
+    let mut check = Check { at_ms, runs: 0, breaks: Vec::new(), heads: Vec::with_capacity(logs.len()), each: Vec::with_capacity(logs.len()), lists: Vec::new() };
     for (slug, log) in logs {
         let (runs, breaks, head) = check_log(&log);
         check.runs += runs;
@@ -237,6 +269,9 @@ fn check_all(state: &AppState, at_ms: u64) -> Check {
         check.breaks.extend(breaks.into_iter().map(|seq| Break { slug: slug.clone(), seq }));
         check.heads.push((slug, head));
     }
+    // The server's records, each read a line at a time: on asking only, as the logs are.
+    check.lists.extend(ListCheck::of("activity", state.activity.check()));
+    check.lists.extend(ListCheck::of("secrets history", state.secrets.check_history()));
     check
 }
 

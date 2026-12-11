@@ -1053,8 +1053,8 @@ fn no_answer_says_where_or_why_the_data_folder_failed() {
     };
     let alone: Vec<(&str, &str, Ask)> = vec![
         ("events.rs: Events::open", "a deploy, and its run", Box::new(|| fresh("fresh-events", 18071))),
-        ("recorder.rs: Log::open_retaining#1", "a deploy, and its run", Box::new(|| fresh("fresh-segments", 18072))),
-        ("recorder.rs: Log::open_retaining#2", "a deploy, and its run", Box::new(|| fresh("fresh-log", 18073))),
+        ("recorder.rs: Log::open_as#1", "a deploy, and its run", Box::new(|| fresh("fresh-segments", 18072))),
+        ("recorder.rs: Log::open_as#2", "a deploy, and its run", Box::new(|| fresh("fresh-log", 18073))),
         ("storage.rs: Sweeps::kept_view#2", "GET /admin/host", Box::new(sealed)),
         ("storage.rs: backup_view#2", "GET /admin/host", Box::new(host)),
         ("blobs.rs: Blobs::get#1", "GET /deployments/texts/export", Box::new(|| send(&state, &ada, "GET", "/deployments/texts/export", Value::Null))),
@@ -1280,8 +1280,11 @@ const START: &str = "read as the server starts: what fails is said on stderr, an
 /// the sources no longer hold, fails the sweep, as one in neither does.
 const REASONS: &[(&str, &str)] = &[
     ("at_rest.rs: read", START),
+    ("at_rest.rs: walk_from", START),
+    ("at_rest.rs: cut_short_line", "an unfinished last line taken off a file kept a line at a time: by the start once nothing can refuse it (main.rs, late_write_failed if it fails), and by LineSeal::append, which asks the data folder first itself; no request reaches it before that ask"),
     ("at_rest.rs: read_sealed_in", "a mail or a message spooled to be sent, read back as the server starts (mails.rs, queues.rs: recover): what fails is said on stderr; no request reaches it"),
-    ("at_rest.rs: Keyring::persist#2", "keys.json written by a keyring with a file, which the tests' own isn't (kept in memory): writers.rs's keys_that_cant_be_written_tell_whoever_rotated_or_forgot_neither_where_nor_why sends a rotation and a forget to one that is, made to fail"),
+    ("at_rest.rs: write_private_why", "the host key, written once as the server starts where there is none (durable.rs make_host_key): a failure ends the start with its reason on stderr (main.rs, late_write_failed); no request reaches it"),
+    ("at_rest.rs: Keyring::write_keys_file", "keys.json written by a keyring with a file, which the tests' own isn't (kept in memory): writers.rs's keys_that_cant_be_written_tell_whoever_rotated_or_forgot_neither_where_nor_why sends a rotation and a forget to one that is, made to fail"),
     ("at_rest.rs: Keyring::version", "a key opening what was read: each request's read of what it opens goes through at_rest::disk first (a run log's file and segments opened afresh, release audit R92), which fails before it under the same fault; and a key has no path, so a round can't fail it alone without failing every test's keys"),
     ("at_rest.rs: Keyring::keep_copy_in#1", BACKUP_COPY),
     ("at_rest.rs: Keyring::keep_copy_in#2", BACKUP_COPY),

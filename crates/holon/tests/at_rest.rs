@@ -243,7 +243,7 @@ impl Server {
         {
             let _ = Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status();
             // not a bound: past it the server is killed, which leaves what a crash leaves, as this stop may
-            let by = Instant::now() + Duration::from_secs(30);
+            let by = Instant::now() + EVENTUALLY;
             while self.child.try_wait().unwrap().is_none() && Instant::now() < by {
                 std::thread::sleep(Duration::from_millis(100));
             }
@@ -504,6 +504,76 @@ route.post("/keep", (req) => {{
     };
     let hashed: Vec<String> = files.iter().filter_map(|f| hex_hash_in(&std::fs::read(f).unwrap()).map(|h| format!("{}: {h}", f.display()))).collect();
     assert!(hashed.is_empty(), "a state's hash in clear: {hashed:#?}");
+    no_key_file_is_made_over_any_of(&home.join("data"), &base);
+}
+
+/// What a sealed file starts with: whole, in pieces, a sealed line, a run log's line (at_rest.rs).
+const SEALED: [&[u8]; 4] = [b"HLA1", b"HLA2", b"a1.", b"r2."];
+
+/// The files of a data folder kept in clear on purpose (§2.5), by their place in it.
+const CLEAR: [&str; 5] = ["keys.json", "keys.lock", "holon.toml", "deployments.stopped", "deployments.heads/"];
+
+/// Guards: no key file is made over anything a server left under its keys. Every file of `data`
+/// (what the run above left: every kind of file the server writes) is either in clear on purpose
+/// (CLEAR) or sealed; and each sealed one, put alone at its place in a new data folder with no
+/// `keys.json`, ends a start there with "keys.json is missing", no key file made, and the folder
+/// as it was. One file of each folder is tried.
+/// Why: a start looked only for some of the server's files before making a new key file; over
+/// the others (a flow's logs, a spool) it made one that opens none of them, and went on.
+/// If it fails: a kind of file the server keeps under a key sits where a start doesn't look
+/// before it makes a key file. Add its place to `persist::Files::sealed` (a name beside the list
+/// of flows goes in `persist::BESIDE_DEPLOYMENTS`); or, if it is in clear on purpose, to CLEAR.
+fn no_key_file_is_made_over_any_of(data: &Path, base: &Path) {
+    let mut left = Vec::new();
+    files_under(data, &mut left);
+    let place = |f: &Path| f.strip_prefix(data).unwrap().to_string_lossy().replace('\\', "/");
+    let mut alone_of: std::collections::BTreeMap<PathBuf, PathBuf> = std::collections::BTreeMap::new();
+    let mut unknown = Vec::new();
+    for file in &left {
+        let (at, bytes) = (place(file), std::fs::read(file).unwrap());
+        if CLEAR.iter().any(|clear| at == *clear || (clear.ends_with('/') && at.starts_with(clear))) || bytes.is_empty() {
+            continue;
+        }
+        // A pack is many values, each sealed, behind a header of its own (holon-host's packs.rs).
+        match at.ends_with(".pack") || SEALED.iter().any(|magic| bytes.starts_with(magic)) {
+            true => drop(alone_of.entry(file.parent().unwrap().to_path_buf()).or_insert_with(|| file.clone())),
+            false => unknown.push(at),
+        }
+    }
+    assert!(unknown.is_empty(), "neither sealed nor in clear on purpose: {unknown:#?}");
+    assert!(alone_of.len() >= 12, "too few kinds of file to mean anything: {alone_of:#?}");
+    let listing = |dir: &Path| {
+        let mut all = Vec::new();
+        files_under(dir, &mut all);
+        all.sort();
+        all.into_iter().map(|f| (f.clone(), std::fs::read(&f).unwrap_or_default())).collect::<Vec<_>>()
+    };
+    let mut made = Vec::new();
+    for file in alone_of.values() {
+        let at = place(file);
+        let home = base.join("alone");
+        let _ = std::fs::remove_dir_all(&home);
+        let to = home.join("data").join(&at);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(file, &to).unwrap();
+        let was = listing(&home);
+        let said = base.join("alone.err");
+        let mut child = serve(&home, &format!("file:{}", base.join("alone-root.key").display()), free_port(), Stdio::from(std::fs::File::create(&said).unwrap()));
+        // A start that is refused ends at once; one that isn't goes on serving.
+        let by = Instant::now() + EVENTUALLY;
+        while child.try_wait().unwrap().is_none() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = std::fs::read_to_string(&said).unwrap_or_default();
+        let refused = ended.is_some_and(|status| !status.success()) && said.contains("keys.json is missing");
+        if !refused || home.join("data").join("keys.json").exists() || listing(&home) != was {
+            made.push(format!("{at}: {}", said.lines().last().unwrap_or("(it said nothing)")));
+        }
+    }
+    assert!(made.is_empty(), "a start with no key file, on a folder holding only this, wasn't refused with the folder left as it was: {made:#?}");
 }
 
 /// `holon serve` on `home`, its root where `root` says (`file:…`), at `port`.
@@ -523,6 +593,379 @@ fn serve(home: &Path, root: &str, port: u16, stderr: Stdio) -> Child {
 fn offline(home: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(HOLON).args(args).env("HOLON_HOME", home).env_remove("HOLON_DATA").env_remove("HOLON_RUN_DIR").output().expect("holon runs");
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// A stand-in for Vault and for the heads' witness: answers every request with a Vault field, and
+/// counts the requests it got.
+fn counting_http() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            // not a bound: past it the stand-in answers what it has read
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            let body = r#"{"data":{"data":{"signing":"whsec_from_the_vault_stand_in"}}}"#;
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            while stream.read(&mut buf).is_ok_and(|n| n > 0) {}
+        }
+    });
+    (port, asked)
+}
+
+/// `from` copied to `to`, every folder and file.
+fn copied(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (path, there) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copied(&path, &there);
+        } else {
+            std::fs::copy(&path, &there).unwrap();
+        }
+    }
+}
+
+/// Every folder and file under `dir`, each file with what it holds (a folder with none).
+fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = std::collections::BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return found };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.insert(path.clone(), None);
+            found.extend(tree(&path));
+        } else {
+            // One that can't be read (a lock's file, held) is still one that is there.
+            found.insert(path.clone(), Some(std::fs::read(&path).unwrap_or_default()));
+        }
+    }
+    found
+}
+
+/// Guards, against the real server: a start that is refused has changed nothing and asked no
+/// one. Every folder the start was given (its home with the data folder, the storage folder's
+/// place, the root key's folder, the backup folder) holds the same folders and files with the
+/// same bytes after it, and nothing new; and neither Vault nor the heads' witness got a request.
+/// One row per refusal: the key file older than what it must open (the server's files, and a
+/// value kept in the secrets file under the secrets' newer key), the key file gone, a storage
+/// folder that isn't there, a root key kept in the data folder, a folder another server holds,
+/// and a policy file that doesn't parse in a folder no server ran on (no key file made). Each
+/// with a secret whose value changed where it is kept (the environment), a secret kept in Vault,
+/// and `--export-heads` set; and with what the key file's opening and the heads' sender would
+/// write at once: the root key's list of key files without this one, a key file holding a root
+/// rotation cut short, and a queue of heads past its bound.
+/// A row for a secret kept here that doesn't open with a key the key file has (another copy of
+/// the folder's key file, its secrets' key rotated apart), and the way out it names: that secret
+/// removed with the server stopped, after which the start works and the other secrets are kept.
+/// Two more rows: a start refused after the list of flows loaded, by a host key that can't be
+/// written (a flow's log holding what a crashed cut left aside, and the last stop's mark, as
+/// they were); and a folder no server ran on, refused after its keys were opened (no key file,
+/// root key or list made).
+/// The known exceptions, not shown here: a folder that had no `keys.lock` gets one, empty (the
+/// lock is taken before the key file is opened; every folder a server ran on has it), and a
+/// data folder that isn't there is made, empty. And a start that can't write what it must once
+/// the reading is done (the storage folder, the key file, the host key, in that order) stops
+/// with what it wrote before the write that failed.
+/// Why: the refusals say "nothing was started and nothing was changed", while steps before or
+/// inside the reading wrote and sent: a secret's new value had its salt written to the secrets
+/// file, Vault was asked, the storage folder was made, the heads' sender started.
+/// If it fails: something a start does before `persist::opened` returns writes, creates or
+/// sends. It waits until after, where `main` does the rest (the row's name and the file say
+/// which).
+#[test]
+fn a_refused_start_changes_nothing_and_asks_no_one() {
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("holon-refused-{}-{stamp}", std::process::id()));
+    let said_at = std::env::temp_dir().join(format!("holon-refused-{}-{stamp}.err", std::process::id()));
+    let (home, backup, texts, roots) = (base.join("home"), base.join("backup"), base.join("texts"), base.join("roots"));
+    for d in [&home, &backup, &texts, &roots] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let data = home.join("data");
+    let root = format!("file:{}", roots.join("root.key").display());
+    let (stand_in, asked) = counting_http();
+    let witness = format!("http://127.0.0.1:{stand_in}/heads");
+    // `holon serve` on `home` with `more` arguments, the secret's value in the environment `pay`.
+    let start = |home: &Path, root: &str, more: &[&str], pay: &str, port: u16, stderr: Stdio| {
+        Command::new(HOLON)
+            .args(["serve", "--at", &format!("127.0.0.1:{port}"), "--root-key", root, "--export-heads", &witness])
+            .args(more)
+            .env("HOLON_HOME", home)
+            .env("HOLON_SECRET_PAY", pay)
+            .env("VAULT_ADDR", format!("http://127.0.0.1:{stand_in}"))
+            .env("VAULT_TOKEN", "t0ken-of-the-stand-in")
+            .env_remove("HOLON_DATA")
+            .env_remove("HOLON_RUN_DIR")
+            .stdout(Stdio::null())
+            .stderr(stderr)
+            .spawn()
+            .expect("holon serve starts")
+    };
+    let port = free_port();
+    let child = start(&home, &root, &[], "the-first-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+    let mut server = Server { child, dirs: vec![base.clone()], port, home: home.clone() };
+    answering(&mut server.child, port, &said_at);
+    server.holon(&["policy", "--backup", &backup.display().to_string()]);
+    let flow_port = free_port();
+    let file = texts.join("pay.holon.ts");
+    std::fs::write(&file, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"pay\", {{ port: {flow_port} }})\n\nroute.post(\"/bump\", () => {{\n  state.n = (state.n ?? 0) + 1\n  return state.n\n}})\n")).unwrap();
+    server.holon(&["deploy", &file.display().to_string(), "--approve"]);
+    server.holon(&["secret", "set", "pay", "api", "--from", "env:HOLON_SECRET_PAY"]);
+    server.holon(&["secret", "set", "pay", "signing", "--from", "vault:secret/pay#signing"]);
+    until("pay answers", 60, || status(&post(flow_port, "/bump", "{}")) == 200);
+    for _ in 0..5 {
+        assert_eq!(status(&post(flow_port, "/bump", "{}")), 200);
+    }
+    // The key file as it is now, then the server's key rotated and the accounts written again
+    // under the new one: the older key file can't open them.
+    let older = std::fs::read(data.join("keys.json")).unwrap();
+    server.holon(&["key", "rotate", "server"]);
+    server.holon(&["people", "add", "robot", "--agent"]);
+    // Then the secrets' key rotated, and a secret kept here set under the new one: the key file
+    // from before that has every key but its.
+    let before_secrets = std::fs::read(data.join("keys.json")).unwrap();
+    server.holon(&["key", "rotate", "secrets"]);
+    // And one of the server's own, which the way out removes with another command (`unbind`).
+    for (what, value) in [(["set", "pay", "token"].as_slice(), "a-value-kept-here"), (&["set", "pay", "token2"], "a-value-removed-later"), (&["bind", "relay"], "a-value-of-the-servers")] {
+        let mut set = Command::new(HOLON)
+            .arg("secret")
+            .args(what)
+            .args(["--server", &port.to_string()])
+            .env("HOLON_HOME", &home)
+            .env_remove("HOLON_DATA")
+            .env_remove("HOLON_RUN_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        set.stdin.take().unwrap().write_all(value.as_bytes()).unwrap();
+        assert!(set.wait().unwrap().success(), "a secret kept here is set");
+    }
+    // One removed while the server runs: the record kept for checking runs against its value
+    // stays, sealed under the newer key too.
+    server.holon(&["secret", "remove", "pay", "token2"]);
+    server.stop();
+    let right = std::fs::read(data.join("keys.json")).unwrap();
+    assert_ne!(older, right, "the key file changed with the rotation");
+    // A copy of the folder from before the secrets' rotation (its secrets file left out), run
+    // and its secrets' key rotated there: its key file has a version 2 of that key too, another
+    // one, so the secret kept here under this folder's version 2 doesn't open with it.
+    let copy = base.join("copy");
+    copied(&data, &copy.join("data"));
+    std::fs::write(copy.join("data").join("keys.json"), &before_secrets).unwrap();
+    for f in ["secrets.json", "secrets.audit.jsonl"] {
+        let _ = std::fs::remove_file(copy.join("data").join(f));
+    }
+    {
+        let port = free_port();
+        let child = serve(&copy, &root, port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+        let mut other = Server { child, dirs: vec![], port, home: copy.clone() };
+        answering(&mut other.child, port, &said_at);
+        other.holon(&["key", "rotate", "secrets"]);
+        other.stop();
+    }
+    let another_copys = std::fs::read(copy.join("data").join("keys.json")).unwrap();
+    // What the key file's opening would write, held until nothing can refuse the start: the list
+    // of key files kept beside the root key, made again where this one isn't on it; and a root
+    // rotation cut short (staged under a root never kept), undone as the key file opens.
+    let listed = roots.join("root.key.keyrings");
+    assert!(listed.exists(), "the first start listed its key file beside the root key");
+    let list_was = std::fs::read(&listed).unwrap();
+    std::fs::remove_file(&listed).unwrap();
+    let staged = |bytes: &[u8]| {
+        let mut file: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        file["next"] = serde_json::json!({ "root_check": "a-root-never-kept", "scopes": {} });
+        serde_json::to_vec(&file).unwrap()
+    };
+    let right_whole = right.clone();
+    let before_secrets_whole = before_secrets.clone();
+    let (older, right, before_secrets) = (staged(&older), staged(&right), staged(&before_secrets));
+    let another_copys_staged = staged(&another_copys);
+    // A queue of heads for the witness past its bound: the sender cuts it as it starts, and
+    // writes it again.
+    let heads = data.join("deployments.heads");
+    std::fs::create_dir_all(&heads).unwrap();
+    let queue: String = (0..=10_000u64).map(|seq| format!("{}\n", serde_json::json!({ "deployment": "pay", "kind": "run", "seq": seq, "head": format!("{seq:064x}"), "at_ms": 1 }))).collect();
+    std::fs::write(heads.join("pending.jsonl"), queue).unwrap();
+
+    // A start that must be refused: how it ended, what it said, and whether anything changed.
+    let mut wrong = Vec::new();
+    let mut refused = |row: &str, home: &Path, root: &str, more: &[&str], says: &str, watched: &[&Path]| {
+        let was: Vec<_> = watched.iter().map(|d| tree(d)).collect();
+        asked.store(0, std::sync::atomic::Ordering::SeqCst);
+        let mut child = start(home, root, more, "the-second-value-of-pay", free_port(), Stdio::from(std::fs::File::create(&said_at).unwrap()));
+        // A start that is refused ends at once; one that isn't goes on serving.
+        let by = Instant::now() + EVENTUALLY;
+        while child.try_wait().unwrap().is_none() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = std::fs::read_to_string(&said_at).unwrap_or_default();
+        if ended.is_none_or(|status| status.success()) || !said.contains(says) {
+            wrong.push(format!("{row}: not refused with {says:?}: {said}"));
+        }
+        for (dir, was) in watched.iter().zip(was) {
+            let now = tree(dir);
+            let new: Vec<String> = now.keys().filter(|p| !was.contains_key(*p)).map(|p| p.display().to_string()).collect();
+            let gone: Vec<String> = was.keys().filter(|p| !now.contains_key(*p)).map(|p| p.display().to_string()).collect();
+            let changed: Vec<String> = was.iter().filter(|(p, held)| now.get(*p).is_some_and(|n| n != *held)).map(|(p, _)| p.display().to_string()).collect();
+            if !(new.is_empty() && gone.is_empty() && changed.is_empty()) {
+                wrong.push(format!("{row}: the start changed what it was given: new {new:?}, gone {gone:?}, rewritten {changed:?}"));
+            }
+        }
+        let requests = asked.load(std::sync::atomic::Ordering::SeqCst);
+        if requests != 0 {
+            wrong.push(format!("{row}: Vault or the witness got {requests} request(s)"));
+        }
+    };
+    let keys = data.join("keys.json");
+    std::fs::write(&keys, &older).unwrap();
+    refused("the key file older than the server's files", &home, &root, &[], "The server did not start: it was started with the wrong key file", &[&base]);
+    std::fs::write(&keys, &before_secrets).unwrap();
+    refused("the key file older than a secret kept here", &home, &root, &[], "What doesn't open:\n  - the secret \"relay\" of the server: its value is under a key this key file doesn't have\n  - the secret \"token\" of the flow \"pay\": its value is under a key this key file doesn't have\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);
+    std::fs::write(&keys, &another_copys_staged).unwrap();
+    refused("another copy's key file, a secret kept here not opening with it", &home, &root, &[], "What doesn't open:\n  - the secret \"relay\" of the server: its value doesn't open with it: it was changed, or sealed by another copy of this folder's keys\n  - the secret \"token\" of the flow \"pay\": its value doesn't open with it: it was changed, or sealed by another copy of this folder's keys\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it doesn't open with it: it was changed, or sealed by another copy of this folder's keys", &[&base]);
+    std::fs::remove_file(&keys).unwrap();
+    refused("the key file gone", &home, &root, &[], "keys.json is missing", &[&base]);
+    std::fs::write(&keys, &right).unwrap();
+    let nowhere = base.join("nowhere").join("store");
+    refused("a storage folder that isn't there", &home, &root, &["--store", &nowhere.display().to_string()], "The server did not start: it was started in the wrong storage folder", &[&base]);
+    let inside = format!("file:{}", data.join("root.key").display());
+    refused("a root key in the data folder", &home, &inside, &[], "--root-key", &[&base]);
+    {
+        let lock = std::fs::File::options().read(true).write(true).open(data.join("keys.lock")).unwrap();
+        lock.try_lock().expect("the folder's lock is free once its server stopped");
+        refused("a folder another server holds", &home, &root, &[], "a server is running", &[&base]);
+    }
+    // Refused after the list of flows loaded, by one of the writes a start then makes: the host
+    // key, there being none where it is to be kept, can't be written. A flow's log, opened as the
+    // list loads, holds what a cut that crashed left aside, and the last stop left its mark:
+    // both as they were. The key file and the list beside the root as a start found them, so
+    // the writes before the host key's have nothing to write (what they wrote would be the
+    // stated exception: a start that can't write stops with what it wrote before).
+    std::fs::write(&keys, &right_whole).unwrap();
+    std::fs::write(&listed, &list_was).unwrap();
+    let aside = data.join("deployments.logs").join("pay.sealed").join("00000000000000000000-00000000000000000000.jsonl.gz.cut-1-1");
+    std::fs::create_dir_all(aside.parent().unwrap()).unwrap();
+    std::fs::write(&aside, "left aside").unwrap();
+    std::fs::write(data.join("deployments.stopped"), "stopped with every run's line on disk\n").unwrap();
+    let blocked = base.join("not-a-folder");
+    std::fs::write(&blocked, "a file where a folder would be").unwrap();
+    let host_key = blocked.join("host.key").display().to_string();
+    refused("the host key can't be written, after the flows loaded", &home, &root, &["--host-key", &host_key], "couldn't write the host key at", &[&base]);
+    // A folder no server ran on, its policy file not one: refused before a key file is made.
+    let (new_home, new_roots) = (base.join("new-home"), base.join("new-roots"));
+    std::fs::create_dir_all(new_home.join("data")).unwrap();
+    std::fs::create_dir_all(&new_roots).unwrap();
+    std::fs::write(new_home.join("data").join("holon.toml"), "this is = not [a policy\n").unwrap();
+    refused("a policy file that doesn't parse, in a new folder", &new_home, &format!("file:{}", new_roots.join("root.key").display()), &[], "holon.toml", &[&base]);
+    // A folder no server ran on, refused after its keys were opened (its env file a folder,
+    // which can't be read): no key file, no root key, no list beside it.
+    std::fs::remove_file(new_home.join("data").join("holon.toml")).unwrap();
+    // Its lock file there already, as in every folder a server ran on: one made in a folder that
+    // had none is the known exception above.
+    std::fs::write(new_home.join("data").join("keys.lock"), "").unwrap();
+    let env_file = base.join("an-env-folder");
+    std::fs::create_dir_all(&env_file).unwrap();
+    refused("an env file that can't be read, in a new folder", &new_home, &format!("file:{}", new_roots.join("root.key").display()), &["--dotenv", &env_file.display().to_string()], "could not read", &[&base]);
+
+    // The way out a refusal for secrets names: what of each doesn't open removed with the server
+    // stopped, one at a time, the refusal naming those left, until the start works. With the key
+    // file from before the secrets' key was rotated, on a copy of the folder: the secret's value
+    // under a key it lacks, and the record of the one removed while the server ran.
+    let lacking = base.join("lacking");
+    copied(&home, &lacking);
+    let lacking_data = lacking.join("data");
+    std::fs::write(lacking_data.join("keys.json"), &before_secrets_whole).unwrap();
+    std::fs::write(&listed, &list_was).unwrap();
+    // The command the last refusal printed after `which`, run as printed: its root isn't where
+    // one is looked for by default, so a command that left out --root-key, or spelled or quoted
+    // an option wrongly, fails.
+    let printed = |home: &Path, which: &str, says: &str| {
+        let refusal = std::fs::read_to_string(&said_at).unwrap();
+        let from = refusal.find(which).unwrap_or_else(|| panic!("{which:?} in {refusal}")) + which.len();
+        let rest = &refusal[from..];
+        let command = &rest[..[". A secret whose", ". For "].iter().filter_map(|end| rest.find(end)).min().unwrap_or_else(|| panic!("the command's end in {rest}"))];
+        let (mut words, mut word, mut quoted) = (Vec::new(), String::new(), false);
+        for c in command.chars() {
+            match c {
+                '"' => quoted = !quoted,
+                ' ' if !quoted => words.push(std::mem::take(&mut word)),
+                c => word.push(c),
+            }
+        }
+        words.push(word);
+        assert_eq!(words[0], "holon", "{command}");
+        assert!(words.iter().any(|w| w == "--root-key"), "the root's place named: {command}");
+        let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        let (went, said) = offline(home, &args);
+        // What went and what is kept, as it prints them (secretcmd.rs holds every form), and
+        // that the secrets' change history notes it.
+        let said = said.replace("\r\n", "\n");
+        assert!(went && said.contains(says) && said.ends_with("\nThis is noted in the secrets' change history.\n"), "{command}: {said}");
+        for value in ["a-value-kept-here", "a-value-removed-later", "a-value-of-the-servers"] {
+            assert!(!said.contains(value), "{command}: {said}");
+        }
+    };
+    // A folder that isn't a server's, as a mistyped --data names it: refused, and left as it was.
+    let mistyped = base.join("mistyped");
+    std::fs::create_dir_all(&mistyped).unwrap();
+    let (went, said) = offline(&lacking, &["secret", "remove", "pay", "token", "--data", &mistyped.display().to_string(), "--root-key", &root]);
+    let left: Vec<_> = std::fs::read_dir(&mistyped).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert!(!went && said.contains(&format!("holon secret: {} is not a server's data folder: it has no key file (keys.json). Nothing was changed.", mistyped.display())) && left.is_empty(), "a mistyped --data: {said} {left:?}");
+    refused("a secret kept here, its key lacking", &lacking, &root, &[], "remove what can't be opened, one secret at a time, with the server stopped. For the first listed below: holon secret unbind relay --data", &[&base]);
+    printed(&lacking, "For the first listed below: ", "Its current value could not be opened, so its only version is removed.");
+    printed(&lacking, "For a flow's: ", "Its current value could not be opened, so its only version is removed.");
+    refused("a record of a secret removed while running, its key lacking", &lacking, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);
+    printed(&lacking, "For the first listed below: ", "  1 record kept for checking runs against it.\nThe secret itself was removed before. Every other secret is kept.\n");
+    {
+        let port = free_port();
+        let child = start(&lacking, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+        let mut then = Server { child, dirs: vec![], port, home: lacking.clone() };
+        answering(&mut then.child, port, &said_at);
+        let listed_now = then.holon(&["secret", "list", "pay"]);
+        assert!(listed_now.contains("api") && listed_now.contains("signing") && !listed_now.contains("token"), "{listed_now}");
+        assert!(!then.holon(&["secret", "bound"]).contains("relay"), "the server's own removed");
+        then.stop();
+    }
+
+    // With another copy's key file: the secret's value doesn't open, then the record of the one
+    // removed while the server ran; each removed, the start works, the other secrets kept; and
+    // the command is refused while a server runs on the folder.
+    std::fs::write(&keys, &another_copys).unwrap();
+    let data_arg = data.display().to_string();
+    refused("secrets kept here under another copy's keys", &home, &root, &[], "For the first listed below: holon secret unbind relay --data", &[&base]);
+    printed(&home, "For the first listed below: ", "Its current value could not be opened, so its only version is removed.");
+    printed(&home, "For a flow's: ", "Its current value could not be opened, so its only version is removed.");
+    refused("a record of a secret removed while running, under another copy's keys", &home, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it doesn't open with it: it was changed, or sealed by another copy of this folder's keys", &[&base]);
+    printed(&home, "For the first listed below: ", "  1 record kept for checking runs against it.\nThe secret itself was removed before. Every other secret is kept.\n");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let port = free_port();
+    let child = start(&home, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+    let mut after = Server { child, dirs: vec![], port, home: home.clone() };
+    answering(&mut after.child, port, &said_at);
+    let listed_now = after.holon(&["secret", "list", "pay"]);
+    assert!(listed_now.contains("api") && listed_now.contains("signing") && !listed_now.contains("token"), "{listed_now}");
+    let (went, said) = offline(&home, &["secret", "remove", "pay", "api", "--data", &data_arg, "--root-key", &root]);
+    assert!(!went && said.contains("a server is running"), "{said}");
+    assert!(after.holon(&["secret", "list", "pay"]).contains("api"), "left as it was");
+    after.stop();
+    let _ = std::fs::remove_file(&said_at);
 }
 
 /// Guards, against the real server: a deployment's data key rotated, its chain still checks
@@ -771,6 +1214,189 @@ route.post("/bump", () => {{
     third.stop();
 }
 
+/// Guards: a start that can't write what it writes once nothing can refuse it (the key file's
+/// new root, the storage folder, the host key) ends saying what it couldn't write, where and the
+/// system's reason; what it had written before, which is what is left on disk and what the next
+/// start uses; and what to do, naming the option it was given for that place.
+/// Why: these three said a folder, not what was being written, or dropped the reason, or told a
+/// person to move aside a file that wasn't there; none said what was already written.
+/// If it fails: the row names the case; its lines, or what it left, differ from what it says.
+#[test]
+fn a_start_that_cant_write_late_says_what_it_wrote() {
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("holon-late-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&base).unwrap();
+    // A file where a folder is wanted: whatever is to be made under it can't be.
+    let afile = base.join("afile");
+    std::fs::write(&afile, b"a file, not a folder").unwrap();
+    let reason = |e: std::io::Error| e.to_string().trim_end_matches('.').to_string();
+    let mut wrong = Vec::new();
+    // Each case on a new home: `more` arguments, the three lines it must say, then what must be
+    // left under the case's folder (with `/`, its lock file and the list beside the root aside:
+    // the folder's lock, and the root's own place), and whether the next start, without `more`,
+    // uses what is there.
+    type Case<'a> = (&'a str, &'a str, Vec<String>, [String; 3], &'a [&'a str], bool);
+    let cases: [Case; 3] = [
+        (
+            "the storage folder",
+            "a",
+            vec!["--store".into(), afile.join("store").display().to_string()],
+            [
+                format!("holon: The server did not start: it couldn't make the storage folder {}: {}.", afile.join("store").display(), reason(std::fs::create_dir_all(afile.join("store")).unwrap_err())),
+                format!(
+                    "holon: Already written, and used by the next start: the key file {} and its root key {} (back that up, as said above).",
+                    base.join("a").join("home").join("data").join("keys.json").display(),
+                    base.join("a").join("root.key").display()
+                ),
+                "holon: Make that place writable (or free some space), or start with --store set to another place, and start it again.".into(),
+            ],
+            &["home/data/keys.json", "root.key"],
+            true,
+        ),
+        (
+            "the key file's root",
+            "b",
+            vec!["--root-key".into(), format!("file:{}", afile.join("root.key").display())],
+            [
+                format!("holon: The server did not start: it couldn't keep the new root key at {}: {}.", afile.join("root.key").display(), reason(std::fs::create_dir_all(&afile).unwrap_err())),
+                "holon: Nothing else was written.".into(),
+                "holon: Make that place writable (or free some space), or start with --root-key set to another place, and start it again.".into(),
+            ],
+            &[],
+            false,
+        ),
+        (
+            "the host key",
+            "c",
+            vec!["--host-key".into(), afile.join("host.key").display().to_string()],
+            [
+                format!("holon: The server did not start: it couldn't write the host key at {}: {}.", afile.join("host.key").display(), reason(std::fs::File::create(afile.join("host.key")).unwrap_err())),
+                format!(
+                    "holon: Already written, and used by the next start: the storage folder {}, the key file {} and its root key {} (back that up, as said above).",
+                    base.join("c").join("home").join("data").join("store").display(),
+                    base.join("c").join("home").join("data").join("keys.json").display(),
+                    base.join("c").join("root.key").display()
+                ),
+                "holon: Make that place writable (or free some space), or start with --host-key set to another place, and start it again.".into(),
+            ],
+            &["home/data/keys.json", "home/data/store", "root.key"],
+            true,
+        ),
+    ];
+    for (row, case, more, says, left, next) in cases {
+        let at = base.join(case);
+        let home = at.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        // The root's place: the case's own, but where `more` says another.
+        let root = format!("file:{}", at.join("root.key").display());
+        let mut args = vec!["serve".to_string(), "--at".into(), format!("127.0.0.1:{}", free_port())];
+        if !more.contains(&"--root-key".to_string()) {
+            args.extend(["--root-key".to_string(), root.clone()]);
+        }
+        args.extend(more.iter().cloned());
+        let out = Command::new(HOLON).args(&args).env("HOLON_HOME", &home).env_remove("HOLON_DATA").env_remove("HOLON_RUN_DIR").output().expect("holon runs");
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let lines: Vec<&str> = stderr.lines().filter(|l| l.starts_with("holon: ")).collect();
+        if out.status.success() || lines != says.iter().map(String::as_str).collect::<Vec<_>>() {
+            wrong.push(format!("{row}: said\n{stderr}\nnot\n{}", says.join("\n")));
+        }
+        // "as said above": the new root's lines are said before, where one was kept.
+        if stdout.contains("a new root key") == left.is_empty() {
+            wrong.push(format!("{row}: the new root's lines {}said: {stdout}", if left.is_empty() { "" } else { "not " }));
+        }
+        let mut files = Vec::new();
+        files_under(&at, &mut files);
+        let mut found: Vec<String> = files
+            .iter()
+            .map(|f| f.strip_prefix(&at).unwrap().to_string_lossy().replace('\\', "/"))
+            .filter(|f| !f.ends_with("keys.lock") && !f.ends_with("root.key.keyrings"))
+            .collect();
+        // An empty folder holds no file: the storage folder is looked for as a folder.
+        if at.join("home/data/store").is_dir() {
+            found.push("home/data/store".into());
+        }
+        found.sort();
+        if found != left {
+            wrong.push(format!("{row}: left {found:?}, said {left:?}"));
+        }
+        if next {
+            let keys_was = std::fs::read(home.join("data/keys.json")).unwrap();
+            let root_was = std::fs::read(at.join("root.key")).unwrap();
+            let port = free_port();
+            let said_at = at.join("next.err");
+            let child = serve(&home, &root, port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
+            let mut server = Server { child, dirs: vec![], port, home: home.clone() };
+            answering(&mut server.child, port, &said_at);
+            server.stop();
+            if std::fs::read(home.join("data/keys.json")).unwrap() != keys_was || std::fs::read(at.join("root.key")).unwrap() != root_was {
+                wrong.push(format!("{row}: the next start didn't use the key file and root left"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Guards: the activity list at a real start. An unfinished last line (the server stopped while
+/// writing it) is removed, said once on the start's output, and the start goes on with every other
+/// line as it was. A whole line that can't be read, in the middle, doesn't stop the start, and the
+/// start leaves it as it is.
+/// Why: a line of a record that can't be read is a thing to say where it is read, not a reason
+/// to stop the server; and a line cut short by a stop must not be joined onto the next.
+/// If it fails: the row names the step; its output is in the message.
+#[test]
+fn the_activity_list_at_a_real_start_loses_only_an_unfinished_last_line() {
+    let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("holon-lines-{}-{stamp}", std::process::id()));
+    let home = base.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let root = format!("file:{}", base.join("root.key").display());
+    let activity = home.join("data").join("deployments.activity.jsonl");
+    let (out_at, err_at) = (base.join("start.out"), base.join("start.err"));
+    // A start that goes on: what it printed, once it answers and its first warnings are in the
+    // list (written as each starts, just after); then stopped.
+    let started = || {
+        let port = free_port();
+        let child = Command::new(HOLON)
+            .args(["serve", "--at", &format!("127.0.0.1:{port}"), "--root-key", &root])
+            .env("HOLON_HOME", &home)
+            .env_remove("HOLON_DATA")
+            .env_remove("HOLON_RUN_DIR")
+            .stdout(Stdio::from(std::fs::File::create(&out_at).unwrap()))
+            .stderr(Stdio::from(std::fs::File::create(&err_at).unwrap()))
+            .spawn()
+            .unwrap();
+        let mut server = Server { child, dirs: vec![], port, home: home.clone() };
+        answering(&mut server.child, port, &err_at);
+        let by = Instant::now() + EVENTUALLY;
+        while !activity.exists() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        server.stop();
+        std::fs::read_to_string(&out_at).unwrap()
+    };
+    started();
+    let before = std::fs::read(&activity).expect("the first start's warnings are in the activity list");
+    assert!(before.ends_with(b"\n"));
+    // Cut short: what a stop in the middle of a write leaves.
+    let mut cut = before.clone();
+    cut.extend_from_slice(b"a1.1.AAAAAAAAAA");
+    std::fs::write(&activity, &cut).unwrap();
+    let said = started();
+    let line = format!("holon: the last line of the activity list ({}) was unfinished: the server stopped while writing it. It was removed, and what it recorded is lost; every other line is kept.", activity.display());
+    assert_eq!(said.matches(&line).count(), 1, "the unfinished line said once: {said}");
+    let after = std::fs::read(&activity).unwrap();
+    assert!(after.starts_with(&before) && !after[before.len()..].starts_with(b"a1.1.AAAAAAAAAA"), "only the unfinished line went");
+    // A whole line that can't be read, in the middle: the start goes on, and leaves it there.
+    let mut spoiled = b"a1.1.AAAAAAAAAA\n".to_vec();
+    spoiled.extend_from_slice(&after);
+    std::fs::write(&activity, &spoiled).unwrap();
+    let said = started();
+    assert!(!said.contains("unfinished"), "{said}");
+    assert!(std::fs::read(&activity).unwrap().starts_with(&spoiled), "the line that can't be read is where it was");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// How many low-level writers `text` (a source file) calls outside its test modules, each left
 /// out by its braces wherever it sits (source.rs, R78): the scan cut each file at its first one.
 fn writers_in(text: &str) -> usize {
@@ -854,7 +1480,7 @@ fn the_writers_scan_reads_past_each_test_module() {
 /// The low-level writers (owner-only, atomic, appending) and the standard library's, outside
 /// test code: each file's count of them, and why it may write past at_rest.rs.
 const WRITERS: &[(&str, usize, &str)] = &[
-    ("at_rest.rs", 8, "where sealing is: it writes what it sealed, keys.lock, empty, and keys.json's copy in the backup folder, by the archiver and as keys.json is written: data keys wrapped under the root"),
+    ("at_rest.rs", 9, "where sealing is: it writes what it sealed, keys.lock, empty, and keys.json's copy in the backup folder, by the archiver and as keys.json is written: data keys wrapped under the root; and a line file's unfinished last line cut off (cut_short_line), nothing written but the file's length"),
     ("bindings.rs", 1, "access.versions.jsonl: lines sealed with seal_line just before"),
     ("blobs.rs", 2, "the file texts' chunks and chunk lists, sealed with seal just before"),
     ("events.rs", 1, "the events file opened to append lines sealed by its LineSeal"),
@@ -922,6 +1548,8 @@ const THROUGH: &[(&str, &str)] = &[
     ("LineSeal::open", "LineSeal::read"),
     ("LineSeal::open_lines", "LineSeal::open"),
     ("LineSeal::open_file", "Keyring::open_file"),
+    ("LineSeal::check_file", "each_line"),
+    ("LineSeal::each_read", "each_line"),
     ("StoreKeys::seal", "Keyring::seal_file"),
     ("StoreKeys::open", "Keyring::open_file"),
 ];
@@ -933,6 +1561,9 @@ const OUTSIDE: &[(&str, &str)] = &[
     ("lock_folder", "the data folder locked as the server starts, or by holon key rotate --root"),
     ("hold_folder", "the data folder locked as the server starts"),
     ("Keyring::open", "the keyring opened as the server starts, or by a command with no server on the folder"),
+    ("Keyring::none_to_make", "the data folder looked at for what a key file sealed, as the server starts"),
+    ("Keyring::open_held", "the keyring opened as the server starts"),
+    ("Keyring::settle", "what opening the keyring held back, written as the server starts"),
     ("Keyring::open_to_read", "the keyring opened by holon verify, a command"),
     ("Keyring::others_on_root", "holon key rotate --root, a command with no server on the folder"),
     ("Keyring::export_root", "holon key export, a command"),
@@ -943,7 +1574,10 @@ const OUTSIDE: &[(&str, &str)] = &[
 /// writes a file or fetches a key.
 const PURE: &[(&[&str], &str)] = &[
     (&["deployment", "deployment_of", "role::state_head", "role::segment", "role::batch", "role::export"], "a scope's or a role's name, made from a slug or a path"),
-    (&["seen_held", "key_missing_in", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt"], "words, or which error one is"),
+    (
+        &["seen_held", "key_missing_in", "key_missing_in_store", "Unreadable::fmt", "Unreadable::key_missing", "LineSeal::fmt", "Unread::fmt", "Unread::from", "Unread::about", "Unread::whole", "Unread::under_a_key_missing", "Unread::in_file", "String::from", "Settled::place"],
+        "words, or which error one is",
+    ),
     (&["StoreKeys::failed"], "a store's error made into what whoever asked may be told (failing::Failed): nothing read or written"),
     (&["note_seen", "seen_forgotten"], "a listener's held record noted in the admin's warnings, or taken back (failing::note_file): nothing read or written"),
     (
@@ -952,7 +1586,7 @@ const PURE: &[(&[&str], &str)] = &[
     ),
     (&["is_sealed", "decimal", "rejoin", "Framed::of", "Framed::line", "Framed::text", "LineSeal::number"], "bytes already in hand, looked at or framed"),
     (&["LineSeal::new", "LineSeal::with", "LineSeal::of", "keys", "store", "Keyring::memory"], "a sealer or a keyring made or handed on, nothing sealed or opened yet (memory: random keys, kept nowhere)"),
-    (&["Keyring::key_id", "Keyring::source", "Keyring::made", "Keyring::no_backup", "Keyring::status", "Keyring::file"], "what the keyring was opened with (its file's path among it), held in memory: never a key"),
+    (&["Keyring::key_id", "Keyring::source", "Keyring::no_backup", "Keyring::status", "Keyring::file"], "what the keyring was opened with (its file's path among it), held in memory: never a key"),
     (&["Keyring::fingerprint", "Keyring::name", "StoreKeys::name"], "a keyed hash under a key derived as the keyring opened, held in memory: no scope's key fetched"),
 ];
 

@@ -103,6 +103,10 @@ pub(crate) struct Failed {
     why: String,
     /// Why is on stderr already, said where the failure was made ([`Failed::of_file`]).
     noted: bool,
+    /// Whether the file is whole and sealed under a key the server's keys don't have: the kind,
+    /// kept beside the two texts so that what decides by it (persist.rs: put back the key file,
+    /// never move the file away) needs nothing of the cause in what whoever asked is told.
+    key_missing: bool,
 }
 
 impl std::fmt::Display for Failed {
@@ -133,23 +137,23 @@ pub(crate) const FILE_UNWRITTEN: &str = "the server couldn't write one of its fi
 impl Failed {
     /// `told` to whoever asked, `why` to the admin.
     pub(crate) fn new(told: &'static str, why: impl Into<String>) -> Failed {
-        Failed { told: told.into(), why: why.into(), noted: false }
+        Failed { told: told.into(), why: why.into(), noted: false, key_missing: false }
     }
 
     /// A file that doesn't parse: `told` and where in it, as a line and a column (a line of it,
     /// or a value its message quotes, can hold what the file names: a secret's source, say).
     pub(crate) fn at(told: &'static str, line: usize, column: usize, why: impl Into<String>) -> Failed {
-        Failed { told: format!("{told} (line {line}, column {column})"), why: why.into(), noted: false }
+        Failed { told: format!("{told} (line {line}, column {column})"), why: why.into(), noted: false, key_missing: false }
     }
 
     /// A reason holon writes itself of what it was given (a limit it doesn't know, say), with
     /// nothing of the server's disk or an error's text in it, told as it is; `why` may add where.
     pub(crate) fn reason(reason: String, why: impl Into<String>) -> Failed {
-        Failed { told: reason, why: why.into(), noted: false }
+        Failed { told: reason, why: why.into(), noted: false, key_missing: false }
     }
 
     /// `e`, an error of the server's own file at `path`, as an io::Error whose text is `told`,
-    /// its kind kept (a caller that takes NotFound for none still does); where and why are on
+    /// its kind kept (a caller that takes a file not there for none, `holon_host::no_file_at`, still does); where and why are on
     /// stderr now, for the admin, but for a file that isn't there, which callers take for none.
     /// One that holds a Failed already is left as it is.
     pub(crate) fn of_file(told: &'static str, path: &std::path::Path, e: std::io::Error) -> std::io::Error {
@@ -158,7 +162,8 @@ impl Failed {
         }
         let kind = e.kind();
         let mut failed = Failed::new(told, format!("{}: {e}", path.display()));
-        if kind != std::io::ErrorKind::NotFound {
+        failed.key_missing = crate::at_rest::key_missing_in(&e);
+        if !holon_host::no_file_at(path, &e) {
             eprintln!("warning: {}: {}", failed.told, failed.why);
             failed.noted = true;
         }
@@ -168,6 +173,11 @@ impl Failed {
     /// The Failed `e` holds, if it holds one: its why for the admin or a test.
     pub(crate) fn in_io(e: &std::io::Error) -> Option<&Failed> {
         e.get_ref().and_then(|inner| inner.downcast_ref::<Failed>())
+    }
+
+    /// Whether it failed for a key the server's keys don't have.
+    pub(crate) fn for_a_key_missing(&self) -> bool {
+        self.key_missing
     }
 
     /// Why, for the admin (stderr, the warnings) and the tests: never to build an answer.

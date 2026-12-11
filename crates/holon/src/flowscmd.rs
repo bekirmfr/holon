@@ -218,12 +218,25 @@ pub(crate) fn activity_lines(v: &Value) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|e| vec![when(e["at"].as_u64()), e["by"].as_str().unwrap_or("-").into(), e["action"].as_str().unwrap_or_default().into(), e["target"].as_str().unwrap_or_default().into()])
+        .map(|e| match e["unreadable"].as_str() {
+            // A line that can't be read, at its place: when, by whom and what can't be told.
+            Some(cause) => vec!["-".into(), "-".into(), unreadable_line(cause).into(), String::new()],
+            None => vec![when(e["at"].as_u64()), e["by"].as_str().unwrap_or("-").into(), e["action"].as_str().unwrap_or_default().into(), e["target"].as_str().unwrap_or_default().into()],
+        })
         .collect();
     if rows.is_empty() {
         return vec!["nothing done yet".into()];
     }
     table(&rows)
+}
+
+/// What is said in place of a line of the activity list that can't be read, by its cause
+/// (`GET /activity`'s `unreadable`).
+fn unreadable_line(cause: &str) -> &'static str {
+    match cause {
+        "key_missing" => "(this line can't be read: it was written under a key this key file doesn't have)",
+        _ => "(this line can't be read: it was changed, or wasn't written by this server)",
+    }
 }
 
 #[cfg(test)]

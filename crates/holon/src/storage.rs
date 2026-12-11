@@ -293,6 +293,12 @@ fn records_runs(dep: &crate::Deployment) -> bool {
 /// How many looks an hour is (`LOOK_EVERY`).
 const LOOKS_AN_HOUR: usize = 360;
 
+/// What an admin is warned of when a pack of the store's values is whole but under a key the
+/// key file doesn't have (`{pack}`: where it is), and what to do about it. Never to restore or
+/// move the pack: only the key file opens it.
+const PACK_KEY_MISSING: &str = "A packed part of the storage folder ({pack}) was saved with a key that is not in the key file.";
+const PACK_KEY_BACK: &str = "Put back the right key file and restart the server.";
+
 /// Something about the host an admin should know, and what to do about it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Warning {
@@ -441,12 +447,17 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
         }
     }
     for (pack, e) in unreadable_packs {
-        out.push(Warning {
-            key: format!("pack:{}", pack.display()),
-            told: "a pack of the store's values can't be read, and its values are missing",
-            says: format!("a pack of the store's values can't be read, and its values are missing: {} ({e})", pack.display()),
-            todo: "restore the file from a copy of the data folder and restart the server; the store's other values read as they were".into(),
-        });
+        // Whole, under a key the key file doesn't have: the key file's to mend, and a copy of
+        // the pack from before would bring back older values in place of these.
+        let (says, todo) = if crate::at_rest::key_missing_in(&e) {
+            (PACK_KEY_MISSING.replace("{pack}", &pack.display().to_string()), PACK_KEY_BACK)
+        } else {
+            (
+                format!("a pack of the store's values can't be read, and its values are missing: {} ({e})", pack.display()),
+                "restore the file from a copy of the data folder and restart the server; the store's other values read as they were",
+            )
+        };
+        out.push(Warning { key: format!("pack:{}", pack.display()), told: "a pack of the store's values can't be read, and its values are missing", says, todo: todo.into() });
     }
     if policy.storage.sweep_every.is_none() {
         let store = state.sweeps.census.lock().unwrap().store.map(|(c, _)| c.on_disk).unwrap_or(0);
@@ -1519,7 +1530,7 @@ fn set_storage(state: &AppState, set: &[(&str, &str)], by: &str) -> Response {
     let file = state.hold_policy_file();
     let mut text = match crate::at_rest::disk::read_to_string(policy_path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if holon_host::no_file_at(policy_path, &e) => String::new(),
         // disk's error, where and why on stderr already.
         Err(e) => return err(500, format!("the policy file wasn't changed: {e}")),
     };

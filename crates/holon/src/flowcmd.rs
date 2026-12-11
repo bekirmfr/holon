@@ -115,7 +115,7 @@ pub(crate) fn run(cmd: &str, args: &[String]) -> i32 {
     }
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if holon_host::no_file_at(file, &e) => {
             eprintln!("{file}: no such file");
             return 1;
         }

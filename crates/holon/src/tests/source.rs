@@ -6,6 +6,8 @@
 //! code: the writers scan cut each file at its first one, and main.rs declares `mod surfaces;`, a
 //! test module, near its top, so nine hundred lines of main.rs went unread. A test module in a
 //! file of its own ([`test_files`]) is test code to each of them too, and what it declares.
+//!
+//! **Marks:** docs/engineering/components/holon.md#5; docs/engineering/themes/testing.md#1
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -256,4 +258,54 @@ pub(crate) fn fn_spans(code: &str) -> Vec<(String, usize, usize)> {
 /// The function of `spans` ([`fn_spans`]) that line `n` (from 0) is in: the innermost.
 pub(crate) fn fn_at(spans: &[(String, usize, usize)], n: usize) -> Option<&str> {
     spans.iter().filter(|(_, from, to)| *from <= n && n <= *to).max_by_key(|(_, from, _)| *from).map(|(name, _, _)| name.as_str())
+}
+
+/// **Guards:** one way to tell "nothing there" from what can't be read, on every system:
+/// `holon_host::no_file_at` (not found, or "not a directory" with nothing at the path itself: a
+/// folder on its way is a file, which Linux and macOS answer where Windows says not found; a file
+/// where a folder is asked for stays an error). No other check of `NotFound` or
+/// `NotADirectory` is in the code that ships, in holon or holon-host, but the listed exceptions.
+///
+/// **Why:** each check of `NotFound` alone took a path through a file, on Linux and macOS, for a
+/// file it couldn't read: a start given `--host-key` under a file was refused with "fix the file
+/// or move it aside" for a file that wasn't there, where Windows went on and said the write
+/// failed, and why.
+///
+/// **Break:** write `e.kind() == std::io::ErrorKind::NotFound` back at any read in either crate:
+/// this names it.
+#[test]
+fn a_file_not_there_is_told_one_way() {
+    // Where `NotFound` means something else than a file not there, each with why.
+    const EXCEPTIONS: &[(&str, &str)] = &[
+        ("holon-host/src/lib.rs", "pub fn no_file_at: the one way itself"),
+        ("holon/src/workbench/shell.rs", "a shell program not found to start, not a file read: each shell is tried in turn"),
+    ];
+    fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let mut files = Vec::new();
+    for dir in ["holon/src", "holon-host/src"] {
+        sources(&crates.join(dir), &mut files);
+    }
+    let tests = test_files(&files);
+    let mut wrong = Vec::new();
+    for file in files.iter().filter(|f| !tests.contains(*f)) {
+        let text = std::fs::read_to_string(file).unwrap();
+        let named = file.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
+        let excepted = |line: &str| EXCEPTIONS.iter().any(|(f, _)| *f == named) && (named.ends_with("shell.rs") || (line.contains("io::ErrorKind::NotFound => true") || line.contains("io::ErrorKind::NotADirectory => fs::symlink_metadata(path)")));
+        for ((n, line), test) in inert(&text).lines().enumerate().zip(in_test_modules(&text)) {
+            if !test && (line.contains("ErrorKind::NotFound") || line.contains("ErrorKind::NotADirectory")) && !excepted(line) {
+                wrong.push(format!("{named}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "a file not there told otherwise than by holon_host::no_file_at:\n{}", wrong.join("\n"));
 }

@@ -1059,6 +1059,9 @@ pub struct Log {
     /// A test's: the next cut-back made holding the lock fails to write its file.
     #[cfg(test)]
     fail_cut_write: bool,
+    /// What opening it held back until the start can't be refused any more ([`Log::settle`]):
+    /// none but for a log a start opened ([`Log::for_deployment_held`]).
+    held: Option<HeldWrites>,
     /// The trims the witness was told of (`seq`), for a test.
     #[cfg(test)]
     trims: Vec<u64>,
@@ -1095,6 +1098,9 @@ pub struct Log {
     /// Why its file isn't read or written: a line or segment whose key `keys.json` doesn't have,
     /// or a file that couldn't be read ([`Log::refused`]).
     refused: Option<String>,
+    /// Whether that is for a line or segment whose key the keys don't have: the kind, for who
+    /// decides what to do by it (persist.rs), never read back out of the words.
+    refused_for_a_key: bool,
     /// What it holds that couldn't be read as it opened: its sealed segments' folder that
     /// couldn't be listed, a segment that didn't open. Their runs are missing from what it keeps,
     /// so what reads every line it holds (`Lines::each`, the sweeps' names) fails while this is
@@ -1111,6 +1117,17 @@ pub struct Log {
     /// Where what its reads fail on is noted for the admin's warnings (failing::note_file): the
     /// deployments file of the server whose deployment it is the log of ([`Log::for_deployment`]).
     notes: Option<Place>,
+}
+
+/// What a log a start opened holds back until the start can't be refused ([`Log::settle`]).
+#[derive(Debug, Default)]
+struct HeldWrites {
+    /// Its file to be written again without runs sealed twice.
+    rewrite: bool,
+    /// What a cut that crashed left aside, to be taken away.
+    aside: Vec<PathBuf>,
+    /// A cut back for its age asked for (by opening it or its retention): made if still due.
+    cut: bool,
 }
 
 /// A cut-back to be made with the log's lock released: the file as it was when it was planned
@@ -1308,7 +1325,7 @@ fn keep_segments_aside(backup: Option<&(PathBuf, bool)>, path: &Path, segments: 
     for s in segments {
         let text = match read_segment(&s.path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if holon_host::no_file_at(&s.path, &e) => continue,
             Err(e) => return Err(e),
         };
         let ats: Vec<LineAt> = s.runs.iter().map(|(seq, at_ms)| LineAt { offset: 0, len: 0, at_ms: *at_ms, seq: *seq, prev: String::new() }).collect();
@@ -1354,7 +1371,7 @@ pub fn sync_file(path: &Path) -> std::io::Result<()> {
     match std::fs::OpenOptions::new().write(true).open(path) {
         // Any descriptor of a file flushes the file's data; opened for writing, as Windows asks.
         Ok(file) => file.sync_data(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -1911,7 +1928,8 @@ fn noted<T>(notes: Option<(Place, String)>, read: std::io::Result<T>, whole: boo
 /// read with it released: its file opened, its sealed segments named, how its lines are sealed,
 /// and the first run it keeps. A log kept in memory only, its lines.
 pub struct Lines {
-    file: Option<std::io::Result<std::fs::File>>,
+    /// Its file, where it is and as it opened.
+    file: Option<(PathBuf, std::io::Result<std::fs::File>)>,
     segments: Vec<PathBuf>,
     seal: Option<LineSeal>,
     memory: Vec<String>,
@@ -1940,9 +1958,9 @@ impl Lines {
 
     /// [`each`](Lines::each), its outcome noted by it.
     fn each_unnoted(self, mut f: impl FnMut(&str)) -> std::io::Result<()> {
-        use std::io::{BufRead, Error, ErrorKind};
+        use std::io::{BufRead, Error};
         let mut failed = self.unread.as_deref().map(latched);
-        let Some(file) = self.file else {
+        let Some((path, file)) = self.file else {
             self.memory.iter().for_each(|l| f(l));
             return Ok(());
         };
@@ -1956,13 +1974,13 @@ impl Lines {
             });
             match read {
                 Ok(()) => {}
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) if holon_host::no_file_at(&p, &e) => {}
                 Err(e) => drop(failed.get_or_insert(reading(format!("its sealed segment {} can't be read", segment_name(&p)), e))),
             }
         }
         let file = match file {
             Ok(file) => Some(file),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) if holon_host::no_file_at(&path, &e) => None,
             Err(e) => {
                 failed.get_or_insert(reading("its file can't be opened".into(), e));
                 None
@@ -2171,7 +2189,7 @@ impl Wanted {
                 });
                 match read {
                     Ok(()) => {}
-                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) if holon_host::no_file_at(&path, &e) => continue,
                     Err(e) => return Err(segment_unread(&path, e)),
                 }
                 page.some |= !held.is_empty();
@@ -2196,7 +2214,7 @@ impl Wanted {
                 });
                 match read {
                     Ok(()) => {}
-                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) if holon_host::no_file_at(path, &e) => continue,
                     Err(e) => return Err(segment_unread(path, e)),
                 }
             }
@@ -2528,7 +2546,19 @@ impl Log {
     /// The log of deployment `slug`, kept beside the deployments file at `deployments_path`: its
     /// heads go to the witness, if one is set.
     pub fn for_deployment(deployments_path: &Place, slug: &str) -> Log {
-        let mut log = Log::open(file_for(deployments_path, slug));
+        Log::for_deployment_as(deployments_path, slug, false)
+    }
+
+    /// [`Log::for_deployment`] as a start opens it: what opening it, and its retention, would
+    /// write is held until [`Log::settle`], called once nothing can refuse the start (a start
+    /// refused after it has written nothing of it). Until then it reads as it will: what it keeps
+    /// is pruned in memory, and its file, not yet cut back, still holds every line it reads.
+    pub fn for_deployment_held(deployments_path: &Place, slug: &str) -> Log {
+        Log::for_deployment_as(deployments_path, slug, true)
+    }
+
+    fn for_deployment_as(deployments_path: &Place, slug: &str, hold: bool) -> Log {
+        let mut log = Log::open_as(file_for(deployments_path, slug), keep(), None, hold);
         log.slug = Some(slug.to_string());
         log.notes = Some(deployments_path.clone());
         // What it couldn't read as it opened, in the admin's warnings until the server starts
@@ -2557,6 +2587,13 @@ impl Log {
 
     /// [`Log::open`], keeping `keep` entries, none older than `max_age_ms`.
     pub fn open_retaining(file: Option<PathBuf>, keep: usize, max_age_ms: Option<u64>) -> Log {
+        Log::open_as(file, keep, max_age_ms, false)
+    }
+
+    /// [`Log::open_retaining`]; with `hold`, what opening it would write (its file written again
+    /// without runs sealed twice, what a cut that crashed left aside, a cut back for its age)
+    /// held until [`Log::settle`].
+    fn open_as(file: Option<PathBuf>, keep: usize, max_age_ms: Option<u64>, hold: bool) -> Log {
         let line_seal = file.as_deref().map(|f| LineSeal::of(&slug_of(f), role::LOG));
         let mut log = Log {
             next_seq: 0,
@@ -2594,6 +2631,7 @@ impl Log {
             fail_cut_write: false,
             #[cfg(test)]
             trims: Vec::new(),
+            held: None,
             gone: Vec::new(),
             defer_cuts: false,
             cut_wanted: false,
@@ -2606,20 +2644,31 @@ impl Log {
             sealed: Vec::new(),
             hot: HOT,
             refused: None,
+            refused_for_a_key: false,
             unread: None,
             unread_segments: Vec::new(),
             unread_unknown: false,
             notes: None,
         };
         let Some(path) = log.file.clone() else { return log };
+        if hold {
+            log.held = Some(HeldWrites::default());
+        }
         let mut chained = false;
         // Its sealed segments first, oldest first, each read as the file's lines are; what a cut
         // that crashed left aside, removed.
         let dir = sealed_dir(&path);
         let mut segments: Vec<PathBuf> = Vec::new();
+        // What a cut that crashed left aside: taken away once the log has opened, never by one
+        // that is refused, which writes nothing (a start refused for it leaves all as it was).
+        let mut aside: Vec<PathBuf> = Vec::new();
+        let clear = |log: &mut Log, aside: Vec<PathBuf>| match log.held.as_mut() {
+            Some(held) => held.aside = aside,
+            None => aside.iter().for_each(|p| drop(std::fs::remove_file(p))),
+        };
         // A folder there that can't be listed is noted: its runs are missing from what the log
         // keeps, not gone (`Log::unread`). Where and why are on stderr already (at_rest::disk).
-        let listed = holon_host::listed(crate::at_rest::disk::read_dir(&dir)).unwrap_or_else(|e| {
+        let listed = holon_host::listed(&dir, crate::at_rest::disk::read_dir(&dir)).unwrap_or_else(|e| {
             eprintln!("holon: the sealed segments in {} can't be listed, their runs are missing from the log", dir.display());
             log.unread = Some(format!("its sealed segments' folder can't be listed: {e}"));
             log.unread_unknown = true;
@@ -2631,7 +2680,7 @@ impl Log {
             if name.ends_with(".jsonl.gz") {
                 segments.push(p);
             } else if name.contains(".cut-") {
-                let _ = std::fs::remove_file(&p);
+                aside.push(p);
             }
         }
         segments.sort();
@@ -2639,7 +2688,7 @@ impl Log {
             let text = match read_segment(&p) {
                 Ok(t) => t,
                 Err(e) if crate::at_rest::key_missing_in(&e) => {
-                    return log.refuse(format!("its sealed segment {} is {e}: {}", p.display(), crate::at_rest::RESTORE_KEYS));
+                    return log.refuse_for_a_key(format!("its sealed segment {} is {e}: {}", p.display(), crate::at_rest::RESTORE_KEYS));
                 }
                 Err(e) => {
                     eprintln!("holon: the sealed segment {} can't be read, its runs are missing from the log: {e}", p.display());
@@ -2672,7 +2721,10 @@ impl Log {
         // empty: its runs would be numbered again from 0, over the ones it holds.
         let bytes = match crate::at_rest::disk::read(&path) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return log.opened(),
+            Err(e) if holon_host::no_file_at(&path, &e) => {
+                clear(&mut log, aside);
+                return log.opened();
+            }
             Err(e) => return log.refuse(format!("its file {} can't be read: {e}", path.display())),
         };
         // Bytes that aren't text (damage) are read as the lines around them: such a line doesn't
@@ -2687,7 +2739,7 @@ impl Log {
             log.written += 1;
             if let Some(why) = missing {
                 let why = format!("line {} of {} is {why}: {}", log.written, path.display(), crate::at_rest::RESTORE_KEYS);
-                return log.refuse(why);
+                return log.refuse_for_a_key(why);
             }
             // A line a crash cut short is skipped, not fatal: the others still replay, and the
             // chain goes on from the line before it. So is one that doesn't open (changed
@@ -2721,13 +2773,40 @@ impl Log {
             }
         }
         if twice {
-            // Its file written again without the lines sealed already.
-            log.cut_wanted = false;
-            if let Err(e) = log.rewrite_file() {
-                eprintln!("holon: could not write the flow log {path:?} again without the runs sealed already: {e}");
+            match log.held.as_mut() {
+                Some(held) => held.rewrite = true,
+                None => log.rewrite_twice(),
             }
         }
+        clear(&mut log, aside);
         log.opened()
+    }
+
+    /// Its file written again without the lines sealed already (a cut that crashed between
+    /// sealing them and replacing the file).
+    fn rewrite_twice(&mut self) {
+        self.cut_wanted = false;
+        if let Err(e) = self.rewrite_file() {
+            eprintln!("holon: could not write the flow log {:?} again without the runs sealed already: {e}", self.file);
+        }
+    }
+
+    /// What opening it held back ([`Log::for_deployment_held`]), done: its file written again
+    /// without runs sealed twice, what a cut that crashed left aside taken away, and its file cut
+    /// back if it is past its age (the witness told of the trim, its sender running by now). A
+    /// failure is said as it is when nothing is held: the start goes on.
+    pub fn settle(&mut self) {
+        let Some(held) = self.held.take() else { return };
+        if held.rewrite {
+            // Wanted again as opening it wanted it (`opened`), after the write that clears it.
+            let wanted = self.cut_wanted;
+            self.rewrite_twice();
+            self.cut_wanted |= wanted;
+        }
+        held.aside.iter().for_each(|p| drop(std::fs::remove_file(p)));
+        if held.cut {
+            self.cut_back_if_aged();
+        }
     }
 
     /// Refused, for `why`: a log in memory only, so nothing of its file is read, numbered over,
@@ -2736,6 +2815,13 @@ impl Log {
     fn refuse(self, why: String) -> Log {
         let mut log = Log::open_retaining(None, self.keep, self.max_age_ms);
         log.refused = Some(why);
+        log
+    }
+
+    /// [`Log::refuse`], for a line or segment whose key the keys don't have.
+    fn refuse_for_a_key(self, why: String) -> Log {
+        let mut log = self.refuse(why);
+        log.refused_for_a_key = true;
         log
     }
 
@@ -2751,6 +2837,11 @@ impl Log {
     /// new key minted at a version already used, and the next cut-back would drop what it holds.
     pub fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
+    }
+
+    /// Whether it is refused for a line or segment whose key `keys.json` doesn't have.
+    pub fn is_refused_for_a_key(&self) -> bool {
+        self.refused_for_a_key
     }
 
     /// The last of opening it: what it keeps pruned, the file cut back when it is past its age; and
@@ -2919,6 +3010,10 @@ impl Log {
 
     /// Cut the file back when its oldest line is past the age it keeps, a run or not.
     fn cut_back_if_aged(&mut self) {
+        if let Some(held) = self.held.as_mut() {
+            held.cut = true;
+            return;
+        }
         if self.file_aged(now_ms())
             && let Err(e) = self.cut_back(None)
         {
@@ -3465,7 +3560,7 @@ impl Log {
 
     /// What reading its lines needs (`Lines`), taken here, with whatever lock it is under held.
     pub fn its_lines(&self) -> Lines {
-        let file = self.file.as_ref().map(crate::at_rest::disk::open);
+        let file = self.file.as_ref().map(|path| (path.clone(), crate::at_rest::disk::open(path)));
         let memory = if file.is_none() { self.entries.iter().filter_map(|e| serde_json::to_string(e).ok()).collect() } else { Vec::new() };
         Lines {
             file,
@@ -3583,7 +3678,7 @@ impl Log {
                     Some((f, at))
                 }
                 // Removed with its deployment since: it holds no run kept.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) if holon_host::no_file_at(path, &e) => None,
                 Err(e) => {
                     failed.get_or_insert(reading("its file can't be opened".into(), e));
                     None
@@ -3840,7 +3935,7 @@ mod tests {
         // The access history: a version under a missing key is an error, never passed over.
         let access = dir.join("access.json");
         append(&crate::bindings::history(&access), &(line_of_missing_key(None) + "\n"));
-        let said = crate::bindings::Bindings::open(access).err().unwrap_or_default();
+        let said = crate::bindings::Bindings::open(access).err().map(String::from).unwrap_or_default();
         assert!(said.contains("version 999"), "{said}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4066,6 +4161,118 @@ mod tests {
         assert_eq!(seqs(&log), [7, 8]);
         log.retain(10, None);
         assert_eq!(seqs(&log), [3, 4, 5, 6, 7, 8], "read back from the file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** a log a start opens ([`Log::for_deployment_held`]) writes nothing as it opens
+    /// and as its retention is set: what it keeps is pruned in memory at once, and read from its
+    /// file as it is; its file is cut back for its age, and the witness told of the trim, only
+    /// when it settles, which a start does after its heads' sender is up.
+    ///
+    /// **Why:** a start cut back a log past its age as it loaded the flow, before the heads'
+    /// sender started: the trim's notice was dropped, and the witness saw runs gone with none.
+    ///
+    /// **Break:** drop the hold in `cut_back_if_aged`: the file is cut and the trim told as the
+    /// retention is set.
+    ///
+    /// Held here alone, not by the real-start test (`tests/at_rest.rs`): a log's age limit is in
+    /// whole days and its lines are sealed, so that test can't give the server a run a day old
+    /// without moving its clock.
+    #[test]
+    fn a_log_a_start_opens_is_cut_back_and_tells_the_trim_only_when_it_settles() {
+        const DAY: u64 = 24 * 3600 * 1000;
+        let dir = temp_dir("held-cut");
+        let path = dir.join("slug.jsonl");
+        let now = now_ms();
+        let mut log = Log::open_keeping(Some(path.clone()), 10);
+        for days_ago in [40, 35, 3, 1] {
+            log.push(LogEntry { at_ms: now - days_ago * DAY, ..entry() });
+        }
+        drop(log);
+        let was = std::fs::read(&path).unwrap();
+        let mut held = Log::open_as(Some(path.clone()), keep(), None, true);
+        held.retain(10, Some(30 * DAY));
+        let seqs = held.after(None, 100).iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(seqs, [2, 3], "pruned in memory at once, and read from the file as it is");
+        assert_eq!(std::fs::read(&path).unwrap(), was, "the file cut back before the start settled");
+        assert!(held.trims.is_empty(), "the witness told of a trim before the start settled: {:?}", held.trims);
+        held.settle();
+        assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 2, "cut back as it settled");
+        assert_eq!(held.trims.len(), 1, "and the witness told of it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** a start tells the witness of the trim a flow's log makes as it settles: the
+    /// heads' sender is started first, then the logs settle (`persist::export_then_settle`,
+    /// which the start runs). A sender that can't start settles nothing.
+    ///
+    /// **Why:** a start cut back a log past its age before the sender started: the trim's notice
+    /// was dropped, and the witness saw runs gone with no word of it.
+    ///
+    /// **Break:** in `export_then_settle`, settle before starting the sender: the trim is queued
+    /// with no sender, and none is heard.
+    #[test]
+    fn a_start_tells_the_witness_of_the_trim_its_logs_make_as_they_settle() {
+        const DAY: u64 = 24 * 3600 * 1000;
+        let dir = temp_dir("held-trim-told");
+        let path = dir.join("slug.jsonl");
+        let now = now_ms();
+        let mut log = Log::open_keeping(Some(path.clone()), 10);
+        for days_ago in [40, 35, 3, 1] {
+            log.push(LogEntry { at_ms: now - days_ago * DAY, ..entry() });
+        }
+        drop(log);
+        let mut held = Log::open_as(Some(path.clone()), keep(), None, true);
+        held.slug = Some("pay".into());
+        held.retain(10, Some(30 * DAY));
+        crate::heads::in_test::heard();
+        // The sender up (here, this thread's heads kept for the test), then the logs settled.
+        crate::persist::export_then_settle(|| {
+                crate::heads::in_test::listen();
+                Ok(())
+            }, || held.settle()).unwrap();
+        let heard = crate::heads::in_test::heard();
+        assert!(heard.iter().any(|h| h.kind == "trim" && h.deployment == "pay"), "the witness told of the trim: {heard:?}");
+        let refused = crate::persist::export_then_settle(|| Err("no sender".to_string()), || panic!("settled with no sender"));
+        assert_eq!(refused, Err("no sender".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** a log a start opens ([`Log::for_deployment_held`]) whose file still holds runs
+    /// a cut sealed already (the cut crashed between sealing them and replacing the file) is
+    /// written again without them only when it settles: a start refused before leaves the file
+    /// as it was. It reads the same either way.
+    ///
+    /// **Why:** a start refused after its flows loaded had rewritten that file already.
+    ///
+    /// **Break:** in `open_as`, rewrite at once though the log holds its writes: the file
+    /// changes as it opens.
+    #[test]
+    fn a_log_a_start_opens_writes_its_file_without_runs_sealed_twice_only_when_it_settles() {
+        let dir = temp_dir("held-twice");
+        let path = dir.join("slug.jsonl");
+        let mut log = Log::open_keeping(Some(path.clone()), 10);
+        log.set_hot(2);
+        log.defer_cuts = true;
+        for _ in 0..6 {
+            log.push(entry());
+        }
+        let whole = std::fs::read(&path).unwrap();
+        let made = log.plan_cut().expect("a cut wanted").make().unwrap().expect("something to cut");
+        log.finish_cut(Ok(Some(made)));
+        drop(log);
+        assert!(sealed_dir(&path).read_dir().unwrap().flatten().next().is_some(), "a segment sealed");
+        // The cut crashed after sealing: the file still holds every run.
+        std::fs::write(&path, &whole).unwrap();
+        let mut held = Log::open_as(Some(path.clone()), 10, None, true);
+        let seqs = |log: &Log| log.after(None, 100).iter().map(|e| e.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(&held), [0, 1, 2, 3, 4, 5], "each run once");
+        assert_eq!(std::fs::read(&path).unwrap(), whole, "the file written again before the start settled");
+        held.settle();
+        let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+        assert!(lines < 6, "written again without the runs sealed already as it settled: {lines} lines");
+        assert_eq!(seqs(&held), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(seqs(&Log::open_keeping(Some(path.clone()), 10)), [0, 1, 2, 3, 4, 5], "and read back the same");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

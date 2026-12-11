@@ -293,7 +293,7 @@ impl Mails {
     }
 
     /// The mail resources bound in `file` (none yet if it doesn't exist), the spool beside it.
-    pub(crate) fn open(file: &str) -> Result<Mails, String> {
+    pub(crate) fn open(file: &str) -> Result<Mails, crate::at_rest::Unread> {
         if file == ":memory:" {
             return Ok(Mails::memory());
         }
@@ -729,7 +729,7 @@ impl Mails {
         let Some(dir) = &self.0.spool else { return };
         let files = match crate::at_rest::disk::read_dir(dir) {
             Ok(files) => files,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) if holon_host::no_file_at(dir, &e) => return,
             Err(e) => {
                 eprintln!("holon: the mail spool {} can't be listed, so no mail spooled before the server started is sent or removed: {e}", dir.display());
                 self.0.kept_back.folder(format!("{}: {e}", dir.display()));

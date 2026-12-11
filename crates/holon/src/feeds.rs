@@ -355,7 +355,7 @@ impl Feeds {
     }
 
     /// The feeds bound in `file` (none yet if it doesn't exist).
-    pub(crate) fn open(file: &str) -> Result<Feeds, String> {
+    pub(crate) fn open(file: &str) -> Result<Feeds, crate::at_rest::Unread> {
         if file == ":memory:" {
             return Ok(Feeds::memory());
         }

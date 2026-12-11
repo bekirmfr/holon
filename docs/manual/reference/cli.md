@@ -277,7 +277,7 @@ crumb going back to it; the line above the keys says what just happened.
 
 | Page | |
 |---|---|
-| 1 Overview | the page in a line, the last day's runs and failures, what is deployed (each with its version, its last day and its last run, and `v4 waits for you` when a version saved since waits), what waits for a person with what it would add (`+`), and what was done lately; read in one summary of the host. `C` checks every run log's chain now (as the sidebar's "check now" does): the runs read, and each run whose line was changed outside holon, enter opening it |
+| 1 Overview | the page in a line, the last day's runs and failures, what is deployed (each with its version, its last day and its last run, and `v4 waits for you` when a version saved since waits), what waits for a person with what it would add (`+`), and what was done lately; read in one summary of the host. `C` checks every run log's chain now (as the sidebar's "check now" does): the runs read, and each run whose line was changed outside holon, enter opening it; and, under the check, whether every line of the activity list and the secrets' change history can be read |
 | 2 Approvals | in three parts, `tab` between them. Deploys: each version waiting for you, and beside it the one picked, reviewed as its deploy would be, with what it may do once approved (`+` the new), while it runs and the host policy it relies on; an agent's proposal says who proposed it and why, and deploys as proposed; enter approves it there (one asking for new permissions once `t` marks that you read them, as the web's review asks for its tick), `m` keeps a note with it, `v` replays it on the flow's last 20 runs, `d` declines a proposal (saying why), `→` reads the review, `]` `[` go to the next and the one before, `e` opens it in the editor. Runs waiting: the runs waiting at an approval, `a` or `d` decides yours. Access changes: what waits for a second person, `a` approves, `d` declines (or withdraws yours), saying why |
 | 3 Flows | every deployment and saved flow; enter opens its page, `e` its text; `/` filters them, `f` goes round all, live, waiting and paused; `del` deletes the saved flow picked, asked first (its deployment, if it has one, stays) |
 | 4 the open flow | its status (routes, what it may do and whether its grant covers it, what a version waiting would add, the secrets it reads), its runs (enter shows one over its text, with each statement's value; `/` filters them, `i` explains one, `F` follows the newest, `o` writes them to `<slug>-runs.json` for [`holon verify`](#holon-verify), `O` the picked one alone to `<slug>-run-N.json`; each run says who decided each approval it waited at, the secrets it was given (their version, never a value) and the hosts its requests took them to, what it read, where it is on record and whether a witness holds it; `L` opens its log lines), its logs (what its flow wrote with `console.log`, a line each, the newest picked as they come: `w` shows warnings and louder, then errors, `u` the picked line's run's lines up to its end, then its own, `F` pauses, enter steps through the run; [`holon logs`](#holon-logs) reads the same), its history, state (a collection a page of 100 at a time, `]` and `[`; `i` one item's history) and access (enter on a secret sets it: a value typed as dots, a `HOLON_SECRET_…` name the server reads, or a Vault field; `R` rolls it back to an earlier version, after a dry run), its settings (a limit lowered at once, raising one takes a new version; keep running when something it requires is revoked; whether agents may propose versions, and deploy them at once; its sessions, a stopped flow run again from one's state; removing it once stopped, its name typed, and its keys forgotten if asked), and its graph; its status says what it holds in memory and on disk, and how its feeds, queues and channels are; `g`, `p`, `x` run, pause or stop it |
@@ -650,20 +650,29 @@ holon secret history <slug> <name>
 holon secret set <slug> <name> [--from env:HOLON_SECRET_X | --from vault:PATH#FIELD]
 holon secret rollback <slug> <name> --to VERSION [--dry-run]
 holon secret remove <slug> <name>
+holon secret remove <slug> <name> --data DIR [--root-key SOURCE]
 holon secret bind <name> [--from SOURCE] [--to HOST,…]
 holon secret cap <name> --to HOST,… | --anywhere
 holon secret bound
 holon secret unbind <name>
+holon secret unbind <name> --data DIR [--root-key SOURCE]
 holon secret env
 ```
 
 A deployment's secrets, as its deploy settings show them: `list`, the ones it reads and the
 version, source and age of each one set; `history`, one secret's kept versions and what was done
-to it, by whom. Never a value. `set` makes a new version: its value piped in (`… | holon secret
+to it, by whom. To whoever views the host, `history` also says how many lines of the secrets' change history
+can't be read: which secret such a line is about can't be told, so only their number is
+given. Never a value. `set` makes a new version: its value piped in (`… | holon secret
 set shop api_key`; typed at a terminal, it is refused, since it would show as typed, and it is
 never an argument, which the shell's history would keep), or read by the server from its
 environment or a vault. `rollback` makes a kept version current again, as a new one; `--dry-run`
-names the two values by their fingerprints. `remove` forgets every version. `env`: the
+names the two values by their fingerprints. `remove` forgets every version. With `--data DIR`, and the server stopped, `remove` (`unbind` for one of the server's own)
+takes out what of a secret doesn't open, as a refused start lists it, and keeps every part
+that does: if its current value doesn't open, every version goes and it must be set again;
+otherwise only the older versions and records that don't. It prints what went and what is
+kept, opens no value, and notes it in the secrets' change history. Give `--root-key` as the
+server is started with it. `env`: the
 `HOLON_SECRET_*` names the server can read. Admins set, roll back and remove. A run waiting as a
 secret is `set` sends again, with the new value, the requests before its wait that held a value
 computed from the secret (a signature, a Basic credential), when it goes on; those that held it as
@@ -708,6 +717,10 @@ What was done on the server, newest first, and by whom: saves, deploys, runs, pa
 grants, deletes, bindings, sweeps, people and tokens. The newest 50; `--last` up to 500. Each
 holds the flows its reader may view; the server's warnings, each in a few fixed words, never where
 or why, are shown only to whoever may view the host (the whole of each is in `holon host`).
+A line of the list that can't be read is shown where it is, to whoever may view every flow,
+as "(this line can't be read: it was written under a key this key file doesn't have)" or
+"(this line can't be read: it was changed, or wasn't written by this server)"; it
+counts toward the 50.
 
 ## People and sign-in
 

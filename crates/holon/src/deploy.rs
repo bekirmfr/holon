@@ -772,7 +772,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if carried.is_none()
             && let Some(head) = state_head_for(deployments_path, &body.slug)
             && let Err(e) = std::fs::remove_file(&head)
-            && e.kind() != std::io::ErrorKind::NotFound
+            && !holon_host::no_file_at(&head, &e)
         {
             eprintln!("holon: {}: a state head left at {} can't be cleared: {e}", body.slug, head.display());
             return err(500, format!("a state file left under the name {:?} couldn't be cleared, so it isn't deployed", body.slug));
@@ -1468,7 +1468,7 @@ fn tag_holders<'a>(state: &AppState, tags: impl IntoIterator<Item = &'a String>)
 /// versions and audit events; `POST …/<name>/rollback` (`{"version": n}`) makes an older version
 /// current again, as a new one; with `"dry_run": true` it changes nothing and says what it would.
 /// A slug may have secrets before it is first deployed.
-/// `by`: who asked (access.rs), named in the audit.
+/// `who`: who asked (access.rs), named in the audit.
 pub(crate) fn handle_secrets(
     secrets: &SecretStore,
     deployments: &Mutex<BTreeMap<String, Deployment>>,
@@ -1476,12 +1476,12 @@ pub(crate) fn handle_secrets(
     name: Option<&str>,
     method: &str,
     request: &Request,
-    by: Option<&str>,
+    who: &crate::access::Caller,
 ) -> Response {
     if !is_valid_slug(slug) {
         return err(400, "slug must be non-empty ASCII alphanumeric, '-', or '_' only");
     }
-    secrets_of(secrets, deployments, slug, name, method, request, by)
+    secrets_of(secrets, deployments, slug, name, method, request, who)
 }
 
 /// The server's own secrets, for an admin (`/admin/secrets…`, auth.rs), as a deployment's are
@@ -1489,8 +1489,8 @@ pub(crate) fn handle_secrets(
 /// with where each may go; `POST /admin/secrets/<name>` sets one (`"to": ["api.stripe.com"]`
 /// beside its value or source says where it may go too); `POST …/<name>/cap` (`{"to": [...]}`,
 /// or `null` for wherever its flows' approvals show) changes only that; `DELETE` removes it.
-pub(crate) fn handle_server_secrets(secrets: &SecretStore, deployments: &Mutex<BTreeMap<String, Deployment>>, name: Option<&str>, method: &str, request: &Request, by: Option<&str>) -> Response {
-    secrets_of(secrets, deployments, crate::secrets::SERVER, name, method, request, by)
+pub(crate) fn handle_server_secrets(secrets: &SecretStore, deployments: &Mutex<BTreeMap<String, Deployment>>, name: Option<&str>, method: &str, request: &Request, who: &crate::access::Caller) -> Response {
+    secrets_of(secrets, deployments, crate::secrets::SERVER, name, method, request, who)
 }
 
 fn secrets_of(
@@ -1500,8 +1500,9 @@ fn secrets_of(
     name: Option<&str>,
     method: &str,
     request: &Request,
-    by: Option<&str>,
+    who: &crate::access::Caller,
 ) -> Response {
+    let (by, sees_host) = (who.name.as_deref(), crate::can::sees_data(who));
     // Each change goes on the deployment's timeline: its name, version and source, never a value.
     let note = |name: &str, what: String| {
         crate::events::note(deployments, slug, "secret", what, by, crate::events::Detail { name: Some(name.to_string()), ..Default::default() })
@@ -1515,7 +1516,15 @@ fn secrets_of(
     match (method, name, action) {
         ("GET", None, None) => Response::json(&serde_json::json!({ "names": secrets.names(slug), "secrets": secrets.list(slug) })),
         ("GET", Some(name), None) => match secrets.history(slug, name) {
-            Some((versions, events)) => Response::json(&serde_json::json!({ "name": name, "versions": versions, "events": events })),
+            // How many lines of the whole history can't be read: to whoever views the host, as
+            // which secret each is about can't be told.
+            Some((versions, events, unreadable)) => {
+                let mut said = serde_json::json!({ "name": name, "versions": versions, "events": events });
+                if sees_host && unreadable > 0 {
+                    said["unreadable"] = unreadable.into();
+                }
+                Response::json(&said)
+            }
             None => err(404, format!("{slug:?} has no secret {name:?}")),
         },
         ("POST", Some(name), Some("rollback")) => {

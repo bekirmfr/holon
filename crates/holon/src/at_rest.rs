@@ -216,18 +216,41 @@ pub(crate) mod disk {
         crate::failing::Failed::of_file(crate::failing::FILE_UNREAD, path, e)
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// The most bytes one read of a whole file on this thread brought into memory: what a
+        /// test holds a reader that must stream to (`largest_whole_read`).
+        static LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The most bytes one read of a whole file through here brought into memory on this thread
+    /// since the last ask, and none from now.
+    #[cfg(test)]
+    pub(crate) fn largest_whole_read() -> usize {
+        LARGEST.with(|l| l.replace(0))
+    }
+
+    /// What a whole file read brought in, noted for [`largest_whole_read`].
+    fn whole<T: AsRef<[u8]>>(read: std::io::Result<T>) -> std::io::Result<T> {
+        #[cfg(test)]
+        if let Ok(bytes) = &read {
+            LARGEST.with(|l| l.set(l.get().max(bytes.as_ref().len())));
+        }
+        read
+    }
+
     /// `std::fs::read`, asking first.
     #[cfg_attr(test, track_caller)]
     pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
         let path = path.as_ref();
-        super::data_folder(Some(path)).and_then(|()| std::fs::read(path)).map_err(|e| unread(path, e))
+        whole(super::data_folder(Some(path)).and_then(|()| std::fs::read(path))).map_err(|e| unread(path, e))
     }
 
     /// `std::fs::read_to_string`, asking first.
     #[cfg_attr(test, track_caller)]
     pub(crate) fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
         let path = path.as_ref();
-        super::data_folder(Some(path)).and_then(|()| std::fs::read_to_string(path)).map_err(|e| unread(path, e))
+        whole(super::data_folder(Some(path)).and_then(|()| std::fs::read_to_string(path))).map_err(|e| unread(path, e))
     }
 
     /// `std::fs::File::open`, asking first.
@@ -310,9 +333,21 @@ impl Unreadable {
     }
 }
 
-/// Whether `e` (a [`LineSeal::open_file`]'s) is [`Unreadable::key_missing`].
+/// Whether `e` is, or was caused by (its sources, as far as they go), a
+/// [`LineSeal::open_file`]'s [`Unreadable::key_missing`]: a file opened now, or one that didn't
+/// open earlier and is why this failed (a pack of the store's, read once as the store opens).
 pub(crate) fn key_missing_in(e: &std::io::Error) -> bool {
-    e.get_ref().and_then(|i| i.downcast_ref::<Unreadable>()).is_some_and(Unreadable::key_missing)
+    let mut at: Option<&(dyn std::error::Error + 'static)> = e.get_ref().map(|inner| inner as _);
+    while let Some(e) = at {
+        if let Some(unreadable) = e.downcast_ref::<Unreadable>() {
+            return unreadable.key_missing();
+        }
+        at = match e.downcast_ref::<std::io::Error>() {
+            Some(io) => io.get_ref().map(|inner| inner as _),
+            None => e.source(),
+        };
+    }
+    false
 }
 
 /// What whoever made keys.json be written (a rotation, a forget, a scope made) is told when it
@@ -345,7 +380,7 @@ pub(crate) fn read_seen<T: serde::de::DeserializeOwned>(path: &Path, scope: &str
     let here = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let bytes = match disk::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(None),
         // disk's error: why, for the admin, is the Failed's it holds, which says where already.
         Err(e) => return Err(unseen(false, crate::failing::Failed::in_io(&e).map_or_else(|| here(&e), |f| f.for_the_admin().to_string()))),
     };
@@ -467,12 +502,20 @@ pub(crate) struct Keyring {
     /// Opened only to read (`holon verify`, `holon key export`): nothing is written, not even a
     /// rotation cut short finished ([`Keyring::open_to_read`]).
     read_only: bool,
-    /// Made by this open, its root with it: the server says where that root is kept.
+    /// Made by this open (the tests ask; a start says a new root by what its settle kept).
+    #[cfg_attr(not(test), allow(dead_code))]
     made: bool,
     /// The backup folder `keys.json` was last copied to ([`Keyring::keep_copy_in`]): each write
     /// of `keys.json` after is copied there in the same step, so the copy never opens what a
     /// forget or a root rotation has just put out of reach (release audit R5).
     backup: Mutex<Option<PathBuf>>,
+    /// Whether a root rotation cut short was finished as this opened, or this keyring was made,
+    /// and `keys.json` isn't written yet ([`Keyring::settle`]).
+    unsettled: std::sync::atomic::AtomicBool,
+    /// A root made with this keyring and not kept yet, with where it is to be kept: kept before
+    /// `keys.json` is first written ([`Keyring::persist`]), so nothing is sealed under a key whose
+    /// root isn't kept.
+    root_to_keep: Mutex<Option<(KeySource, Key)>>,
 }
 
 fn now_ms() -> u64 {
@@ -557,7 +600,7 @@ fn root_check(root: &Key) -> String {
 fn opens_under(path: &Path, check: &str) -> bool {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<KeysFile>(&bytes).map_or(true, |f| f.root_check == check || f.next.is_some_and(|n| n.root_check == check)),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Err(e) => !holon_host::no_file_at(path, &e),
     }
 }
 
@@ -641,7 +684,59 @@ impl Keyring {
     /// and starting anew would make them unreadable for good. A root that's missing or not the
     /// one the file was made under refuses too, and nothing is written.
     pub(crate) fn open(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
+        let keyring = Keyring::open_held(path, root_arg, sealed)?;
+        keyring.settle()?;
+        Ok(keyring)
+    }
+
+    /// [`Keyring::open`] with what it would write for a `keys.json` that is there held back: a
+    /// root rotation cut short is finished in memory only, a keyring made where there is none is
+    /// made in memory only (its root not kept yet, `keys.json` not written), and this keys file
+    /// isn't listed beside its root, until [`Keyring::settle`]. A start opens its keys so: what it
+    /// reads next may refuse it, and it has then written nothing (persist.rs `keys_at`). Nothing
+    /// is sealed before: the first write of `keys.json` keeps the root first.
+    pub(crate) fn open_held(path: &Path, root_arg: Option<&str>, sealed: &[&Path]) -> Result<Keyring, String> {
         Keyring::open_as(path, root_arg, sealed, false)
+    }
+
+    /// What [`Keyring::open_held`] held back, done: a keyring made here written (its root kept,
+    /// then `keys.json`), or a root rotation cut short written as it was finished; and this keys
+    /// file listed beside its root.
+    /// Refused before anything is written (a start's whole refusal, [`Unread::whole`]) when the
+    /// root to keep finds another there now ([`Keyring::root_kept_meanwhile`]). What it wrote is
+    /// said, and, where a write failed, which and why with what it wrote before it: what a start
+    /// that ends there tells (main.rs `late_write_failed`).
+    pub(crate) fn settle(&self) -> Result<Settled, Unsettled> {
+        let mut wrote = Settled::default();
+        if self.read_only {
+            return Ok(wrote);
+        }
+        if self.unsettled.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.root_kept_meanwhile().map_err(Unsettled::Refused)?;
+            let Some(path) = &self.path else {
+                self.persist(&self.inner.read().unwrap().file).map_err(|e| Unsettled::Refused(e.into()))?;
+                self.register();
+                return Ok(wrote);
+            };
+            // The root this keyring was made with kept first, once: nothing is written under it
+            // before.
+            {
+                let mut to_keep = self.root_to_keep.lock().unwrap();
+                if let Some((source, root)) = to_keep.as_ref() {
+                    if let Err(why) = source.keep_why(root) {
+                        return Err(Unsettled::Unwritten { what: format!("keep the new root key {}", Settled::place(source)), why, root: true, wrote });
+                    }
+                    wrote.root = Some(source.clone());
+                    *to_keep = None;
+                }
+            }
+            if let Err(why) = self.write_keys_file(path, &self.inner.read().unwrap().file) {
+                return Err(Unsettled::Unwritten { what: format!("write the key file at {}", path.display()), why, root: false, wrote });
+            }
+            wrote.keys = Some(path.clone());
+        }
+        self.register();
+        Ok(wrote)
     }
 
     /// The keyring at `path` opened to read only, as [`Keyring::open`] but writing nothing: none
@@ -652,35 +747,45 @@ impl Keyring {
         Keyring::open_as(path, root_arg, &[], true)
     }
 
+    /// Why no `keys.json` may be made at `path`, where there is none: one of `sealed` is there,
+    /// kept under keys this folder no longer has, or written before encryption at rest. It only
+    /// looks: a start asks it before it takes the folder's lock (which makes a file), so that
+    /// one refused for it has changed nothing, and [`Keyring::open`] asks it again.
+    pub(crate) fn none_to_make(path: &Path, sealed: &[&Path]) -> Result<(), String> {
+        if path.exists() {
+            return Ok(());
+        }
+        let Some(there) = sealed.iter().find(|p| holds_a_file(p)) else { return Ok(()) };
+        Err(match sealed.iter().find(|p| written_in_clear(p)) {
+            // Nothing to restore: no keys.json was ever made for it.
+            Some(clear) => format!(
+                "{} is written in clear: a release from before the server sealed its data (0.1.0-rc.35 or earlier) made this \
+                 folder, and this one reads none of it, nor converts it (holon migrate doesn't either). Keep running that \
+                 release on it; or move the folder aside and start over, which leaves its accounts, secrets, state and runs \
+                 behind (what that release kept in the OS key store, holon / secrets-key-<id>, can then be removed)",
+                clear.display()
+            ),
+            None => format!(
+                "{} is missing, and {} is there, sealed under its keys: nothing in the folder opens without it. Restore the \
+                 keys.json that goes with this folder (a backup folder keeps a copy, holon-archive-keys.json); moving the \
+                 folder aside to start over leaves everything in it behind",
+                path.display(),
+                there.display()
+            ),
+        })
+    }
+
     fn open_as(path: &Path, root_arg: Option<&str>, sealed: &[&Path], read_only: bool) -> Result<Keyring, String> {
         let file: Option<KeysFile> = match std::fs::read(path) {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| format!("{} is not a keys file: {e}", path.display()))?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if holon_host::no_file_at(path, &e) => None,
             Err(e) => return Err(format!("could not read {}: {e}", path.display())),
         };
         let Some(file) = file else {
             if read_only {
                 return Err(format!("{} isn't there: this folder has no keys to read with", path.display()));
             }
-            if let Some(there) = sealed.iter().find(|p| p.exists()) {
-                return Err(match sealed.iter().find(|p| written_in_clear(p)) {
-                    // Nothing to restore: no keys.json was ever made for it.
-                    Some(clear) => format!(
-                        "{} is written in clear: a release from before the server sealed its data (0.1.0-rc.35 or earlier) made this \
-                         folder, and this one reads none of it, nor converts it (holon migrate doesn't either). Keep running that \
-                         release on it; or move the folder aside and start over, which leaves its accounts, secrets, state and runs \
-                         behind (what that release kept in the OS key store, holon / secrets-key-<id>, can then be removed)",
-                        clear.display()
-                    ),
-                    None => format!(
-                        "{} is missing, and {} is there, sealed under its keys: nothing in the folder opens without it. Restore the \
-                         keys.json that goes with this folder (a backup folder keeps a copy, holon-archive-keys.json); moving the \
-                         folder aside to start over leaves everything in it behind",
-                        path.display(),
-                        there.display()
-                    ),
-                });
-            }
+            Keyring::none_to_make(path, sealed)?;
             return Keyring::create(path, root_arg);
         };
         if file.format != KEYS_FORMAT || file.aead != AEAD {
@@ -723,13 +828,9 @@ impl Keyring {
             read_only,
             made: false,
             backup: Mutex::new(None),
+            unsettled: std::sync::atomic::AtomicBool::new(cut_short && !read_only),
+            root_to_keep: Mutex::new(None),
         };
-        if cut_short && !read_only {
-            keyring.persist(&keyring.inner.read().unwrap().file)?;
-        }
-        if !read_only {
-            keyring.register();
-        }
         Ok(keyring)
     }
 
@@ -744,21 +845,28 @@ impl Keyring {
         Ok(derive(context, &data))
     }
 
-    /// A new keyring at `path`: a random id, the root read where it is kept (made there if there
-    /// is none), and the server's three scopes.
+    /// A new keyring at `path`: a random id, the root read where it is kept (made if there is
+    /// none), and the server's three scopes. Nothing written yet: its root kept, `keys.json`
+    /// written and listed beside the root by [`Keyring::settle`], in that order, so a start
+    /// refused after it has made none of them. A root to be kept where none can be (an
+    /// environment variable not set) is refused at once.
     fn create(path: &Path, root_arg: Option<&str>) -> Result<Keyring, String> {
         let mut id = [0u8; 8];
         getrandom::fill(&mut id).expect("the OS random source failed");
         let key_id = holon_core::hex(id);
         let source = KeySource::parse(root_arg, &key_id)?;
-        let root = match source.read()? {
-            Some(root) => root,
-            None => source.create()?,
+        let (root, made) = match source.read()? {
+            Some(root) => (root, false),
+            // Asked to keep nothing, it says what an environment variable needs.
+            None if matches!(source, KeySource::Env(_)) => return Err(source.create().err().unwrap_or_default()),
+            None => (new_key(), true),
         };
-        let mut keyring = Keyring::fresh(&root, key_id, Some(path.to_path_buf()), Some(source), None);
-        keyring.persist(&keyring.inner.read().unwrap().file)?;
+        let mut keyring = Keyring::fresh(&root, key_id, Some(path.to_path_buf()), Some(source.clone()), None);
         keyring.made = true;
-        keyring.register();
+        keyring.unsettled = std::sync::atomic::AtomicBool::new(true);
+        if made {
+            keyring.root_to_keep = Mutex::new(Some((source, root)));
+        }
         Ok(keyring)
     }
 
@@ -783,7 +891,7 @@ impl Keyring {
         }
         let names = derive(NAMES_CONTEXT, derived[NAMES].as_slice());
         let prints = derive(PRINTS_CONTEXT, derived[SECRETS].as_slice());
-        Keyring { path, inner: RwLock::new(Inner { file, open, source, memory_root }), names, prints, read_only: false, made: false, backup: Mutex::new(None) }
+        Keyring { path, inner: RwLock::new(Inner { file, open, source, memory_root }), names, prints, read_only: false, made: false, backup: Mutex::new(None), unsettled: std::sync::atomic::AtomicBool::new(false), root_to_keep: Mutex::new(None) }
     }
 
     /// A new data key for `scope` at `version`, and it wrapped under `root`.
@@ -834,14 +942,50 @@ impl Keyring {
         if self.read_only {
             return Err(format!("{} was opened to read only, and isn't written", path.display()));
         }
+        // The root this keyring was made with kept first, once: nothing is written under it before.
+        // Its place read again just before ([`Keyring::root_kept_meanwhile`], by `settle`).
+        {
+            let mut to_keep = self.root_to_keep.lock().unwrap();
+            if let Some((source, root)) = to_keep.as_ref() {
+                source.keep(root)?;
+                *to_keep = None;
+            }
+        }
+        self.write_keys_file(path, file).map_err(|why| unwritten(format!("{}: {why}", path.display())))
+    }
+
+    /// `keys.json` written at `path`, owner-only, and the backup's copy after it; its error the
+    /// reason alone.
+    fn write_keys_file(&self, path: &Path, file: &KeysFile) -> Result<(), String> {
         faults::write("keys.json")?;
         let bytes = serde_json::to_vec_pretty(file).map_err(|e| e.to_string())?;
-        data_folder(Some(path)).and_then(|()| crate::sealing::write_private(path, &bytes)).map_err(|e| unwritten(format!("{}: {e}", path.display())))?;
+        data_folder(Some(path)).and_then(|()| crate::sealing::write_private(path, &bytes)).map_err(|e| e.to_string())?;
         // The backup's copy follows at once. Left to the archiver's next look, for a second or
         // so after a forget the copy still opened the forgotten deployment's archives with the
         // old root. One that can't be written is the archiver's to retry and to say.
         if let Some(dir) = self.backup.lock().unwrap().as_ref() {
             let _ = faults::write("the backup's copy of keys.json").and_then(|()| crate::sealing::write_private(&dir.join(BACKUP_KEYS), &bytes).map_err(|e| e.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Refused, a start's whole refusal, when the root this keyring made is to be kept in a place
+    /// that holds another now: another server, started at the same time with the same root's
+    /// place that held none, kept the one it made since this keyring found it empty. Kept over
+    /// it, the folder that server made would open no more. Read just before the keep: the window
+    /// between them is short, not closed (nothing locks a root's place). The place is said as a
+    /// path where it is a file, else as the store it is.
+    fn root_kept_meanwhile(&self) -> Result<(), Unread> {
+        let to_keep = self.root_to_keep.lock().unwrap();
+        let Some((source, root)) = to_keep.as_ref() else { return Ok(()) };
+        if source.read()?.is_some_and(|there| root_check(&there) != root_check(root)) {
+            let place = match source {
+                KeySource::File(path) => path.display().to_string(),
+                other => other.to_string(),
+            };
+            return Err(Unread::whole(format!(
+                "The server did not start: another server, started at the same moment with the same --root-key, has just put its root key in {place}. Nothing was written. Start this server again: it will use that root key."
+            )));
         }
         Ok(())
     }
@@ -869,8 +1013,9 @@ impl Keyring {
         self.inner.read().unwrap().source.clone()
     }
 
-    /// Whether this open made the keyring, and its root with it: the server then says where
-    /// that root is kept, and that it is backed up apart from the data folder.
+    /// Whether this open made the keyring (a start says a new root by what its settle kept:
+    /// [`Settled`]).
+    #[cfg(test)]
     pub(crate) fn made(&self) -> bool {
         self.made
     }
@@ -1411,10 +1556,18 @@ fn promote(file: &mut KeysFile, next: Staged) {
 /// `bytes` sealed under `scope` for `role` and written to `path` atomically, owner-only. Its
 /// error says only [`crate::failing::FILE_UNWRITTEN`]: where and why go to stderr (audit R87).
 pub(crate) fn write_private(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> std::io::Result<()> {
-    data_folder(Some(path))
-        .and_then(|()| keys.seal_file(scope, role, bytes).map_err(std::io::Error::other))
-        .and_then(|sealed| crate::sealing::write_private(path, &sealed))
-        .map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+    data_folder(Some(path)).and_then(|()| seal_and_write(keys, path, scope, role, bytes)).map_err(|e| crate::failing::Failed::of_file(crate::failing::FILE_UNWRITTEN, path, e))
+}
+
+/// [`write_private`], its error the system's reason alone, and nothing on stderr: for what only
+/// the person starting the server reads, which says the place itself (the host key, written as
+/// a start ends: main.rs `late_write_failed`). Never for an answer: the reason can name a path.
+pub(crate) fn write_private_why(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> Result<(), String> {
+    data_folder(Some(path)).and_then(|()| seal_and_write(keys, path, scope, role, bytes)).map_err(|e| e.to_string())
+}
+
+fn seal_and_write(keys: &Keyring, path: &Path, scope: &str, role: &str, bytes: &[u8]) -> std::io::Result<()> {
+    keys.seal_file(scope, role, bytes).map_err(std::io::Error::other).and_then(|sealed| crate::sealing::write_private(path, &sealed))
 }
 
 /// What `fill` writes, sealed in pieces under `scope` for `role` as it is written ([`Pieces`],
@@ -1664,16 +1817,173 @@ fn unreadable_of(e: std::io::Error) -> Unreadable {
     e.get_ref().and_then(|inner| inner.downcast_ref::<Unreadable>()).cloned().unwrap_or_else(|| Unreadable::Damaged(format!("it can't be read: {e}")))
 }
 
+/// Why a file or a value of the server's wasn't read: what whoever asked is told, and its kind,
+/// for what decides what a person does about it (put back the key file, never move the file
+/// away): never read back out of the words.
+/// What [`Keyring::settle`] wrote: the new root it kept, where; the key file.
+#[derive(Debug, Default)]
+pub(crate) struct Settled {
+    pub(crate) root: Option<KeySource>,
+    pub(crate) keys: Option<PathBuf>,
+}
+
+impl Settled {
+    /// Where a root is kept, as a start says it: "at" a file's path, else "in" the store it is.
+    pub(crate) fn place(source: &KeySource) -> String {
+        match source {
+            KeySource::File(path) => format!("at {}", path.display()),
+            other => format!("in {other}"),
+        }
+    }
+}
+
+/// Why [`Keyring::settle`] didn't: refused for what it read again, before any write; or a write
+/// that failed (`what` it was doing, the place in it, `why`, the system's reason; `root`, whether
+/// it was the root's), after what `wrote` holds.
+#[derive(Debug)]
+pub(crate) enum Unsettled {
+    Refused(Unread),
+    Unwritten { what: String, why: String, root: bool, wrote: Settled },
+}
+
+impl From<Unsettled> for String {
+    fn from(e: Unsettled) -> String {
+        match e {
+            Unsettled::Refused(e) => e.into(),
+            Unsettled::Unwritten { what, why, .. } => format!("couldn't {what}: {why}"),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Unread {
+    pub(crate) said: String,
+    /// Whether it is under a key the keys don't have: the file whole, or, for a file that opened
+    /// with secrets in it that don't ([`Unread::secrets`]), every one of those.
+    pub(crate) key_missing: bool,
+    /// The file that didn't open, and the role it is sealed for: which of the server's own it
+    /// is ([`OWN_FILES`]). None for what isn't a file read here (a value of the store's).
+    pub(crate) file: Option<(String, PathBuf)>,
+    /// Whether `said` is a start's whole refusal, what to do about it included
+    /// ([`Unread::whole`]): nothing is said after it.
+    pub(crate) whole: bool,
+    /// The secrets inside `file` something of which didn't open, when the file did: never
+    /// anything of what it holds. Boxed: every read of the server's own files returns this, and
+    /// it is seldom there.
+    pub(crate) secrets: Option<Box<Failing>>,
+}
+
+/// The secrets something of which didn't open ([`Unread::secrets`]): every one, each once.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Failing {
+    pub(crate) parts: Vec<Part>,
+}
+
+/// What of a secret didn't open ([`Failing`]): the secret, by its owner (a flow's name, or the
+/// server's `*`) and its name; whether it was one of its values, else a record kept for checking
+/// runs against one (a salt); and whether it is under a key the key file doesn't have, else
+/// under one it has that doesn't open it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Part {
+    pub(crate) owner: String,
+    pub(crate) name: String,
+    pub(crate) value: bool,
+    pub(crate) key_missing: bool,
+}
+
+/// Each file of the server's own that a start reads (not one deployment's), by the role it (or
+/// each line of it) is sealed for, and what a person calls it: the one place its name is written. A start one of
+/// these ends, whole under a key the key file doesn't have, says so by that name
+/// ([`Unread::under_a_key_missing`], `persist::refused_start`).
+pub(crate) const OWN_FILES: &[(&str, &str)] = &[
+    (role::DEPLOYMENTS, "the list of flows"),
+    (role::FLOWS, "the saved flows"),
+    (role::FLOW_PROPOSALS, "the flow proposals"),
+    (role::SECRETS, "the secrets file"),
+    (role::FOLDERS, "the folders file"),
+    (role::DATABASES, "the databases file"),
+    (role::MAILS, "the mailboxes file"),
+    (role::FEEDS, "the feeds file"),
+    (role::QUEUES, "the queues file"),
+    (crate::durable::HOST_KEY_ROLE, "the host key"),
+    (role::ACCOUNTS, "the accounts file"),
+    (role::ACCESS, "the access file"),
+    (role::ACCESS_HISTORY, "the access history"),
+    (role::ACCESS_PROPOSALS, "the access proposals"),
+];
+
+impl Unread {
+    /// The same, said of `what` ("the accounts file"): its kind and its file kept.
+    pub(crate) fn about(self, what: &str) -> Unread {
+        Unread { said: format!("{what} {}", self.said), ..self }
+    }
+
+    /// A start's whole refusal: what happened and what to do, with nothing to add.
+    pub(crate) fn whole(said: String) -> Unread {
+        Unread { whole: true, ..said.into() }
+    }
+
+    /// If a file didn't open for being under a key the keys don't have: what a person calls it,
+    /// and where it is.
+    pub(crate) fn under_a_key_missing(&self) -> Option<(&'static str, &Path)> {
+        self.in_file().filter(|_| self.key_missing)
+    }
+
+    /// The file that didn't open, or something of a secret in which didn't
+    /// ([`Unread::secrets`]): what a person calls it, and where it is.
+    pub(crate) fn in_file(&self) -> Option<(&'static str, &Path)> {
+        let (role, path) = self.file.as_ref()?;
+        Some((OWN_FILES.iter().find(|(r, _)| r == role).map_or("one of the server's files", |(_, name)| name), path))
+    }
+}
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl From<Unread> for String {
+    fn from(e: Unread) -> String {
+        e.said
+    }
+}
+
+impl From<String> for Unread {
+    fn from(said: String) -> Unread {
+        Unread { said, key_missing: false, file: None, whole: false, secrets: None }
+    }
+}
+
+impl From<&str> for Unread {
+    fn from(said: &str) -> Unread {
+        said.to_string().into()
+    }
+}
+
 /// The file at `path`, sealed for `role`, opened: `Ok(None)` if there is none. A file that
 /// doesn't open says why in holon's own words ([`Unreadable`]: not sealed, sealed for another
 /// role, its key gone), never where: the path goes to stderr (audit R87).
-pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+/// It says which kind of failure it was ([`Unread`]), beside the words.
+pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
     match disk::read(path) {
-        Ok(bytes) => keys.open_file(role, &bytes).map(Some).map_err(|e| crate::failing::Failed::reason(format!("{}: {e}", crate::failing::FILE_UNREAD), format!("{}: {e}", path.display())).said()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(bytes) => keys.open_file(role, &bytes).map(Some).map_err(|e| Unread {
+            said: crate::failing::Failed::reason(format!("{}: {e}", crate::failing::FILE_UNREAD), format!("{}: {e}", path.display())).said(),
+            key_missing: e.key_missing(),
+            file: Some((role.to_string(), path.to_path_buf())),
+            whole: false,
+            secrets: None,
+        }),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(None),
         // disk's error, where and why on stderr already.
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.to_string().into()),
     }
+}
+
+/// Whether a store's error is for a value or a unit whole under a key the keys don't have (the
+/// kind [`StoreKeys`]'s `failed` kept: what whoever asked is told says nothing of it).
+pub(crate) fn key_missing_in_store(e: &holon_host::StoreError) -> bool {
+    matches!(e, holon_host::StoreError::Io(io) if crate::failing::Failed::in_io(io).is_some_and(crate::failing::Failed::for_a_key_missing))
 }
 
 /// The server's keyring, for what every store writes: set once, at startup, by `install`, before
@@ -1751,7 +2061,9 @@ impl holon_host::AtRest for StoreKeys {
     }
     fn open(&self, role: &'static str, sealed: &[u8]) -> std::io::Result<Vec<u8>> {
         // The store hands its bytes on (a unit decoded, a value to a run): not kept zeroized.
-        self.0.open_file(role, sealed).map(|mut plain| std::mem::take(&mut *plain)).map_err(|e| std::io::Error::other(e.to_string()))
+        // The reason is kept inside, the same words: the store's `failed` tells whoever asked only
+        // that the store failed, and keeps whether a key is missing as a kind ([`key_missing_in`]).
+        self.0.open_file(role, sealed).map(|mut plain| std::mem::take(&mut *plain)).map_err(std::io::Error::other)
     }
     fn name(&self, hash: &holon_core::Hash) -> String {
         self.0.name(hash)
@@ -1850,11 +2162,48 @@ fn export_role(scope: &str) -> Result<String, String> {
     Ok(role::export(slug))
 }
 
-/// Whether the file at `path` is a table written in clear, as releases before the server sealed
-/// its data (0.1.0-rc.35 and earlier) wrote them: there, not empty, and not sealed. A folder
-/// is a log folder, not a table.
+/// Whether there is a file that holds something at `path`, or anywhere in the folder there: an
+/// empty folder, or an empty file, holds nothing kept under a key (nothing sealed is empty).
+/// What can't be listed or read, and a link, count as holding something.
+fn holds_a_file(path: &Path) -> bool {
+    walk(path, &|_, len| len > 0, true)
+}
+
+/// Whether `is(file, its length)` holds of the file at `path`, or of one anywhere in the folder
+/// there. `path` itself is followed if it is a link (or a junction): it is where the admin said
+/// the file or folder is, and a link to nothing is nothing there. A link inside is not followed,
+/// so no walk goes round: it, a folder that can't be listed and an entry that can't be read
+/// each count as `unknown` says. Nothing there: false.
+fn walk(path: &Path, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
+    walk_from(path, std::fs::metadata(path), is, unknown)
+}
+
+fn walk_from(path: &Path, meta: std::io::Result<std::fs::Metadata>, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
+    let meta = match meta {
+        Ok(meta) => meta,
+        Err(e) if holon_host::no_file_at(path, &e) => return false,
+        Err(_) => return unknown,
+    };
+    if meta.file_type().is_symlink() {
+        return unknown;
+    }
+    if !meta.is_dir() {
+        return is(path, meta.len());
+    }
+    match disk::read_dir(path) {
+        Ok(entries) => entries.into_iter().any(|entry| entry.map_or(unknown, |entry| walk_from(&entry.path(), std::fs::symlink_metadata(entry.path()), is, unknown))),
+        Err(_) => unknown,
+    }
+}
+
+/// Whether the file at `path` is written in clear, as releases before the server sealed its data
+/// (0.1.0-rc.35 and earlier) wrote their tables: there, not empty, and not sealed, neither whole
+/// or in pieces nor a line at a time (the access history starts with a sealed line), nor a pack
+/// of the store's (many values, each sealed, behind its own header). Or a folder that holds
+/// such a file anywhere in it (a flow's logs). What can't be read isn't taken for one.
 fn written_in_clear(path: &Path) -> bool {
-    path.is_file() && std::fs::read(path).is_ok_and(|b| !b.is_empty() && !is_sealed(&b))
+    let sealed = |b: &[u8]| is_sealed(b) || [LINE.as_bytes(), NUMBERED.as_bytes(), holon_host::packs::MAGIC.as_slice()].iter().any(|start| b.starts_with(start));
+    walk(path, &|file, len| len > 0 && std::fs::read(file).is_ok_and(|b| !sealed(&b)), false)
 }
 
 /// Whether `bytes` are a sealed file, whole or in pieces (§4): what `holon verify` needs keys for.
@@ -1986,7 +2335,7 @@ impl LineSeal {
     pub(crate) fn try_read_lines(&self, path: &Path) -> std::io::Result<Vec<String>> {
         let text = match disk::read_to_string(path) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if holon_host::no_file_at(path, &e) => return Ok(Vec::new()),
             Err(e) => return Err(std::io::Error::new(e.kind(), format!("its file can't be read: {e}"))),
         };
         let mut lines = Vec::new();
@@ -2000,12 +2349,73 @@ impl LineSeal {
         Ok(lines)
     }
 
-    /// `plain` (one line) sealed and appended to the file at `path`, owner-only.
+    /// `plain` (one line) sealed and appended to the file at `path`, owner-only: never joined
+    /// onto a last line cut short (a write that failed before), which is taken off first and
+    /// said on stderr. The file's end is looked at only where this process can't vouch for it
+    /// ([`WHOLE_TAIL`]): the first time it writes to it, and after a write to it that failed.
+    /// One append at a time in this process, whoever calls it ([`WHOLE_TAIL`]'s lock, held from
+    /// the look to the write): a look never cuts a line another append is writing.
     pub(crate) fn append(&self, path: &Path, plain: &str) -> std::io::Result<()> {
         use std::io::Write;
-        data_folder(Some(path))?;
-        let line = self.seal(plain)? + "\n";
-        crate::sealing::append_private(path)?.write_all(line.as_bytes())
+        let mut whole = WHOLE_TAIL.lock().unwrap();
+        #[cfg(test)]
+        let _one = testing::OneAppend::new();
+        let vouched = whole.remove(path);
+        let appended = (|| {
+            data_folder(Some(path))?;
+            let line = self.seal(plain)? + "\n";
+            if !vouched && cut_tail(path)? > 0 {
+                eprintln!("holon: the last line of {} was cut short (a write that failed): it was taken off before the next was written", path.display());
+            }
+            crate::sealing::append_private(path)?.write_all(line.as_bytes())
+        })();
+        match appended {
+            Ok(()) => whole.insert(path.to_path_buf()),
+            Err(_) => whole.remove(path),
+        };
+        appended
+    }
+
+    /// Every whole line of the file at `path` opened, one at a time ([`each_line`]: never the
+    /// whole file held): how many don't open, and how many of those for a key the key file
+    /// doesn't have. A last line with no newline after it is cut short (it was being written when
+    /// the server stopped, or the write failed): it is never counted, only said
+    /// ([`cut_short_line`] takes it off). No file there: nothing that fails.
+    pub(crate) fn check_file(&self, path: &Path) -> std::io::Result<LinesChecked> {
+        let mut checked = LinesChecked::default();
+        each_line(path, |line, whole| {
+            if !whole {
+                checked.cut = true;
+                return Ok(());
+            }
+            checked.lines += 1;
+            if let Err(e) = self.read_bytes(line) {
+                checked.failing += 1;
+                checked.key_missing += usize::from(e.is_some_and(|e| e.key_missing()));
+            }
+            Ok(())
+        })?;
+        Ok(checked)
+    }
+
+    /// Each whole line of the file at `path`, in its order, handed to `f` one at a time
+    /// ([`each_line`]: never the whole file held): opened, or why it can't be (`LineCant`), at
+    /// its place, so a reader says it there. A last line cut short (being written, or left by a
+    /// stop a start takes off) is no line yet: passed over. No file there, or one that can't be
+    /// read: none.
+    pub(crate) fn each_read(&self, path: &Path, mut f: impl FnMut(Result<String, LineCant>)) {
+        let _ = each_line(path, |line, whole| {
+            if whole {
+                f(self.read_bytes(line).map_err(|e| if e.is_some_and(|e| e.key_missing()) { LineCant::KeyMissing } else { LineCant::Changed }));
+            }
+            Ok(())
+        });
+    }
+
+    /// A line's bytes opened: `None` for the error when they aren't text.
+    fn read_bytes(&self, line: &[u8]) -> Result<String, Option<Unreadable>> {
+        let text = std::str::from_utf8(line).map_err(|_| None)?;
+        self.read(text.strip_suffix('\r').unwrap_or(text)).map_err(Some)
     }
 
     /// A whole file of the same scope (a segment), sealed for `role`.
@@ -2018,6 +2428,105 @@ impl LineSeal {
         // The reason kept inside, for [`key_missing_in`].
         self.keys.open_file(role, bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
+}
+
+/// Why a whole line of a file kept a line at a time can't be read ([`LineSeal::each_read`]): it
+/// is sealed under a key the key file doesn't have, or it was changed (or not written by this
+/// server, or isn't text). Shown as its name in an answer.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LineCant {
+    KeyMissing,
+    Changed,
+}
+
+/// What a file kept a line at a time holds ([`LineSeal::check_file`]): how many whole lines,
+/// how many of those don't open, how many of those for a key the key file doesn't have, and
+/// whether its last line is cut short.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct LinesChecked {
+    pub(crate) lines: usize,
+    pub(crate) failing: usize,
+    pub(crate) key_missing: usize,
+    pub(crate) cut: bool,
+}
+
+/// Each line of the file at `path`, read a block at a time, handed to `f` without its newline,
+/// with whether one ended it (a last line without is cut short): the one way a file kept a line
+/// at a time is read through, so no reader holds more of it than a line. No file there: none.
+pub(crate) fn each_line(path: &Path, mut f: impl FnMut(&[u8], bool) -> std::io::Result<()>) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let file = match disk::open(path) {
+        Ok(file) => file,
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        #[cfg(test)]
+        testing::LINES_READ.with(|n| n.set(n.get() + 1));
+        match line.strip_suffix(b"\n") {
+            Some(whole) => f(whole, true)?,
+            None => return f(&line, false),
+        }
+    }
+}
+
+/// The files kept a line at a time whose end this process vouches for: it last wrote to each,
+/// or looked at its end ([`cut_short_line`]), and that went through whole, so its last line ends
+/// in a newline. Only this process writes to them while it runs (a second server on the folder is
+/// refused at its lock, and the offline commands run only with the server stopped), so the end
+/// is looked at once per file per process, and again only after a write that failed
+/// ([`LineSeal::append`]): never on every line written.
+static WHOLE_TAIL: Mutex<std::collections::BTreeSet<PathBuf>> = Mutex::new(std::collections::BTreeSet::new());
+
+/// A last line of the file at `path` with no newline after it (cut short: being written when the
+/// server stopped, or a write that failed) taken off, so the next line written is never joined
+/// onto it: how many bytes went (none when it ends in a newline, or isn't there). Read back from
+/// its end only, a block at a time.
+pub(crate) fn cut_short_line(path: &Path) -> std::io::Result<u64> {
+    data_folder(Some(path))?;
+    let mut whole = WHOLE_TAIL.lock().unwrap();
+    let cut = cut_tail(path)?;
+    whole.insert(path.to_path_buf());
+    Ok(cut)
+}
+
+/// [`cut_short_line`]'s look and cut, [`WHOLE_TAIL`]'s lock held by the caller and the data
+/// folder asked.
+fn cut_tail(path: &Path) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    #[cfg(test)]
+    testing::LOOKS.with(|n| n.set(n.get() + 1));
+    let mut file = match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let len = file.metadata()?.len();
+    let mut end = len;
+    let mut block = [0u8; 4096];
+    while end > 0 {
+        let start = end.saturating_sub(block.len() as u64);
+        let part = &mut block[..(end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(part)?;
+        if let Some(at) = part.iter().rposition(|b| *b == b'\n') {
+            end = start + at as u64 + 1;
+            break;
+        }
+        end = start;
+    }
+    if end < len {
+        file.set_len(end)?;
+        file.sync_all()?;
+    }
+    Ok(len - end)
 }
 
 /// A table of the server's (`scope` server), sealed for `role` and written to `path` atomically,
@@ -2040,7 +2549,7 @@ pub(crate) fn write_sealed_with(path: &Path, scope: &str, role: &str, fill: impl
 
 /// The file at `path` sealed for `role`, opened under the server's keyring: `Ok(None)` if there
 /// is none; an error if it doesn't open (a plain one where a sealed one belongs included).
-pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Unread> {
     read(keys(), path, role)
 }
 
@@ -2049,7 +2558,7 @@ pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Ve
 pub(crate) fn read_sealed_in(path: &Path, scope: &str, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     match disk::read(path) {
         Ok(bytes) => keys().open_file_in(Some(scope), role, &bytes).map(Some).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(None),
         Err(e) => Err(format!("could not read {}: {e}", path.display())),
     }
 }
@@ -2068,6 +2577,52 @@ pub(crate) fn opened(path: impl AsRef<Path>, role: &str) -> String {
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;
+
+    thread_local! {
+        /// How many lines of a file kept a line at a time this thread read ([`each_line`]).
+        pub(crate) static LINES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many lines of a file kept a line at a time this thread read since the last ask.
+    pub(crate) fn lines_read() -> usize {
+        LINES_READ.with(|n| n.replace(0))
+    }
+
+    thread_local! {
+        /// How many times this thread looked at a line file's end ([`cut_tail`]).
+        pub(crate) static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many times this thread looked at a line file's end since the last ask.
+    pub(crate) fn looks() -> usize {
+        LOOKS.with(|n| n.replace(0))
+    }
+
+    static AT_ONCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static MOST_AT_ONCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// One append under way ([`LineSeal::append`]), counted while it lives.
+    pub(crate) struct OneAppend;
+
+    impl OneAppend {
+        pub(crate) fn new() -> OneAppend {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = AT_ONCE.fetch_add(1, SeqCst) + 1;
+            MOST_AT_ONCE.fetch_max(now, SeqCst);
+            OneAppend
+        }
+    }
+
+    impl Drop for OneAppend {
+        fn drop(&mut self) {
+            AT_ONCE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// The most appends under way at once in this process since the last ask.
+    pub(crate) fn most_appends_at_once() -> usize {
+        MOST_AT_ONCE.swap(0, std::sync::atomic::Ordering::SeqCst)
+    }
 
     /// How the line log at `path` is sealed, by its name as the server names it: `<slug>.jsonl` a
     /// run log, `<slug>.events.jsonl` events, `<slug>.console[.n].jsonl` console lines,
@@ -2456,6 +3011,83 @@ mod tests {
         third.rotate_root_until(Some(&KeySource::File(dir.join("third.key"))), false).unwrap();
         check(&Keyring::open(&path, Some(&root_arg(&dir, "new.key")), &[]).unwrap());
         assert!(Keyring::open(&path, Some(&root_arg(&dir, "third.key")), &[]).is_err(), "undone: the new root opens nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** a keyring made where there is none writes nothing until it settles, then its
+    /// root, `keys.json` and the list beside the root, in that order; failing between any two,
+    /// the next start opens the folder: a root kept with no `keys.json` is used again, and a
+    /// `keys.json` with no list beside its root gets the list.
+    ///
+    /// **Why:** a start made a new folder's key file and root at once, before it read what could
+    /// refuse it; held to the settle, it must not leave a folder no start can open.
+    ///
+    /// **Break:** keep the root after `keys.json` is written, in `persist`: the write made to
+    /// fail leaves no root kept.
+    #[test]
+    fn a_new_key_file_written_in_part_is_made_whole_by_the_next_start() {
+        let dir = temp("new-in-part");
+        let path = dir.join("keys.json");
+        let arg = root_arg(&dir, "root.key");
+        let list = dir.join("root.key.keyrings");
+        let held = Keyring::open_held(&path, Some(&arg), &[]).unwrap();
+        assert!(held.made() && !path.exists() && !dir.join("root.key").exists() && !list.exists(), "written before it settled");
+        faults::fail_at(Some(1));
+        let Err(Unsettled::Unwritten { root: false, wrote, .. }) = held.settle() else { panic!("keys.json's write made to fail") };
+        assert!(wrote.root.is_some() && wrote.keys.is_none(), "said: the root kept, the key file not: {wrote:?}");
+        faults::fail_at(None);
+        assert!(dir.join("root.key").exists() && !path.exists(), "the root kept first, then keys.json");
+        let root = std::fs::read(dir.join("root.key")).unwrap();
+        let again = Keyring::open(&path, Some(&arg), &[]).unwrap();
+        assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), root, "the root kept is used again");
+        assert!(path.exists() && list.exists());
+        let table = again.seal_file(SERVER, "table: test", b"kept").unwrap();
+        // keys.json written, and no list beside the root: the next start writes it.
+        std::fs::remove_file(&list).unwrap();
+        let third = Keyring::open(&path, Some(&arg), &[]).unwrap();
+        assert!(list.exists(), "the list written again");
+        assert_eq!(third.open_file("table: test", &table).unwrap().as_slice(), b"kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Guards:** two new folders started at the same time with one root's place that holds
+    /// none (`--root-key file:…`): the second to keep its root finds the first's there, and is
+    /// refused with nothing written, the first's root kept; started again, it uses that root.
+    ///
+    /// **Why:** each made a root in memory as it read the place empty, and the second kept its
+    /// own over the first's: the first folder opened nothing after.
+    ///
+    /// **Break:** keep the root in `persist` without reading its place again: the second's root
+    /// is kept over the first's.
+    #[test]
+    fn a_new_root_kept_by_another_start_meanwhile_is_never_kept_over() {
+        let dir = temp("root-meanwhile");
+        let (first, second) = (dir.join("first"), dir.join("second"));
+        let arg = root_arg(&dir, "root.key");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let a = Keyring::open_held(&first.join("keys.json"), Some(&arg), &[]).unwrap();
+        let b = Keyring::open_held(&second.join("keys.json"), Some(&arg), &[]).unwrap();
+        assert!(a.made() && b.made() && !dir.join("root.key").exists(), "both made a root, neither kept yet");
+        a.settle().unwrap();
+        let kept = std::fs::read(dir.join("root.key")).unwrap();
+        let Err(Unsettled::Refused(refused)) = b.settle() else { panic!("the second keeps its root over the first's, or fails another way") };
+        let place = dir.join("root.key").display().to_string();
+        assert_eq!(
+            (refused.whole, refused.said),
+            (true, format!("The server did not start: another server, started at the same moment with the same --root-key, has just put its root key in {place}. Nothing was written. Start this server again: it will use that root key.")),
+            "a start's whole refusal, the place a path"
+        );
+        assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), kept, "the first's root kept");
+        assert!(!second.join("keys.json").exists(), "nothing written for the second");
+        let sealed = a.seal_file(SERVER, "table: test", b"kept").unwrap();
+        let a_again = Keyring::open(&first.join("keys.json"), Some(&arg), &[]).unwrap();
+        assert_eq!(a_again.open_file("table: test", &sealed).unwrap().as_slice(), b"kept", "the first folder opens");
+        let b_again = Keyring::open(&second.join("keys.json"), Some(&arg), &[]).unwrap();
+        assert!(second.join("keys.json").exists(), "started again, the second's key file written");
+        assert_eq!(std::fs::read(dir.join("root.key")).unwrap(), kept, "under the first's root");
+        let theirs = b_again.seal_file(SERVER, "table: test", b"theirs").unwrap();
+        assert_eq!(b_again.open_file("table: test", &theirs).unwrap().as_slice(), b"theirs");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

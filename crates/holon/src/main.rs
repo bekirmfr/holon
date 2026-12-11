@@ -190,17 +190,13 @@ use scheduler::*;
 use units::*;
 use wire::*;
 
-/// What the server keeps beside its deployments file: the flow logs (and their sealed segments
-/// inside), the state heads, the arrivals it noted, the heads it published, its activity log.
-const BESIDE_DEPLOYMENTS: [&str; 6] = ["logs", "state", "arrivals", "mail-seen", "heads", "activity.jsonl"];
-
 /// The server's own files, which no folder may be or hold: those it was given (`files`), what it
 /// keeps beside its deployments file (`BESIDE_DEPLOYMENTS`) and beside its secrets file (their
 /// audit), the `.env` it reads secrets from, and the root key's file.
 fn server_files(files: &[&String], deployments: &str, secrets: &str, dotenv: Option<&str>, key: Option<&sealing::KeySource>) -> Vec<PathBuf> {
     let mut own: Vec<PathBuf> = files.iter().filter(|p| p.as_str() != ":memory:").map(PathBuf::from).collect();
     if deployments != ":memory:" {
-        own.extend(BESIDE_DEPLOYMENTS.map(|beside| Path::new(deployments).with_extension(beside)));
+        own.extend(BESIDE_DEPLOYMENTS.iter().map(|(beside, _)| Path::new(deployments).with_extension(beside)));
     }
     if secrets != ":memory:" {
         own.push(Path::new(secrets).with_extension("audit.jsonl"));
@@ -739,6 +735,51 @@ fn main() {
     }
 }
 
+/// A start refused for `e`: what it says, and what to do about it, picked in one place
+/// (`persist::refused_start`), and the server stopped.
+fn refuse_to_start(e: impl Into<at_rest::Unread>) -> ! {
+    let (said, then) = persist::refused_start(&e.into());
+    eprintln!("holon: {said}");
+    if let Some(then) = then {
+        eprintln!("holon: {then}");
+    }
+    std::process::exit(1);
+}
+
+/// A start that couldn't write what it writes once nothing can refuse it (the key file and its
+/// new root, the storage folder, the host key), ended in one form: `what` it was doing, the place
+/// in it, and the system's reason (`why`); what it `wrote` before, which the next start uses; and
+/// what to do, the option naming the place said only where one was given (`flag`).
+fn late_write_failed(what: &str, why: &str, wrote: &[String], flag: Option<&str>) -> ! {
+    eprintln!("holon: The server did not start: it couldn't {what}: {}.", why.trim_end().trim_end_matches('.'));
+    match wrote {
+        [] => eprintln!("holon: Nothing else was written."),
+        [one] => eprintln!("holon: Already written, and used by the next start: {one}."),
+        // The last joined by "and", unless it holds one itself (the key file and its root key).
+        [some @ .., last] => eprintln!("holon: Already written, and used by the next start: {}{} {last}.", some.join(", "), if last.contains(" and ") { "," } else { " and" }),
+    }
+    match flag {
+        Some(flag) => eprintln!("holon: Make that place writable (or free some space), or start with {flag} set to another place, and start it again."),
+        None => eprintln!("holon: Make that place writable (or free some space)."),
+    }
+    std::process::exit(1);
+}
+
+/// What a start's key file settle wrote, as [`late_write_failed`] lists it: the key file and its
+/// new root together where both were, each alone where one was.
+fn keys_written(wrote: &at_rest::Settled) -> Option<String> {
+    let root = |source: &sealing::KeySource| match source {
+        sealing::KeySource::File(path) => path.display().to_string(),
+        other => format!("in {other}"),
+    };
+    match (&wrote.keys, &wrote.root) {
+        (Some(keys), Some(source)) => Some(format!("the key file {} and its root key {} (back that up, as said above)", keys.display(), root(source))),
+        (Some(keys), None) => Some(format!("the key file {}", keys.display())),
+        (None, Some(source)) => Some(format!("the new root key {} (back that up, as said above)", root(source))),
+        (None, None) => None,
+    }
+}
+
 /// `holon serve`: the server, with `args` its options.
 fn serve(args: Vec<String>) {
     // Where it listens (`--at [IP:]PORT`, or HOLON_SERVER_ADDR).
@@ -767,6 +808,8 @@ fn serve(args: Vec<String>) {
     let mut accounts_arg = ".holon-accounts.json".to_string();
     // One folder for all of it (`--data DIR`, or HOLON_DATA): the defaults above move inside it.
     let mut data_dir: Option<String> = std::env::var("HOLON_DATA").ok().filter(|v| !v.trim().is_empty());
+    // Whether --data was given: what a start that fails to write its key file names to change.
+    let mut data_given = false;
     // The built editor, served at `/` (`--editor DIR`, or HOLON_EDITOR; editor.rs).
     let mut editor_dir: Option<String> = std::env::var("HOLON_EDITOR").ok().filter(|v| !v.trim().is_empty());
     let mut allow_hosts: Vec<String> = Vec::new();
@@ -902,7 +945,12 @@ fn serve(args: Vec<String>) {
             }
         } else if a == "--data" || a == "--editor" {
             if let Some(v) = args.next() {
-                if a == "--data" { data_dir = Some(v) } else { editor_dir = Some(v) }
+                if a == "--data" {
+                    data_dir = Some(v);
+                    data_given = true;
+                } else {
+                    editor_dir = Some(v)
+                }
             }
         } else if a == "--accounts" {
             // Where the accounts are kept (accounts.rs): who may use the control plane.
@@ -1031,6 +1079,8 @@ fn serve(args: Vec<String>) {
             std::process::exit(1);
         }
     };
+    // Which places were given (not the data folder's own): what a late write's failure names.
+    let (store_given, host_key_given) = (store_arg != ".holon-store", host_key_arg != ".holon-host-key");
     let mut landed = false;
     let mut inside = |arg: &mut String, default: &str, name: &str| {
         if arg == default {
@@ -1071,14 +1121,10 @@ fn serve(args: Vec<String>) {
     if let Some(note) = migrate::left_here() {
         println!("holon: {note}");
     }
-    if let Some(url) = &export_heads {
-        // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.
-        let token = std::env::var("HOLON_EXPORT_HEADS_TOKEN").ok();
-        if let Err(e) = heads::start(url, token, heads::dir_for(&deployments_at), Duration::from_secs(5)) {
-            eprintln!("holon: {e}");
-            std::process::exit(2);
-        }
-        println!("holon: each run's head goes to the witness at {url}");
+    // Where the heads go is checked now; they are sent from once nothing can refuse the start.
+    if let Some(Err(e)) = export_heads.as_deref().map(heads::check_url) {
+        eprintln!("holon: {e}");
+        std::process::exit(2);
     }
     // The address first: a second server (one still running from before an update, say) stops
     // here, before its clock and listeners start beside the first one's. Requests wait for the
@@ -1095,55 +1141,40 @@ fn serve(args: Vec<String>) {
         eprintln!("holon: is another holon running there? Stop it, or pick another address with --at");
         std::process::exit(1);
     });
-    let refuse_to_start = |e: String| -> ! {
-        eprintln!("holon: {e}");
-        // A key missing is fixed by the key file that goes with the data, never by moving the file
-        // aside, which loses what it holds (the run log's runs).
-        if e.contains(at_rest::RESTORE_KEYS) {
-            eprintln!("holon: refusing to start rather than overwrite it — restore the key file that goes with the data");
-        } else if e.starts_with(persist::DID_NOT_START) {
-            // No file to fix: what to do is in the refusal itself.
-            eprintln!("holon: refusing to start");
-        } else {
-            eprintln!("holon: refusing to start rather than overwrite it — fix the file or move it aside");
-        }
-        std::process::exit(1);
-    };
+    // The policy first: it is in clear and needs no key, so one that doesn't parse refuses the
+    // start before a key file is made in a folder that has none.
+    let policy = Arc::new(Policy::load(&policy_at).unwrap_or_else(|e| refuse_to_start(e.for_the_admin().to_string())));
     // The keys everything the server seals is sealed under (at_rest.rs), opened before anything
     // that reads what they sealed: `keys.json` in the data folder, its root where --root-key
     // says. A server that keeps nothing keeps them in memory only.
     let kept_anywhere = [&store_arg, &deployments_arg, &secrets_arg, &host_key_arg].iter().any(|a| a.as_str() != ":memory:");
+    // Where every file of the server's own is kept: what no key file is made over, and what the
+    // start then opens (persist.rs `keys_at`, `opened`).
+    let files = persist::Files {
+        store: &store_arg,
+        secrets: &secrets_arg,
+        folders: &folders_arg,
+        databases: &databases_arg,
+        mails: &mails_arg,
+        feeds: &feeds_arg,
+        queues: &queues_arg,
+        host_key: &host_key_arg,
+        accounts: &accounts_arg,
+        flows: &flows_at,
+        deployments: &deployments_at,
+        dotenv: dotenv_arg.clone().map(std::path::PathBuf::from),
+    };
     let keys_path = dir.join("keys.json");
     let keys = Arc::new(if kept_anywhere {
         if let Err(e) = holon_host::create_private_dir(&dir) {
             refuse_to_start(format!("the data folder {}: {e}", dir.display()));
         }
-        if let Err(e) = at_rest::hold_folder(&dir) {
+        // The folder looked at, locked, and its keys opened, in that order (persist.rs). Each
+        // refusal says what to do itself: moving `keys.json` aside would lose everything.
+        persist::keys_at(&dir, root_key_arg.as_deref(), &files).unwrap_or_else(|e| {
             eprintln!("holon: {e}");
             std::process::exit(1);
-        }
-        // A root key file kept in the folder it opens: a copy of the folder would open itself.
-        if let Some(path) = root_key_arg.as_deref().and_then(|a| a.strip_prefix("file:"))
-            && sealing::inside(Path::new(path), &dir)
-        {
-            eprintln!("holon: --root-key {path} is in the data folder {}: a root kept with what it opens protects nothing. Keep it apart (holon key rotate --root --to file:PATH moves it)", dir.display());
-            std::process::exit(1);
-        }
-        let sealed: Vec<&Path> = [&secrets_arg, &host_key_arg, &deployments_arg].into_iter().filter(|a| a.as_str() != ":memory:").map(|a| Path::new(a.as_str())).collect();
-        // Its refusal says what to do itself: moving `keys.json` aside would lose everything.
-        let keys = at_rest::Keyring::open(&keys_path, root_key_arg.as_deref(), &sealed).unwrap_or_else(|e| {
-            eprintln!("holon: {e}");
-            std::process::exit(1);
-        });
-        // Said once, when the root is made: it is never in the data folder, and without it a
-        // copy of the folder opens nothing.
-        if keys.made()
-            && let Some(source) = keys.source()
-        {
-            println!("holon: a new root key, which opens everything this server seals in {}, is kept in {source}", dir.display());
-            println!("holon: back it up apart from the data folder, which it is never in: holon key export --to file:PATH");
-        }
-        keys
+        })
     } else {
         at_rest::Keyring::memory()
     });
@@ -1153,7 +1184,9 @@ fn serve(args: Vec<String>) {
         println!("holon: in-memory store (nothing persists past this run)");
         SharedStore::new(Box::new(MemStore::new()))
     } else {
-        let store = FileStore::new(&store_arg, at_rest::store())
+        // Opened as it is: its folder is made once nothing can refuse the start (below), so a
+        // start refused for a storage folder that isn't there leaves none behind.
+        let store = FileStore::open(&store_arg, at_rest::store())
             .unwrap_or_else(|e| panic!("could not open store at {store_arg:?}: {e}"));
         println!("holon: file store at {store_arg:?}");
         let values = store.values_dir();
@@ -1195,21 +1228,6 @@ fn serve(args: Vec<String>) {
     }
     data_limits.max_connections_total = bounds::max_connections_total();
     data_limits.connections = Arc::new(tokio::sync::Semaphore::new(data_limits.max_connections_total));
-    let policy = Arc::new(Policy::load(&policy_at).unwrap_or_else(|e| refuse_to_start(e.for_the_admin().to_string())));
-    let dotenv_path = dotenv_arg.clone().map(std::path::PathBuf::from);
-    let sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let secrets = Arc::new(SecretStore::open(&secrets_arg, Arc::clone(&keys), sources).unwrap_or_else(|e| refuse_to_start(e)));
-    {
-        // References are read again every minute: a value changed or revoked where it is kept
-        // reaches the runs without a restart.
-        let secrets = Arc::clone(&secrets);
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(secret_sources::REFRESH);
-                secrets.refresh();
-            }
-        });
-    }
     // The folders an admin bound (folders.rs): never the server's own files, nor what holds them.
     let mut own = server_files(
         &[&store_arg, &deployments_arg, &flows_arg, &policy_arg, &secrets_arg, &folders_arg, &databases_arg, &mails_arg, &feeds_arg, &queues_arg, &accounts_arg, &host_key_arg],
@@ -1227,32 +1245,106 @@ fn serve(args: Vec<String>) {
         let access = bindings::beside(Path::new(&accounts_arg));
         own.extend([bindings::history(&access), access]);
     }
-    let folders =folders::Folders::open(&folders_arg, &own).unwrap_or_else(|e| refuse_to_start(e));
-    // The databases an admin bound (databases.rs), beside them: a Postgres or MySQL one's
-    // connection is fetched from the environment and dotenv file a secret's source is.
-    let db_sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_databases(databases::Databases::open(&databases_arg, &own).unwrap_or_else(|e| refuse_to_start(e)).with_sources(db_sources));
-    // And the mail resources (mails.rs): a server's URL with its login is read as a database's is.
-    let mail_sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_mails(mails::Mails::open(&mails_arg).unwrap_or_else(|e| refuse_to_start(e)).with_sources(mail_sources));
-    // And the feeds (feeds.rs): a feed's URL and headers are read as a mail server's are.
-    let feed_sources = secret_sources::Sources::new(dotenv_path.clone()).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_feeds(feeds::Feeds::open(&feeds_arg).unwrap_or_else(|e| refuse_to_start(e)).with_sources(feed_sources));
-    // And the queues (queues.rs): a queue's URL with its key is read as a feed's is.
-    let queue_sources = secret_sources::Sources::new(dotenv_path).unwrap_or_else(|e| refuse_to_start(e));
-    let folders = folders.with_queues(queues::Queues::open(&queues_arg).unwrap_or_else(|e| refuse_to_start(e)).with_sources(queue_sources));
+    // Every file of the server's own is opened, then the list of flows loaded, before anything is
+    // written, sent or started: a start either may refuse has changed nothing (persist.rs `opened`).
+    // Whether the server before stopped with every line on disk (the third value): after a crash,
+    // a run may have been cut off between its commit and its line, and each deployment it left a
+    // state says so.
+    let (opened, mut initial_deployments, stop_mark) = persist::opened(&files, &own, &keys, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
+    // Nothing read can refuse the start any more but the key file's settle, which reads the
+    // root's place again before it keeps a new root there (another start may have kept one
+    // meanwhile), and so comes first: refused there, the start has written nothing. What it had
+    // to write, send or start waited for this, and is done here, in this order. The three writes
+    // that can fail first, each ending the start if it does (a full disk, no rights): what the
+    // key file's opening held back; the storage folder, made if it isn't there; the host key,
+    // where there is none (sealed under the keys, so after them). Then the heads' sender; each flow's log mended and cut back for its
+    // age (after the sender, so the witness is told of the trim); the mark of the last stop
+    // taken away, last, so a start that failed to write leaves a clean stop read as one; and
+    // the secrets' values, which asks Vault and may write a new value's salt to the secrets file.
+    // What a write that fails here says it wrote before (late_write_failed): only what was.
+    let mut wrote = Vec::new();
+    // Said once, when the root is made, and only once it is kept: it is never in the data
+    // folder, and without it a copy of the folder opens nothing. Said before anything after it
+    // can fail, which then asks to back it up "as said above".
+    let new_root = |source: &sealing::KeySource| {
+        println!("holon: a new root key, which opens everything this server seals in {}, is kept in {source}", dir.display());
+        println!("holon: back it up apart from the data folder, which it is never in: holon key export --to file:PATH");
+    };
+    match keys.settle() {
+        Ok(settled) => {
+            if let Some(source) = &settled.root {
+                new_root(source);
+            }
+            wrote.extend(keys_written(&settled));
+        }
+        // Refused for what it read again (a root another start kept meanwhile): worded where
+        // every refusal is.
+        Err(at_rest::Unsettled::Refused(e)) => refuse_to_start(e),
+        Err(at_rest::Unsettled::Unwritten { what, why, root, wrote: settled }) => {
+            if let Some(source) = &settled.root {
+                new_root(source);
+            }
+            let flag = match root {
+                true => root_key_arg.is_some().then_some("--root-key"),
+                false => data_given.then_some("--data"),
+            };
+            late_write_failed(&what, &why, &Vec::from_iter(keys_written(&settled)), flag);
+        }
+    }
+    if store_arg != ":memory:" && !Path::new(&store_arg).is_dir() {
+        if let Err(e) = holon_host::create_private_dir(Path::new(&store_arg)) {
+            late_write_failed(&format!("make the storage folder {store_arg}"), &e.to_string(), &wrote, store_given.then_some("--store"));
+        }
+        // Listed first: the root's line, which asks to back it up, ends the list.
+        wrote.insert(0, format!("the storage folder {store_arg}"));
+    }
+    if opened.no_host_key
+        && let Err(why) = durable::make_host_key(&host_key_arg, &keys)
+    {
+        late_write_failed(&format!("write the host key at {host_key_arg}"), &why, &wrote, host_key_given.then_some("--host-key"));
+    }
+    // A last line cut short in a file kept a line at a time (being written when the server
+    // stopped): taken off, so the next line is never joined onto it, and said once.
+    for (called, path) in &files.record_lines() {
+        match at_rest::cut_short_line(path) {
+            Ok(0) => {}
+            Ok(_) => println!("holon: the last line of {called} ({}) was unfinished: the server stopped while writing it. It was removed, and what it recorded is lost; every other line is kept.", path.display()),
+            Err(e) => late_write_failed(&format!("remove the unfinished last line of {called} at {}", path.display()), &e.to_string(), &wrote, None),
+        }
+    }
+    let export = || {
+        let Some(url) = &export_heads else { return Ok(()) };
+        // The token stays out of the command line: HOLON_EXPORT_HEADS_TOKEN.
+        let token = std::env::var("HOLON_EXPORT_HEADS_TOKEN").ok();
+        heads::start(url, token, heads::dir_for(&deployments_at), Duration::from_secs(5))?;
+        println!("holon: each run's head goes to the witness at {url}");
+        Ok(())
+    };
+    if let Err(e) = persist::export_then_settle(export, || persist::settle_logs(&initial_deployments)) {
+        eprintln!("holon: {e}");
+        std::process::exit(2);
+    }
+    stop_mark.take_away();
+    opened.secrets.resolve_now();
+    let secrets = Arc::new(opened.secrets);
+    {
+        // References are read again every minute: a value changed or revoked where it is kept
+        // reaches the runs without a restart.
+        let secrets = Arc::clone(&secrets);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(secret_sources::REFRESH);
+                secrets.refresh();
+            }
+        });
+    }
     // The lines flows write to their logs, in a folder beside the deployments file (logs.rs).
-    let folders = folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
+    let folders = opened.folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
     // The texts of files runs read are kept beside the content store (blobs.rs).
     let folders = Arc::new(if store_arg == ":memory:" { folders } else { folders.with_blobs(blobs::Blobs::at(Path::new(&store_arg).join("blobs"))) });
-    durable::load_host_key(&host_key_arg, &keys).unwrap_or_else(|e| refuse_to_start(e));
-    // Whether the server before stopped with every line on disk: after a crash, a run may have
-    // been cut off between its commit and its line, and each deployment it left a state says so.
-    let stopped_cleanly = stopping::stopped_cleanly(&deployments_at);
-    let mut initial_deployments = load_deployments(&deployments_at, &store, &policy).unwrap_or_else(|e| refuse_to_start(e));
-    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stopped_cleanly);
-    let flows = Mutex::new(load_flows(&flows_at).unwrap_or_else(|e| refuse_to_start(e)));
-    let proposals = proposals::Proposals::beside(&flows_at).unwrap_or_else(|e| refuse_to_start(e));
+    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stop_mark.cleanly());
+    let flows = Mutex::new(opened.flows);
+    let proposals = opened.proposals;
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));
     if ended_cut_off {
         let _ = persist_deployments(&deployments_at, &deployments);
@@ -1296,7 +1388,8 @@ fn serve(args: Vec<String>) {
     let port = bound.port();
     // Everyone signs in (access.rs); a new server first needs its admin, set up with the code
     // it prints here.
-    let accounts = Arc::new(accounts::Accounts::open(&accounts_arg).unwrap_or_else(|e| refuse_to_start(e)));
+    let accounts = Arc::new(opened.accounts);
+    accounts.find_provider();
     // The tags each flow is deployed with, for a binding on a tag to cover it (bindings.rs).
     for (slug, dep) in deployments.lock().unwrap().iter() {
         accounts.set_tags(slug, dep.server.as_ref().map(|s| s.tags.as_slice()).unwrap_or_default());

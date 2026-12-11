@@ -231,7 +231,7 @@ fn approve(state: &AppState, slug: &str, run: &str) -> Result<(), String> {
 /// A restart: every deployment read back from the deployments file, its waiting runs opened with
 /// its vault, and its folders and databases its own again, as a server starting does (main.rs).
 fn restart(state: &AppState) {
-    let mut reloaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
+    let mut reloaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap();
     for (slug, dep) in reloaded.iter_mut() {
         dep.secrets = state.secrets.vault(slug);
         let keys = dep.secrets.lock().unwrap().keys.clone();

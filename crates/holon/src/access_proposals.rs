@@ -204,9 +204,9 @@ pub(crate) struct Proposals {
 
 impl Proposals {
     /// The proposals at `path`: none yet if it isn't there.
-    pub(crate) fn open(path: PathBuf) -> Result<Proposals, String> {
+    pub(crate) fn open(path: PathBuf) -> Result<Proposals, crate::at_rest::Unread> {
         // Sealed under the server's keys, as the access document is (at_rest.rs).
-        let list = match crate::at_rest::read_sealed(&path, crate::at_rest::role::ACCESS_PROPOSALS).map_err(|e| format!("the access proposals {e}"))? {
+        let list = match crate::at_rest::read_sealed(&path, crate::at_rest::role::ACCESS_PROPOSALS).map_err(|e| e.about("the access proposals"))? {
             Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("the access proposals {path:?}: {e}"))?,
             None => Vec::new(),
         };

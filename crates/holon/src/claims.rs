@@ -94,7 +94,7 @@ impl StateCell {
     /// doesn't (sweep.rs). None for a state kept in memory only, or with no head yet. Called with
     /// the state's lock held, so no head is being written as it is read.
     pub(crate) fn head_names(&self) -> Result<Option<String>, String> {
-        self.head.as_deref().map_or(Ok(None), crate::persist::read_state_head)
+        self.head.as_deref().map_or(Ok(None), |head| crate::persist::read_state_head(head).map_err(String::from))
     }
 
     /// Its deployment is removed: its head goes, and no run of it still going writes one again
@@ -105,7 +105,7 @@ impl StateCell {
         self.retired.store(true, Ordering::Relaxed);
         if let Some(head) = &self.head
             && let Err(e) = std::fs::remove_file(head)
-            && e.kind() != std::io::ErrorKind::NotFound
+            && !holon_host::no_file_at(head, &e)
         {
             eprintln!("holon: the removed deployment's state head {} couldn't be deleted: {e}", head.display());
         }

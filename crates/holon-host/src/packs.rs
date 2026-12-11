@@ -32,7 +32,7 @@ use crate::{role, AtRest};
 
 /// The second form: blocks and index sealed. A pack of the first (plain) is not one of these, and
 /// is said as unreadable.
-const MAGIC: &[u8; 8] = b"HOLONPK2";
+pub const MAGIC: &[u8; 8] = b"HOLONPK2";
 /// About how many bytes of values a block holds before it is deflated.
 pub const BLOCK: usize = 64 << 10;
 /// How many bytes of inflated blocks are kept for the reads that come next: a read of a packed
@@ -98,8 +98,9 @@ pub struct Packs {
     kept: RwLock<Kept>,
     blocks: Mutex<VecDeque<Inflated>>,
     /// The packs found that couldn't be read as they opened, and why: left as they are, their
-    /// values missing from the store until one is restored.
-    unreadable: Vec<(PathBuf, String)>,
+    /// values missing from the store until one is restored. The error itself, not its words:
+    /// what reads its kind (a server telling a key missing from a pack damaged) still can.
+    unreadable: Vec<(PathBuf, Arc<io::Error>)>,
 }
 
 /// The packs of each values folder this process opened, so the store reading values and the
@@ -127,9 +128,9 @@ impl Packs {
         let mut unreadable = Vec::new();
         // A folder there that can't be listed, or an entry of it that can't be read, is said as
         // a pack is that can't be read: its values aren't taken as none (release audit R92).
-        let listed = crate::listed(fs::read_dir(&dir)).unwrap_or_else(|e| {
+        let listed = crate::listed(&dir, fs::read_dir(&dir)).unwrap_or_else(|e| {
             eprintln!("holon: the store's packs in {} can't be listed, their values are missing from the store until they can: {e}", dir.display());
-            unreadable.push((dir.clone(), e.to_string()));
+            unreadable.push((dir.clone(), Arc::new(e)));
             Vec::new()
         });
         {
@@ -143,7 +144,7 @@ impl Packs {
                     Ok(read) => read,
                     Err(e) => {
                         eprintln!("holon: the pack {} can't be read, its values are missing from the store until it is restored: {e}", path.display());
-                        unreadable.push((path, e.to_string()));
+                        unreadable.push((path, Arc::new(e)));
                         continue;
                     }
                 };
@@ -165,7 +166,7 @@ impl Packs {
     }
 
     /// The packs that couldn't be read as they opened, and why.
-    pub fn unreadable(&self) -> &[(PathBuf, String)] {
+    pub fn unreadable(&self) -> &[(PathBuf, Arc<io::Error>)] {
         &self.unreadable
     }
 
@@ -189,7 +190,7 @@ impl Packs {
                     let (from, to) = (at.offset as usize, at.offset as usize + at.len as usize);
                     return block.get(from..to).map(|b| Some(b.to_vec())).ok_or_else(|| io::Error::other("a packed value past its block's end"));
                 }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) if crate::no_file_at(&path, &e) => continue,
                 Err(e) => return Err(self.at_rest.failed(&path, e)),
             }
         }

@@ -13,10 +13,12 @@ const USAGE: &str = "usage: holon secret list <slug>
        holon secret set <slug> <name> [--from env:HOLON_SECRET_X | --from vault:PATH#FIELD]
        holon secret rollback <slug> <name> --to VERSION [--dry-run]
        holon secret remove <slug> <name>
+       holon secret remove <slug> <name> --data DIR [--secrets FILE] [--root-key SOURCE]
        holon secret bind <name> [--from SOURCE] [--to HOST,…]
        holon secret cap <name> --to HOST,… | --anywhere
        holon secret bound
        holon secret unbind <name>
+       holon secret unbind <name> --data DIR [--secrets FILE] [--root-key SOURCE]
        holon secret env
        (each with [--json] [--server PORT|URL])
 
@@ -34,6 +36,11 @@ const USAGE: &str = "usage: holon secret list <slug>
     --to VERSION           the version to bring back (history lists them)
     --dry-run              say which values (by fingerprint) it would swap, changing nothing
   remove <slug> <name>     forget it, every version
+    --data DIR             with the server stopped: remove from the secrets file in DIR the parts
+                           of this secret that can't be opened (a start refused for them names
+                           them). If its current value can't be opened, the whole secret is
+                           removed; otherwise what opens is kept. Every other secret is kept.
+                           Give --secrets and --root-key as the server was started with them.
   env                      the HOLON_SECRET_* names the server can read
 
   The server's own, read by each deployment that reads one of that name and has none of its own
@@ -46,6 +53,7 @@ const USAGE: &str = "usage: holon secret list <slug>
                            flows' approvals show)
   bound                    the server's secrets, and where each may go
   unbind <name>            remove one, every version
+    --data DIR             with the server stopped, as remove --data does
 
   --json                   print what the server answers, as JSON
   --server PORT|URL        which holon server to ask (see below)
@@ -63,7 +71,7 @@ examples:
 pub(crate) fn cli(args: &[String]) -> i32 {
     const WHO: &str = "holon secret";
     let usage = format!("{USAGE}\n{SIGN_IN}");
-    let args = match cmdline::parse(WHO, &usage, args, &["--from", "--to"], &["--dry-run", "--json", "--anywhere"]) {
+    let args = match cmdline::parse(WHO, &usage, args, &["--from", "--to", "--data", "--secrets", "--root-key"], &["--dry-run", "--json", "--anywhere"]) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -130,6 +138,8 @@ pub(crate) fn cli(args: &[String]) -> i32 {
                 Err(code) => code,
             }
         }
+        (Some("unbind"), Some(name), None) if args.value("--data").is_some() => removed_stopped(WHO, &args, crate::secrets::SERVER, name),
+        (Some("remove"), Some(slug), Some(name)) if args.value("--data").is_some() => removed_stopped(WHO, &args, slug, name),
         (Some("unbind"), Some(name), None) => match cmdline::json(WHO, &args, "DELETE", &format!("/admin/secrets/{}", seg(name)), None) {
             Ok(_) => {
                 println!("{name}: the server's removed, every version");
@@ -167,6 +177,48 @@ pub(crate) fn cli(args: &[String]) -> i32 {
         _ => {
             eprintln!("{usage}");
             2
+        }
+    }
+}
+
+/// `remove <slug> <name> --data DIR` (`unbind <name> --data DIR`, the server's): with the server
+/// stopped and the folder locked, what of that one secret doesn't open removed from the secrets
+/// file, what opens and every other secret kept (secrets.rs `remove_stopped`). Nothing of a
+/// value is read out or printed. A folder that isn't a server's (no `keys.json`) is left as it
+/// was: no lock file is made in it.
+fn removed_stopped(who: &str, args: &cmdline::Args, owner: &str, name: &str) -> i32 {
+    let data = std::path::PathBuf::from(args.value("--data").unwrap_or_default());
+    if !data.join("keys.json").exists() {
+        eprintln!("{who}: {} is not a server's data folder: it has no key file (keys.json). Nothing was changed.", data.display());
+        return 1;
+    }
+    let _held = match crate::at_rest::lock_folder(&data) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            return 1;
+        }
+    };
+    let keys = match crate::verify::keys_to_change(Some(&data.display().to_string()), args.value("--root-key")) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            return 1;
+        }
+    };
+    let file = args.value("--secrets").map_or_else(|| data.join("secrets.json"), std::path::PathBuf::from);
+    match crate::secrets::remove_stopped(&file.display().to_string(), keys, owner, name) {
+        Ok(removed) => {
+            removed_lines(&file, owner, name, &removed).iter().for_each(|line| println!("{line}"));
+            match removed.noted {
+                Ok(()) => println!("This is noted in the secrets' change history."),
+                Err(e) => eprintln!("{who}: this could not be noted in the secrets' change history: {e}"),
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("{who}: {e}");
+            1
         }
     }
 }
@@ -310,6 +362,12 @@ pub(crate) fn history_lines(v: &Value) -> Vec<String> {
         }
         lines.push(line);
     }
+    // Lines of the whole history that can't be read (to whoever views the host).
+    match v["unreadable"].as_u64() {
+        Some(1) => lines.push("  1 line of the secrets' change history can't be read, so which secret it is about can't be told.".into()),
+        Some(n) if n > 1 => lines.push(format!("  {n} lines of the secrets' change history can't be read, so which secret each is about can't be told.")),
+        _ => {}
+    }
     lines
 }
 
@@ -330,9 +388,97 @@ pub(crate) fn env_lines(v: &Value) -> Vec<String> {
     lines
 }
 
+/// What `holon secret remove|unbind --data` prints of what it removed from the secrets file
+/// at `file`, a line each: what went of `owner`'s secret `name`, and what is kept. A line is
+/// there only when that part went; counts are written out (one, or many), and nothing of a value.
+fn removed_lines(file: &std::path::Path, owner: &str, name: &str, removed: &crate::secrets::RemovedStopped) -> Vec<String> {
+    let mut lines = Vec::new();
+    let set = if owner == crate::secrets::SERVER { format!("holon secret bind {name}") } else { format!("holon secret set {owner} {name}") };
+    let whose = crate::secrets::whose(owner, name);
+    let records = |n: usize| if n == 1 { "1 record".to_string() } else { format!("{n} records") };
+    if removed.all_versions {
+        // Its current value gone, every version went with it: only the other secrets are kept.
+        lines.push(format!("Removed from {}: {whose}.", file.display()));
+        let versions = if removed.versions == 1 { "its only version is removed".to_string() } else { format!("all {} of its versions are removed", removed.versions) };
+        lines.push(format!("  Its current value could not be opened, so {versions}."));
+        if removed.salts_dropped > 0 {
+            let are = if removed.salts_dropped == 1 { "is" } else { "are" };
+            lines.push(format!("  {} kept for checking runs against it could not be opened and {are} removed too.", records(removed.salts_dropped)));
+        }
+        lines.push("Every other secret is kept.".to_string());
+        lines.push(format!("Start the server, then set it again: {set}"));
+    } else {
+        lines.push(format!("Removed from {}: the parts of {whose} that could not be opened.", file.display()));
+        if removed.versions > 0 {
+            let older = if removed.versions == 1 { "1 older version".to_string() } else { format!("{} older versions", removed.versions) };
+            lines.push(format!("  {older}. Its current value opens and is kept."));
+        }
+        if removed.salts_dropped > 0 {
+            lines.push(format!("  {} kept for checking runs against it.", records(removed.salts_dropped)));
+        }
+        // A secret a running server removed before has only records left: nothing more of
+        // it is kept.
+        lines.push(String::from(if removed.still_set { "Everything else is kept, of this secret and of every other." } else { "The secret itself was removed before. Every other secret is kept." }));
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards: what `holon secret remove|unbind --data` prints says exactly what went and what
+    /// is kept: its current value going takes every version (one, or how many) and the secret is
+    /// set again; else only the older versions and records that went, and the rest of it kept,
+    /// unless a running server had removed it before. Each line only when that part went; counts
+    /// written out; the server's own named and set again as such.
+    /// Why: it said "of it" was kept when every version of it had gone.
+    #[test]
+    fn what_removal_with_the_server_stopped_prints_says_what_went_and_what_is_kept() {
+        let file = std::path::Path::new("C:/data/secrets.json");
+        let removed = |all_versions, versions, salts_dropped, still_set| crate::secrets::RemovedStopped { all_versions, versions, salts_dropped, still_set, noted: Ok(()) };
+        let cases: [(&str, &str, crate::secrets::RemovedStopped, &[&str]); 6] = [
+            ("pay", "token", removed(true, 2, 1, false), &[
+                "Removed from C:/data/secrets.json: the secret \"token\" of the flow \"pay\".",
+                "  Its current value could not be opened, so all 2 of its versions are removed.",
+                "  1 record kept for checking runs against it could not be opened and is removed too.",
+                "Every other secret is kept.",
+                "Start the server, then set it again: holon secret set pay token",
+            ]),
+            ("*", "relay", removed(true, 1, 0, false), &[
+                "Removed from C:/data/secrets.json: the secret \"relay\" of the server.",
+                "  Its current value could not be opened, so its only version is removed.",
+                "Every other secret is kept.",
+                "Start the server, then set it again: holon secret bind relay",
+            ]),
+            ("pay", "token", removed(true, 1, 3, false), &[
+                "Removed from C:/data/secrets.json: the secret \"token\" of the flow \"pay\".",
+                "  Its current value could not be opened, so its only version is removed.",
+                "  3 records kept for checking runs against it could not be opened and are removed too.",
+                "Every other secret is kept.",
+                "Start the server, then set it again: holon secret set pay token",
+            ]),
+            ("pay", "token", removed(false, 1, 1, true), &[
+                "Removed from C:/data/secrets.json: the parts of the secret \"token\" of the flow \"pay\" that could not be opened.",
+                "  1 older version. Its current value opens and is kept.",
+                "  1 record kept for checking runs against it.",
+                "Everything else is kept, of this secret and of every other.",
+            ]),
+            ("pay", "token", removed(false, 0, 2, true), &[
+                "Removed from C:/data/secrets.json: the parts of the secret \"token\" of the flow \"pay\" that could not be opened.",
+                "  2 records kept for checking runs against it.",
+                "Everything else is kept, of this secret and of every other.",
+            ]),
+            ("pay", "token2", removed(false, 0, 1, false), &[
+                "Removed from C:/data/secrets.json: the parts of the secret \"token2\" of the flow \"pay\" that could not be opened.",
+                "  1 record kept for checking runs against it.",
+                "The secret itself was removed before. Every other secret is kept.",
+            ]),
+        ];
+        for (owner, name, removed, says) in cases {
+            assert_eq!(removed_lines(file, owner, name, &removed), says, "{owner} {name} {removed:?}");
+        }
+    }
 
     #[test]
     fn the_list_names_each_secret_set_or_not_and_never_a_value() {

@@ -165,6 +165,18 @@ pub fn dir_for(deployments_path: &crate::paths::Place) -> Option<PathBuf> {
     deployments_path.beside("heads").map(PathBuf::from)
 }
 
+/// Whether heads may be sent to `url`: https, or http to this machine. Asked as the server's
+/// arguments are read, before [`start`], which a start calls only once nothing can refuse it.
+pub fn check_url(url: &str) -> Result<(), String> {
+    let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|p| url.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/'])));
+    if !url.starts_with("https://") && !local {
+        return Err(format!("--export-heads needs an https:// URL (or http:// to this machine), not {url:?}"));
+    }
+    Ok(())
+}
+
 /// Send heads to `url` from now on, every `every`: the exporter every run's head goes to.
 pub fn start(url: &str, token: Option<String>, dir: Option<PathBuf>, every: Duration) -> Result<(), String> {
     let exporter = Arc::new(Exporter::new(url, token, dir)?);
@@ -183,6 +195,8 @@ pub fn before_send(hook: Hook) {
 
 /// Queue `head` for the witness, if heads are being exported.
 pub fn note(head: Head) {
+    #[cfg(test)]
+    in_test::hear(&head);
     if let Some(exporter) = EXPORTER.get() {
         exporter.note(head);
     }
@@ -197,12 +211,7 @@ pub fn sync() -> Result<(), String> {
 impl Exporter {
     /// An exporter to `url` (https, or http to this machine), with the heads `dir` still holds.
     pub fn new(url: &str, token: Option<String>, dir: Option<PathBuf>) -> Result<Exporter, String> {
-        let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-            .iter()
-            .any(|p| url.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/'])));
-        if !url.starts_with("https://") && !local {
-            return Err(format!("--export-heads needs an https:// URL (or http:// to this machine), not {url:?}"));
-        }
+        check_url(url)?;
         let mut pending = VecDeque::new();
         if let Some(text) = dir.as_ref().and_then(|d| crate::at_rest::disk::read_to_string(d.join("pending.jsonl")).ok()) {
             // A line a crash cut short is dropped; the heads after it carry the chain anyway.
@@ -830,9 +839,29 @@ pub(crate) mod in_test {
     use std::cell::RefCell;
 
     thread_local!(static SET: RefCell<Option<Witness>> = const { RefCell::new(None) });
+    thread_local!(static HEARD: RefCell<Option<Vec<super::Head>>> = const { RefCell::new(None) });
 
     pub(crate) fn set(witness: Option<Witness>) {
         SET.with(|s| *s.borrow_mut() = witness);
+    }
+
+    /// From now on, the heads this thread queues for the witness are kept for [`heard`]: a
+    /// sender up, for a test, without the process's exporter.
+    pub(crate) fn listen() {
+        HEARD.with(|h| *h.borrow_mut() = Some(Vec::new()));
+    }
+
+    /// The heads this thread queued since [`listen`] (none before it), and no more kept.
+    pub(crate) fn heard() -> Vec<super::Head> {
+        HEARD.with(|h| h.borrow_mut().take()).unwrap_or_default()
+    }
+
+    pub(super) fn hear(head: &super::Head) {
+        HEARD.with(|h| {
+            if let Some(heard) = h.borrow_mut().as_mut() {
+                heard.push(head.clone());
+            }
+        });
     }
 
     pub(super) fn get() -> Option<Witness> {

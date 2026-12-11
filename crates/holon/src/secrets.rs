@@ -391,6 +391,133 @@ fn committed(owner: &str, name: &str, v: &Stored, salt: &[u8; 32], value: &str) 
     }
 }
 
+/// The value of `v`, a version of `owner`'s secret `name` kept here (source `local`), opened.
+fn open_kept(keys: &Keyring, owner: &str, name: &str, v: &Stored) -> Result<Zeroizing<String>, at_rest::Unreadable> {
+    let sealed = v.sealed.as_ref().ok_or_else(|| at_rest::Unreadable::Damaged("no sealed value".into()))?;
+    let plain = keys.open_line(at_rest::SECRETS, &context(owner, name, v.version), sealed)?;
+    String::from_utf8(plain.to_vec()).map(Zeroizing::new).map_err(|_| at_rest::Unreadable::Damaged("not text".into()))
+}
+
+/// How a person removes `owner`'s secret `name` from the secrets file at `secrets`, in the data
+/// folder `data`, with the server stopped ([`remove_stopped`]), its root where `root` says when
+/// that isn't where it would be looked for: the one place the command is spelled. A start
+/// refused for a value of it, or a record kept for checking runs against one, that doesn't open
+/// says it (persist.rs), and `holon secret` takes it.
+pub(crate) fn remove_stopped_command(owner: &str, name: &str, data: &Path, secrets: &Path, root: Option<&str>) -> String {
+    let quoted = |s: String| if s.contains(char::is_whitespace) { format!("\"{s}\"") } else { s };
+    let mut command = if owner == SERVER { format!("holon secret unbind {name}") } else { format!("holon secret remove {owner} {name}") };
+    command += &format!(" --data {}", quoted(data.display().to_string()));
+    if secrets != data.join("secrets.json") {
+        command += &format!(" --secrets {}", quoted(secrets.display().to_string()));
+    }
+    if let Some(root) = root {
+        command += &format!(" --root-key {}", quoted(root.to_string()));
+    }
+    command
+}
+
+/// Whether a salt kept here opens with `keys`: `Err(key_missing)` when it doesn't.
+fn salt_opens(keys: &Keyring, owner: &str, name: &str, version: u32, print: &str, sealed: &str) -> Result<(), bool> {
+    match keys.open_line(at_rest::SECRETS, &salt_context(owner, name, version, print), sealed) {
+        Ok(salt) if salt.len() == 32 => Ok(()),
+        Ok(_) => Err(false),
+        Err(e) => Err(e.key_missing()),
+    }
+}
+
+/// What [`remove_stopped`] removed: every version (its current value didn't open), or how many
+/// older ones; how many records kept for checking runs (salts); whether the secret still has a
+/// value after (none when its current value went, or when a running server had removed it
+/// before); and whether the secrets' change history says so (why not, when it couldn't be
+/// written).
+#[derive(Debug)]
+pub(crate) struct RemovedStopped {
+    pub(crate) all_versions: bool,
+    pub(crate) versions: usize,
+    pub(crate) salts_dropped: usize,
+    pub(crate) still_set: bool,
+    pub(crate) noted: Result<(), String>,
+}
+
+/// What of `owner`'s secret `name` doesn't open removed from the secrets file at `path`, and
+/// what opens kept, with the server stopped (whoever calls it holds the folder's lock): the way
+/// out of a start refused for it, the least loss that lifts the refusal. Its current value not
+/// opening takes every version (an older value never becomes current on its own: it is set
+/// again); older versions that don't open go alone; so do its salts that don't open, whether or
+/// not it is still there (a running server's removal keeps them). A salt that opens is kept: a
+/// run that named its value is still held to it. Refused, nothing changed, when nothing of it
+/// fails to open, and when the file itself doesn't open. Every other secret is kept.
+pub(crate) fn remove_stopped(path: &str, keys: Arc<Keyring>, owner: &str, name: &str) -> Result<RemovedStopped, String> {
+    let store = SecretStore::read_as_written(path, keys, Sources::none()).map_err(|e| e.said)?;
+    let opens = |v: &Stored| v.source != "local" || open_kept(&store.keys, owner, name, v).is_ok();
+    // Not in the file at all, no version and no record of it: said as that, not as a secret
+    // every part of which opens.
+    let there = store.slugs.lock().unwrap().get(owner).is_some_and(|entry| entry.secrets.contains_key(name))
+        || store.salts.lock().unwrap().keys().any(|(of, named, _, _)| of == owner && named == name);
+    if !there {
+        return Err(format!("{} is not in the secrets file ({path}), so there is nothing to remove. Nothing was changed.", whose(owner, name)));
+    }
+    let (all_versions, versions) = {
+        let mut slugs = store.slugs.lock().unwrap();
+        match slugs.get_mut(owner) {
+            Some(entry) => match entry.secrets.get(name).map(|kept| kept.last().is_some_and(|current| !opens(current))) {
+                Some(true) => (true, entry.secrets.remove(name).map_or(0, |gone| gone.len())),
+                Some(false) => {
+                    let kept = entry.secrets.get_mut(name).expect("looked at above");
+                    let before = kept.len();
+                    kept.retain(|v| opens(v));
+                    (false, before - kept.len())
+                }
+                None => (false, 0),
+            },
+            None => (false, 0),
+        }
+    };
+    let still_set = store.slugs.lock().unwrap().get(owner).and_then(|entry| entry.secrets.get(name)).is_some_and(|kept| !kept.is_empty());
+    if all_versions && owner == SERVER {
+        store.caps.lock().unwrap().remove(name);
+    }
+    let salts_dropped = {
+        let mut salts = store.salts.lock().unwrap();
+        let before = salts.len();
+        salts.retain(|(of, named, version, print), sealed| of.as_str() != owner || named.as_str() != name || salt_opens(&store.keys, of, named, *version, print, sealed).is_ok());
+        before - salts.len()
+    };
+    if versions == 0 && salts_dropped == 0 {
+        return Err(format!("every part of {} in the secrets file ({path}) opens, so there is nothing to remove. Nothing was changed.", whose(owner, name)));
+    }
+    store.persist()?;
+    let mut gone = Vec::new();
+    if all_versions {
+        gone.push(format!("every version ({versions}), its current value not opening"));
+    } else if versions > 0 {
+        gone.push(format!("{versions} older version(s) not opening, the current one kept"));
+    }
+    if salts_dropped > 0 {
+        gone.push(format!("{salts_dropped} record(s) for checking runs not opening"));
+    }
+    let event = SecretEvent {
+        at: epoch_now(),
+        slug: owner.into(),
+        name: name.into(),
+        action: "removed".into(),
+        version: None,
+        source: None,
+        detail: Some(format!("with the server stopped: {}", gone.join("; "))),
+        by: None,
+    };
+    let noted = match &store.audit.path {
+        Some((at, seal)) => serde_json::to_string(&event).map_err(|e| e.to_string()).and_then(|line| seal.append(at, &line).map_err(|e| e.to_string())),
+        None => Ok(()),
+    };
+    Ok(RemovedStopped { all_versions, versions, salts_dropped, still_set, noted })
+}
+
+/// What a person calls `owner`'s secret `name`: the flow's, or the server's own.
+pub(crate) fn whose(owner: &str, name: &str) -> String {
+    if owner == SERVER { format!("the secret {name:?} of the server") } else { format!("the secret {name:?} of the flow {owner:?}") }
+}
+
 /// What a sealed salt is bound to: the value it is of, by its fingerprint, beside what the value
 /// is bound to. A salt moved to another value's place doesn't open.
 fn salt_context(slug: &str, name: &str, version: u32, print: &str) -> String {
@@ -487,14 +614,40 @@ impl Audit {
         }
     }
 
-    /// The last `limit` events for `slug`'s `name` (and its deployment-wide ones), oldest first.
-    fn read(&self, slug: &str, name: &str, limit: usize) -> Vec<SecretEvent> {
-        let all: Vec<SecretEvent> = match &self.path {
-            None => self.kept.lock().unwrap().clone(),
-            Some((path, seal)) => seal.read_lines(path).iter().filter_map(|l| serde_json::from_str(l).ok()).collect(),
+    /// The last `limit` events for `slug`'s `name` (and its deployment-wide ones), oldest first,
+    /// and how many lines of the whole history can't be read (which secret each is about can't
+    /// be told). Read a line at a time, holding only the last `limit` of its events.
+    fn read(&self, slug: &str, name: &str, limit: usize) -> (Vec<SecretEvent>, usize) {
+        let mut mine = std::collections::VecDeque::with_capacity(limit);
+        let mut unreadable = 0;
+        let mut take = |e: SecretEvent| {
+            if limit > 0 && e.slug == slug && (e.name == name || e.name == "*") {
+                if mine.len() == limit {
+                    mine.pop_front();
+                }
+                mine.push_back(e);
+            }
         };
-        let mine: Vec<SecretEvent> = all.into_iter().filter(|e| e.slug == slug && (e.name == name || e.name == "*")).collect();
-        mine[mine.len().saturating_sub(limit)..].to_vec()
+        match &self.path {
+            None => self.kept.lock().unwrap().iter().cloned().for_each(&mut take),
+            Some((path, seal)) => seal.each_read(path, |l| match l {
+                Ok(l) => {
+                    if let Ok(e) = serde_json::from_str(&l) {
+                        take(e);
+                    }
+                }
+                Err(_) => unreadable += 1,
+            }),
+        }
+        (mine.into(), unreadable)
+    }
+}
+
+impl SecretStore {
+    /// Every line of the secrets' change history read again, streamed (the check, summary.rs):
+    /// how many, and how many can't be read and why. None for a history kept in memory.
+    pub(crate) fn check_history(&self) -> Option<std::io::Result<at_rest::LinesChecked>> {
+        self.audit.path.as_ref().map(|(path, seal)| seal.check_file(path))
     }
 }
 
@@ -562,9 +715,46 @@ impl SecretStore {
         self
     }
 
-    /// The store at `path`, its values sealed under `keys`. A file that exists but doesn't
-    /// parse is an error: starting empty would lose every secret at the next write.
-    pub(crate) fn open(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, String> {
+    /// The store at `path`, its values sealed under `keys`, and every value read ([`read`] then
+    /// [`resolve_now`]). A file that exists but doesn't parse is an error: starting empty would
+    /// lose every secret at the next write.
+    ///
+    /// [`read`]: SecretStore::read
+    /// [`resolve_now`]: SecretStore::resolve_now
+    #[cfg(test)]
+    pub(crate) fn open(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
+        let store = SecretStore::read(path, keys, sources)?;
+        store.resolve_now();
+        Ok(store)
+    }
+
+    /// Every value read where it is kept (here, the environment, Vault), and the salt of one
+    /// read for the first time kept: what [`read`] leaves undone. It asks Vault, may add a line
+    /// to the audit (a source that can't be read) and may write the file (a new salt), so a
+    /// start does it only once nothing can refuse it any more (main.rs, after `persist::opened`).
+    ///
+    /// [`read`]: SecretStore::read
+    pub(crate) fn resolve_now(&self) {
+        self.resolve_all(&self.slugs.lock().unwrap());
+        // A value read for the first time (a file from before salts, a reference's new value)
+        // had its salt drawn: it is kept before a run is given it.
+        self.keep_salts();
+    }
+
+    /// The store at `path` as its file has it, no value read yet: nothing is fetched, written
+    /// or added to the audit. [`resolve_now`] reads the values. Refused unless every value kept
+    /// in it opens with `keys` ([`SecretStore::every_kept_opens`]).
+    ///
+    /// [`resolve_now`]: SecretStore::resolve_now
+    pub(crate) fn read(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
+        let store = SecretStore::read_as_written(path, keys, sources)?;
+        store.every_kept_opens(&store.slugs.lock().unwrap())?;
+        Ok(store)
+    }
+
+    /// [`SecretStore::read`], no value opened: for what mends a file one of whose values, or of
+    /// whose records kept for checking runs, doesn't open ([`remove_stopped`]).
+    fn read_as_written(path: &str, keys: Arc<Keyring>, sources: Sources) -> Result<SecretStore, at_rest::Unread> {
         if path == ":memory:" {
             return Ok(SecretStore { keys, ..SecretStore::memory() });
         }
@@ -586,7 +776,7 @@ impl SecretStore {
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| format!("{path:?} is not a valid secrets file: {e}"))?;
         let format = parsed.get("format").and_then(serde_json::Value::as_u64);
         if format != Some(u64::from(FORMAT)) {
-            return Err(format!("{path:?} is secrets format {}, this server reads {FORMAT}", format.map_or("(none)".into(), |f| f.to_string())));
+            return Err(format!("{path:?} is secrets format {}, this server reads {FORMAT}", format.map_or("(none)".into(), |f| f.to_string())).into());
         }
         let file: SecretsFile = serde_json::from_value(parsed).map_err(|e| format!("{path:?} is not a valid secrets file: {e}"))?;
         let salts = file.salts.into_iter().flat_map(|(slug, salts)| salts.into_iter().map(move |s| ((slug.clone(), s.name, s.version, s.print), s.sealed))).collect();
@@ -596,12 +786,59 @@ impl SecretStore {
             for (slug, secrets) in file.deployments {
                 slugs.entry(slug).or_default().secrets = secrets;
             }
-            store.resolve_all(&slugs);
         }
-        // A value read for the first time (a file from before salts, a reference's new value)
-        // had its salt drawn: it is kept before a run is given it.
-        store.keep_salts();
         Ok(store)
+    }
+
+    /// Refused unless every value kept here, and every salt, opens with these keys: what a
+    /// start reads, as it reads the server's other files, so a start with the wrong key file, or
+    /// a value that doesn't open, is refused before anything starts, not run with the secret
+    /// missing. Each is opened and dropped at once; nothing of it is said, only whose it is.
+    /// Every one is tried, not only up to the first that doesn't open, so the refusal names every
+    /// secret to mend ([`at_rest::Failing`]): for each, a value of it before a record, the first
+    /// found of either kind.
+    fn every_kept_opens(&self, slugs: &BTreeMap<String, Slug>) -> Result<(), at_rest::Unread> {
+        let mut failing: BTreeMap<(String, String), at_rest::Part> = BTreeMap::new();
+        // Its kind kept, never its words: a salt's carry what it is bound to, the value's
+        // fingerprint among it, and nothing of a value rides in an error.
+        let mut note = |owner: &str, name: &str, value: bool, key_missing: bool| {
+            failing.entry((owner.to_string(), name.to_string())).or_insert_with(|| at_rest::Part { owner: owner.to_string(), name: name.to_string(), value, key_missing });
+        };
+        for (owner, slug) in slugs {
+            for (name, versions) in &slug.secrets {
+                for v in versions.iter().filter(|v| v.source == "local") {
+                    if let Err(e) = open_kept(&self.keys, owner, name, v) {
+                        note(owner, name, true, e.key_missing());
+                    }
+                }
+            }
+        }
+        let salts = self.salts.lock().unwrap();
+        for ((owner, name, version, print), sealed) in salts.iter() {
+            if let Err(key_missing) = salt_opens(&self.keys, owner, name, *version, print, sealed) {
+                note(owner, name, false, key_missing);
+            }
+        }
+        if failing.is_empty() {
+            return Ok(());
+        }
+        let key_missing = failing.values().all(|p| p.key_missing);
+        let parts: Vec<at_rest::Part> = failing.into_values().collect();
+        let first = &parts[0];
+        Err(at_rest::Unread {
+            said: format!(
+                "{} of {}: {} of {} doesn't open{}",
+                crate::failing::FILE_UNREAD,
+                self.path,
+                if first.value { "a value" } else { "a record kept for checking runs" },
+                whose(&first.owner, &first.name),
+                if parts.len() > 1 { format!(", nor something of {} other secret(s)", parts.len() - 1) } else { String::new() }
+            ),
+            key_missing,
+            file: Some((at_rest::role::SECRETS.to_string(), PathBuf::from(&self.path))),
+            whole: false,
+            secrets: Some(Box::new(at_rest::Failing { parts })),
+        })
     }
 
     /// `slug`'s vault, created empty if it has none: a deployment holds this, and its runs read it.
@@ -775,8 +1012,9 @@ impl SecretStore {
         Ok((old, current))
     }
 
-    /// `slug`'s secret `name`: its kept versions, newest first, and its last audit events.
-    pub(crate) fn history(&self, slug: &str, name: &str) -> Option<(Vec<VersionInfo>, Vec<SecretEvent>)> {
+    /// `slug`'s secret `name`: its kept versions, newest first, its last audit events, and how
+    /// many lines of the whole history can't be read.
+    pub(crate) fn history(&self, slug: &str, name: &str) -> Option<(Vec<VersionInfo>, Vec<SecretEvent>, usize)> {
         let versions: Vec<VersionInfo> = {
             let slugs = self.slugs.lock().unwrap();
             let versions = slugs.get(slug).and_then(|s| s.secrets.get(name));
@@ -788,8 +1026,8 @@ impl SecretStore {
                 .map(|v| VersionInfo { version: v.version, source: v.source.clone(), set_at: v.set_at, current: Some(v.version) == last })
                 .collect()
         };
-        let events = self.audit.read(slug, name, 50);
-        (!versions.is_empty() || !events.is_empty()).then_some((versions, events))
+        let (events, unreadable) = self.audit.read(slug, name, 50);
+        (!versions.is_empty() || !events.is_empty()).then_some((versions, events, unreadable))
     }
 
     /// `by`: who asked for it (access.rs's caller), when someone did.
@@ -898,13 +1136,7 @@ impl SecretStore {
     /// One stored version's value, or why there is none.
     fn value_of(&self, slug: &str, name: &str, v: &Stored) -> Result<Zeroizing<String>, String> {
         match v.source.as_str() {
-            "local" => match &v.sealed {
-                Some(sealed) => {
-                    let plain = self.keys.open_line(at_rest::SECRETS, &context(slug, name, v.version), sealed).map_err(|e| e.to_string())?;
-                    String::from_utf8(plain.to_vec()).map(Zeroizing::new).map_err(|_| "not text".into())
-                }
-                None => Err("no sealed value".into()),
-            },
+            "local" => open_kept(&self.keys, slug, name, v).map_err(|e| e.to_string()),
             other => self.sources.fetch(&Reference::parse(other)?),
         }
     }
@@ -2310,7 +2542,7 @@ mod tests {
         store.forget("api", None).unwrap();
         assert!(SecretStore::open(&path, Arc::clone(&key), Sources::none()).unwrap().names("api").is_empty());
         std::fs::write(&path, "{not json").unwrap();
-        assert!(SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap().contains("not sealed"));
+        assert!(SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap().said.contains("not sealed"));
     }
 
     /// Guards: each value of a secret has one salt, for as long as the store is kept. Drawn when
@@ -2385,24 +2617,21 @@ mod tests {
         assert!(opened(&old_key, &old_path).contains("\"salts\""), "and written then");
         assert_eq!(salt(&SecretStore::open(&old_path, Arc::clone(&old_key), Sources::none()).unwrap(), "api", "k"), Some(drawn.clone()));
 
-        // One that doesn't open (sealed for somewhere else) is never drawn again: the value has
-        // no salt, at this open and the next, and what the file holds is left as it is.
+        // One that doesn't open (sealed for somewhere else, or filed under another value's
+        // fingerprint) refuses the open, naming whose it is: never another drawn in its place,
+        // and what the file holds left as it is.
         let mut file: serde_json::Value = serde_json::from_str(&opened(&old_key, &old_path)).unwrap();
         let elsewhere = old_key.seal_line(at_rest::SECRETS, "sealed for somewhere else", &[7u8; 32]).unwrap();
-        file["salts"]["api"][0]["sealed"] = serde_json::json!(elsewhere);
-        seal(&old_key, &old_path, &serde_json::to_vec(&file).unwrap());
-        for _ in 0..2 {
-            let damaged = SecretStore::open(&old_path, Arc::clone(&old_key), Sources::none()).unwrap();
-            assert_eq!(salt(&damaged, "api", "k"), None, "never another in its place");
-            assert_eq!(*damaged.vault("api").lock().unwrap().current["k"], "a-value-from-before", "the value itself still reads");
-            assert!(opened(&old_key, &old_path).contains(&elsewhere));
+        let kept = file["salts"]["api"][0]["sealed"].clone();
+        for (sealed, print) in [(serde_json::json!(elsewhere), file["salts"]["api"][0]["print"].clone()), (kept, serde_json::json!("00000000"))] {
+            file["salts"]["api"][0]["sealed"] = sealed;
+            file["salts"]["api"][0]["print"] = print;
+            seal(&old_key, &old_path, &serde_json::to_vec(&file).unwrap());
+            let on_disk = std::fs::read(&old_path).unwrap();
+            let refused = SecretStore::open(&old_path, Arc::clone(&old_key), Sources::none()).err().expect("refused");
+            assert_eq!((failing(&refused), refused.key_missing), (vec![at_rest::Part { owner: "api".into(), name: "k".into(), value: false, key_missing: false }], false), "{}", refused.said);
+            assert_eq!(std::fs::read(&old_path).unwrap(), on_disk, "left as it was");
         }
-        // One filed under another value's fingerprint isn't this value's: this one gets its own.
-        file["salts"]["api"][0]["print"] = serde_json::json!("00000000");
-        seal(&old_key, &old_path, &serde_json::to_vec(&file).unwrap());
-        let moved = SecretStore::open(&old_path, Arc::clone(&old_key), Sources::none()).unwrap();
-        assert!(salt(&moved, "api", "k").is_some_and(|s| s != drawn));
-        assert!(opened(&old_key, &old_path).contains(&elsewhere), "and the other is left as it was");
     }
 
     /// Guards: what a run records of a secret it is given (`Resolved::committed`): where the
@@ -2502,15 +2731,243 @@ mod tests {
         SecretStore::open(&path, Arc::clone(&key), Sources::none()).unwrap().set("api", "k", "sk_live_123456", None).unwrap();
         assert!(SecretStore::open(&path, Arc::new(Keyring::memory()), Sources::none()).is_err(), "another keyring opens nothing");
         // Its sealed value put under another deployment, and another name.
-        let mut v: serde_json::Value = serde_json::from_str(&opened(&key, &path)).unwrap();
-        let sealed = v["deployments"]["api"]["k"].clone();
-        v["deployments"]["shop"] = serde_json::json!({ "k": sealed.clone() });
-        v["deployments"]["api"]["j"] = sealed;
-        seal(&key, &path, &serde_json::to_vec_pretty(&v).unwrap());
+        let sealed = serde_json::from_str::<serde_json::Value>(&opened(&key, &path)).unwrap()["deployments"]["api"]["k"].clone();
+        let mut refused = Vec::new();
+        for (slug, name) in [("shop", "k"), ("api", "j")] {
+            let mut moved: serde_json::Value = serde_json::from_str(&opened(&key, &path)).unwrap();
+            moved["deployments"][slug][name] = sealed.clone();
+            let before = opened(&key, &path);
+            seal(&key, &path, &serde_json::to_vec_pretty(&moved).unwrap());
+            refused.push(SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().expect("not read where it wasn't sealed").secrets.map(|f| (f.parts[0].owner.clone(), f.parts[0].name.clone())));
+            seal(&key, &path, before.as_bytes());
+        }
+        assert_eq!(refused, [Some(("shop".to_string(), "k".to_string())), Some(("api".to_string(), "j".to_string()))], "not for another deployment, nor another name");
         let store = SecretStore::open(&path, Arc::clone(&key), Sources::none()).unwrap();
         assert_eq!(*store.vault("api").lock().unwrap().current["k"], "sk_live_123456", "where it was sealed");
-        assert!(!store.vault("shop").lock().unwrap().current.contains_key("k"), "not for another deployment");
-        assert!(!store.vault("api").lock().unwrap().current.contains_key("j"), "nor another name");
+    }
+
+    /// The secrets a refused read names: every one something of which doesn't open.
+    fn failing(refused: &at_rest::Unread) -> Vec<at_rest::Part> {
+        refused.secrets.as_ref().map(|f| f.parts.clone()).unwrap_or_default()
+    }
+
+    /// Guards: a start refused for what of the secrets file doesn't open names every secret to
+    /// mend, not only the first: every one, however many, each with why (its value or a record
+    /// kept for checking runs; under a key the key file lacks, or one that doesn't open it), after
+    /// what happened and what to do. One form whether one or many, and of any kind; the command to
+    /// remove one is shown once (for the first, and for the first of the server's own beside a
+    /// flow's). Nothing of a value is said, and the file is left as it was.
+    /// Why: a refusal that named one secret at a time had a person start, remove, and start again
+    /// for each, not knowing how many there were.
+    #[test]
+    fn a_refused_start_names_every_secret_that_doesnt_open_after_what_to_do() {
+        let (path, key) = temp("many");
+        let store = SecretStore::open(&path, Arc::clone(&key), Sources::none()).unwrap();
+        let names: Vec<String> = (1..=25).map(|i| format!("s{i:02}")).collect();
+        for name in &names {
+            store.set("pay", name, &format!("value-of-{name}"), None).unwrap();
+        }
+        store.set("api", "k", "value-of-api-k", None).unwrap();
+        store.set("api", "j", "value-of-api-j", None).unwrap();
+        store.set(SERVER, "smtp", "value-of-smtp", None).unwrap();
+        drop(store);
+        let good = opened(&key, &path);
+        let missing = at_rest::testing::line_of_missing_key(None);
+        let elsewhere = key.seal_line(at_rest::SECRETS, "sealed for somewhere else", b"value-from-elsewhere").unwrap();
+        let part = |owner: &str, name: &str, value: bool, key_missing: bool| at_rest::Part { owner: owner.into(), name: name.into(), value, key_missing };
+        let pay = |n: usize| names[..n].iter().map(|name| (format!("/deployments/pay/{name}/0/sealed"), missing.clone())).collect::<Vec<_>>();
+        let mixed = vec![
+            ("/deployments/pay/s01/0/sealed".to_string(), missing.clone()),
+            ("/deployments/api/k/0/sealed".to_string(), elsewhere.clone()),
+            ("salt:api:j".to_string(), elsewhere.clone()),
+            ("salt:*:smtp".to_string(), missing.clone()),
+        ];
+        let flows = |n: usize| names[..n].iter().map(|name| part("pay", name, true, true)).collect::<Vec<_>>();
+        // Each case: what is damaged (where, and what is put there), whose the refusal names, and
+        // whether every one is under a key the key file lacks.
+        type Case<'a> = (&'a str, Vec<(String, String)>, Vec<at_rest::Part>, bool);
+        let cases: Vec<Case> = vec![
+            ("one", pay(1), flows(1), true),
+            ("three", pay(3), flows(3), true),
+            // Well over ten, so a cap on how many are named fails it.
+            ("twenty-five", pay(25), flows(25), true),
+            ("mixed", mixed, vec![part(SERVER, "smtp", false, true), part("api", "j", false, false), part("api", "k", true, false), part("pay", "s01", true, true)], false),
+        ];
+        for (case, damaged, named, key_missing) in cases {
+            let mut file: serde_json::Value = serde_json::from_str(&good).unwrap();
+            for (at, sealed) in &damaged {
+                if let Some(of) = at.strip_prefix("salt:") {
+                    let (slug, name) = of.split_once(':').unwrap();
+                    let salt = file["salts"][slug].as_array_mut().unwrap().iter_mut().find(|s| s["name"] == name).unwrap_or_else(|| panic!("{case}: a salt of {of}"));
+                    salt["sealed"] = serde_json::json!(sealed);
+                } else {
+                    *file.pointer_mut(at).unwrap_or_else(|| panic!("{case}: {at}")) = serde_json::json!(sealed);
+                }
+            }
+            seal(&key, &path, &serde_json::to_vec(&file).unwrap());
+            let on_disk = std::fs::read(&path).unwrap();
+            let refused = SecretStore::read(&path, Arc::clone(&key), Sources::none()).err().unwrap_or_else(|| panic!("{case}: not refused"));
+            assert_eq!(std::fs::read(&path).unwrap(), on_disk, "{case}: left as it was");
+            assert_eq!((failing(&refused), refused.key_missing), (named.clone(), key_missing), "{case}");
+
+            let (said, then) = crate::persist::refused_start(&refused);
+            assert_eq!(then, None, "{case}: {said}");
+            for p in &named {
+                let which = if p.value { "its value" } else { "a record kept for checking runs against it" };
+                let why = if p.key_missing { "is under a key this key file doesn't have" } else { "doesn't open with it" };
+                assert!(said.contains(&format!("- {}: {which} {why}", whose(&p.owner, &p.name))), "{case}: {} in {said}", whose(&p.owner, &p.name));
+            }
+            assert_eq!(said.matches("\n  - ").count(), named.len(), "{case}: {said}");
+            let (advice, list) = said.split_once("What doesn't open:").unwrap_or_else(|| panic!("{case}: {said}"));
+            assert!(advice.contains("Nothing was started and nothing was changed.") && !advice.contains("\n  - ") && list.starts_with("\n  - "), "{case}: what to do first, then the list: {said}");
+            assert!(!said.contains(" more"), "{case}: none only counted: {said}");
+            let first = if named[0].owner == SERVER { format!("holon secret unbind {} --data ", named[0].name) } else { format!("holon secret remove {} {} --data ", named[0].owner, named[0].name) };
+            assert_eq!(said.matches("holon secret ").count(), if case == "mixed" { 2 } else { 1 }, "{case}: the command once (and the server's own beside a flow's): {said}");
+            assert!(advice.contains(&format!("For the first listed below: {first}")), "{case}: {said}");
+            assert_eq!(said.starts_with(&format!("{}. ", crate::persist::WRONG_KEYS)), key_missing, "{case}: the wrong key file's opening when every one listed is under a key it lacks, and only then: {said}");
+            assert!(advice.contains("A secret whose current value can't be opened is removed whole, older values included, and must be set again once the server starts. Every secret not listed below is kept."), "{case}: {said}");
+            for value in names.iter().map(|n| format!("value-of-{n}")).chain(["value-of-api-k", "value-of-api-j", "value-of-smtp", "value-from-elsewhere"].map(String::from)) {
+                assert!(!said.contains(&value) && !refused.said.contains(&value), "{case}: {said}");
+            }
+        }
+    }
+
+    /// Guards: what a start reads of the secrets file is refused when a value kept in it (any
+    /// version, the server's own too) or a salt doesn't open: for a key the key file doesn't
+    /// have (that kind kept, so the start says to put back the key file), or changed (sealed
+    /// elsewhere). It names whose it is and says nothing of any value; the file is left as it
+    /// is. A secret not kept here (an `env:` name that isn't set now) doesn't refuse it.
+    /// Why: a start that went on gave the flow's runs nothing for that secret, and said so only
+    /// in the secrets list; a start with the wrong key file must stop before anything starts.
+    #[test]
+    fn a_kept_value_that_doesnt_open_refuses_the_read_naming_only_whose_it_is() {
+        let (path, key) = temp("unopened");
+        let store = SecretStore::open(&path, Arc::clone(&key), Sources::of(&[("HOLON_SECRET_K", "from-the-env")])).unwrap();
+        store.set("pay", "api", "sk_live_123456", None).unwrap();
+        store.set("pay", "api", "sk_live_654321", None).unwrap();
+        store.set(SERVER, "smtp", "smtp-password-1", None).unwrap();
+        store.set_from("pay", "k", "env:HOLON_SECRET_K", None).unwrap();
+        drop(store);
+        let good = opened(&key, &path);
+        let missing = at_rest::testing::line_of_missing_key(None);
+        let elsewhere = key.seal_line(at_rest::SECRETS, "sealed for somewhere else", b"a-value-from-elsewhere").unwrap();
+        let read = || SecretStore::read(&path, Arc::clone(&key), Sources::none());
+        assert!(read().is_ok(), "an env: name that isn't set now refuses nothing");
+        let cases: [(&str, &str, &str, &str, bool); 4] = [
+            ("/deployments/pay/api/0/sealed", "pay", "api", &missing, true),
+            ("/deployments/*/smtp/0/sealed", SERVER, "smtp", &missing, true),
+            ("/deployments/pay/api/1/sealed", "pay", "api", &elsewhere, false),
+            ("/salts/pay/0/sealed", "pay", "api", &missing, true),
+        ];
+        for (at, owner, name, sealed, key_missing) in cases {
+            let mut file: serde_json::Value = serde_json::from_str(&good).unwrap();
+            *file.pointer_mut(at).unwrap_or_else(|| panic!("{at} in {good}")) = serde_json::json!(sealed);
+            seal(&key, &path, &serde_json::to_vec(&file).unwrap());
+            let on_disk = std::fs::read(&path).unwrap();
+            let refused = read().err().unwrap_or_else(|| panic!("{at}: not refused"));
+            let part = at_rest::Part { owner: owner.to_string(), name: name.to_string(), value: !at.starts_with("/salts"), key_missing };
+            assert_eq!((failing(&refused), refused.key_missing), (vec![part], key_missing), "{at}: {refused}");
+            assert_eq!(refused.file.as_ref().map(|(role, _)| role.as_str()), Some(at_rest::role::SECRETS), "{at}");
+            for value in ["sk_live_123456", "sk_live_654321", "smtp-password-1", "from-the-env", "a-value-from-elsewhere"] {
+                assert!(!refused.said.contains(value), "{at}: {refused}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), on_disk, "{at}: left as it was");
+        }
+    }
+
+    /// Guards: what of a secret doesn't open is removed with the server stopped
+    /// (`remove_stopped`), and what opens is kept, so the start the refusal stopped then works:
+    /// its current value not opening takes every version (under another copy's keys, or a key
+    /// the key file lacks; the server's own takes where it may go); an older version alone goes
+    /// alone; a record kept for checking runs (a salt) alone goes alone, the secret still there or
+    /// removed before by a running server. Every other secret is kept and opens, and a line goes
+    /// to the change history. Refused, the file as it was, when nothing of it fails to open, and
+    /// when the file itself doesn't open. Nothing of a value in what it says.
+    /// Why: it is the way out a refused start names, the least loss that lifts the refusal;
+    /// removing the whole secret lost a current value that opened, and a secret removed while the
+    /// server ran had no way out at all.
+    #[test]
+    fn what_of_a_secret_doesnt_open_is_removed_with_the_server_stopped_and_what_opens_is_kept() {
+        let missing = at_rest::testing::line_of_missing_key(None);
+        let values = ["sk_live_123456", "sk_live_654321", "another-value-1", "smtp-password-1", "gone-value-12", "a-value-from-elsewhere"];
+        // (case, the secret, what is put out of reach, refused naming a value?, key missing?,
+        // removed: every version?, versions, records; and the secret's current value after)
+        type Case = (&'static str, &'static str, &'static str, &'static [&'static str], bool, bool, (bool, usize, usize), Option<&'static str>);
+        let cases: [Case; 6] = [
+            ("its current value, under another copy's keys", "pay", "api", &["/deployments/pay/api/1/sealed", "salt:pay:api"], true, false, (true, 2, 1), None),
+            ("its current value, under a key the key file lacks", "pay", "api", &["missing:/deployments/pay/api/1/sealed"], true, true, (true, 2, 0), None),
+            ("an older value alone", "pay", "api", &["/deployments/pay/api/0/sealed"], true, false, (false, 1, 0), Some("sk_live_654321")),
+            ("a record kept for checking runs alone", "pay", "api", &["salt:pay:api"], false, false, (false, 0, 1), Some("sk_live_654321")),
+            ("a record of a secret removed while the server ran", "pay", "gone", &["salt:pay:gone"], false, false, (false, 0, 1), None),
+            ("the server's own current value", SERVER, "smtp", &["/deployments/*/smtp/0/sealed", "salt:*:smtp"], true, false, (true, 1, 1), None),
+        ];
+        for (n, (case, owner, name, out_of_reach, value, key_missing, removed_as, current_after)) in cases.into_iter().enumerate() {
+            let (path, key) = temp(&format!("stopped-{n}"));
+            let store = SecretStore::open(&path, Arc::clone(&key), Sources::none()).unwrap();
+            store.set("pay", "api", "sk_live_123456", None).unwrap();
+            store.set("pay", "api", "sk_live_654321", None).unwrap();
+            store.set("pay", "other", "another-value-1", None).unwrap();
+            store.set("pay", "gone", "gone-value-12", None).unwrap();
+            store.remove("pay", "gone", None).unwrap();
+            store.set(SERVER, "smtp", "smtp-password-1", None).unwrap();
+            store.set_cap("smtp", Some(BTreeSet::from(["mail.example.com".to_string()])), None).unwrap();
+            drop(store);
+            let elsewhere = key.seal_line(at_rest::SECRETS, "sealed for somewhere else", b"a-value-from-elsewhere").unwrap();
+            let mut file: serde_json::Value = serde_json::from_str(&opened(&key, &path)).unwrap();
+            for at in out_of_reach {
+                if let Some(of) = at.strip_prefix("salt:") {
+                    let (slug, named) = of.split_once(':').unwrap();
+                    let salts = file["salts"][slug].as_array_mut().unwrap();
+                    let salt = salts.iter_mut().rfind(|s| s["name"] == named).unwrap_or_else(|| panic!("{case}: a salt of {of}"));
+                    salt["sealed"] = serde_json::json!(elsewhere);
+                } else if let Some(at) = at.strip_prefix("missing:") {
+                    *file.pointer_mut(at).unwrap() = serde_json::json!(missing);
+                } else {
+                    *file.pointer_mut(at).unwrap() = serde_json::json!(elsewhere);
+                }
+            }
+            seal(&key, &path, &serde_json::to_vec(&file).unwrap());
+            let refused = SecretStore::read(&path, Arc::clone(&key), Sources::none()).err().unwrap_or_else(|| panic!("{case}: the start not refused"));
+            let part = at_rest::Part { owner: owner.to_string(), name: name.to_string(), value, key_missing };
+            assert_eq!((failing(&refused), refused.key_missing), (vec![part], key_missing), "{case}: {}", refused.said);
+
+            let removed = remove_stopped(&path, Arc::clone(&key), owner, name).unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(((removed.all_versions, removed.versions, removed.salts_dropped), removed.noted.clone()), (removed_as, Ok(())), "{case}");
+            let store = SecretStore::read(&path, Arc::clone(&key), Sources::none()).unwrap_or_else(|e| panic!("{case}: the start still refused: {}", e.said));
+            store.resolve_now();
+            let current = |slug: &str, named: &str| store.vault(slug).lock().unwrap().current.get(named).map(|v| v.to_string());
+            assert_eq!(current(owner, name).as_deref(), current_after, "{case}: what of it opens kept");
+            assert_eq!(current("pay", "other").as_deref(), Some("another-value-1"), "{case}: every other secret kept");
+            if owner != SERVER {
+                assert_eq!(current(SERVER, "smtp").as_deref(), Some("smtp-password-1"), "{case}");
+                assert_eq!(store.caps.lock().unwrap().get("smtp"), Some(&BTreeSet::from(["mail.example.com".to_string()])), "{case}: where the server's may go kept");
+            } else {
+                assert!(store.caps.lock().unwrap().is_empty(), "{case}: where it may go gone with it");
+            }
+            let (_, events, _) = store.history(owner, name).expect("its history kept");
+            assert!(events.iter().any(|e| e.action == "removed" && e.detail.as_deref().is_some_and(|d| d.contains("server stopped"))), "{case}: {events:?}");
+            drop(store);
+
+            // Nothing of it fails to open now, and a file that doesn't open: refused, as it was.
+            let on_disk = std::fs::read(&path).unwrap();
+            let nothing = remove_stopped(&path, Arc::clone(&key), owner, name).unwrap_err();
+            // Something of it left (what opens), or nothing at all: each said as it is.
+            let left: serde_json::Value = serde_json::from_str(&opened(&key, &path)).unwrap();
+            let there = left["deployments"][owner].get(name).is_some() || left["salts"][owner].as_array().is_some_and(|salts| salts.iter().any(|s| s["name"] == name));
+            let expected = if there {
+                format!("every part of {} in the secrets file ({path}) opens, so there is nothing to remove. Nothing was changed.", whose(owner, name))
+            } else {
+                format!("{} is not in the secrets file ({path}), so there is nothing to remove. Nothing was changed.", whose(owner, name))
+            };
+            assert_eq!(nothing, expected, "{case}");
+            let absent = remove_stopped(&path, Arc::clone(&key), "pay", "never-set").unwrap_err();
+            assert_eq!(absent, format!("the secret \"never-set\" of the flow \"pay\" is not in the secrets file ({path}), so there is nothing to remove. Nothing was changed."), "{case}");
+            let other_keys = remove_stopped(&path, Arc::new(Keyring::memory()), "pay", "other").unwrap_err();
+            for said in [&nothing, &other_keys, &refused.said] {
+                assert!(!values.iter().any(|v| said.contains(v)), "{case}: {said}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), on_disk, "{case}: left as it was");
+        }
     }
 
     /// A secrets file of another format (plain values, or sealed under the key the server kept
@@ -2522,12 +2979,12 @@ mod tests {
         for text in [r#"{"sign-payload": {"signing_key": "sample-signing-key-42"}}"#, r#"{"format": 3, "cipher": "AES-256-GCM", "key_check": "00", "deployments": {}}"#] {
             std::fs::write(&path, text).unwrap();
             let refused = SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap();
-            assert!(refused.contains("not sealed"), "{refused}");
+            assert!(refused.said.contains("not sealed"), "{refused}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "left as it was");
             seal(&key, &path, text.as_bytes());
             let on_disk = std::fs::read(&path).unwrap();
             let refused = SecretStore::open(&path, Arc::clone(&key), Sources::none()).err().unwrap();
-            assert!(refused.contains("this server reads 4"), "{refused}");
+            assert!(refused.said.contains("this server reads 4"), "{refused}");
             assert_eq!(std::fs::read(&path).unwrap(), on_disk, "left as it was");
         }
     }
@@ -2656,7 +3113,7 @@ mod tests {
         assert_eq!(store.rollback("api", "k", 2, None).unwrap(), 5);
         assert_eq!(store.list("api")[0].source, "env:HOLON_SECRET_K");
 
-        let (versions, events) = store.history("api", "k").unwrap();
+        let (versions, events, _) = store.history("api", "k").unwrap();
         assert_eq!(versions.iter().map(|v| (v.version, v.current)).collect::<Vec<_>>(), [(5, true), (4, false), (3, false), (2, false), (1, false)]);
         let actions: Vec<(&str, Option<u32>)> = events.iter().map(|e| (e.action.as_str(), e.version)).collect();
         assert_eq!(actions, [("set", Some(1)), ("set", Some(2)), ("set", Some(3)), ("rolled back", Some(4)), ("rolled back", Some(5))]);
@@ -2665,7 +3122,7 @@ mod tests {
         assert!(!log.contains("first-value") && !log.contains("third-value") && !log.contains("from-the-env"), "never a value: {log}");
 
         store.remove("api", "k", None).unwrap();
-        let (versions, events) = store.history("api", "k").unwrap();
+        let (versions, events, _) = store.history("api", "k").unwrap();
         assert!(versions.is_empty());
         assert_eq!(events.last().unwrap().action, "removed");
         assert!(store.history("api", "never").is_none());
@@ -2682,7 +3139,7 @@ mod tests {
         }
         store.refresh();
         store.refresh();
-        let (_, events) = store.history("pay", "s").unwrap();
+        let (_, events, _) = store.history("pay", "s").unwrap();
         assert_eq!(events.iter().map(|e| e.action.as_str()).collect::<Vec<_>>(), ["unreadable"]);
         assert!(events[0].detail.as_deref().unwrap().contains("can't be reached"));
     }

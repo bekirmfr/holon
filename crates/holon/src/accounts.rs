@@ -777,9 +777,9 @@ fn setup_code_from(given: Option<String>) -> String {
 
 impl Accounts {
     /// The accounts at `path` (none yet if it doesn't exist), and the access document beside them.
-    pub(crate) fn open(path: &str) -> Result<Accounts, String> {
+    pub(crate) fn open(path: &str) -> Result<Accounts, crate::at_rest::Unread> {
         // Sealed under the server's keys (at_rest.rs): who may sign in, their sessions and invites.
-        let book: Book = match crate::at_rest::read_sealed(Path::new(path), crate::at_rest::role::ACCOUNTS).map_err(|e| format!("the accounts file {e}"))? {
+        let book: Book = match crate::at_rest::read_sealed(Path::new(path), crate::at_rest::role::ACCOUNTS).map_err(|e| e.about("the accounts file"))? {
             Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("the accounts file {path:?}: {e}"))?,
             None => Book::default(),
         };
@@ -794,14 +794,18 @@ impl Accounts {
             eprintln!("holon: {} {hold} no role: {file} is new. The OS user gives each one: holon people set NAME --role ROLE", names.join(", "));
         }
         let proposals = crate::access_proposals::Proposals::open(crate::access_proposals::beside(&at))?;
-        let accounts = Accounts::with(Some(PathBuf::from(path)), book, access, proposals);
-        if let Some(settings) = accounts.oidc_settings() {
+        Ok(Accounts::with(Some(PathBuf::from(path)), book, access, proposals))
+    }
+
+    /// Read the identity provider the accounts name, if they name one: a request to it, so a
+    /// start makes it only once nothing can refuse the start any more (`open` sends nothing).
+    pub(crate) fn find_provider(&self) {
+        if let Some(settings) = self.oidc_settings() {
             match crate::oidc::Oidc::discover(&settings.issuer, &settings.client_id) {
-                Ok(oidc) => *accounts.oidc.write().unwrap() = Some(oidc),
+                Ok(oidc) => *self.oidc.write().unwrap() = Some(oidc),
                 Err(e) => eprintln!("holon: signing in through {} is off until it can be read: {e}", settings.issuer),
             }
         }
-        Ok(accounts)
     }
 
     /// Accounts kept in memory only (the tests).

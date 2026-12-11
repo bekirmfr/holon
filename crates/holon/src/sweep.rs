@@ -262,7 +262,7 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
     // One it couldn't list would be none to walk through: a packed value only it names would be
     // taken as named by nothing, and go (release audit R92). Where and why are on stderr already
     // (the data folder's reads, at_rest::disk).
-    let listed = holon_host::listed(crate::at_rest::disk::read_dir(dir)).map_err(|e| {
+    let listed = holon_host::listed(dir, crate::at_rest::disk::read_dir(dir)).map_err(|e| {
         eprintln!("holon: the store's values in {} can't be listed, so the sweep removes nothing", dir.display());
         format!("the store's values can't be listed: {e}")
     })?;
@@ -355,7 +355,7 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
         if !dry_run {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) if holon_host::no_file_at(&path, &e) => continue,
                 Err(e) => return Err(format!("can't sweep the value kept as {name}: {e}")),
             }
         }
@@ -415,7 +415,7 @@ fn pack(store: &SharedStore, values: &[(Hash, PathBuf)], swept: &mut Swept) -> R
                     paths.push(path);
                 }
                 // Gone meanwhile (swept by an admin's): nothing to pack.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if holon_host::no_file_at(path, &e) => {}
                 Err(e) => return Err(format!("can't pack the value {}: {e}", to_hex(hash))),
             }
         }
@@ -423,7 +423,7 @@ fn pack(store: &SharedStore, values: &[(Hash, PathBuf)], swept: &mut Swept) -> R
         for (i, ((hash, bytes), path)) in read.iter().zip(&paths).enumerate() {
             match std::fs::remove_file(path) {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if holon_host::no_file_at(path, &e) => {}
                 Err(e) => return Err(format!("can't remove the packed value's file {}: {e}", to_hex(hash))),
             }
             swept.packed += 1;

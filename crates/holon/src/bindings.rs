@@ -607,7 +607,7 @@ pub(crate) fn history(path: &Path) -> PathBuf {
 fn read_history(at: &Path) -> Result<String, String> {
     match crate::at_rest::disk::read_to_string(at) {
         Ok(text) => Ok(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) if holon_host::no_file_at(at, &e) => Ok(String::new()),
         // disk's error, where and why on stderr already.
         Err(e) => Err(format!("the access history can't be read: {e}")),
     }
@@ -615,11 +615,14 @@ fn read_history(at: &Path) -> Result<String, String> {
 
 /// A line of the history, opened and read: none if it doesn't open (cut short as it was written,
 /// or not sealed) or doesn't parse. One whose key is missing is whole: an error, never none, so
-/// no version is lost from the history or read past.
-fn open_version<T: for<'de> Deserialize<'de>>(line: &str) -> Result<Option<T>, String> {
+/// no version is lost from the history or read past, and said as a kind beside the words
+/// (`at_rest::Unread`): what a start it ends says goes by the kind.
+fn open_version<T: for<'de> Deserialize<'de>>(line: &str) -> Result<Option<T>, crate::at_rest::Unread> {
     match crate::at_rest::keys().open_line(crate::at_rest::SERVER, crate::at_rest::role::ACCESS_HISTORY, line) {
         Ok(plain) => Ok(serde_json::from_slice(&plain).ok()),
-        Err(e) if e.key_missing() => Err(format!("a version in the access history is {e}: {}", crate::at_rest::RESTORE_KEYS)),
+        Err(e) if e.key_missing() => {
+            Err(crate::at_rest::Unread { said: format!("a version in the access history is {e}: {}", crate::at_rest::RESTORE_KEYS), key_missing: true, file: None, whole: false, secrets: None })
+        }
         Err(_) => Ok(None),
     }
 }
@@ -628,10 +631,10 @@ impl Bindings {
     /// The access document at `path`, as its newest version says: the history's last version when
     /// the server stopped after keeping it there but before writing the document; none yet if
     /// neither is there.
-    pub(crate) fn open(path: PathBuf) -> Result<Bindings, String> {
+    pub(crate) fn open(path: PathBuf) -> Result<Bindings, crate::at_rest::Unread> {
         // Both sealed under the server's keys (at_rest.rs): the document whole, the history a
         // line at a time.
-        let mut document = match crate::at_rest::read_sealed(&path, crate::at_rest::role::ACCESS).map_err(|e| format!("the access file {e}"))? {
+        let mut document = match crate::at_rest::read_sealed(&path, crate::at_rest::role::ACCESS).map_err(|e| e.about("the access file"))? {
             Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("the access file {path:?}: {e}"))?,
             None => Document::default(),
         };
@@ -640,7 +643,8 @@ impl Bindings {
         let text = read_history(&history(&path))?;
         let mut last = None;
         for line in text.lines().rev() {
-            if let Some(version) = open_version::<Document>(line)? {
+            let opened = open_version::<Document>(line).map_err(|e| crate::at_rest::Unread { file: Some((crate::at_rest::role::ACCESS_HISTORY.to_string(), history(&path))), ..e })?;
+            if let Some(version) = opened {
                 last = Some(version);
                 break;
             }
@@ -738,7 +742,7 @@ impl Bindings {
             let kept = self.kept.lock().unwrap();
             return kept.iter().map(|d| serde_json::to_value(d).and_then(serde_json::from_value).map_err(|e| e.to_string())).collect();
         };
-        read_history(&history(path))?.lines().map(open_version).filter_map(Result::transpose).collect()
+        read_history(&history(path))?.lines().map(|line| open_version(line).map_err(String::from)).filter_map(Result::transpose).collect()
     }
 
     /// Each version's number, when, by whom, what and why, newest first.
