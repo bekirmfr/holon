@@ -913,6 +913,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 agents_deploy_at_once,
                 held: None,
                 states_saved: None,
+                start_record: None,
             },
         );
     }

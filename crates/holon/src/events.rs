@@ -164,6 +164,9 @@ pub(crate) struct Events {
     lost_since: Option<u64>,
     /// The lines its events name lost ([`Lost`]).
     lost: std::sync::Arc<Lost>,
+    /// While a start holds what it writes ([`Events::hold`]): the lines pushed meanwhile, each
+    /// with its seq and time, in order, chained as if written, for [`Events::write_held`].
+    holding: Option<Vec<(String, u64, u64)>>,
 }
 
 /// Where `slug`'s events are kept for the deployments file at `deployments_path`, if anywhere:
@@ -271,6 +274,11 @@ impl Events {
         let seq = event.seq;
         self.name_lost(&event);
         self.entries.push(event);
+        if let Some(held) = &mut self.holding {
+            self.head = line_hash(&line);
+            held.push((line, seq, at_ms));
+            return;
+        }
         // The chain goes on from lines in the file, and the witness is sent only their heads: a
         // line that couldn't be written is said lost by the next that is (release audit D8), never
         // named as the `prev` of one that would read as the chain broken.
@@ -386,6 +394,43 @@ impl Events {
                 lost.entry((l.cell.clone(), l.n)).or_insert((event.seq, l.why));
             }
         }
+    }
+
+    /// Hold what is pushed from now in memory, chained as if written, until [`Events::write_held`]:
+    /// what a start says of a deployment as its list loads waits until nothing can refuse the
+    /// start (persist.rs's `load_one` and `made_ready`), so a refused start has written nothing.
+    pub(crate) fn hold(&mut self) {
+        if self.refused.is_none() {
+            self.holding.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// Whether lines pushed are held, not yet written.
+    pub(crate) fn holds_lines(&self) -> bool {
+        self.holding.as_ref().is_some_and(|held| !held.is_empty())
+    }
+
+    /// Write what was held ([`Events::hold`]) and sync it; what is pushed after is written as it
+    /// is. `Err` if a line couldn't be written or synced: nothing after it is written.
+    pub(crate) fn write_held(&mut self) -> Result<(), String> {
+        let Some(held) = self.holding.take() else { return Ok(()) };
+        if held.is_empty() {
+            return Ok(());
+        }
+        for (line, seq, at_ms) in held {
+            // Said as a line pushed and not kept is (`push`, then `sync_now`): the system's
+            // reason to the admin, the line's number to whoever reads the deployment.
+            if let Err(e) = self.keep_line(&line) {
+                eprintln!("holon: could not keep an event in {:?}: {e}", self.file);
+                self.lost_since.get_or_insert(seq);
+                return Err(format!("event {seq}'s line couldn't be written"));
+            }
+            self.lost_since = None;
+            if let Some(slug) = &self.slug {
+                crate::heads::note(crate::heads::Head { deployment: slug.clone(), kind: "event".into(), seq, head: line_hash(&line), at_ms });
+            }
+        }
+        self.sync_now()
     }
 
     /// Sync its file now, if events were written since it last was: `Err` if that fails (it stays

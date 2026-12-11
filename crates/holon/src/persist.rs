@@ -622,11 +622,6 @@ impl Problem {
         Problem { had: &[], ..self }
     }
 
-    /// The same, found once everything of the server's own it asks for was there.
-    fn after_its_keys(self) -> Problem {
-        Problem { had: &Shared::ASKED, ..self }
-    }
-
     /// The same, found by the store not having its unit.
     fn for_want_of_its_code(self) -> Problem {
         Problem { had: &[], lacked: Some(Shared::Code), ..self }
@@ -936,6 +931,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
         held: Some(Held { why, record: raw, port, removing: false }),
         states_saved: None,
+        start_record: None,
     }
 }
 
@@ -1110,22 +1106,17 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // committed, for the start to judge which of them have their state on disk.
         let mut lines = Vec::new();
         let mut channels = channels::Channels::from_log_seeing(&log, &permit.channels, &events.lost(), |e| lines.extend(CommitLine::of(e)));
-        if state.is_some() && judge_lines(slug, &mut events, log.next_seq(), head_read.as_ref(), &lines) {
-            // What it named goes to the disk before anything acts on it (its packs here, its
-            // spool items at `made_ready`). One whose events can't be written is held, as one
-            // whose events can't be read is: nothing of it runs, so no head of its state is
-            // written over the lines it named, and the next start names them again.
-            if let Err(e) = events.sync_now() {
-                // The owner's words, settled 2026-12-11. The cause is the disk at this point in
-                // practice: the line's seal needs the flow's key, open here since its events were
-                // just read (at_rest.rs's `Keyring::current`). One that wasn't would be told "event
-                // N's line couldn't be written", the key's cause on stderr alone.
-                let events_file = crate::recorder::file_for(path, slug).map(|f| f.with_extension("events.jsonl"));
-                let folder = events_file.as_ref().and_then(|f| f.parent()).map_or_else(String::new, |d| d.display().to_string());
-                return Err(Problem::new(format!("it couldn't write to this flow's timeline which of its runs were lost ({e}); nothing of the flow is removed"))
-                    .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,"))
-                    .after_its_keys());
-            }
+        // What it says of them is held, not written: written once nothing can refuse the start,
+        // before anything acts on it (`made_ready`), so a refused start has written nothing.
+        events.hold();
+        let named = state.is_some() && judge_lines(slug, &mut events, log.next_seq(), head_read.as_ref(), &lines);
+        // Its record kept to hold it with, should what was said not be written (`made_ready`).
+        let start_record = events.holds_lines().then(|| (raw.clone(), port_of(store, raw)));
+        if !events.holds_lines() {
+            // Nothing held: what is pushed from here is written as it is.
+            let _ = events.write_held();
+        }
+        if named {
             channels = channels::Channels::from_log(&log, &permit.channels, &events.lost());
         }
         let channels = Arc::new(channels);
@@ -1186,6 +1177,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 agents_deploy_at_once: record.agents_deploy_at_once,
                 held: None,
                 states_saved: None,
+                start_record,
             },
         ))
     }
@@ -1197,8 +1189,28 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
 /// waiting run was ended, for the caller to save. One held ([`Held`]) passes through as it is: it
 /// has no log to compare, no waiting run in memory, and what its runs spooled without landing is
 /// kept (its log tells nothing: `LogCell::kept_runs`).
-pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Place, secrets: &SecretStore, folders: &Arc<folders::Folders>, stopped_cleanly: bool) -> bool {
-    // Which lines' state isn't on disk was judged as each loaded (`judge_lines`), and said on disk.
+pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Place, secrets: &SecretStore, folders: &Arc<folders::Folders>, stopped_cleanly: bool, policy: &Policy) -> bool {
+    // What each start said as its list loaded (`judge_lines`: the runs lost, or that it can't
+    // tell), held until now, when nothing can refuse the start: written and synced before
+    // anything acts on it. One whose lines can't be written is held, as one whose events can't
+    // be read is: nothing of it runs, so no head of its state is written over the lines it
+    // named, and the next start names them again.
+    for (slug, dep) in deployments.iter_mut() {
+        let record = dep.start_record.take();
+        let Err(e) = dep.events.write_held() else { continue };
+        let Some((raw, port)) = record else { continue };
+        // The owner's words, settled 2026-12-11. The cause is the disk at this point in practice:
+        // the line's seal needs the flow's key, which the start has. One that wasn't would be told
+        // "event N's line couldn't be written", the key's cause on stderr alone.
+        let events_file = crate::recorder::file_for(at, slug).map(|f| f.with_extension("events.jsonl"));
+        let folder = events_file.as_ref().and_then(|f| f.parent()).map_or_else(String::new, |d| d.display().to_string());
+        let why = Problem::new(format!("it couldn't write to this flow's timeline which of its runs were lost ({e}); nothing of the flow is removed"))
+            .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,"))
+            .said(slug);
+        eprintln!("holon: flow {slug:?}: {why}");
+        *dep = held(slug, raw, why, port, policy);
+    }
+    // Which lines' state isn't on disk was judged as each loaded (`judge_lines`), and written above.
     note_cut_off_runs(at, deployments, stopped_cleanly);
     // A waiting run a crash cut off as it went on is ended, not run again (durable.rs).
     let ended_cut_off = durable::end_cut_off_parts(deployments);
@@ -1238,8 +1250,9 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
 
 /// What a start says of a deployment with a state as it loads it (`load_one`), before any runs, at
 /// every start, clean or not, from the lines that committed in its log (`lines`, gathered as its
-/// log is read for its channels) and its head as read (`head`). Whether it named lines lost: their
-/// event then goes to the disk before anything acts on it.
+/// log is read for its channels) and its head as read (`head`). Whether it named lines lost. What
+/// it says is held (`Events::hold`), and written once nothing can refuse the start, before
+/// anything acts on it (`made_ready`).
 ///
 /// - **Run lines whose state isn't on disk** (`lost_lines`): each committed a state the head on
 ///   disk doesn't hold and no head after it was written (claims.rs's `Head`: a lazy run's is held a

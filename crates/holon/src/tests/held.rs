@@ -352,7 +352,7 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
             state.store = store_at(&dir);
             let mut loaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
             // As after a crash: every step a start takes with what it loaded.
-            persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false);
+            persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false, &state.policy());
             *state.deployments.lock().unwrap() = loaded;
         };
         start(&mut state);

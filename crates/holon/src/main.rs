@@ -560,6 +560,10 @@ struct Deployment {
     /// What of its record named a state as the last save that went through wrote it
     /// (persist.rs's `names_states`): a save writes its head held first when that changed.
     states_saved: Option<[u8; 32]>,
+    /// Its record as the deployments file had it and its unit's port, while what its start said
+    /// of it waits to be written (persist.rs's `load_one`, `Events::hold`): one whose lines can't
+    /// be is held with them (`made_ready`). None once written, and for one not loaded so.
+    start_record: Option<(serde_json::Value, Option<u16>)>,
 }
 
 const USAGE: &str = "usage: holon <command>
@@ -1427,7 +1431,7 @@ fn serve(args: Vec<String>) {
     let folders = opened.folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
     // The texts of files runs read are kept beside the content store (blobs.rs).
     let folders = Arc::new(if store_arg == ":memory:" { folders } else { folders.with_blobs(blobs::Blobs::at(Path::new(&store_arg).join("blobs"))) });
-    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stop_mark.cleanly());
+    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stop_mark.cleanly(), &policy);
     let flows = Mutex::new(opened.flows);
     let proposals = opened.proposals;
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));

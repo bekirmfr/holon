@@ -246,7 +246,7 @@ fn lost_flow_text(port: u16) -> String {
 /// head is what the disk has: none of those not written.
 fn start_after_a_kill(state: &AppState) {
     let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
-    persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false);
+    persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, false, &state.policy());
     *state.deployments.lock().unwrap() = loaded;
 }
 
@@ -571,7 +571,7 @@ impl Walker {
         }
         state.folders = walk_folders(&self.queues_file, &self.env);
         let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
-        persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, stop == Stop::Clean);
+        persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, stop == Stop::Clean, &state.policy());
         *state.deployments.lock().unwrap() = loaded;
         state.folders.queues.serve(Arc::clone(&state.deployments));
     }
@@ -860,7 +860,7 @@ fn a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell() {
     let call = |path: &str| data_call(&state, &slug, "POST", path, "").1;
     let start = |clean: bool| {
         let mut loaded = load_deployments(&state.deployments_path, &state.store, &state.policy()).unwrap();
-        persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, clean);
+        persist::made_ready(&mut loaded, &state.deployments_path, &state.secrets, &state.folders, clean, &state.policy());
         *state.deployments.lock().unwrap() = loaded;
     };
     let cant_tell = || state.deployments.lock().unwrap()[&slug].events.entries().iter().filter(|e| e.what.starts_with(persist::CANT_TELL)).count();
@@ -987,9 +987,9 @@ fn a_line_named_lost_is_known_by_its_commit_not_a_seq_a_new_run_may_reuse() {
 }
 
 /// **Guards:** a start that names lines lost and can't write that to the deployment's events holds
-/// the deployment (persist.rs's `load_one`, as one whose events can't be read is held): nothing of
-/// it runs, what its runs spooled is kept unsent (its log isn't read), and the next start whose
-/// events can be written names the same lines.
+/// the deployment (persist.rs's `made_ready`, as one whose events can't be read is held): nothing of
+/// it runs, what its runs spooled is kept unsent (its log set aside, as a held one's is), and the
+/// next start whose events can be written names the same lines.
 ///
 /// **Why:** carried on unheld, its runs would write a head of its new state within a second; a
 /// crash then, before the event reached the disk, and the next start would judge the old lines by
