@@ -186,7 +186,7 @@ impl StopMark {
     pub(crate) fn read(at: &Place) -> StopMark {
         let (Some(deployments), Some(mark)) = (at.at(), mark_for(at)) else { return StopMark { cleanly: true, mark: None } };
         match std::fs::symlink_metadata(&mark) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => StopMark { cleanly: !deployments.exists(), mark: None },
+            Err(e) if holon_host::no_file_at(&mark, &e) => StopMark { cleanly: !deployments.exists(), mark: None },
             _ => StopMark { cleanly: true, mark: Some(mark) },
         }
     }
@@ -207,7 +207,7 @@ impl StopMark {
                     eprintln!("holon: the mark of the last stop, taken away, may be back after a power loss ({e})");
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if holon_host::no_file_at(mark, &e) => {}
             Err(e) => eprintln!("holon: the mark of the last stop can't be taken away ({}: {e}): a crash before the next stop will read as a stop", mark.display()),
         }
     }

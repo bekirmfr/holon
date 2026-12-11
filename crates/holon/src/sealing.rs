@@ -71,7 +71,7 @@ impl KeySource {
             KeySource::Env(var) => std::env::var(var).ok().map(Zeroizing::new),
             KeySource::File(path) => match std::fs::read_to_string(path) {
                 Ok(t) => Some(Zeroizing::new(t)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) if holon_host::no_file_at(path, &e) => None,
                 Err(e) => return Err(format!("could not read the key file {path:?}: {e}")),
             },
         };
@@ -150,7 +150,7 @@ impl KeySource {
             KeySource::Env(_) => return Ok(Vec::new()),
             KeySource::File(path) => match std::fs::read_to_string(keyrings_file(path)) {
                 Ok(t) => Some(t),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) if holon_host::no_file_at(keyrings_file(path), &e) => None,
                 Err(e) => return Err(format!("could not read {}: {e}", keyrings_file(path).display())),
             },
         };
@@ -185,7 +185,7 @@ impl KeySource {
             KeySource::Env(_) => Ok(false),
             KeySource::File(path) => match std::fs::remove_file(path) {
                 Ok(()) => Ok(true),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) if holon_host::no_file_at(path, &e) => Ok(false),
                 Err(e) => Err(format!("could not remove the key file {path:?}: {e}")),
             },
         }

@@ -380,7 +380,7 @@ pub(crate) fn read_seen<T: serde::de::DeserializeOwned>(path: &Path, scope: &str
     let here = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let bytes = match disk::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(None),
         // disk's error: why, for the admin, is the Failed's it holds, which says where already.
         Err(e) => return Err(unseen(false, crate::failing::Failed::in_io(&e).map_or_else(|| here(&e), |f| f.for_the_admin().to_string()))),
     };
@@ -600,7 +600,7 @@ fn root_check(root: &Key) -> String {
 fn opens_under(path: &Path, check: &str) -> bool {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice::<KeysFile>(&bytes).map_or(true, |f| f.root_check == check || f.next.is_some_and(|n| n.root_check == check)),
-        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Err(e) => !holon_host::no_file_at(path, &e),
     }
 }
 
@@ -778,7 +778,7 @@ impl Keyring {
     fn open_as(path: &Path, root_arg: Option<&str>, sealed: &[&Path], read_only: bool) -> Result<Keyring, String> {
         let file: Option<KeysFile> = match std::fs::read(path) {
             Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| format!("{} is not a keys file: {e}", path.display()))?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if holon_host::no_file_at(path, &e) => None,
             Err(e) => return Err(format!("could not read {}: {e}", path.display())),
         };
         let Some(file) = file else {
@@ -1974,7 +1974,7 @@ pub(crate) fn read(keys: &Keyring, path: &Path, role: &str) -> Result<Option<Zer
             whole: false,
             secrets: None,
         }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(None),
         // disk's error, where and why on stderr already.
         Err(e) => Err(e.to_string().into()),
     }
@@ -2181,7 +2181,7 @@ fn walk(path: &Path, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
 fn walk_from(path: &Path, meta: std::io::Result<std::fs::Metadata>, is: &dyn Fn(&Path, u64) -> bool, unknown: bool) -> bool {
     let meta = match meta {
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(e) if holon_host::no_file_at(path, &e) => return false,
         Err(_) => return unknown,
     };
     if meta.file_type().is_symlink() {
@@ -2335,7 +2335,7 @@ impl LineSeal {
     pub(crate) fn try_read_lines(&self, path: &Path) -> std::io::Result<Vec<String>> {
         let text = match disk::read_to_string(path) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if holon_host::no_file_at(path, &e) => return Ok(Vec::new()),
             Err(e) => return Err(std::io::Error::new(e.kind(), format!("its file can't be read: {e}"))),
         };
         let mut lines = Vec::new();
@@ -2458,7 +2458,7 @@ pub(crate) fn each_line(path: &Path, mut f: impl FnMut(&[u8], bool) -> std::io::
     use std::io::BufRead;
     let file = match disk::open(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(()),
         Err(e) => return Err(e),
     };
     let mut reader = std::io::BufReader::new(file);
@@ -2505,7 +2505,7 @@ fn cut_tail(path: &Path) -> std::io::Result<u64> {
     testing::LOOKS.with(|n| n.set(n.get() + 1));
     let mut file = match std::fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(0),
         Err(e) => return Err(e),
     };
     let len = file.metadata()?.len();
@@ -2558,7 +2558,7 @@ pub(crate) fn read_sealed(path: &Path, role: &str) -> Result<Option<Zeroizing<Ve
 pub(crate) fn read_sealed_in(path: &Path, scope: &str, role: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     match disk::read(path) {
         Ok(bytes) => keys().open_file_in(Some(scope), role, &bytes).map(Some).map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(None),
         Err(e) => Err(format!("could not read {}: {e}", path.display())),
     }
 }

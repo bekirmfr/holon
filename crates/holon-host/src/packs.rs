@@ -128,7 +128,7 @@ impl Packs {
         let mut unreadable = Vec::new();
         // A folder there that can't be listed, or an entry of it that can't be read, is said as
         // a pack is that can't be read: its values aren't taken as none (release audit R92).
-        let listed = crate::listed(fs::read_dir(&dir)).unwrap_or_else(|e| {
+        let listed = crate::listed(&dir, fs::read_dir(&dir)).unwrap_or_else(|e| {
             eprintln!("holon: the store's packs in {} can't be listed, their values are missing from the store until they can: {e}", dir.display());
             unreadable.push((dir.clone(), Arc::new(e)));
             Vec::new()
@@ -190,7 +190,7 @@ impl Packs {
                     let (from, to) = (at.offset as usize, at.offset as usize + at.len as usize);
                     return block.get(from..to).map(|b| Some(b.to_vec())).ok_or_else(|| io::Error::other("a packed value past its block's end"));
                 }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) if crate::no_file_at(&path, &e) => continue,
                 Err(e) => return Err(self.at_rest.failed(&path, e)),
             }
         }

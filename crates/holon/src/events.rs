@@ -149,7 +149,7 @@ impl Events {
         let refuse = |why: String, key_missing: bool| Events { refused: Some(why), key_missing, ..Events::default() };
         let bytes = match crate::at_rest::disk::read(path) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return events,
+            Err(e) if holon_host::no_file_at(path, &e) => return events,
             Err(e) => return refuse(format!("its file {} can't be read: {e}", path.display()), false),
         };
         let text = String::from_utf8_lossy(&bytes);

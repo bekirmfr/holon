@@ -772,7 +772,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if carried.is_none()
             && let Some(head) = state_head_for(deployments_path, &body.slug)
             && let Err(e) = std::fs::remove_file(&head)
-            && e.kind() != std::io::ErrorKind::NotFound
+            && !holon_host::no_file_at(&head, &e)
         {
             eprintln!("holon: {}: a state head left at {} can't be cleared: {e}", body.slug, head.display());
             return err(500, format!("a state file left under the name {:?} couldn't be cleared, so it isn't deployed", body.slug));

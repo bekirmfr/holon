@@ -578,7 +578,7 @@ fn confirm(purge: bool) -> Result<bool, String> {
 fn remove_file_if_there(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(()),
         Err(e) => Err(format!("could not remove {}: {e}", path.display())),
     }
 }

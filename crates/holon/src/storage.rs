@@ -1530,7 +1530,7 @@ fn set_storage(state: &AppState, set: &[(&str, &str)], by: &str) -> Response {
     let file = state.hold_policy_file();
     let mut text = match crate::at_rest::disk::read_to_string(policy_path) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if holon_host::no_file_at(policy_path, &e) => String::new(),
         // disk's error, where and why on stderr already.
         Err(e) => return err(500, format!("the policy file wasn't changed: {e}")),
     };

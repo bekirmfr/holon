@@ -105,7 +105,7 @@ impl StateCell {
         self.retired.store(true, Ordering::Relaxed);
         if let Some(head) = &self.head
             && let Err(e) = std::fs::remove_file(head)
-            && e.kind() != std::io::ErrorKind::NotFound
+            && !holon_host::no_file_at(head, &e)
         {
             eprintln!("holon: the removed deployment's state head {} couldn't be deleted: {e}", head.display());
         }

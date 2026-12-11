@@ -612,15 +612,30 @@ impl FileStore {
     }
 }
 
+/// Whether `e`, from asking for `path`, says nothing is there: not found, or "not a directory"
+/// with nothing at `path` itself, so a folder on its way is a file (what Linux and macOS answer
+/// where Windows says not found) and nothing can be there. What a missing folder gives, a path
+/// through a file gives too, on every system. A file at `path` where a folder is asked for (a
+/// listing of it) is something there that can't be read: an error, as before. The one way the
+/// server tells "nothing there" from what it can't read: a sweep (holon's
+/// tests::source::a_file_not_there_is_told_one_way) holds every other check of `NotFound` out.
+pub fn no_file_at(path: impl AsRef<Path>, e: &io::Error) -> bool {
+    match e.kind() {
+        io::ErrorKind::NotFound => true,
+        io::ErrorKind::NotADirectory => fs::symlink_metadata(path).is_err(),
+        _ => false,
+    }
+}
+
 /// A folder's listing (what `fs::read_dir` gave), each entry: none for a folder that isn't there,
 /// and an error for one that is but can't be listed, or an entry that can't be read. Never fewer
 /// entries than the folder holds taken as all of them: what lists a folder to tell what is kept
 /// (the packs, a log's segments, the values a sweep looks at) would take what it couldn't list as
 /// gone (release audit R92).
-pub fn listed<T>(listing: io::Result<impl Iterator<Item = io::Result<T>>>) -> io::Result<Vec<T>> {
+pub fn listed<T>(folder: &Path, listing: io::Result<impl Iterator<Item = io::Result<T>>>) -> io::Result<Vec<T>> {
     match listing {
         Ok(entries) => entries.collect(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) if no_file_at(folder, &e) => Ok(Vec::new()),
         Err(e) => Err(e),
     }
 }
@@ -874,7 +889,7 @@ impl Store for FileStore {
         let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
         let bytes = match self.at_rest.data_folder(&path).and_then(|()| fs::read(&path)) {
             Ok(b) => b,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if no_file_at(&path, &e) => return Ok(None),
             Err(e) => return Err(failed(e)),
         };
         // Opened, then checked against its hash as ever.
@@ -901,7 +916,7 @@ impl Store for FileStore {
             Ok(b) => self.at_rest.open(role::VALUE, &b).map_err(failed)?,
             // Not a file of its own: packed, or not there. A pack's error is its file's, passed
             // through `failed` there.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => match self.packs.get(key).map_err(StoreError::Io)? {
+            Err(e) if no_file_at(&path, &e) => match self.packs.get(key).map_err(StoreError::Io)? {
                 Some(b) => b,
                 None => return self.not_there(key),
             },
@@ -1737,23 +1752,33 @@ mod tests {
     #[test]
     fn a_listing_is_whole_or_an_error() {
         let entries = |items: Vec<io::Result<u8>>| -> io::Result<std::vec::IntoIter<io::Result<u8>>> { Ok(items.into_iter()) };
-        assert_eq!(listed(entries(vec![Ok(1), Ok(2)])).unwrap(), vec![1, 2]);
+        let nowhere = Path::new("holon-a-folder-nowhere/at-all");
+        assert_eq!(listed(nowhere, entries(vec![Ok(1), Ok(2)])).unwrap(), vec![1, 2]);
         let none: io::Result<std::vec::IntoIter<io::Result<u8>>> = Err(io::ErrorKind::NotFound.into());
-        assert_eq!(listed(none).unwrap(), Vec::<u8>::new(), "a folder not there holds nothing");
+        assert_eq!(listed(nowhere, none).unwrap(), Vec::<u8>::new(), "a folder not there holds nothing");
         let unlisted: io::Result<std::vec::IntoIter<io::Result<u8>>> = Err(io::ErrorKind::PermissionDenied.into());
-        assert_eq!(listed(unlisted).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        let entry = listed(entries(vec![Ok(1), Err(io::Error::other("an entry that can't be read")), Ok(3)]));
+        assert_eq!(listed(nowhere, unlisted).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let entry = listed(nowhere, entries(vec![Ok(1), Err(io::Error::other("an entry that can't be read")), Ok(3)]));
         assert!(entry.is_err(), "an entry that can't be read: {entry:?}");
-        let gone_inside = listed(entries(vec![Ok(1), Err(io::ErrorKind::NotFound.into())]));
+        let gone_inside = listed(nowhere, entries(vec![Ok(1), Err(io::ErrorKind::NotFound.into())]));
         assert!(gone_inside.is_err(), "only the folder itself not there is none: {gone_inside:?}");
-        // On disk: a file where the folder is can't be listed, and isn't taken as an empty one.
+        // On disk: a file where the folder is can't be listed, and isn't taken as an empty one;
+        // a folder under a file (Linux and macOS: "not a directory") is one not there.
         let dir = std::env::temp_dir().join(format!("holon-listed-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("a"), b"1").unwrap();
-        assert_eq!(listed(fs::read_dir(&dir)).unwrap().len(), 1);
-        assert!(listed(fs::read_dir(dir.join("a"))).is_err(), "a file where a folder is");
-        assert!(listed(fs::read_dir(dir.join("none"))).unwrap().is_empty());
+        let list = |at: PathBuf| listed(&at, fs::read_dir(&at));
+        assert_eq!(list(dir.clone()).unwrap().len(), 1);
+        assert!(list(dir.join("a")).is_err(), "a file where a folder is");
+        assert!(list(dir.join("none")).unwrap().is_empty(), "a folder not there");
+        assert!(list(dir.join("a").join("b")).unwrap().is_empty(), "a folder under a file");
+        // A file read the same way: through a file is none there, the file itself is there.
+        for (at, none) in [(dir.join("a").join("x"), true), (dir.join("none").join("x"), true), (dir.join("a"), false)] {
+            let e = fs::read_dir(&at).err().or_else(|| fs::read(at.join("x")).err()).unwrap();
+            assert_eq!(no_file_at(&at, &e), none, "{}: {e}", at.display());
+        }
+        assert!(!no_file_at(nowhere, &io::ErrorKind::PermissionDenied.into()));
         let _ = fs::remove_dir_all(&dir);
     }
 

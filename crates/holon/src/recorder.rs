@@ -1325,7 +1325,7 @@ fn keep_segments_aside(backup: Option<&(PathBuf, bool)>, path: &Path, segments: 
     for s in segments {
         let text = match read_segment(&s.path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if holon_host::no_file_at(&s.path, &e) => continue,
             Err(e) => return Err(e),
         };
         let ats: Vec<LineAt> = s.runs.iter().map(|(seq, at_ms)| LineAt { offset: 0, len: 0, at_ms: *at_ms, seq: *seq, prev: String::new() }).collect();
@@ -1371,7 +1371,7 @@ pub fn sync_file(path: &Path) -> std::io::Result<()> {
     match std::fs::OpenOptions::new().write(true).open(path) {
         // Any descriptor of a file flushes the file's data; opened for writing, as Windows asks.
         Ok(file) => file.sync_data(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if holon_host::no_file_at(path, &e) => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -1928,7 +1928,8 @@ fn noted<T>(notes: Option<(Place, String)>, read: std::io::Result<T>, whole: boo
 /// read with it released: its file opened, its sealed segments named, how its lines are sealed,
 /// and the first run it keeps. A log kept in memory only, its lines.
 pub struct Lines {
-    file: Option<std::io::Result<std::fs::File>>,
+    /// Its file, where it is and as it opened.
+    file: Option<(PathBuf, std::io::Result<std::fs::File>)>,
     segments: Vec<PathBuf>,
     seal: Option<LineSeal>,
     memory: Vec<String>,
@@ -1957,9 +1958,9 @@ impl Lines {
 
     /// [`each`](Lines::each), its outcome noted by it.
     fn each_unnoted(self, mut f: impl FnMut(&str)) -> std::io::Result<()> {
-        use std::io::{BufRead, Error, ErrorKind};
+        use std::io::{BufRead, Error};
         let mut failed = self.unread.as_deref().map(latched);
-        let Some(file) = self.file else {
+        let Some((path, file)) = self.file else {
             self.memory.iter().for_each(|l| f(l));
             return Ok(());
         };
@@ -1973,13 +1974,13 @@ impl Lines {
             });
             match read {
                 Ok(()) => {}
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) if holon_host::no_file_at(&p, &e) => {}
                 Err(e) => drop(failed.get_or_insert(reading(format!("its sealed segment {} can't be read", segment_name(&p)), e))),
             }
         }
         let file = match file {
             Ok(file) => Some(file),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) if holon_host::no_file_at(&path, &e) => None,
             Err(e) => {
                 failed.get_or_insert(reading("its file can't be opened".into(), e));
                 None
@@ -2188,7 +2189,7 @@ impl Wanted {
                 });
                 match read {
                     Ok(()) => {}
-                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) if holon_host::no_file_at(&path, &e) => continue,
                     Err(e) => return Err(segment_unread(&path, e)),
                 }
                 page.some |= !held.is_empty();
@@ -2213,7 +2214,7 @@ impl Wanted {
                 });
                 match read {
                     Ok(()) => {}
-                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) if holon_host::no_file_at(path, &e) => continue,
                     Err(e) => return Err(segment_unread(path, e)),
                 }
             }
@@ -2667,7 +2668,7 @@ impl Log {
         };
         // A folder there that can't be listed is noted: its runs are missing from what the log
         // keeps, not gone (`Log::unread`). Where and why are on stderr already (at_rest::disk).
-        let listed = holon_host::listed(crate::at_rest::disk::read_dir(&dir)).unwrap_or_else(|e| {
+        let listed = holon_host::listed(&dir, crate::at_rest::disk::read_dir(&dir)).unwrap_or_else(|e| {
             eprintln!("holon: the sealed segments in {} can't be listed, their runs are missing from the log", dir.display());
             log.unread = Some(format!("its sealed segments' folder can't be listed: {e}"));
             log.unread_unknown = true;
@@ -2720,7 +2721,7 @@ impl Log {
         // empty: its runs would be numbered again from 0, over the ones it holds.
         let bytes = match crate::at_rest::disk::read(&path) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if holon_host::no_file_at(&path, &e) => {
                 clear(&mut log, aside);
                 return log.opened();
             }
@@ -3559,7 +3560,7 @@ impl Log {
 
     /// What reading its lines needs (`Lines`), taken here, with whatever lock it is under held.
     pub fn its_lines(&self) -> Lines {
-        let file = self.file.as_ref().map(crate::at_rest::disk::open);
+        let file = self.file.as_ref().map(|path| (path.clone(), crate::at_rest::disk::open(path)));
         let memory = if file.is_none() { self.entries.iter().filter_map(|e| serde_json::to_string(e).ok()).collect() } else { Vec::new() };
         Lines {
             file,
@@ -3677,7 +3678,7 @@ impl Log {
                     Some((f, at))
                 }
                 // Removed with its deployment since: it holds no run kept.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) if holon_host::no_file_at(path, &e) => None,
                 Err(e) => {
                     failed.get_or_insert(reading("its file can't be opened".into(), e));
                     None

@@ -409,7 +409,7 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
 fn apply(host: &Host, file: &Path, name: &str, entry: Option<&Value>) -> Result<String, String> {
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) if holon_host::no_file_at(file, &e) => String::new(),
         Err(e) => return Err(format!("couldn't read {}: {e}", file.display())),
     };
     let (out, done) = edit(host.shape, &text, &host.key, name, entry).map_err(|e| format!("{} isn't one holon can edit ({e}); it is left as it was", file.display()))?;

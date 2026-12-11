@@ -153,7 +153,7 @@ impl Failed {
     }
 
     /// `e`, an error of the server's own file at `path`, as an io::Error whose text is `told`,
-    /// its kind kept (a caller that takes NotFound for none still does); where and why are on
+    /// its kind kept (a caller that takes a file not there for none, `holon_host::no_file_at`, still does); where and why are on
     /// stderr now, for the admin, but for a file that isn't there, which callers take for none.
     /// One that holds a Failed already is left as it is.
     pub(crate) fn of_file(told: &'static str, path: &std::path::Path, e: std::io::Error) -> std::io::Error {
@@ -163,7 +163,7 @@ impl Failed {
         let kind = e.kind();
         let mut failed = Failed::new(told, format!("{}: {e}", path.display()));
         failed.key_missing = crate::at_rest::key_missing_in(&e);
-        if kind != std::io::ErrorKind::NotFound {
+        if !holon_host::no_file_at(path, &e) {
             eprintln!("warning: {}: {}", failed.told, failed.why);
             failed.noted = true;
         }

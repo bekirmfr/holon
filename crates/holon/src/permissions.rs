@@ -799,7 +799,7 @@ impl Policy {
         let Some(path) = path.at() else { return Ok(Policy::default()) };
         let text = match crate::at_rest::disk::read_to_string(path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Policy::default()),
+            Err(e) if holon_host::no_file_at(path, &e) => return Ok(Policy::default()),
             Err(e) => return Err(Failed::new(UNREAD, format!("could not read {path:?}: {e}"))),
         };
         let policy = Policy::parse(&text).map_err(|e| {

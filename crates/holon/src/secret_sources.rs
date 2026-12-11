@@ -95,7 +95,7 @@ impl Sources {
         let Some(path) = &self.dotenv_path else { return Ok(()) };
         let text = match std::fs::read_to_string(path) {
             Ok(t) => Zeroizing::new(t),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Zeroizing::new(String::new()),
+            Err(e) if holon_host::no_file_at(path, &e) => Zeroizing::new(String::new()),
             Err(e) => return Err(format!("could not read {path:?}: {e}")),
         };
         *self.dotenv.lock().unwrap() = parse_dotenv(&text);

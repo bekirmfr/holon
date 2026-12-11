@@ -597,7 +597,7 @@ impl Scoped {
         }
         let f = match options.open(&placed.path) {
             Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if holon_host::no_file_at(&placed.path, &e) => return Ok(None),
             Err(e) => return Err(ReadError::new("io", format!("{name}/{file} can't be read: {e}"))),
         };
         let meta = f.metadata().map_err(|e| ReadError::new("io", format!("{name}/{file}: {e}")))?;

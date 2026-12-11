@@ -232,7 +232,7 @@ impl Blobs {
                         let plain = open(role::BLOB_TEXT, &bytes).map_err(|e| format!("the kept text {id} is damaged: {e}"))?;
                         serde_json::from_slice(&plain).map_err(|e| format!("the kept text {id} is damaged: {e}"))?
                     }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) if holon_host::no_file_at(dir.join(file_of(id)), &e) => return Ok(None),
                     Err(e) => return Err(format!("can't read the kept text {id}: {e}")),
                 };
                 // A chunk read but not opened is damaged: it fails its hash below.
