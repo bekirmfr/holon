@@ -267,7 +267,7 @@ fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Val
     }
     let bytes = match crate::at_rest::disk::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(BTreeMap::new()),
         Err(e) => return Err(unread(&e)),
     };
     let damaged = |e: &dyn std::fmt::Display| {

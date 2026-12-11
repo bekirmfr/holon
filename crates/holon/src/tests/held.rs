@@ -347,7 +347,10 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         // The server starts: the healthy one as it was, the damaged one held, saying why and where.
         let start = |state: &mut AppState| {
             // The stopped server's store goes with it before the folder is opened again: its
-            // packs are read as a start reads them, not as that server left them in memory.
+            // packs are read as a start reads them, not as that server left them in memory. Its
+            // deployments too: each state's head keeps the store it last wrote to (claims.rs's
+            // `Written`), and with it the packs (holon-host shares one per folder while open).
+            state.deployments.lock().unwrap().clear();
             state.store = SharedStore::new(Box::new(holon_host::MemStore::new()));
             state.store = store_at(&dir);
             let mut loaded = load_settled(&state.deployments_path, &state.store, &state.policy()).unwrap_or_else(|e| panic!("{what}: the server doesn't start: {e}"));
