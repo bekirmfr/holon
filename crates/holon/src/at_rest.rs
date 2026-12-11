@@ -2199,10 +2199,10 @@ fn walk_from(path: &Path, meta: std::io::Result<std::fs::Metadata>, is: &dyn Fn(
 /// Whether the file at `path` is written in clear, as releases before the server sealed its data
 /// (0.1.0-rc.35 and earlier) wrote their tables: there, not empty, and not sealed, neither whole
 /// or in pieces nor a line at a time (the access history starts with a sealed line), nor a pack
-/// of the store's (many values, each sealed, behind its own header). Or a folder that holds
+/// of the store's or a segment of its journal (many values, each sealed, behind its own header). Or a folder that holds
 /// such a file anywhere in it (a flow's logs). What can't be read isn't taken for one.
 fn written_in_clear(path: &Path) -> bool {
-    let sealed = |b: &[u8]| is_sealed(b) || [LINE.as_bytes(), NUMBERED.as_bytes(), holon_host::packs::MAGIC.as_slice()].iter().any(|start| b.starts_with(start));
+    let sealed = |b: &[u8]| is_sealed(b) || [LINE.as_bytes(), NUMBERED.as_bytes(), holon_host::packs::MAGIC.as_slice(), holon_host::journal::MAGIC.as_slice()].iter().any(|start| b.starts_with(start));
     walk(path, &|file, len| len > 0 && std::fs::read(file).is_ok_and(|b| !sealed(&b)), false)
 }
 

@@ -1139,8 +1139,10 @@ impl Store for FileStore {
         Some(self.journal.settle())
     }
     fn write_back(&mut self) -> Result<usize, StoreError> {
-        let at = self.values_dir().join("journal");
-        FileStore::write_back(self).map_err(|e| StoreError::Io(self.at_rest.failed(&at, e)))
+        // The system's reason as it is: said by a start that can't write (holon's main.rs, a late
+        // write), to whoever runs the server. Every record opened as the store did, so a disk
+        // that can't be written is all this meets.
+        FileStore::write_back(self).map_err(StoreError::Io)
     }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         let path = self.value_path(key);

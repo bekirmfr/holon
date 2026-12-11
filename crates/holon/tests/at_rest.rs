@@ -654,6 +654,56 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     found
 }
 
+/// Each way `serve` (main.rs) ends a start between the store's opening and the journal's
+/// write-back, by a word of its line, with the rows of `a_refused_start_changes_nothing_and_asks_no_one`
+/// that meet it on a folder a crash left. A way with no row says where it is held instead.
+const AFTER_THE_STORE_OPENS: &[(&str, &[&str])] = &[
+    // The store's own refusal: its journal (holon-host's journal.rs), and its rows there.
+    ("could not open store at", &["the key file older than the store's journal, after a crash"]),
+    ("--flow-cache", &["a flow cache that isn't a size, after a crash"]),
+    ("--value-cache", &["a value cache that isn't a size, after a crash"]),
+    ("--max-memory", &["a memory cap that isn't a size, after a crash"]),
+    (
+        "persist::opened(",
+        &[
+            "the key file older than a secret kept here",
+            "another copy's key file, a secret kept here not opening with it",
+            "a secret kept here, its key lacking",
+            "a record of a secret removed while running, its key lacking",
+            "secrets kept here under another copy's keys",
+            "a record of a secret removed while running, under another copy's keys",
+        ],
+    ),
+    // A root another start kept meanwhile: no start from outside can be made to meet it; held by
+    // at_rest.rs's own row (a second settle refused), which writes nothing either.
+    ("Unsettled::Refused", &[]),
+];
+
+/// The ways `serve` ends a start between `FileStore::open` and the journal's `write_back()` (a
+/// refusal, an exit, a panic), each with its rows from [`AFTER_THE_STORE_OPENS`]: a way found that
+/// isn't listed, or one listed that isn't found, fails.
+fn after_the_store_opens(main: &str) -> Vec<(&'static str, &'static [&'static str])> {
+    let from = main.find("FileStore::open(&store_arg").expect("serve opens the store");
+    let to = from + main[from..].find(".write_back()").expect("serve writes the journal back");
+    let lines: Vec<&str> = main[from..to].lines().collect();
+    let mut found = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !(line.contains("refuse_to_start(") || line.contains("process::exit(") || line.contains("panic!(")) {
+            continue;
+        }
+        // The line, and the one before it (what an exit says is printed just before it).
+        let said = format!("{} {line}", lines[i.saturating_sub(1)]);
+        match AFTER_THE_STORE_OPENS.iter().find(|(word, _)| said.contains(word)) {
+            Some(listed) => found.push(*listed),
+            None => panic!("a way a start ends after the store opens, with no row on a folder a crash left: {}", line.trim()),
+        }
+    }
+    for listed in AFTER_THE_STORE_OPENS {
+        assert!(found.iter().any(|f| f.0 == listed.0), "{:?} is listed, but serve no longer ends a start so", listed.0);
+    }
+    found
+}
+
 /// Guards, against the real server: a start that is refused has changed nothing and asked no
 /// one. Every folder the start was given (its home with the data folder, the storage folder's
 /// place, the root key's folder, the backup folder) holds the same folders and files with the
@@ -666,6 +716,13 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
 /// and `--export-heads` set; and with what the key file's opening and the heads' sender would
 /// write at once: the root key's list of key files without this one, a key file holding a root
 /// rotation cut short, and a queue of heads past its bound.
+/// From its second row, the folder is as a crash left it: the store's journal holding a run's
+/// values, one of them cut short in its own file (the owner, 2026-12-11: the journal is written
+/// back only once nothing can refuse the start). Every way `serve` ends a start between the
+/// store's opening and that write-back is met so ([`AFTER_THE_STORE_OPENS`], checked against
+/// main.rs), and leaves both as they were; the host key's refusal, past the line, has written the
+/// journal back and says so; a write-back the disk refuses ends the start as a late write does;
+/// and the last start's flow goes on from the crash's run, its cut value read from the journal.
 /// A row for a secret kept here that doesn't open with a key the key file has (another copy of
 /// the folder's key file, its secrets' key rotated apart), and the way out it names: that secret
 /// removed with the server stopped, after which the start works and the other secrets are kept.
@@ -757,7 +814,28 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     // One removed while the server runs: the record kept for checking runs against its value
     // stays, sealed under the newer key too.
     server.holon(&["secret", "remove", "pay", "token2"]);
+    // What a crash leaves in the store's journal (holon-host's journal.rs): the segment being
+    // written as a run's commit left it, taken before the server's two-second settle closes and
+    // removes it (tried again until one is taken whole), and the values that run put.
+    let values = data.join("store").join("values");
+    let journal = values.join("journal");
+    let files_of = |dir: &Path| -> std::collections::BTreeSet<PathBuf> { std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect() };
+    let (left, bumped, put) = loop {
+        let before = files_of(&values);
+        let answer = post(flow_port, "/bump", "{}");
+        let taken: Vec<(PathBuf, Vec<u8>)> = files_of(&journal).into_iter().filter_map(|p| std::fs::read(&p).ok().map(|b| (p, b))).filter(|(_, b)| b.len() > 8).collect();
+        let put: Vec<PathBuf> = files_of(&values).difference(&before).cloned().collect();
+        if !taken.is_empty() && !put.is_empty() {
+            let n: u64 = answer.rsplit("\r\n\r\n").next().unwrap().trim().parse().unwrap_or_else(|_| panic!("a count: {answer}"));
+            break (taken, n, put);
+        }
+    };
     server.stop();
+    // As a clean stop leaves it (on Windows a stop here is a kill): no journal, until a row puts
+    // the crash's back.
+    for segment in files_of(&journal) {
+        std::fs::remove_file(segment).unwrap();
+    }
     let right = std::fs::read(data.join("keys.json")).unwrap();
     assert_ne!(older, right, "the key file changed with the rotation");
     // A copy of the folder from before the secrets' rotation (its secrets file left out), run
@@ -803,7 +881,12 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
 
     // A start that must be refused: how it ended, what it said, and whether anything changed.
     let mut wrong = Vec::new();
+    let mut past_the_line: Vec<String> = Vec::new();
+    let mut after_a_crash = std::collections::BTreeSet::new();
     let mut refused = |row: &str, home: &Path, root: &str, more: &[&str], says: &str, watched: &[&Path]| {
+        if std::fs::read_dir(home.join("data").join("store").join("values").join("journal")).is_ok_and(|mut d| d.next().is_some()) {
+            after_a_crash.insert(row.to_string());
+        }
         let was: Vec<_> = watched.iter().map(|d| tree(d)).collect();
         asked.store(0, std::sync::atomic::Ordering::SeqCst);
         let mut child = start(home, root, more, "the-second-value-of-pay", free_port(), Stdio::from(std::fs::File::create(&said_at).unwrap()));
@@ -836,6 +919,20 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     let keys = data.join("keys.json");
     std::fs::write(&keys, &older).unwrap();
     refused("the key file older than the server's files", &home, &root, &[], "The server did not start: it was started with the wrong key file", &[&base]);
+    // From here the folder is as a crash left it: the journal holding a run's values, one of
+    // them cut short in its own file. Each refusal leaves both as they are (the owner,
+    // 2026-12-11: a start writes the journal back only once nothing can refuse it).
+    let crashed = || {
+        std::fs::create_dir_all(&journal).unwrap();
+        for (segment, bytes) in &left {
+            std::fs::write(segment, bytes).unwrap();
+        }
+        let whole = std::fs::read(&put[0]).unwrap();
+        std::fs::write(&put[0], &whole[..whole.len() / 2]).unwrap();
+        whole
+    };
+    let cut_whole = crashed();
+    refused("the key file older than the store's journal, after a crash", &home, &root, &[], "can't be read with this key file", &[&base]);
     std::fs::write(&keys, &before_secrets).unwrap();
     refused("the key file older than a secret kept here", &home, &root, &[], "What doesn't open:\n  - the secret \"relay\" of the server: its value is under a key this key file doesn't have\n  - the secret \"token\" of the flow \"pay\": its value is under a key this key file doesn't have\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it is under a key this key file doesn't have", &[&base]);
     std::fs::write(&keys, &another_copys_staged).unwrap();
@@ -845,6 +942,9 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     std::fs::write(&keys, &right).unwrap();
     let nowhere = base.join("nowhere").join("store");
     refused("a storage folder that isn't there", &home, &root, &["--store", &nowhere.display().to_string()], "The server did not start: it was started in the wrong storage folder", &[&base]);
+    refused("a flow cache that isn't a size, after a crash", &home, &root, &["--flow-cache", "lots"], "--flow-cache", &[&base]);
+    refused("a value cache that isn't a size, after a crash", &home, &root, &["--value-cache", "lots"], "--value-cache", &[&base]);
+    refused("a memory cap that isn't a size, after a crash", &home, &root, &["--max-memory", "lots"], "--max-memory", &[&base]);
     let inside = format!("file:{}", data.join("root.key").display());
     refused("a root key in the data folder", &home, &inside, &[], "--root-key", &[&base]);
     {
@@ -867,7 +967,31 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     let blocked = base.join("not-a-folder");
     std::fs::write(&blocked, "a file where a folder would be").unwrap();
     let host_key = blocked.join("host.key").display().to_string();
-    refused("the host key can't be written, after the flows loaded", &home, &root, &["--host-key", &host_key], "couldn't write the host key at", &[&base]);
+    // Past the line: the journal is written back first, and the refusal says so among what it
+    // wrote. Watched apart from the store's values, which the write-back changes: the cut value
+    // written whole, the journal emptied.
+    let was: std::collections::BTreeMap<_, _> = tree(&base).into_iter().filter(|(p, _)| !p.starts_with(&values)).collect();
+    refused("the host key can't be written, after the flows loaded", &home, &root, &["--host-key", &host_key], "couldn't write the host key at", &[]);
+    let now: std::collections::BTreeMap<_, _> = tree(&base).into_iter().filter(|(p, _)| !p.starts_with(&values)).collect();
+    if now != was {
+        past_the_line.push("the host key row: the start changed more than the store's values".to_string());
+    }
+    let said = std::fs::read_to_string(&said_at).unwrap_or_default();
+    if !said.contains("Already written, and used by the next start: recently saved data moved from the journal into its own files in the storage folder") {
+        past_the_line.push(format!("the host key row: the write-back isn't said among what it wrote: {said}"));
+    }
+    if files_of(&journal).iter().any(|p| left.iter().any(|(l, _)| l == p)) || std::fs::read(&put[0]).unwrap() != cut_whole {
+        past_the_line.push("the host key row: past the line, the journal wasn't written back".into());
+    }
+    crashed();
+    // The write-back itself can't write (a folder where the cut value's file is): the start ends
+    // as a start that can't write does, and what it wrote before is said (nothing).
+    std::fs::remove_file(&put[0]).unwrap();
+    std::fs::create_dir(&put[0]).unwrap();
+    refused("the journal can't be written back", &home, &root, &[], "couldn't move recently saved data from the journal into its own files in the storage folder", &[&base]);
+    eprintln!("the journal can't be written back, as said:\n{}", std::fs::read_to_string(&said_at).unwrap_or_default());
+    std::fs::remove_dir(&put[0]).unwrap();
+    std::fs::write(&put[0], &cut_whole[..cut_whole.len() / 2]).unwrap();
     // A folder no server ran on, its policy file not one: refused before a key file is made.
     let (new_home, new_roots) = (base.join("new-home"), base.join("new-roots"));
     std::fs::create_dir_all(new_home.join("data")).unwrap();
@@ -954,6 +1078,16 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     printed(&home, "For a flow's: ", "Its current value could not be opened, so its only version is removed.");
     refused("a record of a secret removed while running, under another copy's keys", &home, &root, &[], "What doesn't open:\n  - the secret \"token2\" of the flow \"pay\": a record kept for checking runs against it doesn't open with it: it was changed, or sealed by another copy of this folder's keys", &[&base]);
     printed(&home, "For the first listed below: ", "  1 record kept for checking runs against it.\nThe secret itself was removed before. Every other secret is kept.\n");
+    // Every way a start can end between the store's opening and the journal's write-back, as
+    // main.rs's serve has them, met above on a folder a crash left.
+    for (site, rows) in after_the_store_opens(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("main.rs")).unwrap()) {
+        for row in rows {
+            if !after_a_crash.contains(*row) {
+                wrong.push(format!("{site}: its row {row:?} didn't run on a folder a crash left"));
+            }
+        }
+    }
+    wrong.append(&mut past_the_line);
     assert!(wrong.is_empty(), "{wrong:#?}");
     let port = free_port();
     let child = start(&home, &root, &[], "the-second-value-of-pay", port, Stdio::from(std::fs::File::create(&said_at).unwrap()));
@@ -961,6 +1095,11 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     answering(&mut after.child, port, &said_at);
     let listed_now = after.holon(&["secret", "list", "pay"]);
     assert!(listed_now.contains("api") && listed_now.contains("signing") && !listed_now.contains("token"), "{listed_now}");
+    // The crash's run kept: its value read whole from the journal as the flows loaded, then
+    // written back.
+    let answer = post(flow_port, "/bump", "{}");
+    assert!(answer.trim_end().ends_with(&(bumped + 1).to_string()), "the count goes on from the crash's run ({bumped}): {answer}");
+    assert_eq!(std::fs::read(&put[0]).unwrap(), cut_whole, "the value cut short, written back whole");
     let (went, said) = offline(&home, &["secret", "remove", "pay", "api", "--data", &data_arg, "--root-key", &root]);
     assert!(!went && said.contains("a server is running"), "{said}");
     assert!(after.holon(&["secret", "list", "pay"]).contains("api"), "left as it was");
