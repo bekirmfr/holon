@@ -52,6 +52,20 @@
   the whole file in memory; now only what is shown is held, so a long list costs no more memory
   to show than a short one. Who notices: servers with a long activity list.
 
+- **A flow that writes answers faster on Windows.** Each value a run kept was written as a file of
+  its own and forced to disk before the run answered: about 30 of them for a run that changes a few
+  entries in a collection, each costing about 7 ms on Windows, most of the run's time. Now a run's
+  values are written without forcing each, and also added to one journal file, which is forced to
+  disk once before the run's state is saved; the files themselves are forced in the background a few
+  seconds later, and the journal emptied. A run still answers only once what it saved is on disk.
+  After a crash, the server reads from the journal any value whose file didn't reach the disk, and
+  writes it back once nothing can stop the start; a journal file it can't read (as when started with
+  another key file) stops it starting, and says which file, rather than being thrown away. A value
+  file found damaged when the same value is saved again is now written again. A flow adding an entry
+  to a collection answered in about 0.24 s instead of 0.43 on the machine measured. The journal is
+  sealed like the rest of the store. Who notices: anyone whose flows write, most on Windows; Linux
+  syncs were cheaper.
+
 ## 0.1.0-rc.40
 
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with

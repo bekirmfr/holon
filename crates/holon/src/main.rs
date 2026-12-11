@@ -221,20 +221,68 @@ type DynStore = Box<dyn Store + Send>;
 /// the values put lately, for a sweep to spare (sweep.rs); the fourth keeps
 /// the closures runs have loaded (units.rs's `FlowCache`); the fifth the values runs have read
 /// from disk (units.rs's `ValueCache`).
+/// The sixth says whether this handle puts its values as a run's (`batching`): kept on disk once
+/// `end_batch` returns, all with one sync (holon-host's journal.rs).
 #[derive(Clone)]
-struct SharedStore(Arc<Mutex<DynStore>>, Arc<calls::Hub>, Arc<sweep::Puts>, Arc<units::FlowCache>, Arc<units::ValueCache>);
+struct SharedStore(Arc<Mutex<DynStore>>, Arc<calls::Hub>, Arc<sweep::Puts>, Arc<units::FlowCache>, Arc<units::ValueCache>, bool);
 
 impl SharedStore {
     /// A handle onto `backend`, which no run can yet reach the other deployments through: the
     /// server connects that once its table of deployments exists (`calls::Hub::connect`).
     fn new(backend: DynStore) -> SharedStore {
         // In memory already: nothing to keep beside it.
-        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::default(), Arc::default(), Arc::new(units::ValueCache::with_budget(0)))
+        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::default(), Arc::default(), Arc::new(units::ValueCache::with_budget(0)), false)
     }
 
     /// The same onto a `FileStore` keeping its values in `values`, which a sweep may clear.
     fn on_disk(backend: DynStore, values: PathBuf) -> SharedStore {
-        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::new(sweep::Puts::at(values, at_rest::store())), Arc::default(), Arc::default())
+        SharedStore(Arc::new(Mutex::new(backend)), Arc::default(), Arc::new(sweep::Puts::at(values, at_rest::store())), Arc::default(), Arc::default(), false)
+    }
+}
+
+impl SharedStore {
+    /// A handle putting its values as one run's: none kept on disk until `end_batch` (a run's
+    /// commit, firing.rs's keep_state, before its state head is written).
+    fn batching(&self) -> SharedStore {
+        SharedStore(Arc::clone(&self.0), Arc::clone(&self.1), Arc::clone(&self.2), Arc::clone(&self.3), Arc::clone(&self.4), true)
+    }
+    /// Keep on disk every value put as a run's so far.
+    fn end_batch(&self) -> Result<(), holon_host::StoreError> {
+        self.0.lock().unwrap().commit_batch()
+    }
+    /// Empty the store's journal (holon-host's journal.rs): the segment being written closed under
+    /// the store's lock, then every value its segments list synced to its own file with no lock
+    /// held. Every two seconds, before a sweep (which packs and removes value files: none left in
+    /// a journal to replay), and as the server stops.
+    /// Its error is in plain words, never a debug form: a disk's error as the store says it (a
+    /// `StoreError`'s Debug is its Display, holon-host's lib.rs) or the system's reason
+    /// (`unsettled`'s row: tests/held.rs).
+    fn settle_journal(&self) -> Result<(), String> {
+        let settle = {
+            let mut store = self.0.lock().unwrap();
+            store.close_journal().map_err(|e| format!("{e:?}"))?;
+            store.journal_settle()
+        };
+        settle.map_or(Ok(()), |s| s.settle().map(|_| ()).map_err(|e| e.to_string()))
+    }
+}
+
+/// When the store's journal couldn't be emptied (`SharedStore::settle_journal`): every two
+/// seconds, as the server stops, or before a storage clean-up.
+#[derive(Clone, Copy)]
+pub(crate) enum Settling {
+    Tick,
+    Stop,
+    Sweep,
+}
+
+/// The line the server prints when the store's journal couldn't be emptied, `e` its error in plain
+/// words: one place for the three.
+pub(crate) fn unsettled(when: Settling, e: &str) -> String {
+    match when {
+        Settling::Tick => format!("holon: some recently saved data couldn't be moved into its own files yet ({e}). It is safe in the journal, and Holon tries again in a moment. {}.", holon_host::journal::WRITABLE),
+        Settling::Stop => format!("holon: stopping: some recently saved data couldn't be moved into its own files. It is safe in the journal, and the next start finishes moving it: {e}"),
+        Settling::Sweep => format!("holon: some recently saved data couldn't be moved into its own files before the storage clean-up. It is safe in the journal; the clean-up goes ahead: {e}"),
     }
 }
 
@@ -247,9 +295,26 @@ impl Store for SharedStore {
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
         let mut store = self.0.lock().unwrap();
-        let hash = store.put_value(value)?;
+        let hash = if self.5 { store.put_value_batched(value)? } else { store.put_value(value)? };
         self.2.put(hash);
         Ok(hash)
+    }
+    fn put_value_batched(&mut self, value: &Value) -> Result<Hash, StoreError> {
+        let hash = self.0.lock().unwrap().put_value_batched(value)?;
+        self.2.put(hash);
+        Ok(hash)
+    }
+    fn commit_batch(&mut self) -> Result<(), StoreError> {
+        self.0.lock().unwrap().commit_batch()
+    }
+    fn close_journal(&mut self) -> Result<(), StoreError> {
+        self.0.lock().unwrap().close_journal()
+    }
+    fn write_back(&mut self) -> Result<usize, StoreError> {
+        self.0.lock().unwrap().write_back()
+    }
+    fn journal_settle(&self) -> Option<holon_host::journal::Settle> {
+        self.0.lock().unwrap().journal_settle()
     }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         // A value is its hash's forever, so one read from disk once is the same one kept.
@@ -1298,6 +1363,23 @@ fn serve(args: Vec<String>) {
         // Listed first: the root's line, which asks to back it up, ends the list.
         wrote.insert(0, format!("the storage folder {store_arg}"));
     }
+    // What the last crash left only in the store's journal, read through until now, written back
+    // to its own files (holon-host's journal.rs): a write, so here, not as the store opened.
+    if store_arg != ":memory:" {
+        match store.clone().write_back() {
+            Ok(0) => {}
+            Ok(_) => wrote.insert(0, format!("recently saved data moved from the journal into its own files in the storage folder {store_arg}")),
+            Err(e) => late_write_failed(&format!("move recently saved data from the journal into its own files in the storage folder {store_arg}"), &format!("{e:?}"), &wrote, store_given.then_some("--store")),
+        }
+        // The values runs put, synced in the background so their journal's segments go.
+        let settling = store.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if let Err(e) = settling.settle_journal() {
+                eprintln!("{}", unsettled(Settling::Tick, &e));
+            }
+        });
+    }
     if opened.no_host_key
         && let Err(why) = durable::make_host_key(&host_key_arg, &keys)
     {
@@ -1459,6 +1541,10 @@ fn serve(args: Vec<String>) {
         stopping::within_text(stop_within)
     );
     let drained = stopping::drain(&stopping::DOOR, Duration::from_secs(5), stop_within, |left| println!("holon: stopping: {left} run(s) still going on"));
+    // The values its runs put, each synced to its own file, so the next start has none to replay.
+    if let Err(e) = state.store.settle_journal() {
+        eprintln!("{}", unsettled(Settling::Stop, &e));
+    }
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the
         // next start takes the runs cut off as a crash's (stopping.rs).

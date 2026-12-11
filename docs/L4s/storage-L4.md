@@ -21,6 +21,21 @@ server does when the disk is full, and places to send old runs before they are l
 - **Retention**: each log keeps its newest 500 runs by default (`--keep-runs`), or what its flow's
   `keep` line and the deploy settings say, approved past the host's default; its file holds up to
   twice that. A run cut by retention is gone; the witness hears a `trim`.
+- **The journal** (`holon-host/src/journal.rs`, `values/journal/`): a run's values are written to
+  their own files without a sync and appended to a journal segment, synced once before the run's
+  state head names them; a background thread every two seconds, a sweep before it starts, and a stop
+  sync the files the closed segments list, then remove them. A start reads what a crash left in the
+  segments through an index of where each value's record is (about 56 bytes a record, dropped at the
+  write-back), the value's own file if it is whole by its hash and else the journal's copy
+  (`whole_by_its_hash`, the one rule for both). It writes that back, then removes the segments, only
+  once nothing can refuse the start (main.rs: a late write, right after the storage folder is made),
+  so a refused start changes nothing. `FileStore::new`, and any write to the store, write back
+  first. A segment the store can't read refuses its opening before anything is written (kept for a
+  person to look at). A put that finds a value's file there reads it back first: one not whole is
+  written again; one found whole that this process didn't make durable is made so first. A segment
+  holds up to 1 MB (`journal::SEGMENT`). A known limit: a record damaged on disk after its commit
+  was synced reads as a crash's cut and ends that segment's replay, the records after it dropped
+  (the window is the two seconds before the segment is settled).
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses
   one itself when a grant it needs is revoked, and the timeline says so ("by the host").

@@ -184,7 +184,14 @@ route.get("/done/:token", () => "done", {{ resumes: "done" }})
         assert!(Instant::now() < until, "{missing:?} not among the files looked at, {under_way:#?} still being written: {files:#?}");
         std::thread::sleep(Duration::from_millis(100));
     }
-    let open: Vec<&PathBuf> = files.iter().filter(|f| !holon_host::is_owners_alone(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()))).collect();
+    // Only a journal segment may go between the listing and its reading (`settled`); each kind of
+    // file is still read at least once, so a skip can't empty the test.
+    let journal = data.join("store").join("values").join("journal");
+    let looked: Vec<(&PathBuf, bool)> = files.iter().filter_map(|f| settled(f, &journal, holon_host::is_owners_alone(f)).map(|alone| (f, alone))).collect();
+    let read: Vec<String> = looked.iter().map(|(f, _)| f.to_string_lossy().replace('\\', "/")).collect();
+    let unread: Vec<&str> = kinds.iter().filter(|(_, is)| !read.iter().any(|f| is(f))).map(|(what, _)| *what).collect();
+    assert!(unread.is_empty(), "{unread:?} listed, but none of them read: {files:#?}");
+    let open: Vec<&PathBuf> = looked.iter().filter(|(_, alone)| !alone).map(|(f, _)| *f).collect();
     // Said by folder, with an example each: a writer leaves many files alike (the store's values).
     let mut by_folder = std::collections::BTreeMap::<String, (usize, String)>::new();
     for f in &open {
@@ -221,13 +228,30 @@ route.get("/done/:token", () => "done", {{ resumes: "done" }})
     let in_store: Vec<&PathBuf> = files.iter().filter(|f| f.starts_with(&store)).collect();
     assert!(in_store.iter().any(|f| f.parent() == Some(store.as_path())) && in_store.iter().any(|f| f.parent() == Some(store.join("values").as_path())), "units and values: {in_store:#?}");
     for f in &in_store {
-        let bytes = std::fs::read(f).unwrap();
+        let Some(bytes) = settled(f, &journal, std::fs::read(f)) else { continue };
         let name = f.file_name().unwrap().to_string_lossy();
         if f.extension().is_some_and(|e| e == "pack") {
             assert!(bytes.starts_with(b"HOLONPK2"), "{} not a sealed pack", f.display());
+        } else if f.extension().is_some_and(|e| e == "journal") {
+            // The values runs put lately (holon-host's journal.rs): each record sealed whole.
+            assert!(bytes.starts_with(b"HOLONJ1\n"), "{} not a journal", f.display());
+            let records = holon_host::journal::records(&bytes[8..]);
+            assert!(!records.is_empty() && records.iter().all(|r| r.starts_with(b"HLA1")), "{} holds a record not sealed", f.display());
         } else {
             assert!(name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()), "{} not named by a keyed hash", f.display());
             assert!(bytes.starts_with(b"HLA1"), "{} not sealed", f.display());
         }
+    }
+}
+
+/// What reading `f` gave, or none if it is a journal segment (under `journal`) gone since it was
+/// listed: a strict run's commit opens a segment, and the store settles its journal every two
+/// seconds and removes each segment settled, so the last runs' segment may go as the files are
+/// looked at. Any other file gone, or any other error, fails.
+fn settled<T>(f: &Path, journal: &Path, read: std::io::Result<T>) -> Option<T> {
+    match read {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && f.parent() == Some(journal) => None,
+        Err(e) => panic!("{}: {e}", f.display()),
     }
 }

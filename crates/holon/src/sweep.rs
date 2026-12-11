@@ -254,6 +254,13 @@ fn named(deployments: &Mutex<BTreeMap<String, Deployment>>) -> Result<Vec<Names>
 pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deployment>>, now_ms: u64, spare_ms: u64, dry_run: bool, paced: bool) -> Result<Option<Swept>, String> {
     let (Some(dir), Some(at_rest)) = (&store.2.dir, &store.2.at_rest) else { return Ok(None) };
     let _turn = store.2.sweeping.lock().unwrap_or_else(|e| e.into_inner());
+    // The journal emptied first (holon-host's journal.rs): a value this sweep packs or removes is
+    // then in no segment, for a start after a crash to write back. One that can't be emptied
+    // doesn't stop it: a value written back so is a copy of one packed, or one nothing names (the
+    // next sweep's), never a wrong one.
+    if !dry_run && let Err(e) = store.settle_journal() {
+        eprintln!("{}", crate::unsettled(crate::Settling::Sweep, &e));
+    }
     // The values there are now: one put after this isn't a candidate, whoever names it. Each by
     // the name it is kept under, a keyed hash of its hash (at_rest.rs, §5.4), which says nothing
     // of which value it is until the walk below reaches it by its hash. Each its own file (its

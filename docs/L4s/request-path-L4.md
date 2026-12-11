@@ -363,6 +363,14 @@ snapshot record into the store. `FileStore::put_value` writes a new file with `w
 (`main.rs:303–308`). So one deployment's state write stops every other deployment's store access
 for the length of an fsync.
 
+**Since 2026-12-08** a run's values are put as one batch (holon-host's `journal.rs`): each file
+written without a sync and appended to the store's journal, one `sync_data` of the journal before
+the state head is written, the files synced in the background seconds later (about 1.7 ms each
+then, against 7.5 ms on the run's path on Windows) and the journal emptied; a start reads what a
+crash left from the journal, and writes it back once nothing can refuse the start. Measured on a
+flow adding an entry to a collection (about 30 values a run): 384 ms to 224, the values' share
+from 280 ms to 110.
+
 ### 2.5 Two queues in a row
 
 The table in §3 shows that removing either of §2.1 or §2.2 **alone** helps little. Requests pass

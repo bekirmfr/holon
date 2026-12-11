@@ -399,6 +399,11 @@ opens before the store (§9 step 1). Then:
   as one record (role `pack index`) and its offset written after it, as now (`MAGIC`, `:28`, becomes
   `HOLONPK2`). `Packs::get` / `block` / `read_index` (`:157`, `:178`, `:371`) open what they read; the
   kept inflated blocks (`KEPT_BYTES`, `:35`) are plaintext in memory as now.
+- **The journal** (`journal.rs`, added 2026-12-08): each record is a value's hash and its file's
+  sealed bytes, sealed together (role `store: journal record`), framed by its length and a CRC-32
+  of the sealed bytes (which say nothing of the value); a segment begins `HOLONJ1
+`, is its
+  owner's only, and is named by the time it began, not by anything it holds.
 - **Blobs** (`blobs.rs:183-223`): chunks and manifests sealed, chunk names keyed.
 - **The sweep** (`sweep.rs:244`) lists loose files by name (`:250-255`) and reads names back as
   hashes. With keyed names it can't, so `there` is keyed **by name throughout**: loose files by

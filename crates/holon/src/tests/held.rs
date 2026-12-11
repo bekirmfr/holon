@@ -82,6 +82,9 @@ fn events_under_a_key_missing(state: &AppState, slug: &str, only: bool) -> PathB
 /// The store's value `hash`, whole in its file but sealed under a version of the server's key the
 /// keys don't have.
 fn under_a_key_missing(state: &AppState, hash: &Hash) {
+    // As a server stopping leaves it: no journal to replay (holon-host's journal.rs), which would
+    // write the value back whole at the next opening.
+    state.store.settle_journal().unwrap();
     let file = state.store.2.dir().unwrap().join(crate::at_rest::keys().name(hash));
     assert!(file.is_file(), "{} isn't a file of its own", file.display());
     std::fs::write(file, crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
@@ -334,6 +337,9 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         for dep in state.deployments.lock().unwrap().values() {
             dep.log.sync().unwrap();
         }
+        // As a server stopping leaves it: the values its runs put each in its own file, no journal
+        // to replay (holon-host's journal.rs), so the damage below is what the next start finds.
+        state.store.settle_journal().unwrap();
 
         let names = damage(&state, &dir, "broken");
         let (files, kept) = (its_files(&state, "broken"), record(&state, "broken"));
@@ -1577,5 +1583,78 @@ fn what_cant_be_read_of_the_records_goes_only_to_whom_it_may() {
         assert!(!history["events"].as_array().unwrap().is_empty(), "{who} sees the secret's history: {said}");
         assert_eq!(history["unreadable"].as_u64(), sees.then_some(1), "{who}: {said}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** a run's state head is written only once the journal holding the run's values is
+/// on disk (firing.rs's keep_state: `end_batch` before `write_head`): with the journal unwritable,
+/// the run's change isn't kept and the head still names the state before it; writable again, the
+/// next run's change is kept.
+///
+/// **Why:** a head written before the journal's sync would name values a power loss can take
+/// (their files are written without a sync of their own, holon-host's journal.rs).
+///
+/// **Break:** write the head when `end_batch` fails, or before it.
+#[test]
+fn a_runs_state_head_waits_for_its_values_journal() {
+    let dir = unique_temp_path("journal-order");
+    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow("order"));
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+    let head = || persist::read_state_head(&persist::state_head_for(&state.deployments_path, &slug).unwrap()).unwrap();
+    let before = head();
+    assert!(before.is_some(), "the first run's state has a head");
+    // The journal's folder replaced by a file: its next segment can't be made.
+    state.store.settle_journal().unwrap();
+    let journal = Path::new(&dir).join("values").join("journal");
+    let _ = std::fs::remove_dir_all(&journal);
+    std::fs::write(&journal, b"in the way").unwrap();
+    data_call(&state, &slug, "GET", "/hit", "");
+    assert_eq!(head(), before, "no head names values not yet on disk");
+    std::fs::remove_file(&journal).unwrap();
+    data_call(&state, &slug, "GET", "/hit", "");
+    let after = head();
+    assert!(after.is_some() && after != before, "the journal writable again, the change is kept");
+}
+
+/// **Guards:** the line the server prints when its store's journal can't be emptied
+/// (main.rs's `unsettled`: every two seconds, at a stop, before a clean-up) says the error in
+/// plain words, as a person reads it: never Rust's debug form (`Io(Os { … })`).
+///
+/// **Why:** the owner's rule: plain words, with the system's reason as a person reads it.
+///
+/// **If it fails:** the line, as printed.
+#[test]
+fn a_journal_that_cant_be_emptied_is_said_in_plain_words() {
+    let dir = unique_temp_path("unsettled");
+    let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
+    let slug = deploy_plain_text(&state, &flow("unsettled"));
+    assert_eq!(data_call(&state, &slug, "GET", "/hit", "").1, "hit 1");
+    // The run's value files refuse their sync: read-only, so opening one to sync it is denied.
+    let values = std::path::PathBuf::from(&dir).join("values");
+    let files: Vec<std::path::PathBuf> = std::fs::read_dir(&values).unwrap().flatten().map(|f| f.path()).filter(|p| p.is_file()).collect();
+    assert!(!files.is_empty(), "the run's values are files of their own: {}", values.display());
+    let writable = |yes: bool| {
+        for f in &files {
+            let mut perms = std::fs::metadata(f).unwrap().permissions();
+            perms.set_readonly(!yes);
+            std::fs::set_permissions(f, perms).unwrap();
+        }
+    };
+    writable(false);
+    let failed = state.store.settle_journal();
+    writable(true);
+    let e = failed.expect_err("the move fails");
+    for when in [crate::Settling::Tick, crate::Settling::Stop, crate::Settling::Sweep] {
+        let line = crate::unsettled(when, &e);
+        eprintln!("{line}");
+        assert!(!line.contains("Io(") && !line.contains("Os {"), "plain words: {line}");
+        // What to check, said every two seconds while it lasts; a stop or a clean-up says what
+        // happens next instead.
+        let advises = line.contains("Check that the storage folder can be written to and the disk isn't full.");
+        assert_eq!(advises, matches!(when, crate::Settling::Tick), "the advice is the two-second line's alone: {line}");
+    }
+    // Once the files can be synced, the next move goes through.
+    state.store.settle_journal().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
