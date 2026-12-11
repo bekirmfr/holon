@@ -1161,6 +1161,19 @@ fn a_save_writes_a_deployment_whose_state_cant_go_down_as_last_saved_and_fails_o
     let (status, reply) = park(&a);
     assert!(status < 300, "A parks: {status} {reply}");
     assert_eq!((on_disk(&a), on_disk(&b)), (1, 0), "A's park saved, B's record as last saved");
+    // The admin told so, in the owner's words (settled 2026-12-11), exactly, the reason in it.
+    // Said whole, a warning of its own, never inside the deployments file's.
+    let (says, todo, key) = deployments_warning(&state);
+    let why = between(
+        &says,
+        &format!("the state of {b:?} couldn't be saved ("),
+        &format!("), so the deployments file keeps its entry as last saved until it can be. If the server restarts before then, what {b:?} saved since then is lost."),
+    );
+    assert!(!why.is_empty(), "the system's reason: {says}");
+    assert_eq!(todo, "make room, or make the data folder writable again (holon host shows its disks); GET /health answers 503 until then");
+    assert_eq!(key, format!("entry:{b}"));
+    // And /health says it fails while it does (the file written all the same).
+    assert_eq!(crate::failing::health(&state.deployments_path, 0), (503, "not ok: a flow's state can't be saved".to_string()), "/health, in its own words");
     assert_eq!(deploy_plain_text(&state, &parks_text(8205).replace("flow(\"parks\"", "flow(\"parks-a\"")), a, "A deploys");
     let run = state.deployments.lock().unwrap()[&a].parked.keys().next().cloned().unwrap();
     assert_eq!(call(&a, &format!("/ok/{}", durable::token_for(&run, "ok"))).0, 200, "A resumes");
@@ -1174,6 +1187,151 @@ fn a_save_writes_a_deployment_whose_state_cant_go_down_as_last_saved_and_fails_o
     assert!(status < 300, "A parks again: {status} {reply}");
     assert_eq!(on_disk(&b), state.deployments.lock().unwrap()[&b].parked.len(), "B's record saved as it is");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** what the warnings of a flow whose state can't be saved say of a restart before it
+/// can be (persist.rs's `persist_deployments`), as a restart with its state still unwritable does
+/// it: one kept as last saved loses what it saved since, whether it starts again from its earlier
+/// state (that state still readable) or is paused (unreadable); one not in the deployments file is
+/// no longer deployed.
+///
+/// **Why:** the owner's words (settled 2026-12-11) tell the admin what a restart then does; a
+/// sentence the code doesn't keep would be a promise broken at the worst moment.
+///
+/// **If it fails:** the case named does otherwise than its warning says.
+#[test]
+fn a_restart_before_a_flows_state_can_be_saved_does_what_its_warning_says() {
+    // Kept as last saved, its earlier state readable; kept, unreadable; not in the file.
+    for (case, port) in [("readable", 8222u16), ("unreadable", 8226), ("not in the file", 8224)] {
+        let dir = unique_temp_path(&format!("restart-{}", case.replace(' ', "-")));
+        let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
+        let values = disk.values_dir();
+        let state = test_state_in(SharedStore::on_disk(Box::new(disk), values), Place::parse(&format!("{dir}.deployments.json")));
+        let a = deploy_plain_text(&state, &parks_text(port).replace("flow(\"parks\"", "flow(\"rs-a\""));
+        let b = deploy_plain_text(&state, &parks_text(port + 1).replace("flow(\"parks\"", "flow(\"rs-b\""));
+        let file = state.deployments_path.at().unwrap().to_path_buf();
+        // B's earlier state on disk: one strict run.
+        assert_eq!(data_call(&state, &b, "POST", "/strict", "").1, "strict 1", "{case}");
+        if case == "not in the file" {
+            // The file as if B's deploy had never reached it: A's record alone.
+            let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
+            let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+            let only_a: Vec<&serde_json::Value> = records.iter().filter(|r| r["slug"] == a.as_str()).collect();
+            crate::at_rest::write_table(&file, crate::at_rest::role::DEPLOYMENTS, &serde_json::to_vec(&only_a).unwrap()).unwrap();
+        }
+        // B's head can't be written: read-only, so still readable; or a folder in its place.
+        let b_head = state_head_for(&state.deployments_path, &b).unwrap();
+        let writable = |yes: bool| {
+            #[cfg(windows)]
+            {
+                let mut perms = std::fs::metadata(&b_head).unwrap().permissions();
+                perms.set_readonly(!yes);
+                std::fs::set_permissions(&b_head, perms).unwrap();
+            }
+            #[cfg(not(windows))]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let folder = b_head.parent().unwrap();
+                std::fs::set_permissions(folder, std::fs::Permissions::from_mode(if yes { 0o755 } else { 0o555 })).unwrap();
+            }
+        };
+        match case {
+            "unreadable" => {
+                std::fs::remove_file(&b_head).unwrap();
+                std::fs::create_dir_all(b_head.join("in-the-way")).unwrap();
+            }
+            _ => writable(false),
+        }
+        // What B saves since: a lazy run's, then its park, which isn't saved.
+        assert_eq!(data_call(&state, &b, "POST", "/inc", "").1, "inc 2", "{case}");
+        let r = run_action_named(&state, &b, "w", serde_json::json!(null));
+        assert!(r.status_code >= 500, "{case}: B's park isn't saved");
+        // A's save writes B as its warning says.
+        persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
+        let (says, _, _) = deployments_warning(&state);
+        let ending = match case {
+            "not in the file" => format!(", so it isn't in the deployments file yet; it is added once its state can be saved. If the server restarts before then, {b:?} is no longer deployed."),
+            _ => format!(", so the deployments file keeps its entry as last saved until it can be. If the server restarts before then, what {b:?} saved since then is lost."),
+        };
+        let why = between(&says, &format!("the state of {b:?} couldn't be saved ("), &format!("){ending}"));
+        assert!(!why.is_empty(), "{case}: the system's reason: {says}");
+
+        // The server restarts, B's head still unwritable.
+        start_after_a_kill(&state);
+        let table = state.deployments.lock().unwrap();
+        match case {
+            "readable" => {
+                let dep = table.get(&b).unwrap_or_else(|| panic!("{case}: B is deployed"));
+                assert!(dep.held.is_none(), "{case}: B starts again");
+                drop(table);
+                writable(true);
+                // From its earlier state: what it saved since (the lazy run's count) is lost.
+                assert_eq!(data_call(&state, &b, "POST", "/strict", "").1, "strict 2", "{case}: from the earlier state");
+            }
+            "unreadable" => {
+                let held = table.get(&b).and_then(|d| d.held.as_ref()).unwrap_or_else(|| panic!("{case}: B is paused"));
+                assert!(held.why.starts_with("Paused: its saved state can't be read"), "{case}: {}", held.why);
+            }
+            _ => assert!(!table.contains_key(&b), "{case}: B is no longer deployed"),
+        }
+        if case == "not in the file" {
+            writable(true);
+        }
+        let _ = std::fs::remove_dir_all(&b_head);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// **Guards:** several flows whose state can't be saved at once are each a warning of their own,
+/// said whole, apart from the deployments file's own (a waiting run left out, a draft), never
+/// inside it (storage.rs's `writer_warnings`); and `/health` says which of the two fails, one rule
+/// (failing.rs's `Writer::health`): a flow's state that can't be saved in its own words, the
+/// deployments file unwritten in its own, both at once both. No path, no name, no error.
+///
+/// **Why:** joined into the deployments file's frame, each read "the deployments file can't be
+/// written (…)", brackets in brackets, of a file that was written; and /health said so too.
+///
+/// **If it fails:** the warnings, or the /health answer, as they came.
+#[test]
+fn flows_whose_state_cant_be_saved_are_said_apart_from_the_deployments_file() {
+    let at = Place::parse(&format!("{}.deployments.json", unique_temp_path("said-apart")));
+    let whole = |slug: &str| crate::failing::Whole { key: format!("entry:{slug}"), says: format!("the state of {slug:?} couldn't be saved (x), so …"), todo: "make room".into() };
+    let note = |writer, why: Option<&str>, whole: Vec<crate::failing::Whole>| crate::failing::note_all(&at, writer, crate::failing::Noted { why: why.map(str::to_string), whole });
+    use crate::failing::Writer::{Deployments, States};
+
+    // A flow's state can't be saved (two flows): each said whole; /health in the new words.
+    note(States, None, vec![whole("a"), whole("b")]);
+    let warnings: Vec<(String, String)> = crate::failing::now(&at).iter().flat_map(|(w, n)| crate::storage::writer_warnings(*w, n)).map(|w| (w.key, w.says)).collect();
+    assert_eq!(warnings, [("entry:a".to_string(), "the state of \"a\" couldn't be saved (x), so …".to_string()), ("entry:b".to_string(), "the state of \"b\" couldn't be saved (x), so …".to_string())]);
+    assert_eq!(crate::failing::health(&at, 0), (503, "not ok: a flow's state can't be saved".to_string()));
+
+    // Both at once: both said.
+    note(Deployments, Some("the disk is full"), Vec::new());
+    assert_eq!(crate::failing::health(&at, 0), (503, "not ok: the deployments file can't be written; a flow's state can't be saved".to_string()));
+
+    // The file unwritten alone: the old words.
+    note(States, None, Vec::new());
+    assert_eq!(crate::failing::health(&at, 0), (503, "not ok: the deployments file can't be written".to_string()));
+    note(Deployments, None, Vec::new());
+    assert_eq!(crate::failing::health(&at, 0), (200, "ok".to_string()));
+}
+
+/// The one warning of the deployments file now (failing.rs, storage.rs's `writer_warnings`), as
+/// the admin reads it: what it says, its to-do, and its key. Printed, so a row's run shows the
+/// line (seen with --nocapture).
+fn deployments_warning(state: &AppState) -> (String, String, String) {
+    let failing = crate::failing::now(&state.deployments_path);
+    let warnings: Vec<crate::storage::Warning> = failing.iter().flat_map(|(w, noted)| crate::storage::writer_warnings(*w, noted)).collect();
+    assert_eq!(warnings.len(), 1, "one warning: {failing:?}");
+    let w = &warnings[0];
+    eprintln!("the deployments file's warning ({}): {}\n  to do: {}", w.key, w.says, w.todo);
+    (w.says.clone(), w.todo.clone(), w.key.clone())
+}
+
+/// What `said` holds between `before` and `after`, it being exactly those around it.
+fn between(said: &str, before: &str, after: &str) -> String {
+    assert!(said.starts_with(before) && said.ends_with(after) && said.len() >= before.len() + after.len(), "not {before:?}…{after:?}: {said:?}");
+    said[before.len()..said.len() - after.len()].to_string()
 }
 
 /// **Guards:** a save never removes a record it didn't mean to (persist.rs's `last_saved`, review
@@ -1208,12 +1366,14 @@ fn a_save_that_cant_read_back_the_last_saved_record_writes_nothing() {
     assert_eq!(told, Err(crate::persist::UNWRITTEN.to_string()), "the save fails as unwritten, told nothing of where or why");
     crate::faults::heal();
     assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
-    // The admin is told it couldn't be read, and that the next save tries again: no room to make.
-    let failing = crate::failing::now(&state.deployments_path);
-    assert!(
-        failing.iter().any(|(_, why, todo)| why.contains("it couldn't be read (") && *todo == Some(crate::persist::READ_BACK_AGAIN)),
-        "the warning names the read and says it is tried again: {failing:?}"
-    );
+    // The admin is told it couldn't be read, and that the next save tries again: in the owner's
+    // words (settled 2026-12-11), exactly, the advice in the sentence and not again in the to-do.
+    let (says, todo, _) = deployments_warning(&state);
+    let error = crate::faults::error(crate::persist::READ_BACK_FAILS).to_string();
+    assert_eq!(says, format!("the deployments file ({}) couldn't be read ({error}), so nothing was written to it. The next save tries again by itself.", file.display()));
+    assert_eq!(todo, "GET /health answers 503 until then");
+    // Nothing was written: /health says the file can't be written.
+    assert_eq!(crate::failing::health(&state.deployments_path, 0), (503, "not ok: the deployments file can't be written".to_string()));
 
     // The next save that reads it writes, B's record kept.
     persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
@@ -1265,7 +1425,7 @@ fn a_save_that_meets_a_real_read_error_writes_nothing_and_never_takes_it_for_no_
         std::fs::create_dir_all(&file).unwrap();
     }
     let told = persist_deployments(&state.deployments_path, &state.deployments, Some(&a));
-    let failing = crate::failing::now(&state.deployments_path);
+    let (says, _, _) = deployments_warning(&state);
     #[cfg(windows)]
     drop(held);
     #[cfg(not(windows))]
@@ -1275,10 +1435,9 @@ fn a_save_that_meets_a_real_read_error_writes_nothing_and_never_takes_it_for_no_
         std::fs::write(&file, &as_it_was).unwrap();
     }
     assert_eq!(told, Err(crate::persist::UNWRITTEN.to_string()), "the save fails as unwritten");
-    assert!(
-        failing.iter().any(|(_, why, todo)| why.contains("it couldn't be read (") && *todo == Some(crate::persist::READ_BACK_AGAIN)),
-        "it failed for the read, not taken for no file: {failing:?}"
-    );
+    // Failed for the read, not taken for no file: in the owner's words, the system's reason in it.
+    let error = between(&says, &format!("the deployments file ({}) couldn't be read (", file.display()), "), so nothing was written to it. The next save tries again by itself.");
+    assert!(!error.is_empty(), "the system's reason: {says}");
     assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
     let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
     let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
@@ -1317,13 +1476,17 @@ fn a_save_that_reads_back_a_damaged_file_writes_nothing_and_says_it_is_damaged()
 
     assert!(persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).is_err(), "the save fails as unwritten");
     assert!(std::fs::read(&file).unwrap() == as_it_was, "the file as it was");
-    let failing = crate::failing::now(&state.deployments_path);
-    assert!(
-        failing.iter().any(|(_, why, todo)| why.contains("it was read, but it can't be used as the list of flows") && *todo == Some(crate::persist::READ_BACK_DAMAGED)),
-        "the warning says it is damaged, with its own advice: {failing:?}"
+    // In the owner's words (settled 2026-12-11), exactly: no room to make, and the advice once.
+    let (says, todo, _) = deployments_warning(&state);
+    let reason = between(
+        &says,
+        &format!("the deployments file ({}) was read but can't be used (", file.display()),
+        "), so nothing was written to it. It is written whole again by itself once every flow's state can be saved. Until then, keep the server running: it could not start again from this file.",
     );
-    let warning = crate::storage::writer_warning(crate::failing::Writer::Deployments, "x", Some(crate::persist::READ_BACK_DAMAGED));
-    assert!(!warning.todo.contains("make room"), "no room to make: {}", warning.todo);
+    assert!(!reason.is_empty(), "the system's reason: {says}");
+    assert_eq!(todo, "GET /health answers 503 until then");
+    // What it says holds: a start can't read it.
+    assert!(load_deployments(&state.deployments_path, &state.store, &state.policy()).is_err(), "a start refuses it");
 
     // B's head free again: the next save writes the whole file, B's record in it.
     let _ = std::fs::remove_dir_all(&b_head);
@@ -1366,12 +1529,15 @@ fn a_flow_not_in_the_file_is_said_not_saved_yet_not_kept_as_last_saved() {
     assert!(r.status_code >= 500, "B's park isn't saved");
 
     persist_deployments(&state.deployments_path, &state.deployments, Some(&a)).unwrap();
-    let failing = crate::failing::now(&state.deployments_path);
-    assert!(
-        failing.iter().any(|(_, why, _)| why.contains("it isn't in the saved list of flows yet, and is added once its state can be put on disk")),
-        "said not saved yet: {failing:?}"
+    // In the owner's words (settled 2026-12-11), exactly, the system's reason in it.
+    let (says, todo, _) = deployments_warning(&state);
+    let why = between(
+        &says,
+        &format!("the state of {b:?} couldn't be saved ("),
+        &format!("), so it isn't in the deployments file yet; it is added once its state can be saved. If the server restarts before then, {b:?} is no longer deployed."),
     );
-    assert!(!failing.iter().any(|(_, why, _)| why.contains("kept as last saved")), "never said kept: {failing:?}");
+    assert!(!why.is_empty() && !says.contains("last saved"), "never said kept: {says}");
+    assert_eq!(todo, "make room, or make the data folder writable again (holon host shows its disks); GET /health answers 503 until then");
     let bytes = crate::at_rest::read_sealed(&file, crate::at_rest::role::DEPLOYMENTS).unwrap().unwrap();
     let records: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
     assert!(!records.iter().any(|r| r["slug"] == b.as_str()), "B isn't in the file");

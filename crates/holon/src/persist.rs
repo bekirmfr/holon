@@ -30,6 +30,9 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
     let Some(path) = path.at() else { return Ok(()) };
     let _persist = PERSIST.lock().unwrap();
     let mut left_out: Vec<String> = Vec::new();
+    // Each flow written as last saved, or left out, while its state can't be saved: a warning of
+    // its own, said whole (failing.rs's `Whole`), never inside the deployments file's.
+    let mut entries: Vec<crate::failing::Whole> = Vec::new();
     // Nothing goes to the disk naming a state the disk doesn't hold (lazy saving's review, N1): a
     // waiting run's record names the state it began from, a session's the state it ended with, a
     // version's the state at its deploy, and a lazy run's state is held a moment before its head
@@ -64,11 +67,11 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         for (slug, cell, now) in due {
             let own = own == Some(slug.as_str());
             if let Some(Err(e)) = cell.map(|c| c.flush_head_waiting(own)) {
-                let why = format!("{slug:?}'s state, which a lazy run changed, couldn't be put on disk before its record names it: {e}");
                 if own {
+                    let why = format!("{slug:?}'s state, which a lazy run changed, couldn't be put on disk before its record names it: {e}");
                     return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
                 }
-                as_saved.insert(slug, why);
+                as_saved.insert(slug, e);
                 continue;
             }
             flushed.insert(slug, now);
@@ -80,10 +83,11 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         false => match last_saved(path) {
             Ok(on_disk) => on_disk,
             // Written without it, the file would lose a record it has: nothing is written.
-            Err((why, todo)) => {
+            Err(why) => {
                 drop(table);
-                let why = format!("{}: {why}", path.display());
-                crate::failing::note_with(place, crate::failing::Writer::Deployments, &Err(why.clone()), Some(todo));
+                // Said whole, what to do in it: the usual advice (make room) doesn't fit it.
+                let whole = crate::failing::Whole { key: "write:deployments".into(), says: why.clone(), todo: crate::storage::HEALTH_UNTIL_THEN.into() };
+                crate::failing::note_all(place, crate::failing::Writer::Deployments, crate::failing::Noted { why: None, whole: vec![whole] });
                 return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
             }
         },
@@ -102,11 +106,15 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
             if let Some(why) = as_saved.get(slug) {
                 // A head being written is a moment's wait, not a disk that fails: not warned.
                 if !why.ends_with(claims::HEAD_BUSY) {
-                    left_out.push(match on_disk.contains_key(slug) {
-                        true => format!("{why}: its record is kept as last saved until it can be"),
+                    // The owner's words, settled 2026-12-11. What a restart does then, held by
+                    // tests/lazy_saving.rs's a_restart_before_a_flows_state_can_be_saved_does_what_its_warning_says.
+                    let says = match on_disk.contains_key(slug) {
+                        true => format!("the state of {slug:?} couldn't be saved ({why}), so the deployments file keeps its entry as last saved until it can be. If the server restarts before then, what {slug:?} saved since then is lost."),
                         // Not in the file (a deploy whose save didn't go through): nothing kept.
-                        false => format!("{why}: it isn't in the saved list of flows yet, and is added once its state can be put on disk"),
-                    });
+                        false => format!("the state of {slug:?} couldn't be saved ({why}), so it isn't in the deployments file yet; it is added once its state can be saved. If the server restarts before then, {slug:?} is no longer deployed."),
+                    };
+                    let todo = format!("make room, or make the data folder writable again (holon host shows its disks); {}", crate::storage::HEALTH_UNTIL_THEN);
+                    entries.push(crate::failing::Whole { key: format!("entry:{slug}"), says, todo });
                 }
                 return on_disk.get(slug).cloned().map(Kept::AsRead);
             }
@@ -185,9 +193,18 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         Err(e) => Err(format!("it can't be made: {e}")),
     };
     // The admin's warnings and `/health` (failing.rs): a write that fails, or a waiting run left
-    // out, until a write keeps everything.
-    let kept = written.clone().and_then(|()| if left_out.is_empty() { Ok(()) } else { Err(left_out.join("; ")) });
-    crate::failing::note(place, crate::failing::Writer::Deployments, &kept);
+    // out, or a flow's entry as last saved, until a write keeps everything.
+    let noted = match &written {
+        Err(why) => crate::failing::Noted { why: Some(why.clone()), whole: Vec::new() },
+        Ok(()) => crate::failing::Noted { why: (!left_out.is_empty()).then(|| left_out.join("; ")), whole: Vec::new() },
+    };
+    crate::failing::note_all(place, crate::failing::Writer::Deployments, noted);
+    // A flow's state that couldn't be saved, its entry written as last saved or left out: the
+    // file was written, so said apart from it (`Writer::States`), each flow a warning of its own.
+    // A file unwritten says nothing of them, as it wrote none.
+    if written.is_ok() {
+        crate::failing::note_all(place, crate::failing::Writer::States, crate::failing::Noted { why: None, whole: entries });
+    }
     if written.is_ok() {
         let mut table = deployments.lock().unwrap();
         for (slug, now) in names.into_iter().filter(|(slug, _)| !as_saved.contains_key(slug)) {
@@ -236,13 +253,15 @@ enum Kept {
 /// for a deployment whose state can't go down now (`persist_deployments`). No file: nothing saved
 /// yet, so none (such a deployment is left out, as one never saved is: nothing on disk to lose).
 /// A file that can't be read, or that is read but can't be used, is an error, and the save writes
-/// nothing: a save never removes a record it didn't mean to (review F). The error is why, and
-/// what to do, which differs by cause: one that can't be read is tried again by the next save;
-/// one read damaged is written whole again only by a save that reads nothing back.
-fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Value>, (String, &'static str)> {
+/// nothing: a save never removes a record it didn't mean to (review F). The error is the
+/// admin's sentence, what to do in it, which differs by cause: one that can't be read is tried
+/// again by the next save; one read but unusable is written whole again only by a save that reads
+/// nothing back (one where every flow's state goes down), and a start refuses it
+/// (`load_deployments_after`). The owner's words, settled 2026-12-11.
+fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Value>, String> {
     #[cfg(test)]
     READ_BACK.with(|n| n.set(n.get() + 1));
-    let unread = |e: &dyn std::fmt::Display| (format!("it couldn't be read ({e}), so nothing was written: a save keeps the record of a flow whose state can't be saved now as this file has it"), READ_BACK_AGAIN);
+    let unread = |e: &dyn std::fmt::Display| format!("the deployments file ({}) couldn't be read ({e}), so nothing was written to it. The next save tries again by itself.", path.display());
     if crate::faults::failing(READ_BACK_FAILS).is_some() {
         return Err(unread(&crate::faults::error(READ_BACK_FAILS)));
     }
@@ -251,20 +270,16 @@ fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Val
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(e) => return Err(unread(&e)),
     };
-    let damaged = |e: &dyn std::fmt::Display| (format!("it was read, but it can't be used as the list of flows ({e}), so nothing was written: a save keeps the record of a flow whose state can't be saved now as this file has it"), READ_BACK_DAMAGED);
+    let damaged = |e: &dyn std::fmt::Display| {
+        format!(
+            "the deployments file ({}) was read but can't be used ({e}), so nothing was written to it. It is written whole again by itself once every flow's state can be saved. Until then, keep the server running: it could not start again from this file.",
+            path.display()
+        )
+    };
     let opened = crate::at_rest::keys().open_file(crate::at_rest::role::DEPLOYMENTS, &bytes).map_err(|e| damaged(&e))?;
     let records = crate::wire::read_json::<Vec<serde_json::Value>>(&opened).map_err(|e| damaged(&e))?;
     Ok(records.into_iter().filter_map(|r| Some((r.get("slug")?.as_str()?.to_string(), r))).collect())
 }
-
-/// What to do when the deployments file can't be read back: nothing, it is tried again. A draft.
-pub(crate) const READ_BACK_AGAIN: &str = "the next save tries again by itself, at the next change and every second while runs are counted";
-
-/// What to do when the deployments file is read back but can't be used. A save that doesn't read
-/// it back (one where every flow's state goes down) writes it whole from what the server holds;
-/// a start can't read it (`load_deployments_after` refuses one that doesn't open or parse). A
-/// draft.
-pub(crate) const READ_BACK_DAMAGED: &str = "the next save once every flow's state can be put on disk writes the whole file again by itself; until then the server won't start again, since it can't read this file";
 
 /// What a test fails to make `last_saved`'s read fail (`crate::faults`).
 pub(crate) const READ_BACK_FAILS: &str = "the deployments file read back";
