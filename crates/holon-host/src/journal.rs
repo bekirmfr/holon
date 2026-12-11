@@ -328,7 +328,7 @@ impl Settle {
 /// Remove a settled segment: one already gone is done.
 fn remove(segment: &Path) -> io::Result<()> {
     match fs::remove_file(segment) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        Err(e) if !crate::no_file_at(segment, &e) => Err(e),
         _ => Ok(()),
     }
 }
@@ -344,7 +344,7 @@ fn sync_files(files: &[PathBuf]) -> io::Result<()> {
 fn sync_file(file: &Path) -> io::Result<()> {
     match fs::OpenOptions::new().write(true).open(file) {
         Ok(f) => f.sync_all(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) if crate::no_file_at(file, &e) => Ok(()),
         Err(e) => Err(e),
     }
 }

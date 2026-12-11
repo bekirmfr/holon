@@ -82,6 +82,9 @@ fn events_under_a_key_missing(state: &AppState, slug: &str, only: bool) -> PathB
 /// The store's value `hash`, whole in its file but sealed under a version of the server's key the
 /// keys don't have.
 fn under_a_key_missing(state: &AppState, hash: &Hash) {
+    // As a server stopping leaves it: no journal to replay (holon-host's journal.rs), which would
+    // write the value back whole at the next opening.
+    state.store.settle_journal().unwrap();
     let file = state.store.2.dir().unwrap().join(crate::at_rest::keys().name(hash));
     assert!(file.is_file(), "{} isn't a file of its own", file.display());
     std::fs::write(file, crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
