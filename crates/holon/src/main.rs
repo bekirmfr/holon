@@ -280,7 +280,7 @@ pub(crate) enum Settling {
 /// words: one place for the three.
 pub(crate) fn unsettled(when: Settling, e: &str) -> String {
     match when {
-        Settling::Tick => format!("holon: some recently saved data couldn't be moved into its own files yet. It is safe in the journal, and Holon tries again in a moment: {e}"),
+        Settling::Tick => format!("holon: some recently saved data couldn't be moved into its own files yet ({e}). It is safe in the journal, and Holon tries again in a moment. {}.", holon_host::journal::WRITABLE),
         Settling::Stop => format!("holon: stopping: some recently saved data couldn't be moved into its own files. It is safe in the journal, and the next start finishes moving it: {e}"),
         Settling::Sweep => format!("holon: some recently saved data couldn't be moved into its own files before the storage clean-up. It is safe in the journal; the clean-up goes ahead: {e}"),
     }

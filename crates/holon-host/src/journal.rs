@@ -132,6 +132,10 @@ fn refused(segment: &Path, cause: &str, todo: &str) -> io::Error {
 }
 
 /// A record that doesn't open: most likely the key file isn't the one the data was saved with.
+/// What a person checks when the journal's data couldn't be written to its own files: at a start
+/// (its refusal, below) and while the server runs (holon's `unsettled`, every two seconds).
+pub const WRITABLE: &str = "Check that the storage folder can be written to and the disk isn't full";
+
 const OTHER_KEYS: &str = "Start Holon with the key file it used when that data was saved.";
 
 /// A record that opens but isn't whole: the key is right, so no other key file helps, and a crash
@@ -158,7 +162,7 @@ impl Journal {
                     let hash: Hash = plain[..32].try_into().expect("32 bytes");
                     restore(hash, &plain[32..]).map_err(|e| match e.kind() {
                         io::ErrorKind::InvalidData => refused(segment, "recently saved data in one of its files is damaged", DAMAGED),
-                        _ => refused(segment, &format!("recently saved data in one of its files couldn't be written back ({e})"), "Check that the storage folder can be written to and the disk isn't full, then start Holon again."),
+                        _ => refused(segment, &format!("recently saved data in one of its files couldn't be written back ({e})"), &format!("{WRITABLE}, then start Holon again.")),
                     })?;
                 }
             } else if !MAGIC.starts_with(&bytes) {

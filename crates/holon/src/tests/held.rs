@@ -1646,6 +1646,10 @@ fn a_journal_that_cant_be_emptied_is_said_in_plain_words() {
         let line = crate::unsettled(when, &e);
         eprintln!("{line}");
         assert!(!line.contains("Io(") && !line.contains("Os {"), "plain words: {line}");
+        // What to check, said every two seconds while it lasts; a stop or a clean-up says what
+        // happens next instead.
+        let advises = line.contains("Check that the storage folder can be written to and the disk isn't full.");
+        assert_eq!(advises, matches!(when, crate::Settling::Tick), "the advice is the two-second line's alone: {line}");
     }
     // Once the files can be synced, the next move goes through.
     state.store.settle_journal().unwrap();
