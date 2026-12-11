@@ -87,7 +87,7 @@ pub struct Settle {
 }
 
 fn segments(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut found: Vec<PathBuf> = crate::listed(fs::read_dir(dir))?.into_iter().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "journal")).collect();
+    let mut found: Vec<PathBuf> = crate::listed(dir, fs::read_dir(dir))?.into_iter().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "journal")).collect();
     found.sort();
     Ok(found)
 }
