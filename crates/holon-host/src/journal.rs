@@ -185,7 +185,9 @@ impl Replay {
     pub fn read(&self, hash: &Hash, at_rest: &dyn AtRest) -> io::Result<Option<Vec<u8>>> {
         let Some(&(n, offset, len)) = self.at.get(hash) else { return Ok(None) };
         use std::io::{Read, Seek, SeekFrom};
-        let mut file = fs::File::open(&self.segments[n as usize])?;
+        let segment = &self.segments[n as usize];
+        at_rest.data_folder(segment)?;
+        let mut file = fs::File::open(segment)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut sealed = vec![0; len as usize];
         file.read_exact(&mut sealed)?;
@@ -198,6 +200,7 @@ impl Replay {
     pub fn write_back(self, at_rest: &dyn AtRest, mut restore: impl FnMut(Hash, &[u8]) -> io::Result<()>) -> io::Result<usize> {
         let mut done = 0;
         for segment in &self.segments {
+            at_rest.data_folder(segment)?;
             let bytes = fs::read(segment)?;
             for (plain, _, _) in opened(segment, &bytes, at_rest)? {
                 restore(plain[..32].try_into().expect("32 bytes"), &plain[32..])?;
