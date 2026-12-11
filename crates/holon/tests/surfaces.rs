@@ -432,8 +432,22 @@ fn every_command_and_tool_is_in_the_table() {
         usage.extend(rows.iter().cloned());
         usages.insert(command.clone(), rows);
     }
-    let rows: BTreeSet<String> = surfaces::COMMANDS.iter().map(|s| s.name.to_string()).collect();
+    // A row stands for its name, or for the forms `of` names (a row written for the manual, as
+    // one for two commands' `--data` forms): each such form's usage line names its flag.
+    let rows: BTreeSet<String> = surfaces::COMMANDS
+        .iter()
+        .flat_map(|s| if s.of.is_empty() { vec![s.name.to_string()] } else { s.of.iter().map(|(form, _)| form.to_string()).collect() })
+        .collect();
     assert_eq!(rows, usage, "surfaces.rs's rows against each command's usage");
+    for s in surfaces::COMMANDS {
+        for (form, flag) in s.of {
+            let command = form.split(' ').next().unwrap();
+            let help = world.bare(&callers[0], &[command, "--help"], "").said;
+            let typed = format!("holon {form} ");
+            let lines: Vec<&str> = help.lines().take_while(|l| !l.trim().starts_with("examples")).filter(|l| l.contains(&typed)).collect();
+            assert!(lines.iter().any(|l| l.split_whitespace().any(|w| w == *flag)), "{:?} stands for `holon {form} … {flag}`, and its usage has no such line: {lines:?}", s.name);
+        }
+    }
     // `holon --help`'s lists of a command's subcommands (`secret list|history|…`, `flows
     // [list|show|…]`) name what its usage does, every one: one added to a usage is added there.
     let top = world.bare(&callers[0], &["--help"], "");

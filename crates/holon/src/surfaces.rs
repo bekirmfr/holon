@@ -53,25 +53,37 @@ pub(crate) struct Surface {
     pub(crate) local: Option<Local>,
     /// What it reads for its caller of what the server keeps.
     pub(crate) shows: &'static [Shows],
+    /// The usage forms a row stands for when its name is written for the manual rather than
+    /// typed (`secret remove` and `secret unbind` for their `--data` forms' one row), each with
+    /// the flag that makes it that form; none, its name is the form. Read by tests/surfaces.rs
+    /// alone (the check of the rows against the usages), so the binary never reads it.
+    #[allow(dead_code)]
+    pub(crate) of: &'static [(&'static str, &'static str)],
 }
 
 const OWN: &str = "nothing: it is the user's own file";
 const SEALED: &str = "the OS's permissions on the data folder, and the root key it is sealed under";
 
 const fn routes(name: &'static str, routes: &'static [&'static str], shows: &'static [Shows]) -> Surface {
-    Surface { name, routes, local: None, shows }
+    Surface { name, routes, local: None, shows, of: &[] }
 }
 
 const fn local(name: &'static str, reads: &'static str, guarded_by: &'static str) -> Surface {
-    Surface { name, routes: &[], local: Some(Local { reads, guarded_by }), shows: &[] }
+    Surface { name, routes: &[], local: Some(Local { reads, guarded_by }), shows: &[], of: &[] }
+}
+
+/// A local row for forms of other commands (`of`: each command and the flag that makes it this
+/// form), its name written as the manual's cell reads.
+const fn local_forms(name: &'static str, of: &'static [(&'static str, &'static str)], reads: &'static str, guarded_by: &'static str) -> Surface {
+    Surface { name, routes: &[], local: Some(Local { reads, guarded_by }), shows: &[], of }
 }
 
 const fn both(name: &'static str, routes: &'static [&'static str], reads: &'static str, guarded_by: &'static str, shows: &'static [Shows]) -> Surface {
-    Surface { name, routes, local: Some(Local { reads, guarded_by }), shows }
+    Surface { name, routes, local: Some(Local { reads, guarded_by }), shows, of: &[] }
 }
 
 const fn text(name: &'static str) -> Surface {
-    Surface { name, routes: &[], local: None, shows: &[] }
+    Surface { name, routes: &[], local: None, shows: &[], of: &[] }
 }
 
 use Shows::{LogLines, RunValues, State};
@@ -89,6 +101,7 @@ pub(crate) const RUN_FILE: Surface = Surface {
         guarded_by: "the OS's permissions on the file: only the user who runs holon serve may read it. Whoever reads it is the local admin, and every grant holds for them",
     }),
     shows: &[RunValues, State, LogLines],
+    of: &[],
 };
 
 /// Every command and subcommand, in the order of `holon --help`.
@@ -171,8 +184,8 @@ pub(crate) const COMMANDS: &[Surface] = &[
     routes("secret unbind", &["DELETE /admin/secrets/{name}"], &[]),
     routes("secret env", &["GET /admin/secrets/env"], &[]),
     // One row for the two stopped-server forms; the name is written so the manual's cell reads
-    // `holon secret remove … --data`, `unbind … --data`.
-    local("secret remove … --data`, `unbind … --data", "a stopped server's secrets file, and its secrets' change history", "the OS's permissions on the data folder, and the root key it is sealed under; refused while a server holds the folder"),
+    // `holon secret remove … --data`, `unbind … --data`; `of` names the forms it stands for.
+    local_forms("secret remove … --data`, `unbind … --data", &[("secret remove", "--data"), ("secret unbind", "--data")], "a stopped server's secrets file, and its secrets' change history", "the OS's permissions on the data folder, and the root key it is sealed under; refused while a server holds the folder"),
     routes("flows list", &["GET /deployments", "GET /flows"], &[]),
     both("flows show", &["GET /flows/{slug}"], "with --out, writes the flow's text to a file", OWN, &[]),
     both("flows save", &["GET /auth/me", "GET /flows/{slug}", "POST /flows"], "the flow's file it is given", OWN, &[]),
