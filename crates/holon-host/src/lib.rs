@@ -462,6 +462,11 @@ pub trait Store {
     fn journal_settle(&self) -> Option<journal::Settle> {
         None
     }
+    /// Write back what a crash left in its journal (`FileStore::write_back`): how many records;
+    /// none for a store with no journal.
+    fn write_back(&mut self) -> Result<usize, StoreError> {
+        Ok(0)
+    }
 }
 
 /// A value's canonical bytes and its content hash.
@@ -599,6 +604,9 @@ pub struct FileStore {
     at_rest: std::sync::Arc<dyn AtRest>,
     /// The values runs put lately, kept with one sync a run (journal.rs).
     journal: journal::Journal,
+    /// What a crash left in the journal, until it is written back (`write_back`): read through
+    /// meanwhile (`get_value`).
+    replay: Option<journal::Replay>,
     /// Values whose own file this process made durable itself: wrote (kept by the journal or
     /// synced), or read back whole and then kept so (`value_file`). A put of one whose file is
     /// still there trusts it without reading it again. Emptied whole past `KNOWN_MAX`, after
@@ -628,42 +636,68 @@ impl FileStore {
     pub fn new(root: impl Into<PathBuf>, at_rest: std::sync::Arc<dyn AtRest>) -> io::Result<Self> {
         let root = root.into();
         create_private_dir(&root)?;
-        FileStore::open(root, at_rest)
+        let mut store = FileStore::open(root, at_rest)?;
+        store.write_back()?;
+        Ok(store)
     }
 
-    /// The store rooted at `root` as it is, nothing made: one whose folder isn't there holds
-    /// nothing, and the folder is whoever opened it's to make before the first write
-    /// ([`create_private_dir`]). For who must read a store before it may write anything (a
-    /// server as it starts). The one thing it writes: what a crash left only in the journal
-    /// (journal.rs), written back to its own files and the journal's segments removed, before
-    /// anything reads the store.
+    /// The store rooted at `root` as it is, nothing made and nothing written: one whose folder
+    /// isn't there holds nothing, and the folder is whoever opened it's to make before the first
+    /// write ([`create_private_dir`]). What a crash left only in the journal (journal.rs) is read
+    /// through until [`FileStore::write_back`], which whoever opens it calls once nothing can
+    /// refuse what it is doing (a start: main.rs), and its first write calls if it hasn't. For who
+    /// must read a store before it may write anything (a server as it starts).
     pub fn open(root: impl Into<PathBuf>, at_rest: std::sync::Arc<dyn AtRest>) -> io::Result<Self> {
         let root = root.into();
         let values = root.join("values");
         let packs = packs::Packs::shared(&values, std::sync::Arc::clone(&at_rest))?;
-        // What a crash left only in the journal is written again, synced, before anything reads
-        // the store: each record that opens as its hash's value, where its file isn't whole.
-        let journal = journal::Journal::open(&values, std::sync::Arc::clone(&at_rest), |hash, bytes| {
+        // Each record a crash left is checked now, so a damaged one refuses before anything is
+        // written: it must open as its hash's value.
+        let (journal, replay) = journal::Journal::open(&values, std::sync::Arc::clone(&at_rest), |hash, bytes| {
+            let whole = at_rest.open(role::VALUE, bytes).ok().is_some_and(|opened| decode_value_verified(&hash, &opened).is_ok());
+            match whole {
+                true => Ok(()),
+                // Damaged, not a disk that can't be read: the journal says which (and never the
+                // hash, which is sealed in the journal as in a value's file name).
+                false => Err(io::Error::new(io::ErrorKind::InvalidData, "a saved value isn't the one its record names")),
+            }
+        })?;
+        let replay = (!replay.is_empty()).then_some(replay);
+        Ok(FileStore { root, packs, at_rest, journal, replay, known: std::collections::HashSet::new() })
+    }
+
+    /// Write back what a crash left only in the journal, and remove its segments: each value
+    /// whose own file isn't whole by its hash written from the journal's copy, synced, one whole
+    /// synced (`journal_or_file`, the rule a read before then follows too). How many records; none
+    /// a second time.
+    pub fn write_back(&mut self) -> io::Result<usize> {
+        let Some(replay) = self.replay.take() else { return Ok(0) };
+        let (values, packs, at_rest) = (self.values_dir(), std::sync::Arc::clone(&self.packs), std::sync::Arc::clone(&self.at_rest));
+        let written = replay.write_back(at_rest.as_ref(), |hash, bytes| {
             if packs.contains(&hash) {
                 return Ok(());
             }
             let path = values.join(at_rest.name(&hash));
             at_rest.data_folder(&path)?;
-            if fs::read(&path).is_ok_and(|there| there == bytes) {
-                fs::OpenOptions::new().write(true).open(&path)?.sync_all()?;
-                return Ok(());
+            match whole_by_its_hash(at_rest.as_ref(), &path, &hash) {
+                Some(_) => fs::OpenOptions::new().write(true).open(&path)?.sync_all(),
+                None => {
+                    create_private_dir(&values)?;
+                    write_atomically(&path, bytes)
+                }
             }
-            let whole = at_rest.open(role::VALUE, bytes).ok().is_some_and(|opened| decode_value_verified(&hash, &opened).is_ok());
-            if !whole {
-                // Damaged, not a disk that can't be written: the journal says which (and never the
-                // hash, which is sealed in the journal as in a value's file name).
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "a saved value isn't the one its record names"));
-            }
-            create_private_dir(&values)?;
-            write_atomically(&path, bytes)?;
-            Ok(())
-        })?;
-        Ok(FileStore { root, packs, at_rest, journal, known: std::collections::HashSet::new() })
+        });
+        if written.is_err() {
+            // Not written back: still read through, and tried again by the next write.
+            self.replay = journal::Journal::open(&values, std::sync::Arc::clone(&self.at_rest), |_, _| Ok(())).ok().map(|(_, r)| r).filter(|r| !r.is_empty());
+        }
+        written
+    }
+
+    /// Before a write: what a crash left written back first, so nothing is put over it.
+    fn written_back(&mut self) -> Result<(), StoreError> {
+        let at = self.values_dir().join("journal");
+        self.write_back().map(|_| ()).map_err(|e| StoreError::Io(self.at_rest.failed(&at, e)))
     }
 
     /// Its packs, shared with whoever packs its values (the server's sweep).
@@ -1005,8 +1039,19 @@ impl FileStore {
     }
 }
 
+/// Which copy of a value a crash left in the journal is the one: its own file, if that is whole by
+/// its hash (opens, and decodes as the value its hash names), its bytes opened; else none, and the
+/// journal's. The one rule for a read before the write-back (`get_value`) and the write-back
+/// itself (`FileStore::write_back`), so the two can't differ.
+fn whole_by_its_hash(at_rest: &dyn AtRest, path: &Path, hash: &Hash) -> Option<Vec<u8>> {
+    let sealed = at_rest.data_folder(path).and_then(|()| fs::read(path)).ok()?;
+    let plain = at_rest.open(role::VALUE, &sealed).ok()?;
+    decode_value_verified(hash, &plain).is_ok().then(|| plain.to_vec())
+}
+
 impl Store for FileStore {
     fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError> {
+        self.written_back()?;
         let (key, bytes) = encode_keyed(unit)?;
         let path = self.path(&key);
         let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
@@ -1026,6 +1071,7 @@ impl Store for FileStore {
         decode_verified(key, &self.at_rest.open(role::UNIT, &bytes).map_err(failed)?).map(Some)
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
+        self.written_back()?;
         let (key, bytes) = encode_value_keyed(value)?;
         let path = self.value_path(&key);
         // A file of a batch not yet committed may be the one there (written unsynced): it is
@@ -1052,6 +1098,7 @@ impl Store for FileStore {
         Ok(key)
     }
     fn put_value_batched(&mut self, value: &Value) -> Result<Hash, StoreError> {
+        self.written_back()?;
         let (key, bytes) = encode_value_keyed(value)?;
         let path = self.value_path(&key);
         // As put_value, but its file written without a sync: kept by the journal's, at commit.
@@ -1082,6 +1129,7 @@ impl Store for FileStore {
         self.journal.commit().map_err(|e| StoreError::Io(self.at_rest.failed(&at, e)))
     }
     fn close_journal(&mut self) -> Result<(), StoreError> {
+        self.written_back()?;
         let at = self.values_dir().join("journal");
         self.journal.commit().map_err(|e| StoreError::Io(self.at_rest.failed(&at, e)))?;
         self.journal.close();
@@ -1090,9 +1138,23 @@ impl Store for FileStore {
     fn journal_settle(&self) -> Option<journal::Settle> {
         Some(self.journal.settle())
     }
+    fn write_back(&mut self) -> Result<usize, StoreError> {
+        let at = self.values_dir().join("journal");
+        FileStore::write_back(self).map_err(|e| StoreError::Io(self.at_rest.failed(&at, e)))
+    }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         let path = self.value_path(key);
         let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
+        // Before the write-back: its own file if whole by its hash, else the journal's copy.
+        if let Some(replay) = &self.replay
+            && let Some(sealed) = replay.read(key, self.at_rest.as_ref()).map_err(failed)?
+        {
+            let plain = match whole_by_its_hash(self.at_rest.as_ref(), &path, key) {
+                Some(plain) => plain,
+                None => self.at_rest.open(role::VALUE, &sealed).map_err(failed)?.to_vec(),
+            };
+            return decode_value_verified(key, &plain).map(Some);
+        }
         let bytes = match self.at_rest.data_folder(&path).and_then(|()| fs::read(&path)) {
             Ok(b) => self.at_rest.open(role::VALUE, &b).map_err(failed)?,
             // Not a file of its own: packed, or not there. A pack's error is its file's, passed
@@ -2715,6 +2777,79 @@ mod tests {
             assert_eq!(store.get_value(&hash).unwrap(), Some(Value::Text(text.into())), "{text}");
         }
         assert_eq!(fs::read_dir(&journal).unwrap().count(), 0, "every segment replayed and removed");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every file under `dir` and its bytes: what a row compares before and after.
+    fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    out.insert(p.clone(), fs::read(&p).unwrap());
+                }
+            }
+        }
+        out
+    }
+
+    /// **Guards:** opening a store a crash left writes nothing (`FileStore::open`): every value
+    /// reads whole meanwhile, from its own file where that is whole by its hash and from the
+    /// journal's copy where it isn't (gone, or there but cut short); `write_back` then writes
+    /// them, and removes the segments. A journal refusal (a file in it that isn't Holon's), after
+    /// a segment whose values were left only in it, leaves every file as it was.
+    ///
+    /// **Why:** a start that is refused changes nothing (the owner, 2026-12-11): the journal is
+    /// written back once nothing can refuse the start, and read through until then, since the
+    /// flows' states are loaded before (holon's main.rs).
+    ///
+    /// **Break:** write back in `FileStore::open`: the tree after the opening differs. Prefer the
+    /// value's own file without checking it by its hash in `get_value`: the value cut short isn't
+    /// read. Write back in `Journal::open`'s loop: the refused opening has written a value.
+    #[test]
+    fn a_store_a_crash_left_is_read_through_and_written_back_only_when_asked() {
+        let dir = unique_temp_dir().join("journal-later");
+        let at_rest = test_seal::sealing();
+        let (gone, cut, kept) = {
+            let mut store = FileStore::new(&dir, std::sync::Arc::clone(&at_rest)).unwrap();
+            let gone = store.put_value_batched(&Value::Text("its file lost".into())).unwrap();
+            let cut = store.put_value_batched(&Value::Text("its file cut short".into())).unwrap();
+            let kept = store.put_value_batched(&Value::Text("its file whole".into())).unwrap();
+            store.commit_batch().unwrap();
+            fs::remove_file(store.value_path(&gone)).unwrap();
+            let whole = fs::read(store.value_path(&cut)).unwrap();
+            fs::write(store.value_path(&cut), &whole[..whole.len() / 2]).unwrap();
+            (gone, cut, kept)
+        };
+        let journal = dir.join("values").join("journal");
+        let values = [(gone, "its file lost"), (cut, "its file cut short"), (kept, "its file whole")];
+        // A later file in the journal that isn't Holon's: the opening refuses, having written nothing.
+        let alien = journal.join("ffffffffffffffff-00000000.journal");
+        fs::write(&alien, b"something else").unwrap();
+        let before = tree(&dir);
+        assert!(FileStore::open(&dir, std::sync::Arc::clone(&at_rest)).is_err(), "refused");
+        assert_eq!(tree(&dir), before, "a refused opening wrote nothing");
+        fs::remove_file(&alien).unwrap();
+        // Opened: nothing written, every value read whole.
+        let before = tree(&dir);
+        let mut store = FileStore::open(&dir, std::sync::Arc::clone(&at_rest)).unwrap();
+        for (hash, text) in values {
+            assert_eq!(store.get_value(&hash).unwrap(), Some(Value::Text(text.into())), "{text}, before the write-back");
+        }
+        assert_eq!(tree(&dir), before, "the opening and its reads wrote nothing");
+        // Written back: the segments gone, every value its own file's.
+        assert_eq!(store.write_back().unwrap(), 3);
+        assert_eq!(store.write_back().unwrap(), 0, "not a second time");
+        assert_eq!(fs::read_dir(&journal).unwrap().count(), 0, "every segment removed");
+        drop(store);
+        let store = FileStore::open(&dir, at_rest).unwrap();
+        for (hash, text) in values {
+            assert_eq!(store.get_value(&hash).unwrap(), Some(Value::Text(text.into())), "{text}, from its own file");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

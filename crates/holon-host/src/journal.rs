@@ -10,13 +10,15 @@
 //! as its file holds it (sealed): one sync of this file, at the end of the run's puts
 //! (`commit`), makes them all safe before anything durable names them (its state head, its
 //! record). A crash before a value's own file reached the disk leaves it here: opening the store
-//! writes it again (`replay`), synced, before anything reads the store.
+//! finds it and writes nothing (`Replay`, read through meanwhile); whoever opened the store writes
+//! it back (`Replay::write_back`), synced, once it may write: a start, once nothing can refuse it,
+//! so a refused start changes nothing (holon's main.rs).
 //!
 //! The file grows to `SEGMENT` bytes, then a new one begins. A closed one is settled in the
 //! background (`Settle::settle`, the server's thread every few seconds): each file it lists synced
 //! (written seconds before, a sync then costs about 1.7 ms, and holds up no run), then the segment
 //! removed. A value file gone meanwhile was packed (its pack synced first) or swept (nothing names
-//! it): nothing to keep. Opening the store replays every segment there, then removes them.
+//! it): nothing to keep. The write-back writes every segment there back, then removes them.
 //!
 //! A segment begins `MAGIC`; then each record: its length and the CRC-32 of that length and its
 //! sealed bytes (4 bytes each, little-endian; zeros are no record's), then the value's hash and its file's bytes, sealed together by the
@@ -142,41 +144,102 @@ const OTHER_KEYS: &str = "Start Holon with the key file it used when that data w
 /// doesn't leave one (a record cut short by one fails its check and ends the replay).
 const DAMAGED: &str = "A crash doesn't leave a file like this, so keep it as it is and report it to whoever looks after Holon.";
 
-impl Journal {
-    /// The journal under `values`: every segment already there handed to `restore` record by
-    /// record, in the order written, up to where a crash cut it, then removed. A record whole on
-    /// disk that doesn't open, or that `restore` refuses, stops the store from opening, the
-    /// segment kept (see the top of this file).
-    pub fn open(values: &Path, at_rest: Arc<dyn AtRest>, mut restore: impl FnMut(Hash, &[u8]) -> io::Result<()>) -> io::Result<Journal> {
-        let dir = values.join("journal");
-        let found = segments(&dir)?;
-        for segment in &found {
-            at_rest.data_folder(segment)?;
+/// Each whole record of a segment, opened: its hash and its file's bytes, and where its sealed
+/// bytes are in the segment (offset, length). A record that doesn't open, one too short to hold a
+/// hash, or a segment that doesn't begin `MAGIC` (but for one cut short as it was begun) refuses.
+fn opened(segment: &Path, bytes: &[u8], at_rest: &dyn AtRest) -> io::Result<Vec<(Vec<u8>, usize, usize)>> {
+    if !bytes.starts_with(MAGIC) {
+        if MAGIC.starts_with(bytes) {
+            return Ok(Vec::new());
+        }
+        return Err(refused(segment, "a file in its journal folder isn't one Holon wrote", "Move the file somewhere else if it isn't Holon's."));
+    }
+    let mut out = Vec::new();
+    for sealed in records(&bytes[MAGIC.len()..]) {
+        let plain = at_rest.open(role::JOURNAL, sealed).map_err(|e| refused(segment, &format!("recently saved data in one of its files can't be read with this key file ({e})"), OTHER_KEYS))?;
+        if plain.len() < 32 {
+            return Err(refused(segment, "recently saved data in one of its files is damaged", DAMAGED));
+        }
+        let offset = sealed.as_ptr() as usize - bytes.as_ptr() as usize;
+        out.push((plain.to_vec(), offset, sealed.len()));
+    }
+    Ok(out)
+}
+
+/// What a crash left in the journal, found as the store opened and not yet written back: where
+/// each value's record is (its segment, offset and length), not its bytes, so it costs about 56
+/// bytes a record for as long as it is kept (until `write_back`). A segment is read again when a
+/// value in it is read, and when it is written back.
+pub struct Replay {
+    segments: Vec<PathBuf>,
+    at: std::collections::HashMap<Hash, (u32, u64, u32)>,
+}
+
+impl Replay {
+    /// Whether nothing was left.
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    /// The file's bytes of the value `hash` the journal holds, if it holds it.
+    pub fn read(&self, hash: &Hash, at_rest: &dyn AtRest) -> io::Result<Option<Vec<u8>>> {
+        let Some(&(n, offset, len)) = self.at.get(hash) else { return Ok(None) };
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = fs::File::open(&self.segments[n as usize])?;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut sealed = vec![0; len as usize];
+        file.read_exact(&mut sealed)?;
+        let plain = at_rest.open(role::JOURNAL, &sealed)?;
+        Ok(Some(plain[32..].to_vec()))
+    }
+
+    /// Write back what the crash left: each record, in the order written, handed to `restore`;
+    /// the folder synced; then every segment removed. How many records.
+    pub fn write_back(self, at_rest: &dyn AtRest, mut restore: impl FnMut(Hash, &[u8]) -> io::Result<()>) -> io::Result<usize> {
+        let mut done = 0;
+        for segment in &self.segments {
             let bytes = fs::read(segment)?;
-            if bytes.starts_with(MAGIC) {
-                for sealed in records(&bytes[MAGIC.len()..]) {
-                    let plain = at_rest.open(role::JOURNAL, sealed).map_err(|e| refused(segment, &format!("recently saved data in one of its files can't be read with this key file ({e})"), OTHER_KEYS))?;
-                    if plain.len() < 32 {
-                        return Err(refused(segment, "recently saved data in one of its files is damaged", DAMAGED));
-                    }
-                    let hash: Hash = plain[..32].try_into().expect("32 bytes");
-                    restore(hash, &plain[32..]).map_err(|e| match e.kind() {
-                        io::ErrorKind::InvalidData => refused(segment, "recently saved data in one of its files is damaged", DAMAGED),
-                        _ => refused(segment, &format!("recently saved data in one of its files couldn't be written back ({e})"), &format!("{WRITABLE}, then start Holon again.")),
-                    })?;
-                }
-            } else if !MAGIC.starts_with(&bytes) {
-                return Err(refused(segment, "a file in its journal folder isn't one Holon wrote", "Move the file somewhere else if it isn't Holon's."));
+            for (plain, _, _) in opened(segment, &bytes, at_rest)? {
+                restore(plain[..32].try_into().expect("32 bytes"), &plain[32..])?;
+                done += 1;
             }
         }
         // The values written back are on disk, their names too, before the segments go.
-        if !found.is_empty() {
-            crate::sync_dir_of(&dir)?;
+        if let Some(dir) = self.segments.first().and_then(|s| s.parent()) {
+            crate::sync_dir_of(dir)?;
         }
-        for segment in &found {
-            fs::remove_file(segment)?;
+        for segment in &self.segments {
+            remove(segment)?;
         }
-        Ok(Journal {
+        Ok(done)
+    }
+}
+
+impl Journal {
+    /// The journal under `values`, and what a crash left in it (`Replay`): every segment already
+    /// there read, each record up to where a crash cut it opened and handed to `check`, and
+    /// written nowhere. A record whole on disk that doesn't open, or that `check` refuses, stops
+    /// the store from opening (see the top of this file): before anything is written, so a
+    /// refusal leaves the folder as it was. What a crash left is written back by
+    /// `Replay::write_back`, once whoever opened the store may write (a start: once nothing can
+    /// refuse it).
+    pub fn open(values: &Path, at_rest: Arc<dyn AtRest>, mut check: impl FnMut(Hash, &[u8]) -> io::Result<()>) -> io::Result<(Journal, Replay)> {
+        let dir = values.join("journal");
+        let found = segments(&dir)?;
+        let mut at = std::collections::HashMap::new();
+        for (n, segment) in found.iter().enumerate() {
+            at_rest.data_folder(segment)?;
+            let bytes = fs::read(segment)?;
+            for (plain, offset, len) in opened(segment, &bytes, at_rest.as_ref())? {
+                let hash: Hash = plain[..32].try_into().expect("32 bytes");
+                check(hash, &plain[32..]).map_err(|e| match e.kind() {
+                    io::ErrorKind::InvalidData => refused(segment, "recently saved data in one of its files is damaged", DAMAGED),
+                    _ => e,
+                })?;
+                at.insert(hash, (n as u32, offset as u64, len as u32));
+            }
+        }
+        let journal = Journal {
             dir,
             at_rest,
             current: None,
@@ -187,7 +250,8 @@ impl Journal {
             closed: Arc::default(),
             #[cfg(test)]
             cut_next_write: None,
-        })
+        };
+        Ok((journal, Replay { segments: found, at }))
     }
 
     /// What settles its closed segments.
@@ -368,7 +432,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("holon-journal-cut-{}-{}", std::process::id(), now_ns()));
         let values = dir.join("values");
         let at_rest = crate::test_seal::sealing();
-        let mut journal = Journal::open(&values, Arc::clone(&at_rest), |_, _| Ok(())).unwrap();
+        let (mut journal, _) = Journal::open(&values, Arc::clone(&at_rest), |_, _| Ok(())).unwrap();
         let hash = |i: u8| [i; 32];
         journal.note(&hash(1), b"first", values.join("1")).unwrap();
         journal.commit().unwrap();
@@ -379,11 +443,13 @@ mod tests {
         journal.commit().unwrap();
         drop(journal);
         let mut restored = Vec::new();
-        Journal::open(&values, at_rest, |h, bytes| {
-            restored.push((h[0], bytes.to_vec()));
-            Ok(())
-        })
-        .unwrap();
+        let (_, replay) = Journal::open(&values, Arc::clone(&at_rest), |_, _| Ok(())).unwrap();
+        replay
+            .write_back(at_rest.as_ref(), |h, bytes| {
+                restored.push((h[0], bytes.to_vec()));
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(restored, vec![(1, b"first".to_vec()), (2, b"second, its write cut".to_vec()), (3, b"third".to_vec())]);
         fs::remove_dir_all(&dir).unwrap();
     }

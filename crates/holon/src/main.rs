@@ -310,6 +310,9 @@ impl Store for SharedStore {
     fn close_journal(&mut self) -> Result<(), StoreError> {
         self.0.lock().unwrap().close_journal()
     }
+    fn write_back(&mut self) -> Result<usize, StoreError> {
+        self.0.lock().unwrap().write_back()
+    }
     fn journal_settle(&self) -> Option<holon_host::journal::Settle> {
         self.0.lock().unwrap().journal_settle()
     }
@@ -1252,16 +1255,7 @@ fn serve(args: Vec<String>) {
             .unwrap_or_else(|e| panic!("could not open store at {store_arg:?}: {e}"));
         println!("holon: file store at {store_arg:?}");
         let values = store.values_dir();
-        let store = SharedStore::on_disk(Box::new(store), values);
-        // The values runs put, synced in the background so their journal's segments go.
-        let settling = store.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            if let Err(e) = settling.settle_journal() {
-                eprintln!("{}", unsettled(Settling::Tick, &e));
-            }
-        });
-        store
+        SharedStore::on_disk(Box::new(store), values)
     };
     if let Some(v) = flow_cache {
         match verify::budget_of(&v) {
@@ -1368,6 +1362,23 @@ fn serve(args: Vec<String>) {
         }
         // Listed first: the root's line, which asks to back it up, ends the list.
         wrote.insert(0, format!("the storage folder {store_arg}"));
+    }
+    // What the last crash left only in the store's journal, read through until now, written back
+    // to its own files (holon-host's journal.rs): a write, so here, not as the store opened.
+    if store_arg != ":memory:" {
+        match store.clone().write_back() {
+            Ok(0) => {}
+            Ok(_) => wrote.insert(0, format!("recently saved data moved from the journal into its own files in the storage folder {store_arg}")),
+            Err(e) => late_write_failed(&format!("move recently saved data from the journal into its own files in the storage folder {store_arg}"), &format!("{e:?}"), &wrote, store_given.then_some("--store")),
+        }
+        // The values runs put, synced in the background so their journal's segments go.
+        let settling = store.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if let Err(e) = settling.settle_journal() {
+                eprintln!("{}", unsettled(Settling::Tick, &e));
+            }
+        });
     }
     if opened.no_host_key
         && let Err(why) = durable::make_host_key(&host_key_arg, &keys)
