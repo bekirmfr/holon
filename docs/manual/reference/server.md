@@ -167,8 +167,9 @@ while the server stops. While a flow is paused because its files can't be read, 
 starts with `ok` and adds how many are paused, never which. A monitor should read how the answer
 starts, not compare it with `ok`. A witness that doesn't take heads is a warning only: one witness
 down would take every server it witnesses out of a load balancer at once. It is a readiness check,
-not one to restart the server on ([running it as a service](../guides/running-as-a-service.md)). ##
-The policy
+not one to restart the server on ([running it as a service](../guides/running-as-a-service.md)).
+
+## The policy
 
 `holon.toml` in the data folder (or `--policy PATH`) says what this server may ever grant, and
 what it grants without asking. A missing or empty file means the defaults. It is read at start;
