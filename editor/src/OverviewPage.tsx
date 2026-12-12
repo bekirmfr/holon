@@ -12,7 +12,7 @@ import { routeOf, said, type Approval, type Reviewable } from "./approvals";
 import { isApproval } from "./decisions";
 import { describeItem } from "./holon";
 import { checkChains, getWarnings, whyUnread, type DeploymentEntry, type HostWarning } from "./server";
-import { chainSaid, failedShare, greeting, hostLine, liveOf, tookSaid } from "./overview";
+import { chainSaid, checkSaid, failedShare, listCalled, listSaid, greeting, hostLine, liveOf, tookSaid } from "./overview";
 import { MayCount, StateChips, startsOn, SummaryCells, time, useSummary, versionWaiting } from "./FlowCells";
 import { follow, format, type Route } from "./routes";
 import { ActivityList } from "./Pages";
@@ -31,9 +31,10 @@ export async function checkRunLog(notify: Notify): Promise<void> {
   try {
     const c = await checkChains();
     const first = c.breaks[0];
-    if (!first) notify(`Checked ${c.runs.toLocaleString()} runs: every line names the one before it.`, "ok");
+    const said = checkSaid(c);
+    if (!first) notify(said.text, said.bad ? "bad" : "ok");
     else
-      notify(`Checked ${c.runs.toLocaleString()} runs: the chain breaks at ${c.breaks.map((b) => `${b.slug} run ${b.seq}`).join(", ")}.`, "bad", {
+      notify(said.text, "bad", {
         label: "Open the run",
         to: { kind: "run", slug: first.slug, seq: first.seq },
       });
@@ -295,6 +296,16 @@ export function OverviewPage({
                     "not since the server started"
                   )}
                 </Fact>
+                {(summary.chain.checked?.lists ?? []).map((l) => {
+                  const s = listSaid(l);
+                  return (
+                    <Fact key={l.list} name={listCalled(l.list)}>
+                      <span className={s.bad ? "hl-flow__bad" : "hl-flow__now"} title={s.sentence || undefined}>
+                        {s.value}
+                      </span>
+                    </Fact>
+                  );
+                })}
               </dl>
             )}
           </section>

@@ -2,7 +2,7 @@
 // (GET /summary): the tiles' words, a flow's bars hour by hour, how long runs took, when a flow
 // last ran, and the line under the title. Pure, so tested without a browser.
 
-import type { Summary } from "./server";
+import type { ChainCheck, ListCheck, Summary } from "./server";
 
 /** The share of runs that failed, as a tile says it: "0%", "0.2%", "25%"; "–" with no runs. */
 export function failedShare(runs: number, failed: number): string {
@@ -32,13 +32,59 @@ export function lastRun(slug: string, s: Summary): number | null {
   return s.deployments.find((d) => d.slug === slug)?.last_ms ?? null;
 }
 
-/** The run log tile: whether every line names the one before, by the last check if there was
- *  one (else as the logs were read and written), and when. */
-export function chainSaid(chain: Summary["chain"], time: (ms: number) => string): { value: string; label: string; bad: boolean } {
+const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
+
+/** A record the check reads a line at a time, as a person calls it. */
+export function listCalled(list: string): string {
+  return list === "activity" ? "activity list" : list === "secrets history" ? "secrets' change history" : list;
+}
+
+/** One record as the check found it: its fact's value, red or not, and the sentence that says
+ *  why (empty when every line can be read). */
+export function listSaid(l: ListCheck): { value: string; bad: boolean; sentence: string } {
+  const called = listCalled(l.list);
+  if (l.not_read) return { value: "couldn't be read", bad: true, sentence: `The ${called} couldn't be read.` };
+  if (l.unreadable === 0) return { value: "every line readable", bad: false, sentence: "" };
+  const changed = l.unreadable - l.key_missing;
+  const why = [l.key_missing > 0 ? `${l.key_missing} under a key this key file doesn't have` : "", changed > 0 ? `${changed} changed or not written by this server` : ""].filter(Boolean).join(", ");
+  return { value: `${lines(l.unreadable)} can't be read`, bad: true, sentence: `${lines(l.unreadable)} of the ${called} can't be read: ${why}.` };
+}
+
+/** The run log's state, by one rule for every place that says it (the Overview's tile and facts,
+ *  the host card, the status bar, the check's toast): a break in a run log, a line of the server's
+ *  records that can't be read, and a record that couldn't be read at all each make it bad, and
+ *  each is said as what it is, never one as another. By the last check if there was one, else as
+ *  the logs were read and written (which knows only breaks). */
+export function logSaid(chain: Pick<Summary["chain"], "breaks" | "checked">): { value: string; bad: boolean; sentences: string[] } {
   const c = chain.checked;
   const breaks = c ? c.breaks.length : chain.breaks;
-  const value = breaks === 0 ? "intact" : `${breaks} break${breaks === 1 ? "" : "s"}`;
-  return { value, label: c ? `run log, checked ${time(c.at_ms)}` : "run log, as written (not checked yet)", bad: breaks > 0 };
+  const lists = c?.lists ?? [];
+  const unreadable = lists.reduce((n, l) => n + l.unreadable, 0);
+  const notRead = lists.filter((l) => l.not_read).length;
+  const parts = [
+    breaks > 0 ? `${breaks} break${breaks === 1 ? "" : "s"}` : "",
+    unreadable > 0 ? `${lines(unreadable)} can't be read` : "",
+    notRead > 0 ? `${notRead} record${notRead === 1 ? "" : "s"} couldn't be read` : "",
+  ].filter(Boolean);
+  return { value: parts.length ? parts.join(", ") : "intact", bad: parts.length > 0, sentences: lists.map((l) => listSaid(l).sentence).filter(Boolean) };
+}
+
+/** The run log tile: by `logSaid`, with when it was checked (and why it is red) on hover. */
+export function chainSaid(chain: Summary["chain"], time: (ms: number) => string): { value: string; label: string; bad: boolean } {
+  const c = chain.checked;
+  const log = logSaid(chain);
+  const when = c ? `run log, checked ${time(c.at_ms)}` : "run log, as written (not checked yet)";
+  return { value: log.value, label: [when, ...log.sentences].join(". "), bad: log.bad };
+}
+
+/** What the check's note says (Check now, the palette's Check the run log): the runs it read and
+ *  whether every line names the one before, then each record it couldn't read all of. */
+export function checkSaid(c: ChainCheck): { text: string; bad: boolean } {
+  const runs = c.breaks.length
+    ? `Checked ${c.runs.toLocaleString()} runs: the chain breaks at ${c.breaks.map((b) => `${b.slug} run ${b.seq}`).join(", ")}.`
+    : `Checked ${c.runs.toLocaleString()} runs: every line names the one before it.`;
+  const log = logSaid({ breaks: 0, checked: c });
+  return { text: [runs, ...log.sentences].join(" "), bad: log.bad };
 }
 
 /** One flow's hours as bars: each its share of the busiest hour (0 to 1, at least a sliver for an

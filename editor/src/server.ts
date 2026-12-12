@@ -1023,7 +1023,20 @@ export async function getActivity(limit = 30): Promise<ActivityEntry[]> {
 
 /** What a check of every run log found (`POST /summary/check`): the lines it read, each run whose
  *  line doesn't name the hash of the one before, and each log's head as read. */
-export type ChainCheck = { at_ms: number; runs: number; breaks: { slug: string; seq: number }[]; heads: [string, string][] };
+export type ChainCheck = {
+  at_ms: number;
+  runs: number;
+  breaks: { slug: string; seq: number }[];
+  heads: [string, string][];
+  /** The server's records kept a line at a time, each line read again (summary.rs's `ListCheck`):
+   *  only to whoever views the host, absent for anyone else. */
+  lists?: ListCheck[];
+};
+/** One of the server's records kept a line at a time, as the check read it: `list` is "activity"
+ *  or "secrets history"; its whole lines read, how many of them can't be read, and of those how
+ *  many under a key the key file doesn't have (the rest were changed, or not written by this
+ *  server); `not_read` when the file itself couldn't be read (the counts are then 0). */
+export type ListCheck = { list: string; lines: number; unreadable: number; key_missing: number; not_read?: boolean };
 
 /** The host at a glance (`GET /summary`, holon-server's summary.rs): `hours` hours ending at
  *  `at_ms`, each deployment's runs and failures in each (the oldest first), the totals, the
