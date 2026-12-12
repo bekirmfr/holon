@@ -1,18 +1,22 @@
 // Guards: a line of the server's records that can't be read is said wherever the run log's state
-// is, by one rule. Each place that reads the check's answer (the Overview's run log facts, the host
-// card, the status bar, the note of Check now and of the palette's Check the run log) turns red
-// for a line that can't be read, or a record that couldn't be read, as for a break, and says it as
-// what it is: never "N breaks" for a line. Needed because the server says it (the check's
-// `lists`), and a place that reads only breaks shows "intact" over a record it can't read. If it
-// fails: the row names the place that doesn't say it, or says it as a break; say it through
-// overview.ts's logSaid and listSaid, never beside them.
+// or a secret's history is, by one rule. Each place that reads the check's answer (the Overview's
+// run log facts, the host card, the status bar, the note of Check now and of the palette's Check
+// the run log) turns red for a line that can't be read, or a record that couldn't be read, as for
+// a break, and says it as what it is: never "N breaks" for a line. Each view of a secret's history
+// says, under its changes, the lines of the whole history that can't be read. Needed because the
+// server says both (the check's `lists`, a secret history's `unreadable`), and a place that reads
+// only breaks shows "intact" over a record it can't read. If it fails: the row names the place
+// that doesn't say it, or says it as a break; say it through overview.ts's logSaid and listSaid
+// (or SecretSaid.tsx's historyUnreadableSaid), never beside them.
 
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { SecretRow } from "./DeploySettings";
 import { DialogProvider } from "./Dialog";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
-import { checkChains, getSummary, type ChainCheck, type ListCheck, type Summary } from "./server";
+import { SecretsTable } from "./ResourceViews";
+import { checkChains, getSecretHistory, getSummary, type ChainCheck, type ListCheck, type SecretInfo, type Summary } from "./server";
 import { HostCard, StatusBar } from "./ui/Shell";
 
 vi.mock("./server", async (original) => {
@@ -25,6 +29,7 @@ vi.mock("./server", async (original) => {
     checkChains: vi.fn(),
     getWarnings: vi.fn(async () => []),
     getActivity: vi.fn(async () => []),
+    getSecretHistory: vi.fn(),
   };
 });
 
@@ -46,6 +51,11 @@ async function show(node: ReactNode) {
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => root!.render(<DialogProvider armMs={0}>{node}</DialogProvider>));
+  await settle();
+}
+async function click(b: Element | undefined) {
+  expect(b, "the button that opens it").toBeTruthy();
+  await act(async () => (b as HTMLElement).click());
   await settle();
 }
 
@@ -162,3 +172,42 @@ describe("the run log's state, with lines of the server's records that can't be 
   });
 });
 
+/** Each view of a secret's history, opened as a person opens it. */
+const VIEWS: { view: string; open: () => Promise<void> }[] = [
+  {
+    view: "a server secret (Resources)",
+    open: async () => {
+      const secrets: SecretInfo[] = [{ name: "stripe_key", version: 2, source: "local", set_at: 1_700_000_000 }];
+      await show(<SecretsTable secrets={secrets} grants={[]} known proposals={[]} bind={true} unbind={true} onSetNew={() => undefined} onWhere={() => undefined} onRemove={() => undefined} onChanged={() => undefined} />);
+      await click(container!.querySelector('[aria-label="versions of stripe_key"]') ?? undefined);
+    },
+  },
+  {
+    view: "a deployment's secret (its settings)",
+    open: async () => {
+      await show(<SecretRow slug="refunds" name="stripe_key" info={{ name: "stripe_key", version: 2, source: "local", set_at: 1_700_000_000 }} envNames={[]} onChanged={() => {}} />);
+      await click([...container!.querySelectorAll("button")].find((b) => b.textContent === "▸"));
+    },
+  },
+];
+const HISTORIES: { name: string; unreadable?: number; says: string }[] = [
+  { name: "every line readable", says: "" },
+  { name: "one line unreadable", unreadable: 1, says: "1 line of the secrets' change history can't be read, so which secret it is about can't be told." },
+  { name: "three lines unreadable", unreadable: 3, says: "3 lines of the secrets' change history can't be read, so which secret each is about can't be told." },
+];
+
+describe("a secret's history, with lines of the secrets' change history that can't be read", () => {
+  for (const { view, open } of VIEWS)
+    it.each(HISTORIES.map((h) => [h.name, h] as const))(`${view}: %s`, async (_, h) => {
+      vi.mocked(getSecretHistory).mockResolvedValue({
+        versions: [{ version: 2, source: "local", set_at: 1_700_000_000, current: true }],
+        events: [{ at: 1_700_000_000, name: "stripe_key", action: "set", version: 2 }],
+        ...(h.unreadable ? { unreadable: h.unreadable } : {}),
+      });
+      await open();
+      const text = container!.textContent ?? "";
+      expect(text, "its history is open").toContain("current");
+      if (h.says) expect(text).toContain(h.says);
+      else expect(text).not.toMatch(/can't be read/);
+    });
+});

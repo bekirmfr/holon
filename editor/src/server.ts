@@ -998,6 +998,9 @@ export type SecretHistory = {
   versions: { version: number; source: string; set_at: number; current: boolean }[];
   /** `by`: who did it (a named user, or `admin` / `secrets` for the shared tokens), when known. */
   events: { at: number; name: string; action: string; version?: number; source?: string; detail?: string; by?: string }[];
+  /** How many lines of the whole secrets' change history (every secret, every flow) can't be
+   *  read: present only above 0, and only to whoever views the host. */
+  unreadable?: number;
 };
 
 /** `GET /auth/config`: where to sign in, when the server has an identity provider; else null. */

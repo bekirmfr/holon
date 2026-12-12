@@ -7,6 +7,16 @@
 import { itemParts } from "./holdings";
 import { describeItem } from "./holon";
 
+/** Under a secret's changes: how many lines of the whole secrets' change history can't be read
+ *  (`GET …/secrets/<name>`'s `unreadable`), as the command line says it; empty for none. Which
+ *  secret such a line is about can't be told, so it is said under every secret's history. */
+export function historyUnreadableSaid(n: number | undefined): string {
+  if (!n || n < 1) return "";
+  return n === 1
+    ? "1 line of the secrets' change history can't be read, so which secret it is about can't be told."
+    : `${n} lines of the secrets' change history can't be read, so which secret each is about can't be told.`;
+}
+
 /** What marks a line of a secret, before its words. */
 export const SECRET_MARK = "🔑";
 

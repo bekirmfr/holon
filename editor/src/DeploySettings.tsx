@@ -24,7 +24,7 @@ import {
   type SecretRollbackPreview,
   whyUnread,
 } from "./server";
-import { Said } from "./SecretSaid";
+import { historyUnreadableSaid, Said } from "./SecretSaid";
 
 /** A flow's deploy settings, saved with it. `port` is for a flow with routes (unused without
  *  one). `requirements`: limits away from the host's defaults, and exceptions, which the host
@@ -356,6 +356,7 @@ export function SecretRow({
                 {e.by ? ` · by ${e.by}` : ""}
               </span>
             ))}
+          {historyUnreadableSaid(history.unreadable) && <span style={{ color: "var(--faint)", whiteSpace: "normal", maxWidth: 420 }}>{historyUnreadableSaid(history.unreadable)}</span>}
         </span>
       )}
     </>
