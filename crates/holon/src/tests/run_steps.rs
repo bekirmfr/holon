@@ -1296,6 +1296,7 @@ const REASONS: &[(&str, &str)] = &[
     ("recorder.rs: CutPlan::make", CUT),
     ("recorder.rs: Log::cut_back", CUT),
     ("recorder.rs: Log::rewrite_file", CUT),
+    ("persist.rs: last_saved", "the deployments file read back by a save that writes a flow whose state can't go down now as the file has it (persist.rs's persist_deployments): no request here leaves a flow's state head unwritable; tests/lazy_saving.rs's a_save_that_cant_read_back_the_last_saved_record_writes_nothing fails it in that read's stead (persist::READ_BACK_FAILS) and holds that whoever asked is told UNWRITTEN alone, why going to the admin"),
     ("storage.rs: Sweeps::count", TICK),
     ("storage.rs: archive#1", TICK),
     ("storage.rs: archive#2", TICK),

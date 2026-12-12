@@ -2,14 +2,15 @@
 //
 // Every run is recorded, and by default its record is on disk before the run answers: the handler
 // is strict. Its author may say otherwise in its log option, on any handler:
-//   lazy        recorded all the same, on disk within a second of the answer, so it answers
-//               without waiting on the disk: for what must be fast, where losing the last second
-//               of records to a crash is fine;
+//   lazy        recorded all the same, its record and what it saved on disk within a second of
+//               the answer, so it answers without waiting on the disk: for what must be fast,
+//               where losing the last second of records and writes to a crash is fine;
 //   unrecorded  not in the log at all, failed or not: its runs are counted, with the last
 //               failure's status and error. For what isn't worth a record: a health check, a
 //               read, what is called so often it would only fill the log. A person approves it
 //               at deploy, "keep runs of GET /health out of its log, failed or not".
-// A handler that writes may be either: what it did is then as recorded as it says.
+// A handler that writes may be either: what it did is then as recorded as it says. A strict run
+// is strict for its own flow: before it answers, what lazy runs of this flow saved is on disk too.
 //
 // Try it: deploy it (holon deploy status-board.holon.ts, approving what it asks), then
 //   curl http://127.0.0.1:8170/health                                       "ok", counted
@@ -36,7 +37,7 @@ route.post("/notes", (req) => {
 })
 
 // Marks a note seen, on every view: it writes, and is lazy all the same, as a lost second of
-// these is fine.
+// these is fine. What it saves reaches the disk with its record, within a second.
 route.post(
   "/notes/:id/seen",
   (req) => {

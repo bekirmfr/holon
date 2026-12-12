@@ -557,6 +557,13 @@ struct Deployment {
     /// Why it is held, not started, if it is: something of its own on disk couldn't be loaded as
     /// the server started (persist.rs, `Held`).
     held: Option<persist::Held>,
+    /// What of its record named a state as the last save that went through wrote it
+    /// (persist.rs's `names_states`): a save writes its head held first when that changed.
+    states_saved: Option<[u8; 32]>,
+    /// Its record as the deployments file had it and its unit's port, while what its start said
+    /// of it waits to be written (persist.rs's `load_one`, `Events::hold`): one whose lines can't
+    /// be is held with them (`made_ready`). None once written, and for one not loaded so.
+    start_record: Option<(serde_json::Value, Option<u16>)>,
 }
 
 const USAGE: &str = "usage: holon <command>
@@ -1424,12 +1431,12 @@ fn serve(args: Vec<String>) {
     let folders = opened.folders.with_logs(logs::Logs::beside(&deployments_at, log_caps));
     // The texts of files runs read are kept beside the content store (blobs.rs).
     let folders = Arc::new(if store_arg == ":memory:" { folders } else { folders.with_blobs(blobs::Blobs::at(Path::new(&store_arg).join("blobs"))) });
-    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stop_mark.cleanly());
+    let ended_cut_off = persist::made_ready(&mut initial_deployments, &deployments_at, &secrets, &folders, stop_mark.cleanly(), &policy);
     let flows = Mutex::new(opened.flows);
     let proposals = opened.proposals;
     let deployments: Arc<Mutex<BTreeMap<String, Deployment>>> = Arc::new(Mutex::new(initial_deployments));
     if ended_cut_off {
-        let _ = persist_deployments(&deployments_at, &deployments);
+        let _ = persist_deployments(&deployments_at, &deployments, None);
     }
     folders.mails.serve(Arc::clone(&deployments));
     folders.queues.serve(Arc::clone(&deployments));
@@ -1545,6 +1552,8 @@ fn serve(args: Vec<String>) {
     if let Err(e) = state.store.settle_journal() {
         eprintln!("{}", unsettled(Settling::Stop, &e));
     }
+    // The state heads lazy runs left held are written by the sync below, each deployment's before
+    // its log (recorder.rs's `sync_logs`, claims.rs's `Head`).
     match sync_to_disk(&state.deployments, &state.deployments_path) {
         // Runs went on past the wait: what is written is on disk, and no mark is left, so the
         // next start takes the runs cut off as a crash's (stopping.rs).
@@ -1573,13 +1582,15 @@ fn serve(args: Vec<String>) {
 
 /// The counts changed since the deployments file was last written (runs, failures, sessions',
 /// tallies), written (every flag cleared, not only up to the first one set), then the run logs and
-/// event logs synced to disk, and the witness's queue: every second, and as the server stops.
+/// event logs synced to disk, each deployment's after the state a lazy run of it left (its values
+/// synced, then its head: recorder.rs's `sync_logs`), and the witness's queue: every second, and
+/// as the server stops.
 fn sync_to_disk(deployments: &Mutex<BTreeMap<String, Deployment>>, kept_at: &Place) -> Result<(), String> {
     let mut counted = false;
     for d in deployments.lock().unwrap().values_mut() {
         counted |= std::mem::take(&mut d.counts_changed);
     }
-    let saved = if counted { persist_deployments(kept_at, deployments) } else { Ok(()) };
+    let saved = if counted { persist_deployments(kept_at, deployments, None) } else { Ok(()) };
     let synced = recorder::sync_logs(deployments).and_then(|()| heads::sync());
     // A warning to an admin, and /health "not ok", until a sync goes through (failing.rs).
     failing::note(kept_at, failing::Writer::Logs, &synced);

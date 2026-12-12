@@ -36,6 +36,21 @@ server does when the disk is full, and places to send old runs before they are l
   holds up to 1 MB (`journal::SEGMENT`). A known limit: a record damaged on disk after its commit
   was synced reads as a crash's cut and ends that segment's replay, the records after it dropped
   (the window is the two seconds before the segment is settled).
+- **Lazy saving** (`claims.rs`'s `Head`, `firing.rs`'s `keep_state`): a run whose handler is
+  marked `log: "lazy"` puts its values the same way but doesn't sync the journal, and its state
+  head is held in memory, the newest winning. The sync every second (`recorder::sync_logs`)
+  writes it, the journal synced first, before the deployment's log, so a head on disk never names
+  a value that isn't, and a lazy run's sends wait for both. A strict run's commit syncs the journal
+  and writes its own deployment's head (one that changed nothing writes the head held for it), so
+  it never stands on a lazy run's writes of its own flow; it writes no other deployment's. Its
+  journal's sync puts on disk every value lazy runs of its deployment put before it, and a strict
+  run's state relies on that (its snapshot names those values): for its own deployment that is a
+  promise. That it covers other deployments' values too is only a side effect.
+  A sweep spares what a held head names; a removal drops it. While a deployment can't put its state on
+  disk (claims.rs's `cant_keep`: its last try failed, the journal's commit or the head's write,
+  until one goes through), its lazy runs save as strict ones and fail as they do, so what is held
+  in memory doesn't grow behind 200s; the admin's warnings say so while it holds.
+  Files in bound folders, databases and the mail and queue spools are not saved lazily.
 - **Caches** with sizes that are settings (`--flow-cache`, `--value-cache`), counted in memory.
 - **Pausing**: a paused deployment's routes answer 503 and its clocks stop; the host already pauses
   one itself when a grant it needs is revoked, and the timeline says so ("by the host").

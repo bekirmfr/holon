@@ -1053,12 +1053,14 @@ fn state(api: &dyn Api, slug: &str, args: &Value) -> Result<String, String> {
 
 fn explain(api: &dyn Api, slug: &str, run: Option<u64>) -> Result<String, String> {
     let log = format!("/deployments/{}/log", seg(slug));
+    let page = match run {
+        None => json_of(api, "GET", &format!("{log}?limit=1"), None)?,
+        Some(seq) => json_of(api, "GET", &format!("{log}?{}", crate::opscmd::one_run(seq)), None)?,
+    };
+    let entries = page.get("entries").and_then(Value::as_array);
     let entry = match run {
-        None => json_of(api, "GET", &format!("{log}?limit=1"), None)?.get("entries").and_then(Value::as_array).and_then(|e| e.last().cloned()),
-        Some(seq) => json_of(api, "GET", &format!("{log}?{}", crate::opscmd::one_run(seq)), None)?
-            .get("entries")
-            .and_then(Value::as_array)
-            .and_then(|e| e.iter().find(|e| e.get("seq").and_then(Value::as_u64) == Some(seq)).cloned()),
+        None => entries.and_then(|e| e.last().cloned()),
+        Some(seq) => entries.and_then(|e| e.iter().find(|e| e.get("seq").and_then(Value::as_u64) == Some(seq)).cloned()),
     };
     let Some(entry) = entry else {
         return Err(match run {
@@ -1069,7 +1071,14 @@ fn explain(api: &dyn Api, slug: &str, run: Option<u64>) -> Result<String, String
     let unit = entry.get("unit").and_then(Value::as_str).filter(|u| !u.is_empty());
     let query = unit.map(|u| format!("?unit={u}")).unwrap_or_default();
     let document = kept_document(api, slug, &query)?;
-    agent::explain(slug, &document, &entry)
+    let explained = agent::explain(slug, &document, &entry)?;
+    // A run a start named lost: what it did is its line, its state isn't on disk (deploy.rs's
+    // `LostMark`).
+    let seq = entry.get("seq").and_then(Value::as_u64).unwrap_or_default();
+    match page.get("lost").and_then(|l| l.get(seq.to_string())).and_then(|m| m.get("said")).and_then(Value::as_str) {
+        Some(said) => Ok(format!("Run {seq}: {said}.\n\n{explained}")),
+        None => Ok(explained),
+    }
 }
 
 /// The text `slug` keeps of its code (`GET /deployments/<slug>/text`, with `query`: `?unit=…`,

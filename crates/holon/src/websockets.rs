@@ -217,8 +217,9 @@ impl Conn {
         };
         let sourced = [(Capability::Clock, Value::Number(clock_seconds() as f64)), (Capability::Random, random_bytes())];
         let started = started_now();
-        let unrecorded = permit.log_level(Some(&block.label), block.log) == holon_core::LogLevel::Unrecorded;
-        let mut waits = RunWaits { folders: Some(folders), channels: Some(channels), slug: Some(slug.to_string()), unrecorded, ..Default::default() };
+        let mut waits = RunWaits { folders: Some(folders), channels: Some(channels), slug: Some(slug.to_string()), ..Default::default() };
+        waits.recorded_at(permit.log_level(Some(&block.label), block.log));
+        let unrecorded = waits.unrecorded;
         let resolver = holon_module::WithEngine::new(&resolver, holon_module::shared());
         let inputs = [Some(record)];
         let mut run = fire_with_state(handler, &inputs, &resolver, &self.store, state.as_ref(), &sourced, &permit, false, &secrets, &mut waits, None);

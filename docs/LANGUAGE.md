@@ -1881,9 +1881,20 @@ action's parameter may be destructured (`({ params, json }) => …`, §5.2).
 record, what `holon runs`, revert and the witness read), and by default the line is on disk before
 the run's answer: the handler is *strict*. Its option `log` says otherwise:
 
-- `"lazy"`: the run is recorded, and on disk within a second of its answer. A crash in that second
-  loses the line, not what the run did: its writes had landed and its requests had gone out (its
-  mail, queue and channel sends wait for the line to be on disk).
+- `"lazy"`: the run is recorded, and its line and the state it saved are on disk within a second
+  of its answer. A crash in that second may lose the line and the run's writes to its state and
+  collections (the deployment starts again from the state before them), not what it did outside:
+  its requests had gone out, and its files in bound folders and its database rows were written as
+  a strict run's are. Its mail, queue and channel sends wait for both its state and its line to be
+  on disk, so a run lost that way sent none of them. The next start names each run lost on the
+  flow's timeline: its line stays in the log, as what it did, and the timeline says its state
+  didn't land and what it would have sent didn't go. Put plainly: a lazy handler's run can lose
+  its last second at a crash, the part of a run that went on after an approval included. A handler
+  whose loss isn't acceptable is written strict. A strict handler is strict for its own writes:
+  before it answers, its flow's state is on disk, a lazy run's of the same flow that it began from
+  included. It doesn't make a lazy route or action of another flow that it calls strict: what that
+  one saved may still be lost with its last second. While the server's disk won't take its flow's
+  state, a lazy handler saves as a strict one does, and its runs fail, until a save goes through.
 - `"unrecorded"`: the run is not a line of the log, failed or not. It is counted (how many, how
   many failed, the last failure's status and error, never its request), but it isn't in the runs
   table, so it can't be replayed, reverted or explained. To see why one fails, make it `"lazy"` for
@@ -1913,7 +1924,9 @@ export const report = action(() => notes.list({ limit: 50 }), { log: "unrecorded
 Either level goes on any handler, as its author chooses: `"unrecorded"` where a run's record isn't
 worth keeping (a health check, a handler that only reads, one called so often its records would
 only fill the log), `"lazy"` where a handler must answer fast and losing its last second of records
-to a crash is fine. A handler that writes, calls out (a request, another flow's action), sends on a
+and state writes to a crash is fine (a lazy run that writes state costs no wait for the disk: the
+second's writes go to it together). An unrecorded handler saves its state as a strict one does. A
+handler that writes, calls out (a request, another flow's action), sends on a
 channel or parks a durable run is what it says too: an unrecorded one's runs aren't in the log, and
 a crash may lose a lazy one's last second, so `holon verify` leaves the state they may have moved
 unchecked (not a break), a restore's dry run says unrecorded runs aren't counted, an unrecorded

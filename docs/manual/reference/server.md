@@ -72,7 +72,7 @@ the log; then the logs and the witness's queue are synced and it exits. It waits
 [limits](#limits-a-run-has) may take longer than a service manager waits before it kills the
 server. Past it, the server syncs what is written and exits with status 1, saying how many runs
 it cut off, as a crash cuts them. A second ctrl+c stops it at once, as a power loss would: a
-`lazy` run's line in the last second may be lost. [Running it as a
+`lazy` run's line and its state writes in the last second may be lost. [Running it as a
 service](../guides/running-as-a-service.md) says how long to have systemd, a container or a
 Windows service wait.
 
@@ -160,15 +160,15 @@ and in its activity as it starts. The activity keeps a few fixed words for each 
 where or why, and gives them only to whoever may view the host: the rest of the activity is read
 by more.
 
-`GET /health`, which anyone who reaches the server may ask, answers `ok`; while the deployments
-file can't be written or the logs can't be synced, 503 `not ok: ` and which (`not ok: the run logs
-can't be synced to disk`), never a path or an error's text; and 503 while the server stops.
-While a flow is paused because its files can't be read, the answer still starts with `ok` and
-adds how many are paused, never which. A monitor should read how the answer starts, not compare
-it with `ok`. A
-witness that doesn't take heads is a warning only: one witness down would take every server it
-witnesses out of a load balancer at once. It is a readiness check, not one to restart the server
-on ([running it as a service](../guides/running-as-a-service.md)).
+`GET /health`, which anyone who reaches the server may ask, answers `ok`; while the deployments file
+can't be written, a flow's state can't be saved, or the logs can't be synced, 503 `not ok: ` and
+which (`not ok: the run logs can't be synced to disk`), never a path or an error's text; and 503
+while the server stops. While a flow is paused because its files can't be read, the answer still
+starts with `ok` and adds how many are paused, never which. A monitor should read how the answer
+starts, not compare it with `ok`. A witness that doesn't take heads is a warning only: one witness
+down would take every server it witnesses out of a load balancer at once. It is a readiness check,
+not one to restart the server on ([running it as a service](../guides/running-as-a-service.md)).
+
 ## The policy
 
 `holon.toml` in the data folder (or `--policy PATH`) says what this server may ever grant, and
@@ -762,15 +762,27 @@ kept](../language/reference.md#imports-and-settings)). Text a run received that 
 looks like one is written escaped (each `‹` before it doubled, and `"escaped": true` on the
 entry), so a placeholder in the log is always the server's own.
 
-A run's entry is on disk before its answer is sent: an answered run is recorded, a power loss
-or not. Runs at once share the sync, so a busy deployment syncs its log far less often than once
-a run. A handler may say `lazy` on its line ([Language
-reference](../language/reference.md#clocks-files-and-actions)): its runs' entries are written
-before the answer and synced within a second, as the deployment's events are, so a power loss can
-lose the last second of them, never more (a stop syncs them first: [Stopping it](#stopping-it)). A run
-whose entry couldn't be written or synced is answered with a 500: it ran, but isn't known to be
-on record. The next entry written says which runs before it weren't, so `holon verify` reads them
-as lost, not as the log changed.
+A run's entry is on disk before its answer is sent: an answered run is recorded, a power loss or
+not. Runs at once share the sync, so a busy deployment syncs its log far less often than once a run.
+A handler may say `lazy` on its line ([Language
+reference](../language/reference.md#clocks-files-and-actions)): its runs' entries are written before
+the answer and synced within a second, as the deployment's events are, so a power loss can lose the
+last second of them, never more (a stop syncs them first: [Stopping it](#stopping-it)). The state a
+lazy run saved is kept the same way, on disk within a second, before its entry is synced and before
+what it sends goes out; a strict run's answer waits until its own flow's state is on disk, not
+another flow's. When a stop that wasn't one (a crash, a kill) loses that second, the next start says
+so once on the flow's timeline: which runs' state didn't land (their entries stay, as what they
+did), that their mail, queue and channel sends were not sent, and that their files in bound folders,
+database rows and requests out stay. It names no run whose state did land. Where it can't tell (a
+flow whose state was saved by an older version of Holon, or that has no saved state while its log
+has runs that saved one), it says once that it started again, but it can't be told which runs' saved
+changes reached the disk. If it can't write that to the timeline, it pauses the flow, with the
+reason, rather than run it before its timeline says so. While the disk won't take a flow's state,
+its lazy handlers save as strict ones do, and their runs fail, until a save goes through: the server
+warns of it, and says when it passes. The deployments file never names a state the disk doesn't
+hold, and keeping it never waits on another flow's state. A run whose entry couldn't be written or
+synced is answered with a 500: it ran, but isn't known to be on record. The next entry written says
+which runs before it weren't, so `holon verify` reads them as lost, not as the log changed.
 
 A handler whose line says `unrecorded`, approved as `Unrecorded("GET /health")`, leaves no entry:
 its runs are counted instead, by handler (how many, how many failed, how long they took in all,

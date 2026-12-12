@@ -176,10 +176,25 @@ pub(crate) struct RunWaits {
     /// Its run won't be logged (an unrecorded handler's, unless it fails): no timeline is kept
     /// (docs/L4s/request-path-L4.md §4.5 a).
     pub(crate) unrecorded: bool,
+    /// Its run saves lazily (its handler is marked `log: "lazy"`): its values aren't synced and its
+    /// state head is held, both written within a second or by the next strict run of its
+    /// deployment (firing.rs's `keep_state`). False, strict, unless whoever starts it says so
+    /// (`recorded_at`): a run started where no one decided saves as strictly as ever.
+    pub(crate) lazy: bool,
     /// Who started the run, signed in: a control-plane call's caller, or an action's; for a run a
     /// flow's call started, whoever started the run that called (calls.rs). None for a request on
     /// the flow's own port, where nobody signs in, and for every other trigger.
     pub(crate) started_by: Option<String>,
+}
+
+impl RunWaits {
+    /// Set from the level its run is recorded at (`Permit::log_level`, the level `log_run` takes):
+    /// an unrecorded run keeps no timeline, and a lazy one saves lazily. Every place that starts a
+    /// run decides it so (a test holds that each does).
+    pub(crate) fn recorded_at(&mut self, level: holon_core::LogLevel) {
+        self.unrecorded = level == holon_core::LogLevel::Unrecorded;
+        self.lazy = level == holon_core::LogLevel::Lazy;
+    }
 }
 
 impl Waits for RunWaits {
@@ -932,6 +947,9 @@ impl ParkedRun {
             ),
             None => None,
         };
+        // The values its state names may be a lazy run's, not yet synced (claims.rs's `Head`):
+        // synced before the record that names them is kept.
+        store.end_batch().map_err(|e| format!("the run's state couldn't be stored: {e:?}"))?;
         Ok(ParkedRun {
             run_id: run_id.to_string(),
             unit: to_hex(unit),
@@ -1237,7 +1255,10 @@ pub(crate) fn park_if_waiting(
     if run.waiting.is_empty() || run.error.is_some() {
         return Ok(Vec::new());
     }
-    let mut record = ParkedRun::new(
+    // Its pinned state's values put and synced: a try to put its deployment's state on disk, said
+    // as every one is (claims.rs's `tried`).
+    let cell = deployments.lock().unwrap().get(slug).and_then(|d| d.state.clone());
+    let made = ParkedRun::new(
         &run.run_id,
         unit,
         kind,
@@ -1251,7 +1272,11 @@ pub(crate) fn park_if_waiting(
         &run.waiting,
         epoch_now(),
         store,
-    )?;
+    );
+    let mut record = match &cell {
+        Some(cell) => cell.tried(made)?,
+        None => made?,
+    };
     record.version = run.unit.clone();
     if log != holon_core::LogLevel::Strict {
         record.log = log.word().to_string();
@@ -1356,7 +1381,7 @@ pub(crate) fn resume_parked(
     // Each part is recorded as its handler declares, its grant holding `unrecorded` as for any
     // run: what it waits with is the parked run's own, whatever the level.
     let declared = holon_core::LogLevel::parse(&record.log).unwrap_or_default();
-    waits.unrecorded = permit.log_level(record.route.as_deref(), declared) == holon_core::LogLevel::Unrecorded;
+    waits.recorded_at(permit.log_level(record.route.as_deref(), declared));
     waits.folders = Some(folders);
     waits.channels = Some(channels);
     waits.slug = Some(slug.to_string());
@@ -1374,7 +1399,7 @@ pub(crate) fn resume_parked(
         }
     };
     going_on(Some(name));
-    if let Err(e) = persist_deployments(deployments_path, deployments) {
+    if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug)) {
         going_on(None);
         return Err(format!("{NOT_SAVED_GOING_ON}, so it waits on: {e}"));
     }
@@ -1444,7 +1469,7 @@ pub(crate) fn resume_parked(
             }
         }
     }
-    let saved = persist_deployments(deployments_path, deployments);
+    let saved = persist_deployments(deployments_path, deployments, Some(slug));
     match (run.error.or(not_kept), saved) {
         (Some(e), _) => Err(e),
         (None, Err(e)) => Err(format!("{WENT_ON_UNSAVED} {e}")),
@@ -1598,7 +1623,7 @@ fn end_unresumable(deployments: &Mutex<BTreeMap<String, Deployment>>, deployment
     if let Some(l) = log_run(deployments, slug, entry, Redactor::tokens(&run.tokens), declared) {
         l.said(slug);
     }
-    let _ = persist_deployments(deployments_path, deployments);
+    let _ = persist_deployments(deployments_path, deployments, Some(slug));
 }
 
 /// `GET /deployments/<slug>/runs` — the runs waiting in it, without their tokens; each approval
@@ -1921,7 +1946,7 @@ pub(crate) fn handle_post_decide(state: &AppState, slug: &str, run_id: &str, cal
         Err((code, why)) => err(code, why),
         Ok(Outcome::Waits { slot, slots }) => {
             recorded(state, slot);
-            if let Err(e) = persist_deployments(path, deployments) {
+            if let Err(e) = persist_deployments(path, deployments, Some(slug)) {
                 return err(500, format!("your decision is taken, but {e}: after a restart it isn't"));
             }
             Response::json(&reply(slot, &slots, "waiting"))
@@ -1935,7 +1960,7 @@ pub(crate) fn handle_post_decide(state: &AppState, slug: &str, run_id: &str, cal
             // Saved again here, where the decision is answered by whether it holds: the resume's
             // own saves answer it only as `run_error`, and one with the run's error (or one that
             // wasn't saved as going on, so didn't run) says nothing of whether the table took it.
-            if let Err(e) = persist_deployments(path, deployments) {
+            if let Err(e) = persist_deployments(path, deployments, Some(slug)) {
                 return err(500, format!("your decision is taken, but {e}: after a restart it isn't"));
             }
             Response::json(&answer)

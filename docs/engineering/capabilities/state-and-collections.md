@@ -78,7 +78,7 @@ from the leaves, never from the imports.
   synced (`StateCell::write_head`, `write_private`), still under the cell's lock so heads land in
   commit order; a run whose state or head wasn't kept fails. A run that changed nothing
   (`changed_from`: same keys, same hashes) writes no head. Load reads the head
-  (`load_deployments`); no head is an empty state. (`heads.rs` is another thing: the run logs'
+  (`load_deployments_after`); no head is an empty state. (`heads.rs` is another thing: the run logs'
   heads sent to a witness.)
 - **The deployments file** (`persist_deployments`) holds definitions, and the counts the listing
   shows: a run rewrites it only when it parked (`listeners.rs`); every run's counts (its runs and

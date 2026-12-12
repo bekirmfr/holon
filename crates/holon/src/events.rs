@@ -71,10 +71,56 @@ pub(crate) struct Event {
     /// off between its commit and its line may have (persist.rs, `note_cut_off_runs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) loaded: Option<String>,
+    /// The run lines whose state isn't the one on disk as the server started: each committed a
+    /// state the head on disk doesn't name and none after it does (persist.rs, `lost_lines`). By
+    /// the line, not the run: a waiting run's parts are lines of their own. Said once, at the start
+    /// that found them; what reads a line as landed skips them (the spools, a channel's kept
+    /// packs), and the runs listing, `explain` and `holon verify` mark them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lost: Vec<LostLine>,
     /// What the person who deployed it said, kept with the grant it made: why they approved it,
     /// what they checked (a deploy's `note`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) note: Option<String>,
+}
+
+/// A run line a start found whose state isn't on disk (`Event::lost`): its place in the log, its run,
+/// the commit it is (`recorder::Commit`'s `cell` and `n`), and why it counts (`LostWhy`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LostLine {
+    pub(crate) seq: u64,
+    pub(crate) run_id: String,
+    pub(crate) cell: String,
+    pub(crate) n: u64,
+    pub(crate) why: LostWhy,
+}
+
+/// Why a line's state counts as not on disk: where its commit falls against the head a start read.
+/// Facts only, as the start can tell them; how they are said to a person is the owner's.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LostWhy {
+    /// Its state is the head's and it committed after the head (a higher number): a lazy run's head
+    /// held and never written, or a strict run whose head write failed (its line says so).
+    AfterHead,
+    /// Its state was made after the head's (a later start, or its deploy), and no head of it was
+    /// ever written.
+    LaterState,
+}
+
+/// The lines a deployment's events name lost, by their commit (a state's id and number, which no
+/// other line shares: a state's id is new each load), each with the event that names it and why.
+/// Kept beside the events, so a listing reads it without walking them (`Events::lost`).
+pub(crate) type Lost = std::collections::BTreeMap<(String, u64), (u64, LostWhy)>;
+
+/// The commit a line is, as `Lost` keys it: none for a line that committed nothing.
+pub(crate) fn commit_key(commit: Option<&crate::recorder::Commit>) -> Option<(String, u64)> {
+    commit.and_then(|c| Some((c.cell.clone(), c.n?)))
+}
+
+/// Whether `lost` names the line whose commit is `commit`, and how.
+pub(crate) fn named<'a>(lost: &'a Lost, commit: Option<&crate::recorder::Commit>) -> Option<&'a (u64, LostWhy)> {
+    commit_key(commit).and_then(|k| lost.get(&k))
 }
 
 /// What an event says beyond its kind and words.
@@ -86,6 +132,7 @@ pub(crate) struct Detail {
     pub(crate) from: Option<String>,
     pub(crate) restores: Vec<String>,
     pub(crate) loaded: Option<String>,
+    pub(crate) lost: Vec<LostLine>,
     pub(crate) note: Option<String>,
 }
 
@@ -115,6 +162,11 @@ pub(crate) struct Events {
     /// The first event whose line couldn't be written since the last that was: the next line
     /// written says so (`Event::lost_since`).
     lost_since: Option<u64>,
+    /// The lines its events name lost ([`Lost`]).
+    lost: std::sync::Arc<Lost>,
+    /// While a start holds what it writes ([`Events::hold`]): the lines pushed meanwhile, each
+    /// with its seq and time, in order, chained as if written, for [`Events::write_held`].
+    holding: Option<Vec<(String, u64, u64)>>,
 }
 
 /// Where `slug`'s events are kept for the deployments file at `deployments_path`, if anywhere:
@@ -173,6 +225,7 @@ impl Events {
                     events.breaks.push(event.seq);
                 }
                 events.head = line_hash(&line);
+                events.name_lost(&event);
                 events.entries.push(event);
             }
         }
@@ -208,6 +261,7 @@ impl Events {
             from: detail.from,
             restores: detail.restores,
             loaded: detail.loaded,
+            lost: detail.lost,
             note: detail.note,
         };
         let line = match serde_json::to_string(&event) {
@@ -218,7 +272,13 @@ impl Events {
             }
         };
         let seq = event.seq;
+        self.name_lost(&event);
         self.entries.push(event);
+        if let Some(held) = &mut self.holding {
+            self.head = line_hash(&line);
+            held.push((line, seq, at_ms));
+            return;
+        }
         // The chain goes on from lines in the file, and the witness is sent only their heads: a
         // line that couldn't be written is said lost by the next that is (release audit D8), never
         // named as the `prev` of one that would read as the chain broken.
@@ -319,6 +379,71 @@ impl Events {
 
     pub(crate) fn breaks(&self) -> &[u64] {
         &self.breaks
+    }
+
+    /// The lines its events name lost, by their commit ([`Lost`]): every reader keys by the
+    /// commit, never by a line's seq, which a log that lost its tail gives again to a new run.
+    pub(crate) fn lost(&self) -> std::sync::Arc<Lost> {
+        std::sync::Arc::clone(&self.lost)
+    }
+
+    fn name_lost(&mut self, event: &Event) {
+        if !event.lost.is_empty() {
+            let lost = std::sync::Arc::make_mut(&mut self.lost);
+            for l in &event.lost {
+                lost.entry((l.cell.clone(), l.n)).or_insert((event.seq, l.why));
+            }
+        }
+    }
+
+    /// Hold what is pushed from now in memory, chained as if written, until [`Events::write_held`]:
+    /// what a start says of a deployment as its list loads waits until nothing can refuse the
+    /// start (persist.rs's `load_one` and `made_ready`), so a refused start has written nothing.
+    pub(crate) fn hold(&mut self) {
+        if self.refused.is_none() {
+            self.holding.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// Whether lines pushed are held, not yet written.
+    pub(crate) fn holds_lines(&self) -> bool {
+        self.holding.as_ref().is_some_and(|held| !held.is_empty())
+    }
+
+    /// Write what was held ([`Events::hold`]) and sync it; what is pushed after is written as it
+    /// is. `Err` if a line couldn't be written or synced: nothing after it is written.
+    pub(crate) fn write_held(&mut self) -> Result<(), String> {
+        let Some(held) = self.holding.take() else { return Ok(()) };
+        if held.is_empty() {
+            return Ok(());
+        }
+        for (line, seq, at_ms) in held {
+            // Said as a line pushed and not kept is (`push`, then `sync_now`): the system's
+            // reason to the admin, the line's number to whoever reads the deployment.
+            if let Err(e) = self.keep_line(&line) {
+                eprintln!("holon: could not keep an event in {:?}: {e}", self.file);
+                self.lost_since.get_or_insert(seq);
+                return Err(format!("event {seq}'s line couldn't be written"));
+            }
+            self.lost_since = None;
+            if let Some(slug) = &self.slug {
+                crate::heads::note(crate::heads::Head { deployment: slug.clone(), kind: "event".into(), seq, head: line_hash(&line), at_ms });
+            }
+        }
+        self.sync_now()
+    }
+
+    /// Sync its file now, if events were written since it last was: `Err` if that fails (it stays
+    /// to sync). What a start acts on, it has said on disk first (persist.rs, `made_ready`).
+    pub(crate) fn sync_now(&mut self) -> Result<(), String> {
+        if let Some(seq) = self.lost_since {
+            return Err(format!("event {seq}'s line couldn't be written"));
+        }
+        let Some(path) = self.take_dirty() else { return Ok(()) };
+        crate::recorder::sync_file(&path).map_err(|e| {
+            self.still_dirty();
+            format!("{}: {e}", path.display())
+        })
     }
 
     /// Delete the file: its deployment was deleted.
