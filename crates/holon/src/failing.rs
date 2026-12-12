@@ -21,9 +21,15 @@ pub(crate) enum Writer {
     /// pause made while it fails is lost when the server starts again.
     Deployments,
     /// The run logs and event logs synced to disk every second, the witness's queue with them
-    /// (main.rs's `sync_to_disk`): while it fails a strict run answers 500, and a lazy run's
-    /// line may be lost in a power loss.
+    /// (main.rs's `sync_to_disk`), each deployment's after the state a lazy run of it left: while
+    /// it fails a strict run answers 500, and a lazy run's line and state may be lost in a power
+    /// loss.
     Logs,
+    /// A flow's state that a save of the deployments file couldn't put on disk, its entry there
+    /// kept as last saved or left out (persist.rs's `persist_deployments`): the file is written
+    /// all the same, so `/health` says so in its own words, never the deployments file's. Each
+    /// such flow is a warning of its own, said whole ([`Whole`]).
+    States,
 }
 
 impl Writer {
@@ -33,6 +39,8 @@ impl Writer {
         match self {
             Writer::Deployments => "the deployments file can't be written",
             Writer::Logs => "the run logs can't be synced to disk",
+            // The owner's words, settled 2026-12-11.
+            Writer::States => "a flow's state can't be saved",
         }
     }
 }
@@ -40,24 +48,49 @@ impl Writer {
 /// What `/health` answers while something fails: this, then what fails.
 pub(crate) const NOT_OK: &str = "not ok";
 
-static FAILING: Mutex<BTreeMap<(PathBuf, Writer), String>> = Mutex::new(BTreeMap::new());
+/// Each writer failing now, by the deployments file's place: what of it is noted.
+static FAILING: Mutex<BTreeMap<(PathBuf, Writer), Noted>> = Mutex::new(BTreeMap::new());
+
+/// What a failing writer is noted with: why, said in the writer's own warning (storage.rs's
+/// `writer_warning`), and each failure said whole, a warning of its own ([`Whole`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Noted {
+    pub(crate) why: Option<String>,
+    pub(crate) whole: Vec<Whole>,
+}
+
+/// A failure said whole: a sentence for the admin with what it means in it, where the writer's
+/// usual words don't fit its cause (the deployments file read back; a flow's entry kept as last
+/// saved), with its key among the warnings and what to do.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Whole {
+    pub(crate) key: String,
+    pub(crate) says: String,
+    pub(crate) todo: String,
+}
 
 /// Note how the last write of `writer` went for the server whose deployments file is `at`.
 pub(crate) fn note(at: &Place, writer: Writer, result: &Result<(), String>) {
+    note_all(at, writer, Noted { why: result.clone().err(), whole: Vec::new() });
+}
+
+/// [`note`], with failures said whole beside or instead of why: none of either is the write
+/// going through.
+pub(crate) fn note_all(at: &Place, writer: Writer, noted: Noted) {
     let Some(path) = at.at() else { return };
     let key = (PathBuf::from(path.clone()), writer);
     let mut failing = FAILING.lock().unwrap();
-    match result {
-        Ok(()) => drop(failing.remove(&key)),
-        Err(e) => drop(failing.insert(key, e.clone())),
+    match noted.why.is_none() && noted.whole.is_empty() {
+        true => drop(failing.remove(&key)),
+        false => drop(failing.insert(key, noted)),
     }
 }
 
-/// What fails now for the server whose deployments file is `at`, with why.
-pub(crate) fn now(at: &Place) -> Vec<(Writer, String)> {
+/// What fails now for the server whose deployments file is `at`, by writer.
+pub(crate) fn now(at: &Place) -> Vec<(Writer, Noted)> {
     let Some(path) = at.at() else { return Vec::new() };
     let path = PathBuf::from(path.clone());
-    FAILING.lock().unwrap().iter().filter(|((p, _), _)| *p == path).map(|((_, w), e)| (*w, e.clone())).collect()
+    FAILING.lock().unwrap().iter().filter(|((p, _), _)| *p == path).map(|((_, w), noted)| (*w, noted.clone())).collect()
 }
 
 /// `GET /health`'s answer for the server whose deployments file is `at`, `held` of whose

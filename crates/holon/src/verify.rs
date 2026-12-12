@@ -1274,6 +1274,14 @@ pub(crate) const GIVEN_UP_BEFORE: &str = "where it began: runs between it and th
 pub(crate) const CUT_OFF: &str =
     "where it began: from the state the server loaded after a crash, which a run the crash cut off between its commit and its line may have left (its events say so)";
 
+/// What a run a start named lost is said for what it left (`Event::lost`, persist.rs's
+/// `lost_lines`): the state it committed isn't the one on disk. The owner's words, settled 2026-12-11.
+pub(crate) const LOST_AT_START: &str = "what it left: the state it saved didn't reach the disk before the server stopped; the next start recorded this in the flow's timeline";
+
+/// Why a run after one a start named lost, begun from the state on disk, isn't checked where it
+/// began. The owner's words, settled 2026-12-11.
+pub(crate) const AFTER_LOST: &str = "where it began: from the state on disk, after an earlier run whose saved state didn't reach the disk; the next start recorded this in the flow's timeline";
+
 /// Whether each run's state follows from the one before (docs/L4s/history-L4.md §6): it began
 /// from the state the run before it left, and left what its writes make of the state it began
 /// with. States compare by their snapshot's hash (`restore::snapshot_hash`), made again from each
@@ -1342,6 +1350,10 @@ fn check_states(
         .collect();
     let hash = |i: usize| began[i].as_ref().map(|(h, _)| h);
     let lost: Vec<(u64, u64)> = entries.iter().filter_map(|(e, _)| lost_before(e)).collect();
+    // The lines a start named lost: their state isn't on disk (`Event::lost`).
+    // By their commit, never their seq: a log that lost its tail gives a seq again to a new run.
+    let named: BTreeSet<(String, u64)> = events.iter().flat_map(|ev| ev.lost.iter().map(|l| (l.cell.clone(), l.n))).collect();
+    let named_lost = |e: &crate::recorder::LogEntry| crate::events::commit_key(e.commit.as_ref()).is_some_and(|k| named.contains(&k));
     for (i, (b, _)) in entries.iter().enumerate() {
         if !ran(b) {
             continue;
@@ -1417,6 +1429,8 @@ fn check_states(
                                 states.beside.push(b.seq);
                             } else if before_the_first(entries, b) {
                                 states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq);
+                            } else if named_lost(p) && events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {
+                                states.unchecked(AFTER_LOST, b.seq);
                             } else if let Some(why) = began[i]
                                 .as_ref()
                                 .and_then(|(_, now)| moved(p, lefts[pi].as_ref(), now))
@@ -1440,6 +1454,10 @@ fn check_states(
 
         // What it left. An unrecorded handler's runs may have written the cells it writes beside
         // it, as another run may any.
+        if named_lost(b) {
+            states.unchecked(LOST_AT_START, b.seq);
+            continue;
+        }
         let (Some(after), Some(left)) = (&b.state_after, &lefts[i]) else { continue };
         let unrecorded = &light(b).unrecorded;
         // Numbered, an unrecorded handler's commits are counted too.
@@ -1574,8 +1592,8 @@ fn moved(p: &LogEntry, left: Option<&Left>, now: &State) -> Option<BTreeSet<Stri
 
 /// Why the cells that `moved` between two runs (of `p`'s version, then `b`'s) are left unchecked:
 /// each is one a handler whose runs the log doesn't hold may write, an unrecorded one, or a lazy
-/// one, whose last second of records a power loss may have lost (nothing in the log says one
-/// came between them). `None`: one isn't, which is a break.
+/// one, whose last second of records, or of the state it saved, a crash may have lost (nothing
+/// in the log says one came between them, or a start said its state was lost). `None`: one isn't, which is a break.
 fn lightly(moved: &BTreeSet<String>, p: &Light, b: &Light) -> Option<&'static str> {
     let unrecorded = |k: &String| p.unrecorded.contains(k) || b.unrecorded.contains(k);
     let lazy = |k: &String| p.lazy.contains(k) || b.lazy.contains(k);
@@ -1584,7 +1602,7 @@ fn lightly(moved: &BTreeSet<String>, p: &Light, b: &Light) -> Option<&'static st
     } else if moved.iter().all(unrecorded) {
         Some("where it began: an unrecorded handler that writes the state may have run before it, which the log doesn't hold")
     } else {
-        Some("where it began: a lazy handler that writes the state may have run before it, its record lost to a power loss")
+        Some("where it began: a lazy handler that writes the state may have run before it, its record or the state it saved lost to a crash")
     }
 }
 

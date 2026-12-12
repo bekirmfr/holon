@@ -13,7 +13,10 @@
 //!   is sent if the run finished and removed if not; not among them in a log read whole, it is
 //!   removed (a crash lost the run's line, and what is sent is what the log holds); not among
 //!   them in a log that can't all be read, it is kept, unsent, and the admin's warnings say so
-//!   until a start that reads the log sends or removes it;
+//!   until a start that reads the log sends or removes it; one spooled by a line a start named
+//!   lost (its state isn't on disk: persist.rs's `lost_lines`) is removed, by the line's commit
+//!   whatever its run's other lines say, and said on its deployment's timeline (`KeptRuns::lost`),
+//!   or kept unsent while the event naming it can't be synced;
 //! - one of a deployment that isn't deployed is removed, and said on stderr: its deployment, its
 //!   own bindings and the timeline its outcome goes on are gone;
 //! - the spool folder that can't be listed leaves all it holds as it is, unsent, and the admin's
@@ -57,8 +60,14 @@ pub(crate) enum AtStart<'a> {
     Keep(&'a str),
 }
 
-/// What a start does with an item not marked landed, of run `run`, by the deployment's kept runs.
-pub(crate) fn unmarked<'a>(kept: &'a KeptRuns, run: &str) -> AtStart<'a> {
+/// What a start does with an item not marked landed, of run `run`, spooled by its line that
+/// committed `commit`, by the deployment's kept runs: one of a line named lost is removed
+/// (`KeptRuns::lost`; the event naming it is on disk by then, or its deployment is held, and holds
+/// its items: persist.rs's `load_one`).
+pub(crate) fn unmarked<'a>(kept: &'a KeptRuns, run: &str, commit: Option<&(String, u64)>) -> AtStart<'a> {
+    if commit.is_some_and(|c| kept.lost.contains(c)) {
+        return AtStart::Remove;
+    }
     match (kept.runs.get(run), &kept.unread) {
         (Some(true), _) => AtStart::Send,
         (Some(false), _) | (None, None) => AtStart::Remove,
@@ -165,7 +174,7 @@ mod tests {
             crate::mails::Mails::release(self, slug, synced)
         }
         fn recover(&self, deployed: impl Fn(&str) -> bool, runs: impl FnMut(&str) -> KeptRuns) {
-            crate::mails::Mails::recover(self, deployed, runs)
+            crate::mails::Mails::recover(self, deployed, runs);
         }
         fn queued(&self) -> Vec<String> {
             crate::mails::tests::queued(self)
@@ -192,7 +201,7 @@ mod tests {
             crate::queues::Queues::release(self, slug, synced)
         }
         fn recover(&self, deployed: impl Fn(&str) -> bool, runs: impl FnMut(&str) -> KeptRuns) {
-            crate::queues::Queues::recover(self, deployed, runs)
+            crate::queues::Queues::recover(self, deployed, runs);
         }
         fn queued(&self) -> Vec<String> {
             crate::queues::tests::queued(self)

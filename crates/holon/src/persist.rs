@@ -24,24 +24,101 @@ use crate::*;
 ///
 /// How it went is noted for the admin's warnings and `/health` (failing.rs): a write that fails,
 /// or a waiting run left out, until a write keeps everything.
-pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<String, Deployment>>) -> Result<(), String> {
+pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<String, Deployment>>, own: Option<&str>) -> Result<(), String> {
     static PERSIST: Mutex<()> = Mutex::new(());
     let place = path;
     let Some(path) = path.at() else { return Ok(()) };
     let _persist = PERSIST.lock().unwrap();
     let mut left_out: Vec<String> = Vec::new();
-    let records: Vec<Kept> = deployments
-        .lock()
-        .unwrap()
+    // Each flow written as last saved, or left out, while its state can't be saved: a warning of
+    // its own, said whole (failing.rs's `Whole`), never inside the deployments file's.
+    let mut entries: Vec<crate::failing::Whole> = Vec::new();
+    // Nothing goes to the disk naming a state the disk doesn't hold (lazy saving's review, N1): a
+    // waiting run's record names the state it began from, a session's the state it ended with, a
+    // version's the state at its deploy, and a lazy run's state is held a moment before its head
+    // is written. So the head held of each deployment whose record names another state than the
+    // last save that went through wrote is written first, and the save fails if it can't be. Only
+    // those: a deployment whose record names what it named then has nothing new on the disk, and
+    // its head is no business of another's save (a strict handler answers for its own deployment
+    // only). Taken again until none is due under the same lock the records are made under, so a
+    // record that changed meanwhile is never written past its head.
+    //
+    // And a save never waits on, nor fails for, another deployment's state (review R2): the head
+    // of `own`, the deployment the save is for, is waited for and its failure fails the save; any
+    // other's is written only if its head is free now and goes down, else that deployment's record
+    // is written as the file on disk has it (the last save that went through wrote it, naming a
+    // state on disk then: read back only on this path, so no copy is held and a save with every
+    // head free reads nothing), its new one left for a later save, and the admin warned.
+    let mut flushed: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+    let mut as_saved: BTreeMap<String, String> = BTreeMap::new();
+    let mut names: Vec<(String, [u8; 32])>;
+    let mut table = loop {
+        let table = deployments.lock().unwrap();
+        names = table.iter().filter(|(_, d)| d.held.is_none()).map(|(slug, d)| (slug.clone(), names_states(d))).collect();
+        let due: Vec<(String, Option<Arc<claims::StateCell>>, [u8; 32])> = names
+            .iter()
+            .filter(|(slug, now)| table[slug].states_saved != Some(*now) && flushed.get(slug) != Some(now) && !as_saved.contains_key(slug))
+            .map(|(slug, now)| (slug.clone(), table[slug].state.clone(), *now))
+            .collect();
+        if due.is_empty() {
+            break table;
+        }
+        drop(table);
+        for (slug, cell, now) in due {
+            let own = own == Some(slug.as_str());
+            if let Some(Err(e)) = cell.map(|c| c.flush_head_waiting(own)) {
+                if own {
+                    let why = format!("{slug:?}'s state, which a lazy run changed, couldn't be put on disk before its record names it: {e}");
+                    return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
+                }
+                as_saved.insert(slug, e);
+                continue;
+            }
+            flushed.insert(slug, now);
+        }
+    };
+    // The file as it is, read only if a deployment must be written as last saved.
+    let on_disk: BTreeMap<String, serde_json::Value> = match as_saved.is_empty() {
+        true => BTreeMap::new(),
+        false => match last_saved(path) {
+            Ok(on_disk) => on_disk,
+            // Written without it, the file would lose a record it has: nothing is written.
+            Err(why) => {
+                drop(table);
+                // Said whole, what to do in it: the usual advice (make room) doesn't fit it.
+                let whole = crate::failing::Whole { key: "write:deployments".into(), says: why.clone(), todo: crate::storage::HEALTH_UNTIL_THEN.into() };
+                crate::failing::note_all(place, crate::failing::Writer::Deployments, crate::failing::Noted { why: None, whole: vec![whole] });
+                return Err(crate::failing::Failed::new(UNWRITTEN, why).said());
+            }
+        },
+    };
+    let records: Vec<Kept> = table
         .iter_mut()
         // One being removed (`Held::removing`) is in the table still, and not in the file.
         .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
-        .map(|(slug, dep)| {
+        .filter_map(|(slug, dep)| {
             // One held: its record as the file had it, whatever of it this server reads.
             if let Some(held) = &dep.held {
-                return Kept::AsRead(held.record.clone());
+                return Some(Kept::AsRead(held.record.clone()));
             }
-            Kept::Record(Box::new(DeploymentRecord {
+            // One whose state can't go down now: as the file has it; one not in it, left out until
+            // a save can write it.
+            if let Some(why) = as_saved.get(slug) {
+                // A head being written is a moment's wait, not a disk that fails: not warned.
+                if !why.ends_with(claims::HEAD_BUSY) {
+                    // The owner's words, settled 2026-12-11. What a restart does then, held by
+                    // tests/lazy_saving.rs's a_restart_before_a_flows_state_can_be_saved_does_what_its_warning_says.
+                    let says = match on_disk.contains_key(slug) {
+                        true => format!("the state of {slug:?} couldn't be saved ({why}), so the deployments file keeps its entry as last saved until it can be. If the server restarts before then, what {slug:?} saved since then is lost."),
+                        // Not in the file (a deploy whose save didn't go through): nothing kept.
+                        false => format!("the state of {slug:?} couldn't be saved ({why}), so it isn't in the deployments file yet; it is added once its state can be saved. If the server restarts before then, {slug:?} is no longer deployed."),
+                    };
+                    let todo = format!("make room, or make the data folder writable again (holon host shows its disks); {}", crate::storage::HEALTH_UNTIL_THEN);
+                    entries.push(crate::failing::Whole { key: format!("entry:{slug}"), says, todo });
+                }
+                return on_disk.get(slug).cloned().map(Kept::AsRead);
+            }
+            Some(Kept::Record(Box::new(DeploymentRecord {
                 slug: slug.clone(),
                 unit: to_hex(&dep.unit),
                 deployed_at_epoch_seconds: dep
@@ -100,9 +177,10 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
                         })
                         .collect()
                 },
-            }))
+            })))
         })
         .collect();
+    drop(table);
     let written = match serde_json::to_vec_pretty(&records) {
         // Sealed under the server's keys, owner-only: it holds the flows' documents, grants and
         // what their waiting runs need. A test makes it fail where the disk would
@@ -115,12 +193,51 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
         Err(e) => Err(format!("it can't be made: {e}")),
     };
     // The admin's warnings and `/health` (failing.rs): a write that fails, or a waiting run left
-    // out, until a write keeps everything.
-    let kept = written.clone().and_then(|()| if left_out.is_empty() { Ok(()) } else { Err(left_out.join("; ")) });
-    crate::failing::note(place, crate::failing::Writer::Deployments, &kept);
+    // out, or a flow's entry as last saved, until a write keeps everything.
+    let noted = match &written {
+        Err(why) => crate::failing::Noted { why: Some(why.clone()), whole: Vec::new() },
+        Ok(()) => crate::failing::Noted { why: (!left_out.is_empty()).then(|| left_out.join("; ")), whole: Vec::new() },
+    };
+    crate::failing::note_all(place, crate::failing::Writer::Deployments, noted);
+    // A flow's state that couldn't be saved, its entry written as last saved or left out: the
+    // file was written, so said apart from it (`Writer::States`), each flow a warning of its own.
+    // A file unwritten says nothing of them, as it wrote none.
+    if written.is_ok() {
+        crate::failing::note_all(place, crate::failing::Writer::States, crate::failing::Noted { why: None, whole: entries });
+    }
+    if written.is_ok() {
+        let mut table = deployments.lock().unwrap();
+        for (slug, now) in names.into_iter().filter(|(slug, _)| !as_saved.contains_key(slug)) {
+            if let Some(dep) = table.get_mut(&slug) {
+                dep.states_saved = Some(now);
+            }
+        }
+    }
     // Where and why go to the admin (that warning, and stderr), never to whoever asked for the
     // write: a route's or an action's caller, a flow's caller among them (audit R71).
     written.map_err(|why| crate::failing::Failed::new(UNWRITTEN, why).said())
+}
+
+/// What of `dep`'s record names a state, hashed: its waiting runs' states they began from, its
+/// sessions' states, its versions' states at their deploy (`persist_deployments`).
+fn names_states(dep: &Deployment) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    let mut refs = |refs: &Option<BTreeMap<String, String>>| {
+        for (k, v) in refs.iter().flatten() {
+            h.update(k.as_bytes()).update(b"=").update(v.as_bytes()).update(b";");
+        }
+        h.update(b"|");
+    };
+    for p in dep.parked.values() {
+        refs(&p.state_refs);
+    }
+    for s in &dep.life.sessions {
+        refs(&s.state_refs);
+    }
+    for v in &dep.versions {
+        h.update(v.state_at_deploy.as_deref().unwrap_or_default().as_bytes()).update(b"|");
+    }
+    *h.finalize().as_bytes()
 }
 
 /// A deployment's record as a save writes it: made from what the server holds of it, or, for one
@@ -130,6 +247,49 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
 enum Kept {
     Record(Box<DeploymentRecord>),
     AsRead(serde_json::Value),
+}
+
+/// Each record of the deployments file at `path` as it is on disk, by its name: what a save writes
+/// for a deployment whose state can't go down now (`persist_deployments`). No file: nothing saved
+/// yet, so none (such a deployment is left out, as one never saved is: nothing on disk to lose).
+/// A file that can't be read, or that is read but can't be used, is an error, and the save writes
+/// nothing: a save never removes a record it didn't mean to (review F). The error is the
+/// admin's sentence, what to do in it, which differs by cause: one that can't be read is tried
+/// again by the next save; one read but unusable is written whole again only by a save that reads
+/// nothing back (one where every flow's state goes down), and a start refuses it
+/// (`load_deployments_after`). The owner's words, settled 2026-12-11.
+fn last_saved(path: &std::path::Path) -> Result<BTreeMap<String, serde_json::Value>, String> {
+    #[cfg(test)]
+    READ_BACK.with(|n| n.set(n.get() + 1));
+    let unread = |e: &dyn std::fmt::Display| format!("the deployments file ({}) couldn't be read ({e}), so nothing was written to it. The next save tries again by itself.", path.display());
+    if crate::faults::failing(READ_BACK_FAILS).is_some() {
+        return Err(unread(&crate::faults::error(READ_BACK_FAILS)));
+    }
+    let bytes = match crate::at_rest::disk::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if holon_host::no_file_at(path, &e) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(unread(&e)),
+    };
+    let damaged = |e: &dyn std::fmt::Display| {
+        format!(
+            "the deployments file ({}) was read but can't be used ({e}), so nothing was written to it. It is written whole again by itself once every flow's state can be saved. Until then, keep the server running: it could not start again from this file.",
+            path.display()
+        )
+    };
+    let opened = crate::at_rest::keys().open_file(crate::at_rest::role::DEPLOYMENTS, &bytes).map_err(|e| damaged(&e))?;
+    let records = crate::wire::read_json::<Vec<serde_json::Value>>(&opened).map_err(|e| damaged(&e))?;
+    Ok(records.into_iter().filter_map(|r| Some((r.get("slug")?.as_str()?.to_string(), r))).collect())
+}
+
+/// What a test fails to make `last_saved`'s read fail (`crate::faults`).
+pub(crate) const READ_BACK_FAILS: &str = "the deployments file read back";
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread's saves read the deployments file back (`last_saved`): a test's.
+    pub(crate) static READ_BACK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many logs this thread's loads synced before numbering a state from them (`load_one`).
+    pub(crate) static LOGS_SYNCED_AT_LOAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// What whoever asked for a write of the deployments file is told when it fails: that, and no
@@ -228,17 +388,51 @@ pub(crate) fn state_head_for(path: &Place, slug: &str) -> Option<PathBuf> {
 /// keys, bound to that slug. A plain hash of a state's snapshot let anyone with the folder confirm
 /// a guess of a small state offline (is the counter 41?), as the snapshot's values are hashed
 /// unkeyed; the store's file names are keyed for that same reason (release audit, at rest).
-pub(crate) fn write_state_head(head: &std::path::Path, hex: &str) -> std::io::Result<()> {
+/// `text` is the snapshot's hash, then, written by a server, the commit it is (claims.rs's
+/// `head_text`).
+pub(crate) fn write_state_head(head: &std::path::Path, text: &str) -> std::io::Result<()> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    crate::at_rest::write_table(head, &crate::at_rest::role::state_head(&slug), hex.as_bytes())
+    crate::at_rest::write_table(head, &crate::at_rest::role::state_head(&slug), text.as_bytes())
 }
 
 /// The snapshot hash the state head at `head` names: `Ok(None)` if there is none; an error if it
 /// doesn't open (a plain one, another deployment's, or damaged).
 pub(crate) fn read_state_head(head: &std::path::Path) -> Result<Option<String>, crate::at_rest::Unread> {
+    Ok(read_head(head)?.map(|h| h.hex))
+}
+
+/// A state head as its file holds it.
+pub(crate) struct HeadRead {
+    /// The snapshot it names.
+    pub(crate) hex: String,
+    /// The commit it is (`claims.rs`'s `head_text`). None for a head written with its hash alone
+    /// (a test's, or one an older build wrote).
+    pub(crate) commit: Option<HeadCommit>,
+}
+
+/// The commit a head is: its state's id and number (`recorder::Commit`'s `cell` and `n`), and the
+/// log seq its state was made at (claims.rs's `StateCell::from`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeadCommit {
+    pub(crate) cell: String,
+    pub(crate) n: u64,
+    pub(crate) from: u64,
+}
+
+/// The state head at `head`, whole: `Ok(None)` if there is none.
+pub(crate) fn read_head(head: &std::path::Path) -> Result<Option<HeadRead>, crate::at_rest::Unread> {
     let slug = head.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let opened = crate::at_rest::read_sealed(head, &crate::at_rest::role::state_head(&slug))?;
-    opened.map(|b| String::from_utf8(b.to_vec()).map(|s| s.trim().to_string()).map_err(|_| format!("{} isn't a state head", head.display()).into())).transpose()
+    let Some(bytes) = opened else { return Ok(None) };
+    let text = String::from_utf8(bytes.to_vec()).map_err(|_| crate::at_rest::Unread::from(format!("{} isn't a state head", head.display())))?;
+    let mut words = text.split_whitespace();
+    let hex = words.next().unwrap_or_default().to_string();
+    let number = |w: Option<&str>| w.and_then(|n| n.parse::<u64>().ok());
+    let commit = match (words.next(), number(words.next()), number(words.next())) {
+        (Some(cell), Some(n), Some(from)) => Some(HeadCommit { cell: cell.to_string(), n, from }),
+        _ => None,
+    };
+    Ok(Some(HeadRead { hex, commit }))
 }
 
 /// A deployment the server holds, not started: something of its own on disk can't be loaded (its
@@ -459,6 +653,13 @@ impl Deployment {
     }
 }
 
+/// The deployments as a start after a stop that wasn't clean loads them (`load_deployments_after`):
+/// the tests' entry.
+#[cfg(test)]
+pub(crate) fn load_deployments(path: &Place, store: &SharedStore, policy: &Policy) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
+    load_deployments_after(path, store, policy, false)
+}
+
 /// Load deployments from `path` at startup — the inverse of `persist_deployments`. Returns an
 /// empty table for one kept nowhere or a missing file (first run). A file that exists
 /// but can't be read or parsed is an `Err`, and the server refuses to start: starting empty
@@ -475,10 +676,15 @@ impl Deployment {
 /// capability, matching `/deploy`, which keeps a slug's state across a stateless version; a
 /// state-capable unit with no persisted state (an old file predating this feature) starts from
 /// an empty map, same as a fresh `/deploy`.
-pub(crate) fn load_deployments(
+///
+/// Told whether the server before stopped cleanly (`stopping::stopped_cleanly`): after one that
+/// didn't, each log with a state is synced before its state's `from` is taken from it
+/// (`load_one`). Not after a clean stop, which synced every log as it stopped.
+pub(crate) fn load_deployments_after(
     path: &Place,
     store: &SharedStore,
     policy: &Policy,
+    stopped_cleanly: bool,
 ) -> Result<BTreeMap<String, Deployment>, crate::at_rest::Unread> {
     let mut loaded = BTreeMap::new();
     let Some(file) = path.at() else { return Ok(loaded) };
@@ -519,7 +725,7 @@ pub(crate) fn load_deployments(
         slugs.push(slug);
     }
     for (slug, raw) in slugs.into_iter().zip(records) {
-        match load_one(path, file, store, policy, &slug, &raw) {
+        match load_one(path, file, store, policy, &slug, &raw, stopped_cleanly) {
             Ok(Some(dep)) => {
                 count(&Shared::ASKED, None);
                 loaded.insert(slug, dep);
@@ -693,7 +899,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
     let log = Log::held(why.clone());
     Deployment {
         events: crate::events::Events::held(why.clone()),
-        channels: Arc::new(channels::Channels::from_log(&log, &permit.channels)),
+        channels: Arc::new(channels::Channels::from_log(&log, &permit.channels, &Default::default())),
         sockets: Default::default(),
         unit,
         triggers: Vec::new(),
@@ -724,6 +930,8 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         agents_propose_off: record.as_ref().is_some_and(|r| r.agents_propose_off),
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
         held: Some(Held { why, record: raw, port, removing: false }),
+        states_saved: None,
+        start_record: None,
     }
 }
 
@@ -731,7 +939,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
 /// handler), or what of its own couldn't be loaded, and where. What can't be loaded is found
 /// before anything of it is opened to be written: its unit, then its state, then its events, and
 /// its run log last (opening a log that reads cuts back what it no longer keeps).
-fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value) -> Result<Option<Deployment>, Problem> {
+fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy, slug: &str, raw: &serde_json::Value, stopped_cleanly: bool) -> Result<Option<Deployment>, Problem> {
     let in_store = || store.2.dir().and_then(|values| values.parent()).map_or("the storage folder it was deployed into".to_string(), |dir| format!("the storage folder at {}", dir.display()));
     // Its code put back: deploying its text again sends it, though that deploy is refused.
     let code_back = || format!("put its code back in {} (deploying its text again sends it)", in_store());
@@ -804,21 +1012,21 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         let head = state_head_for(path, slug);
         // Moved aside, it starts with an empty state: what a person does when the state is lost.
         let head_at = || head.as_deref().map_or_else(String::new, |h| h.display().to_string());
-        let named = match head.as_deref() {
-            Some(h) => read_state_head(h).map_err(|e| Problem::found(format!("its saved state can't be read ({e})"), Own::State, head_at(), e.key_missing))?,
+        let head_read = match head.as_deref() {
+            Some(h) => read_head(h).map_err(|e| Problem::found(format!("its saved state can't be read ({e})"), Own::State, head_at(), e.key_missing))?,
             None => None,
         };
-        let state = match named {
+        let state = match head_read.as_ref().map(|h| &h.hex) {
             Some(hex) => {
-                let refs = crate::restore::snapshot_refs(&hex, store)
+                let refs = crate::restore::snapshot_refs(hex, store)
                     .map_err(|e| Problem::found(format!("its saved state is missing from the storage folder ({e})"), Own::State, head_at(), e.key_missing))?;
                 let state = State::load(&refs, store).map_err(|e| {
                     let key_missing = matches!(&e, holon_host::LoadError::Store(e) if crate::at_rest::key_missing_in_store(e));
                     Problem::found(format!("its saved state can't be read from the storage folder ({e:?})"), Own::State, head_at(), key_missing)
                 })?;
-                Some(Arc::new(claims::StateCell::kept_at(state, head)))
+                Some(state)
             }
-            None if derives_state(caps.iter()) => Some(Arc::new(claims::StateCell::kept_at(State::new(), head))),
+            None if derives_state(caps.iter()) => Some(State::new()),
             None => None,
         };
         let sessions = record.sessions;
@@ -845,7 +1053,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         // Not started on a log or events it can't read: it would number its runs again from 0,
         // and cut what it holds (recorder.rs, `Log::refused`). Its events first: opening them
         // writes nothing, and a log is opened only once everything else of it has loaded.
-        let events = crate::events::Events::for_deployment(path, &record.slug);
+        let mut events = crate::events::Events::for_deployment(path, &record.slug);
         if let Some(why) = events.refused() {
             let at = crate::recorder::file_for(path, slug).map_or_else(String::new, |f| f.with_extension("events.jsonl").display().to_string());
             return Err(Problem::found(format!("its events can't be read ({why})"), Own::Changes, at, events.refused_for_a_key()));
@@ -873,7 +1081,45 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 runs.join(", run ")
             );
         }
-        let channels = Arc::new(channels::Channels::from_log(&log, &permit.channels));
+        // Its state's cell, made where its log numbers its next line: every line before it is an
+        // earlier state's (claims.rs's `StateCell::from`). After a stop that wasn't clean, the
+        // lines read may be in the computer's memory only, not yet on disk: a power loss after
+        // this state's first head was written would take them, and a later state would number
+        // its lines below `from` again, where a start can't name them lost (review R1). So the log
+        // is synced first. Not after a clean stop: its mark is left only once the stop's
+        // `sync_to_disk` (main.rs's `serve`, -> recorder.rs's `sync_logs`) synced every log, and
+        // with nothing cut off (`stopping::mark_stopped`).
+        if state.is_some()
+            && !stopped_cleanly
+            && let Some(file) = crate::recorder::file_for(path, slug).filter(|f| f.exists())
+        {
+            #[cfg(test)]
+            LOGS_SYNCED_AT_LOAD.with(|n| n.set(n.get() + 1));
+            if let Err(e) = crate::recorder::sync_file(&file) {
+                let folder = file.parent().unwrap_or(&file).display().to_string();
+                return Err(Problem::new(format!("the server stopped unexpectedly, and it couldn't make sure this flow's run log is on disk ({e}); nothing of the flow is removed"))
+                    .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,")));
+            }
+        }
+        let state = state.map(|state| Arc::new(claims::StateCell::kept_at(state, head).begun_at(log.next_seq())));
+        // Its log read once, as on every start: its channels' kept packs, and the lines that
+        // committed, for the start to judge which of them have their state on disk.
+        let mut lines = Vec::new();
+        let mut channels = channels::Channels::from_log_seeing(&log, &permit.channels, &events.lost(), |e| lines.extend(CommitLine::of(e)));
+        // What it says of them is held, not written: written once nothing can refuse the start,
+        // before anything acts on it (`made_ready`), so a refused start has written nothing.
+        events.hold();
+        let named = state.is_some() && judge_lines(slug, &mut events, log.next_seq(), head_read.as_ref(), &lines);
+        // Its record kept to hold it with, should what was said not be written (`made_ready`).
+        let start_record = events.holds_lines().then(|| (raw.clone(), port_of(store, raw)));
+        if !events.holds_lines() {
+            // Nothing held: what is pushed from here is written as it is.
+            let _ = events.write_held();
+        }
+        if named {
+            channels = channels::Channels::from_log(&log, &permit.channels, &events.lost());
+        }
+        let channels = Arc::new(channels);
         for p in &record.parked {
             channels.keep_waiting_sent(&p.run_id, p.sent.clone());
         }
@@ -930,6 +1176,8 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 agents_propose_off: record.agents_propose_off,
                 agents_deploy_at_once: record.agents_deploy_at_once,
                 held: None,
+                states_saved: None,
+                start_record,
             },
         ))
     }
@@ -941,10 +1189,29 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
 /// waiting run was ended, for the caller to save. One held ([`Held`]) passes through as it is: it
 /// has no log to compare, no waiting run in memory, and what its runs spooled without landing is
 /// kept (its log tells nothing: `LogCell::kept_runs`).
-pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Place, secrets: &SecretStore, folders: &Arc<folders::Folders>, stopped_cleanly: bool) -> bool {
-    if !stopped_cleanly {
-        note_cut_off_runs(at, deployments);
+pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Place, secrets: &SecretStore, folders: &Arc<folders::Folders>, stopped_cleanly: bool, policy: &Policy) -> bool {
+    // What each start said as its list loaded (`judge_lines`: the runs lost, or that it can't
+    // tell), held until now, when nothing can refuse the start: written and synced before
+    // anything acts on it. One whose lines can't be written is held, as one whose events can't
+    // be read is: nothing of it runs, so no head of its state is written over the lines it
+    // named, and the next start names them again.
+    for (slug, dep) in deployments.iter_mut() {
+        let record = dep.start_record.take();
+        let Err(e) = dep.events.write_held() else { continue };
+        let Some((raw, port)) = record else { continue };
+        // The owner's words, settled 2026-12-11. The cause is the disk at this point in practice:
+        // the line's seal needs the flow's key, which the start has. One that wasn't would be told
+        // "event N's line couldn't be written", the key's cause on stderr alone.
+        let events_file = crate::recorder::file_for(at, slug).map(|f| f.with_extension("events.jsonl"));
+        let folder = events_file.as_ref().and_then(|f| f.parent()).map_or_else(String::new, |d| d.display().to_string());
+        let why = Problem::new(format!("it couldn't write to this flow's timeline which of its runs were lost ({e}); nothing of the flow is removed"))
+            .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,"))
+            .said(slug);
+        eprintln!("holon: flow {slug:?}: {why}");
+        *dep = held(slug, raw, why, port, policy);
     }
+    // Which lines' state isn't on disk was judged as each loaded (`judge_lines`), and written above.
+    note_cut_off_runs(at, deployments, stopped_cleanly);
     // A waiting run a crash cut off as it went on is ended, not run again (durable.rs).
     let ended_cut_off = durable::end_cut_off_parts(deployments);
     for (slug, dep) in deployments.iter_mut() {
@@ -963,24 +1230,119 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
     // landed, and the messages to its queues (spools.rs): marked landed, or as its deployment's
     // log tells, or kept until a start whose log reads.
     let deployed = |slug: &str| deployments.contains_key(slug);
-    let runs = |slug: &str| deployments.get(slug).map(|dep| dep.log.kept_runs()).unwrap_or_default();
-    folders.mails.recover(deployed, runs);
-    folders.queues.recover(deployed, runs);
+    // What a line named lost spooled is removed, and said where its outcome would have gone; by
+    // the line's commit, so a waiting run's other parts are as their own lines say.
+    let runs = |slug: &str| {
+        let Some(dep) = deployments.get(slug) else { return Default::default() };
+        let mut kept = dep.log.kept_runs();
+        kept.lost = dep.events.lost().keys().cloned().collect();
+        kept
+    };
+    let unsent: Vec<_> = folders.mails.recover(deployed, runs).into_iter().map(|n| ("mail", n)).chain(folders.queues.recover(deployed, runs).into_iter().map(|n| ("queue", n))).collect();
+    for (kind, (slug, name, what)) in unsent {
+        if let Some(dep) = deployments.get_mut(&slug) {
+            let name = if kind == "mail" { name.rsplit('/').next().unwrap_or(&name).to_string() } else { name };
+            dep.note(kind, what, None, crate::events::Detail { name: Some(name), ..Default::default() });
+        }
+    }
     ended_cut_off
 }
 
-/// After a stop that wasn't one (a crash, a power loss: `stopping::stopped_cleanly`), each
-/// deployment whose state, as its head names it, isn't the one the last run in its log left says so
-/// on its timeline: a `lifecycle` event naming the state the server loaded (`Event::loaded`). A run
-/// lands its state, and its head, before its line is written (C3 b), so a run the stop cut off
-/// between the two may have left it, and `holon verify` takes the run after, begun from that state,
-/// as one it can't check where it began, not as a state changed outside holon (verify.rs). Not
-/// where a deploy, a restore or a stop and run again came after that run, which put a state in
-/// place their events say; nor where no run here left a state to compare, or an event says so
-/// already (a second crash before a run).
-pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String, Deployment>) {
+/// What a start says of a deployment with a state as it loads it (`load_one`), before any runs, at
+/// every start, clean or not, from the lines that committed in its log (`lines`, gathered as its
+/// log is read for its channels) and its head as read (`head`). Whether it named lines lost. What
+/// it says is held (`Events::hold`), and written once nothing can refuse the start, before
+/// anything acts on it (`made_ready`).
+///
+/// - **Run lines whose state isn't on disk** (`lost_lines`): each committed a state the head on
+///   disk doesn't hold and no head after it was written (claims.rs's `Head`: a lazy run's is held a
+///   moment before it is written; a strict run's that failed to be written failed its run). A
+///   `lifecycle` event names them, each by its commit (`Event::lost`), and the state loaded
+///   (`Event::loaded`). What reads a line as landed skips them: the spools remove their mail and
+///   queue messages unsent (`made_ready`), a channel's kept packs leave theirs out (channels.rs's
+///   `from_log`). After a clean stop there are none but a strict run's that failed (a clean stop
+///   writes every head held); a deployment held at a start is judged at the start that loads it.
+/// - **A head that names no commit** (an older build's), **or none** (moved aside, or a deployment
+///   an older build made) where its log holds lines that committed: which lines are lost can't be
+///   told, and that is said, once for the state it loads.
+///
+/// The words an event here says, the lost runs' and the can't-tell ones ([`CANT_TELL`]), are the
+/// owner's, settled 2026-12-11.
+fn judge_lines(slug: &str, events: &mut crate::events::Events, run_seq: u64, head: Option<&HeadRead>, lines: &[CommitLine]) -> bool {
+    match lost_lines(lines, &events.lost(), head) {
+        Err(CantTell) => {
+            // Said once for the state it loads: a start after another from the same head says
+            // nothing more.
+            let loaded = head.map(|h| h.hex.clone()).or_else(|| crate::restore::snapshot_hash(&State::new()).ok());
+            let said = events.entries().iter().any(|ev| ev.kind == "lifecycle" && ev.what.starts_with(CANT_TELL) && ev.loaded == loaded);
+            if !said {
+                let why = match head {
+                    Some(_) => "its saved state was written by an older version of Holon, which didn't record which run saved it",
+                    None => "no saved state was found for it (it was moved away, or its runs never saved any), so it starts with an empty state",
+                };
+                eprintln!("holon: {slug:?}: which run lines' state isn't on disk can't be told: {why}");
+                events.push("lifecycle", format!("{CANT_TELL}: {why}"), None, run_seq, crate::events::Detail { loaded, ..Default::default() });
+            }
+            false
+        }
+        Ok(lost) if !lost.is_empty() => {
+            let Some(loaded) = head.map(|h| h.hex.clone()) else { return false };
+            let runs: Vec<String> = lost.iter().map(|l| format!("run {}", l.line.seq)).collect();
+            let count = |f: fn(&LostRun) -> bool| lost.iter().filter(|l| f(l)).count();
+            let (wrote, sent, outside) = (count(|l| l.wrote), count(|l| l.sends), count(|l| l.outside));
+            eprintln!(
+                "holon: {slug:?}: {} run line(s) committed a state that isn't on disk ({}): it starts from the state on disk",
+                lost.len(),
+                runs.join(", ")
+            );
+            // Each part said only where it is so: of the runs named, those that changed the state,
+            // sent, or acted outside it.
+            let mut what = format!("started again from the state on disk, without what {} of its runs saved ({}): it didn't reach the disk before the server stopped.", lost.len(), runs.join(", "));
+            if wrote > 0 {
+                what += &format!(" {wrote} of them changed its state or collections, and those changes aren't there.");
+            }
+            if wrote < lost.len() {
+                what += &format!(" {} of them changed nothing in it.", lost.len() - wrote);
+            }
+            if sent > 0 {
+                what += &format!(" {sent} of them sent mail or queue messages, which were not sent; channel messages they sent are not kept.");
+            }
+            if outside > 0 {
+                what += &format!(" {outside} of them wrote files in bound folders or database rows, made requests, or acted on other runs: what they did there stays.");
+            }
+            let lines = lost.into_iter().map(|l| l.line).collect();
+            events.push("lifecycle", what, None, run_seq, crate::events::Detail { loaded: Some(loaded), lost: lines, ..Default::default() });
+            true
+        }
+        Ok(_) => false,
+    }
+}
+
+/// What a start says, after a stop that wasn't one, of each deployment it loaded with a state
+/// whose lines `judge_lines` named none and could tell (`made_ready`): **a state no run here
+/// left**. A run lands its state, and its head, before its line is written (C3 b), so a run the
+/// stop cut off between the two may have left it. The event names the state loaded, and `holon
+/// verify` takes the run after, begun from that state, as one it can't check where it began, not
+/// as a state changed outside holon (verify.rs). Not where a deploy, a restore or a stop and run
+/// again came after that run, which put a state in place their events say; nor where no run here
+/// left a state to compare, or an event says so already (a second crash before a run, or the
+/// start's own naming of lines lost, or its saying it can't tell).
+///
+/// Every word an event here says is a draft, for the owner to word.
+pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String, Deployment>, stopped_cleanly: bool) {
+    if stopped_cleanly {
+        return;
+    }
     for (slug, dep) in deployments.iter_mut() {
-        let Some(loaded) = state_head_for(path, slug).and_then(|head| read_state_head(&head).ok().flatten()) else { continue };
+        if dep.state.is_none() {
+            continue;
+        }
+        // One that doesn't read stops the deployment's load before this (`load_deployments`).
+        let Some(Ok(Some(head))) = state_head_for(path, slug).map(|head| read_head(&head)) else { continue };
+        let loaded = head.hex;
+        if dep.events.entries().iter().any(|ev| ev.loaded.as_ref() == Some(&loaded) && ev.what.starts_with(CANT_TELL)) {
+            continue;
+        }
         // The run verify takes a run after it to have begun from: the last that ran and didn't fail.
         let last = dep.log.with(|log| log.newest().find(|e| !e.run_id.is_empty() && e.error.is_none()).map(|e| (e.seq, e.state_after.clone())));
         let Some((seq, Some(left))) = last else { continue };
@@ -993,6 +1355,110 @@ pub(crate) fn note_cut_off_runs(path: &Place, deployments: &mut BTreeMap<String,
             "started again after a crash or a power loss, from a state the last run here (run {seq}) didn't leave: a run cut off between its commit and its line may have left it"
         );
         dep.note("lifecycle", what, None, crate::events::Detail { loaded: Some(loaded), ..Default::default() });
+    }
+}
+
+/// How the event a start writes when its head names no commit begins: a start finds it to say it
+/// once. The owner's words (settled 2026-12-11), with the two reasons in `judge_lines`.
+pub(crate) const CANT_TELL: &str = "started again, but it can't be told which runs' saved changes reached the disk";
+
+/// A head that names no commit: which lines are lost can't be told.
+#[derive(Debug, PartialEq)]
+pub(crate) struct CantTell;
+
+/// A run line a start found whose state isn't on disk (`lost_lines`).
+#[derive(Debug, PartialEq)]
+pub(crate) struct LostRun {
+    pub(crate) line: crate::events::LostLine,
+    /// It changed its state or collections: those changes aren't there. One that only read them
+    /// lost nothing of its own.
+    pub(crate) wrote: bool,
+    /// It sent mail or queue messages (spooled, now removed unsent).
+    pub(crate) sends: bool,
+    /// It wrote files in bound folders or database rows, made requests, or acted on other runs:
+    /// those went out at its commit, and stay.
+    pub(crate) outside: bool,
+}
+
+/// What a start reads of a log line that committed, to judge it (`lost_lines`): a few dozen bytes,
+/// gathered as the log is read for its channels, so a start reads each log once.
+pub(crate) struct CommitLine {
+    seq: u64,
+    run_id: String,
+    cell: String,
+    n: u64,
+    state_after: Option<String>,
+    wrote: bool,
+    sends: bool,
+    outside: bool,
+}
+
+impl CommitLine {
+    /// Of `e`, if it committed.
+    pub(crate) fn of(e: &crate::recorder::LogEntry) -> Option<CommitLine> {
+        let commit = e.commit.as_ref()?;
+        let has = |kinds: &[&str]| e.performed.iter().any(|p| kinds.iter().any(|k| p.capability.starts_with(k)));
+        Some(CommitLine {
+            seq: e.seq,
+            run_id: e.run_id.clone(),
+            cell: commit.cell.clone(),
+            n: commit.n?,
+            state_after: e.state_after.clone(),
+            wrote: has(&["StateWrite(", "CollectionWrite("]),
+            sends: has(&["MailSend(", "QueueSend("]),
+            outside: has(&["FileWrite(", "DbWrite(", "HttpRequest(", "RunsAction("]),
+        })
+    }
+}
+
+/// The lines of a log (`lines`, those that committed) whose state isn't on disk, `head` being its
+/// state head as the start read it, those its events name already (`said`) left out: each by
+/// [`lost_by_head`]. By the line's commit, never its place in the log nor its run: a line is pushed
+/// after its commit with the state's lock let go, so the log's order isn't the commits' (two runs
+/// pushing at once), and a waiting run's parts share its id.
+///
+/// - **No head**, or **a head that names no commit**: none, `CantTell` where its log holds a line
+///   that committed (nothing to tell otherwise). A deployment with a state has a head from its first
+///   deploy (claims.rs's `write_first_head`), so none is one a person moved aside, or a deployment
+///   an earlier build made; one that names no commit, an earlier build's.
+pub(crate) fn lost_lines(lines: &[CommitLine], said: &crate::events::Lost, head: Option<&HeadRead>) -> Result<Vec<LostRun>, CantTell> {
+    let Some((head, at)) = head.and_then(|h| Some((h, h.commit.as_ref()?))) else {
+        return if lines.is_empty() { Ok(Vec::new()) } else { Err(CantTell) };
+    };
+    Ok(lines
+        .iter()
+        .filter(|l| !l.run_id.is_empty() && !said.contains_key(&(l.cell.clone(), l.n)))
+        .filter_map(|l| {
+            let why = lost_by_head(at, &head.hex, l.seq, &l.cell, l.n, l.state_after.as_deref())?;
+            Some(LostRun { wrote: l.wrote, sends: l.sends, outside: l.outside, line: crate::events::LostLine { seq: l.seq, run_id: l.run_id.clone(), cell: l.cell.clone(), n: l.n, why } })
+        })
+        .collect())
+}
+
+/// The rule: whether a line that committed `(cell, n)`, at `seq` in its log, leaving the state
+/// `state_after`, has its state on disk, the head on disk being commit `head` of the snapshot
+/// `hex`. Lost, and why, if it left a state other than `hex` and:
+///
+/// - **its state is the head's** and it committed after it (`n` above the head's): no head of it
+///   was written after. One at or below committed before the head, which holds it (a restore's
+///   head, put after runs of its state, is one: those runs landed, and a restore is no loss);
+/// - **its state is another's, made after the head's** (its line at or after the seq the head's
+///   state was made at, `HeadCommit::from`): a later start's, or a deploy's, none of whose heads
+///   was written. A state is made only where no run of an earlier one still goes (a load, a
+///   deploy's first state), so every line of an earlier state comes before `from`, and every line
+///   at or after it that isn't the head's state's is a later state's.
+///
+/// By place only for the second, and safely: no line of a state is pushed before the state is
+/// made.
+pub(crate) fn lost_by_head(head: &HeadCommit, hex: &str, seq: u64, cell: &str, n: u64, state_after: Option<&str>) -> Option<crate::events::LostWhy> {
+    use crate::events::LostWhy;
+    if state_after == Some(hex) {
+        return None;
+    }
+    if cell == head.cell {
+        (n > head.n).then_some(LostWhy::AfterHead)
+    } else {
+        (seq >= head.from).then_some(LostWhy::LaterState)
     }
 }
 
@@ -1205,8 +1671,12 @@ pub(crate) fn opened(
     policy: &Policy,
 ) -> Result<(OwnFiles, BTreeMap<String, Deployment>, stopping::StopMark), crate::at_rest::Unread> {
     let own = own_files(at, apart, keys)?;
-    let deployments = load_deployments(at.deployments, store, policy)?;
-    Ok((own, deployments, stopping::StopMark::read(at.deployments)))
+    // Whether the server before stopped with every line on disk: after a crash, each flow's log
+    // is synced before its state's place in it is taken (`load_one`). Only read here; the mark is
+    // taken away once nothing can refuse the start.
+    let stop_mark = stopping::StopMark::read(at.deployments);
+    let deployments = load_deployments_after(at.deployments, store, policy, stop_mark.cleanly())?;
+    Ok((own, deployments, stop_mark))
 }
 
 /// [`load_deployments`], what each flow's log held back settled at once ([`settle_logs`]): the

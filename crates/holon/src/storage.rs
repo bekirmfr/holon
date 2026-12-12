@@ -320,6 +320,12 @@ pub(crate) const BACKUP_NOT_CHOSEN: &str = "no backup folder is chosen: the runs
 /// What to do about it: either choice ends it.
 pub(crate) const BACKUP_CHOOSE: &str = "choose a folder (an external drive, or one a cloud client keeps in sync): holon policy --backup DIR, or the editor's Host page; or choose none on purpose: holon policy --backup none";
 
+/// The warning while a deployment's state can't be put on disk (claims.rs's `cant_keep`). A draft:
+/// the words are the owner's. Of its handlers, never of the flow: a flow isn't lazy or strict.
+pub(crate) const CANT_KEEP: &str = "the server's disk won't take this flow's state right now: its runs that save state fail, its lazy handlers' too, until it does";
+/// What to do about it. A draft.
+pub(crate) const CANT_KEEP_TODO: &str = "make the server's disk writable again (free some room, or fix the storage folder's permissions); its lazy handlers save lazily again by themselves once a save goes through";
+
 /// What the host should warn of now: a writer that fails (the deployments file, the logs' sync,
 /// the witness); a file failing now, with where and why (failing::note_file); each disk past
 /// `[storage] warn_at`, with the flow that grew most since the store was last counted; a cache at
@@ -328,8 +334,19 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
     let policy = state.policy();
     let at = policy.storage.warn_at;
     let size = |b: u64| folders::size_text(b);
-    let mut out: Vec<Warning> = crate::failing::now(&state.deployments_path).into_iter().map(|(w, e)| writer_warning(w, &e)).collect();
+    let mut out: Vec<Warning> = crate::failing::now(&state.deployments_path).into_iter().flat_map(|(w, noted)| writer_warnings(w, &noted)).collect();
     out.extend(crate::heads::failing().map(|(w, why)| witness_warning(&w, &why)));
+    // Each flow whose state can't be put on disk now (claims.rs's `cant_keep`): said once as it
+    // starts and once as it ends (`Sweeps::watch`), not at each run.
+    // Their cells taken under the table's lock, read after it.
+    let cells: Vec<(String, std::sync::Arc<crate::claims::StateCell>)> = state.deployments.lock().unwrap().iter().filter_map(|(slug, d)| Some((slug.clone(), d.state.clone()?))).collect();
+    let cant_keep: Vec<(String, String)> = cells.into_iter().filter_map(|(slug, cell)| Some((slug, cell.cant_keep()?))).collect();
+    out.extend(cant_keep.into_iter().map(|(slug, why)| Warning {
+        key: format!("keep:{slug}"),
+        told: CANT_KEEP,
+        says: format!("{CANT_KEEP}: {slug} ({why})"),
+        todo: CANT_KEEP_TODO.into(),
+    }));
     // What the server's start kept in its spools, unsent: their runs can't be told (spools.rs).
     out.extend(state.folders.mails.kept_back());
     out.extend(state.folders.queues.kept_back());
@@ -474,6 +491,17 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
     out
 }
 
+/// What a writer's warning says of `/health` while it fails, its to-do's last part.
+pub(crate) const HEALTH_UNTIL_THEN: &str = "GET /health answers 503 until then";
+
+/// The warnings a writer that fails is (failing.rs): its own, with why, if it has one; and each
+/// failure said whole, as it is (failing.rs's `Whole`), its `told` the writer's.
+pub(crate) fn writer_warnings(writer: crate::failing::Writer, noted: &crate::failing::Noted) -> Vec<Warning> {
+    let told = writer_warning(writer, "").told;
+    let whole = noted.whole.iter().map(|w| Warning { key: w.key.clone(), told, says: w.says.clone(), todo: w.todo.clone() });
+    noted.why.iter().map(|why| writer_warning(writer, why)).chain(whole).collect()
+}
+
 /// The warning a writer that fails is (failing.rs): what it is, why, and what is lost meanwhile.
 pub(crate) fn writer_warning(writer: crate::failing::Writer, why: &str) -> Warning {
     use crate::failing::Writer;
@@ -490,6 +518,13 @@ pub(crate) fn writer_warning(writer: crate::failing::Writer, why: &str) -> Warni
             told: "the run logs can't be synced to disk",
             says: format!("the run logs can't be synced to disk ({why}): a strict run answers 500 until they are, and a lazy run's newest lines may be lost to a power loss"),
             todo: todo("it is tried again every second"),
+        },
+        // Each flow is said whole (`writer_warnings`): this only if a why came without one.
+        Writer::States => Warning {
+            key: "write:states".into(),
+            told: "a flow's state can't be saved",
+            says: format!("a flow's state can't be saved ({why})"),
+            todo: todo("it is tried again at the next save"),
         },
     }
 }
@@ -688,7 +723,7 @@ impl Sweeps {
         }
         if changed {
             // Nobody waits on an answer: the server's output says so when it isn't saved.
-            let _ = crate::persist_deployments(&state.deployments_path, &state.deployments);
+            let _ = crate::persist_deployments(&state.deployments_path, &state.deployments, None);
             crate::sync_listeners(state);
         }
     }

@@ -235,9 +235,10 @@ fn named(deployments: &Mutex<BTreeMap<String, Deployment>>) -> Result<Vec<Names>
             }
             // What the next start reads first: the snapshot its head names, which may be named by
             // nothing else (a state put in place outside a run, a run kept out of the log, or its
-            // line cut since). One that can't be read stops the sweep: what it names can't be told.
-            let head = cell.head_names().map_err(|e| format!("{slug:?}'s state head can't be read for what it names: {e}"))?;
-            hashes.extend(head.as_deref().and_then(parse_hash));
+            // line cut since), and the one a lazy run left held, to be written next. One that
+            // can't be read stops the sweep: what it names can't be told.
+            let heads = cell.head_names().map_err(|e| format!("{slug:?}'s state head can't be read for what it names: {e}"))?;
+            hashes.extend(heads.iter().filter_map(|h| parse_hash(h)));
         }
         for text in &texts {
             named_in(text, &mut hashes);

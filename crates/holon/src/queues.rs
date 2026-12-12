@@ -216,6 +216,11 @@ struct Spooled {
     /// Its run isn't logged (an unrecorded handler's): a restart sends it all the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unlogged: bool,
+    /// The commit of the line that spooled it (`recorder::Commit`'s `cell` and `n`), when its run
+    /// committed a state: a start removes it unsent if that line is named lost
+    /// (`spools::unmarked`), by the line, not its run, whose other parts may have landed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<(String, u64)>,
 }
 
 pub(crate) struct Queued {
@@ -425,7 +430,7 @@ impl Queues {
     /// performed them), spooled before its record is written. One whose queue isn't bound now is
     /// noted and dropped. With them, why one couldn't be spooled, if one couldn't: it is noted and
     /// dropped too.
-    fn spool(&self, slug: &str, run: &str, at_ms: u64, messages: Vec<(String, Value)>, unlogged: bool) -> (Vec<Queued>, Option<String>) {
+    fn spool(&self, slug: &str, run: &str, at_ms: u64, messages: Vec<(String, Value)>, unlogged: bool, commit: Option<(String, u64)>) -> (Vec<Queued>, Option<String>) {
         let mut out = Vec::new();
         let mut unspooled = None;
         for (n, (queue, message)) in messages.into_iter().enumerate() {
@@ -441,7 +446,7 @@ impl Queues {
                 },
                 _ => None,
             };
-            let spooled = Spooled { slug: slug.to_string(), queue, run: run.to_string(), n, at_ms, group, unlogged };
+            let spooled = Spooled { slug: slug.to_string(), queue, run: run.to_string(), n, at_ms, group, unlogged, commit: commit.clone() };
             let file = self.0.spool.as_ref().map(|dir| dir.join(format!("{slug}.{run}.{n}.msg")));
             // Sealed under the deployment's keys (at_rest.rs, §5.5): the message as it is sent.
             let written = match (&self.0.spool, &file) {
@@ -473,7 +478,8 @@ impl Queues {
         if messages.is_empty() || entry.error.is_some() || !entry.parked.is_empty() {
             return Ok(Vec::new());
         }
-        match self.spool(slug, &entry.run_id, entry.at_ms, messages, false) {
+        let commit = entry.commit.as_ref().and_then(|c| Some((c.cell.clone(), c.n?)));
+        match self.spool(slug, &entry.run_id, entry.at_ms, messages, false, commit) {
             (spooled, None) => Ok(spooled),
             (spooled, Some(why)) => {
                 self.drop_spooled(slug, spooled, "another of its run's messages couldn't be spooled");
@@ -548,7 +554,7 @@ impl Queues {
         if messages.is_empty() || entry.error.is_some() || !entry.parked.is_empty() {
             return;
         }
-        for q in self.spool(slug, &entry.run_id, entry.at_ms, messages, true).0 {
+        for q in self.spool(slug, &entry.run_id, entry.at_ms, messages, true, None).0 {
             self.queue(q);
         }
     }
@@ -557,15 +563,16 @@ impl Queues {
     /// each unlogged one, queued again; each other one of a deployment that is `deployed`, by its
     /// run among the deployment's kept runs (`runs`, read only for one of those): queued, removed,
     /// or kept unsent and said; one of a deployment that isn't, removed.
-    pub(crate) fn recover(&self, deployed: impl Fn(&str) -> bool, mut runs: impl FnMut(&str) -> KeptRuns) {
-        let Some(dir) = &self.0.spool else { return };
+    pub(crate) fn recover(&self, deployed: impl Fn(&str) -> bool, mut runs: impl FnMut(&str) -> KeptRuns) -> Vec<(String, String, String)> {
+        let mut notes = Vec::new();
+        let Some(dir) = &self.0.spool else { return notes };
         let files = match crate::at_rest::disk::read_dir(dir) {
             Ok(files) => files,
-            Err(e) if holon_host::no_file_at(dir, &e) => return,
+            Err(e) if holon_host::no_file_at(dir, &e) => return notes,
             Err(e) => {
                 eprintln!("holon: the queue spool {} can't be listed, so no message spooled before the server started is sent or removed: {e}", dir.display());
                 self.0.kept_back.folder(format!("{}: {e}", dir.display()));
-                return;
+                return notes;
             }
         };
         let mut kept: BTreeMap<String, KeptRuns> = BTreeMap::new();
@@ -615,15 +622,18 @@ impl Queues {
             } else if spools::is_landed(&file) {
                 AtStart::Send
             } else {
-                spools::unmarked(kept.entry(spooled.slug.clone()).or_insert_with(|| runs(&spooled.slug)), &spooled.run)
+                spools::unmarked(kept.entry(spooled.slug.clone()).or_insert_with(|| runs(&spooled.slug)), &spooled.run, spooled.commit.as_ref())
             };
             match at_start {
                 AtStart::Send => found.push((spooled, body, file)),
                 AtStart::Remove => {
+                    if spooled.commit.as_ref().is_some_and(|c| kept.get(&spooled.slug).is_some_and(|k| k.lost.contains(c))) {
+                        notes.push((spooled.slug.clone(), spooled.queue.clone(), format!("didn't send a message to {}: what the run that sent it ({}) saved didn't reach the disk before the server stopped, so it isn't sent", spooled.queue, spooled.run)));
+                    }
                     let _ = std::fs::remove_file(&file);
                 }
                 AtStart::Keep(why) => {
-                    eprintln!("holon: a message spooled by {:?} is kept unsent: whether its run landed can't be told, since its run log can't all be read ({why}); restart the server once it can", spooled.slug);
+                    eprintln!("holon: a message spooled by {:?} is kept unsent: whether its run landed can't be told now ({why}); restart the server once it can", spooled.slug);
                     self.0.kept_back.item(&spooled.slug, why);
                 }
             }
@@ -634,6 +644,7 @@ impl Queues {
             let key = self.resolve_keyed(&spooled.slug, &spooled.queue).map_or_else(|| spooled.queue.clone(), |(k, _)| k);
             self.queue(Queued { key, spooled, body, file: Some(file), tries: 0, not_before: Instant::now() });
         }
+        notes
     }
 
     /// The admin's warnings of what the server's start kept back, unsent (spools.rs).
@@ -1270,6 +1281,9 @@ pub(crate) mod tests {
         // Two runs spooled, neither sent: one whose record landed, one a crash lost.
         first.hold_sends("app", 1, first.spool_logged("app", &entry("landed"), vec![("payouts".into(), message("kept", None))]).unwrap());
         first.hold_sends("app", 2, first.spool_logged("app", &entry("lost"), vec![("payouts".into(), message("gone", None))]).unwrap());
+        // A third whose run's line landed and whose state a start named lost: removed, and said.
+        let committed = LogEntry { commit: Some(crate::recorder::Commit { cell: "c".into(), after: Some(2), n: Some(3) }), ..entry("stateless") };
+        first.hold_sends("app", 3, first.spool_logged("app", &committed, vec![("payouts".into(), message("gone", None))]).unwrap());
         // Each sealed under the deployment's keys (at_rest.rs §5.5): no message in clear. One written
         // plain (the landed run's, as it was before it was sealed) is left as it is, never sent.
         let spool = dir.join("queue-spool");
@@ -1280,7 +1294,9 @@ pub(crate) mod tests {
         let plain = crate::at_rest::read_sealed(&spool.join("app.landed.0.msg"), crate::at_rest::role::SPOOL_QUEUE).unwrap().unwrap();
         std::fs::write(spool.join("app.plain.0.msg"), &*plain).unwrap();
         let again = Queues::open(file.to_str().unwrap()).unwrap().with_sources(Sources::of(&vars));
-        again.recover(|slug| slug == "app", |_| KeptRuns { runs: BTreeMap::from([("landed".to_string(), true)]), unread: None });
+        let notes = again.recover(|slug| slug == "app", |_| KeptRuns { runs: BTreeMap::from([("landed".to_string(), true), ("stateless".to_string(), true)]), lost: [("c".to_string(), 3)].into(), ..Default::default() });
+        // The flow's note, in the owner's words (settled 2026-12-11).
+        assert_eq!(notes, [("app".to_string(), "payouts".to_string(), "didn't send a message to payouts: what the run that sent it (stateless) saved didn't reach the disk before the server stopped, so it isn't sent".to_string())]);
         again.serve(Arc::default());
         until(|| sqs.messages("payouts").len() == 1);
         assert_eq!(sqs.messages("payouts")[0].body, "kept");

@@ -225,6 +225,26 @@ strict. A strict run answers once its entry is synced; a lazy one once it is wri
 one is counted, not logged (`count_if_unrecorded`). A run nobody waits for (a tick, a file run)
 syncs the same way but has no one to answer.
 
+The state a run saves goes with its level (`RunWaits::recorded_at`, decided wherever a run is
+started; strict when nothing decided). A lazy run's values aren't synced and its state head is held
+(`claims::Head`), written by `sync_logs` before its log, the journal synced first, or by the next
+strict run of its deployment: a strict run writes its own head (one that changed nothing writes the
+one held), so it never stands on a lazy run's writes of its own flow. It writes no other
+deployment's: a strict route calling a lazy action of another flow doesn't make it strict. An
+unrecorded run saves as a strict one does. A head names the commit it is and where its state was
+made (`hex cell n from`), and a deployment's first deploy writes one, so every start, clean or not,
+finds the lines whose state isn't on disk by each line's own commit, never its place in the log or
+its run (`persist::lost_lines`, `persist::lost_by_head`: its state the head's and its number past
+the head's, or its state made after the head's); a head with its hash alone names none and says so
+once, and no head names none. One `lifecycle` event names them, each by its line
+(`Event::lost`), once, and is synced before the start acts on it; the spools remove what they sent
+unsent by the line's commit, each said on the timeline (kept unsent while the event can't be
+synced), a channel's kept packs leave theirs out (`Channels::from_log`), and the runs listing,
+`explain` and `holon verify` mark them. A lazy mail handler's run puts its
+state and line on disk before its message is noted and moved (`firing::landed`), as a queue's
+message is deleted and a feed's position moved only after its run's are: the mailbox never gives
+the message again.
+
 ## 3. Why it is this way
 
 - **Handlers, not one trigger a flow.** The trigger shouldn't decide what a flow can be: a clock
@@ -269,7 +289,8 @@ syncs the same way but has no one to answer.
 - **One port per deployment**, all on one `--data-host`; a port taken by another program leaves
   the deployment deployed but not answering.
 - **Resume routes on a paused deployment answer 503**, though its waiting runs still expire.
-- **A lazy run may be lost in the last second before a power loss**; an unrecorded one leaves only
+- **A lazy run may be lost in the last second before a power loss**, its line and the state it
+  saved; an unrecorded one leaves only
   its tally, at most a second of counts lost on a restart ([G8](../themes/resilience.md#g8-an-unrecorded-run-leaves-no-entry-failed-or-not-and-is-counted)).
 - **Actions answer the run's respond, not a stream**; a waiting action answers `waiting` to a
   calling flow.
@@ -302,6 +323,17 @@ In `crates/holon/src/tests.rs`:
   `an_unrecorded_run_leaves_no_entry_failed_or_not_and_is_counted`,
   `a_policy_without_allow_unrecorded_refuses_the_deploy`; in `holon-core`'s `declare.rs`, a handler
   that writes refused as `lazy`.
+- Lazy saving (`tests/lazy_saving.rs`): the class test
+  `after_any_stop_nothing_whose_state_isnt_on_disk_was_sent_answered_or_said` (a walk of lazy,
+  strict and called runs on a keeper and a stateless caller, the sync, then a kill or a clean stop
+  and a start), `a_strict_run_never_stands_on_a_lazy_ones_writes`,
+  `a_start_names_the_lazy_runs_a_stop_lost_once_and_keeps_none_of_their_packs`,
+  `a_held_head_is_spared_kept_through_a_failed_write_and_dropped_by_keep_or_retire`,
+  `a_lazy_mail_runs_state_is_on_disk_before_its_message_is_taken`,
+  `a_deployment_that_cant_keep_its_state_saves_its_lazy_runs_strictly_until_it_can`,
+  `which_lines_are_lost_is_told_by_their_commit_against_the_heads`,
+  `a_start_judges_lines_at_every_start_and_names_nothing_it_cant_tell`,
+  `every_place_that_starts_a_run_decides_how_it_saves`.
 
 End to end: every sample deploys (`editor/e2e/sweep.e2e.ts`); in `samples.e2e.ts`, `ticker's clock ticks beside its
 routes…` (tick now, the action from the editor and the deployed page, each run replayed);

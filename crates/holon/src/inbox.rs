@@ -387,8 +387,8 @@ fn fire_one_mail(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
     let started = started_now();
     let channels = deployments.lock().unwrap().get(slug.as_str()).map(|d| Arc::clone(&d.channels));
     let declared = handler.log;
-    let unrecorded = permit.log_level(Some(&label), declared) == holon_core::LogLevel::Unrecorded;
-    let mut waits = RunWaits { folders: Some(Arc::clone(files)), channels, slug: Some(slug.to_string()), unrecorded, ..Default::default() };
+    let mut waits = RunWaits { folders: Some(Arc::clone(files)), channels, slug: Some(slug.to_string()), ..Default::default() };
+    waits.recorded_at(permit.log_level(Some(&label), declared));
     let resolver = holon_module::WithEngine::new(&resolver, holon_module::shared());
     let run = fire_with_state(root_unit, &[], &resolver, store, state.as_ref(), &extra_sourced, permit, true, secrets, &mut waits, None);
     let mut entry = run_entry("mail", started, &extra_sourced, &run);
@@ -400,14 +400,23 @@ fn fire_one_mail(store: &SharedStore, deployments: &Mutex<BTreeMap<String, Deplo
     let parked_any = !entry.parked.is_empty();
     // How it ended, for its count: the one rule every kind of run is counted by.
     let ended = run.counted(recorder::Ending::of(&entry));
-    if let Some(l) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
+    if let Some(mut l) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), declared) {
+        // A lazy run's state and line are held a second; its message is noted seen and moved as
+        // soon as this returns, and a mailbox doesn't give it again. So they are put on disk
+        // first, as a queue's message is deleted and a feed's position moved only once its run's
+        // are (`firing::landed`): a crash then never loses a mail's run with the mail taken.
+        if waits.lazy
+            && let (Some(seq), Ok(())) = (l.seq, &l.kept)
+        {
+            l.kept = crate::firing::landed(deployments, slug, seq);
+        }
         l.said(slug);
     }
     println!("new mail [{slug}] {label}: {} effect(s) performed", run.performed.len());
     record_trigger(deployments, slug, ended);
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
-        let _ = persist_deployments(deployments_path, deployments);
+        let _ = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
     }
 }
 

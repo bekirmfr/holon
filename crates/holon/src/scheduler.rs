@@ -181,8 +181,8 @@ pub(crate) fn fire_one_clock_tick(
     let (folders, channels) = deployments.lock().unwrap().get(&slug).map(|d| (Arc::clone(&d.folders), Arc::clone(&d.channels))).unzip();
     let declared = clock.log;
     // As a route's (listeners.rs): a run that won't be logged keeps no timeline.
-    let unrecorded = permit.log_level(label.as_deref(), declared) == holon_core::LogLevel::Unrecorded;
-    let mut waits = RunWaits { folders, channels, slug: Some(slug.clone()), unrecorded, ..Default::default() };
+    let mut waits = RunWaits { folders, channels, slug: Some(slug.clone()), ..Default::default() };
+    waits.recorded_at(permit.log_level(label.as_deref(), declared));
     let resolver = holon_module::WithEngine::new(&resolver, holon_module::shared());
     let run = fire_with_state(root_unit, &[], &resolver, store, state.as_ref(), &extra_sourced, permit, true, secrets, &mut waits, None);
     let mut entry = run_entry("tick", started, &extra_sourced, &run);
@@ -241,7 +241,7 @@ pub(crate) fn fire_one_clock_tick(
     // file is written here only for its waiting runs, the tick's count by the periodic sync.
     if parked_any {
         // Nobody waits on an answer: the server's output says so when it isn't saved.
-        let _ = persist_deployments(deployments_path, deployments);
+        let _ = persist_deployments(deployments_path, deployments, Some(slug.as_ref()));
     }
 }
 

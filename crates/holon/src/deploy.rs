@@ -156,7 +156,8 @@ pub(crate) type Hold = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<(
 /// A test's holds, each on a step for a slug ([`hold_here`]): `"deploy"`, a deploy between working
 /// out what it needs and putting it in (tests/meanwhile.rs); `"forget"`, a forget of its keys
 /// between asking whether it is deployed and forgetting them; `"remove"`, a removal between taking
-/// it out of the table and deleting its files (tests/slug_meanwhile.rs).
+/// it out of the table and deleting its files (tests/slug_meanwhile.rs); `"head"`, a state head's
+/// write, between syncing its values and writing its file (claims.rs; the slug is the file's name).
 #[cfg(test)]
 pub(crate) static HELD: std::sync::LazyLock<Mutex<BTreeMap<(&'static str, String), Hold>>> = std::sync::LazyLock::new(Default::default);
 
@@ -810,6 +811,28 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 (Arc::new(LogCell::new(log)), Vec::new(), events)
             }
         };
+        let state = match carried.clone() {
+            Some(arc) => Some(arc),
+            // Its first state, with its head written at once (commit 0, the empty state): a start
+            // judges its runs' lines by the head (persist.rs's `lost_lines`), and one without a
+            // head can't be told from one whose head a person moved aside. Made where its log
+            // numbers its next line, so its lines are told from an earlier state's.
+            None if is_state => {
+                let cell = claims::StateCell::kept_at(State::new(), state_head_for(deployments_path, &body.slug)).begun_at(log.next_seq());
+                if let Err(e) = cell.write_first_head(&State::new(), store) {
+                    // Nothing of the deployment it replaces is changed yet: what was taken from
+                    // it goes back.
+                    if let Some(old) = deployments.get_mut(&body.slug) {
+                        old.versions = versions;
+                        old.events = events;
+                    }
+                    eprintln!("holon: {}: its first state head wasn't written: {e}", body.slug);
+                    return err(500, format!("{:?}'s state couldn't be kept on the server's disk, so it isn't deployed", body.slug));
+                }
+                Some(Arc::new(cell))
+            }
+            None => None,
+        };
         log.with(|log| log.retain(permit.log.keep_runs as usize, permit.log.max_age_ms()));
         // Every deploy is a version, kept for good with what it asked, so it can be deployed
         // again. One deployed as a unit alone has no text: it never shows another version's.
@@ -853,11 +876,6 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         // And whether agents may propose its versions is as a person left it.
         let agents_propose_off = deployments.get(&body.slug).is_some_and(|old| old.agents_propose_off);
         let agents_deploy_at_once = deployments.get(&body.slug).is_some_and(|old| old.agents_deploy_at_once);
-        let state = match carried {
-            Some(arc) => Some(arc),
-            None if is_state => Some(Arc::new(claims::StateCell::kept_at(State::new(), state_head_for(deployments_path, &body.slug)))),
-            None => None,
-        };
         arrivals.baseline(&seen);
         deployments.insert(
             body.slug.clone(),
@@ -894,10 +912,12 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 agents_propose_off,
                 agents_deploy_at_once,
                 held: None,
+                states_saved: None,
+                start_record: None,
             },
         );
     }
-    let saved = persist_deployments(deployments_path, deployments);
+    let saved = persist_deployments(deployments_path, deployments, Some(body.slug.as_str()));
     // A binding on a tag covers it from now on as this version is tagged.
     if let Some(accounts) = state.access.accounts() {
         accounts.set_tags(&body.slug, &tags);
@@ -1876,7 +1896,7 @@ pub(crate) fn handle_delete_deployment(
             *given = given_up_runs.clone();
             dep.channels.close();
             dep.sockets.close_all(websockets::REMOVED);
-            if let Err(e) = persist_deployments(deployments_path, deployments) {
+            if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug)) {
                 return err(500, format!("{slug:?} is deleted, but {e}: after a restart it is deployed again"));
             }
             let mut answer = serde_json::to_value(deployment_entry(slug, &dep)).unwrap_or_default();
@@ -1981,7 +2001,7 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
     };
     // The file without it. One that can't be written still names it: it is held again, its files
     // back, and the next save writes its record as before.
-    let saved = persist_deployments(deployments_path, deployments);
+    let saved = persist_deployments(deployments_path, deployments, Some(slug));
     let mut table = deployments.lock().unwrap();
     if let Err(e) = saved {
         if let Some(held) = table.get_mut(slug).and_then(|dep| dep.held.as_mut()) {
@@ -2346,7 +2366,7 @@ pub(crate) fn run_action(
     let resolver = holon_module::WithEngine::new(&resolver, holon_module::shared());
     // As a route's (listeners.rs): an unrecorded run keeps no timeline, and is never logged, failed
     // or not (resilience-audit-L4.md, §2.8).
-    waits.unrecorded = permit.log_level(Some(&action.label), action.log) == holon_core::LogLevel::Unrecorded;
+    waits.recorded_at(permit.log_level(Some(&action.label), action.log));
     let run = fire_with_state(handler, &inputs, &resolver, store, state.as_ref(), &sourced, &permit, false, &vault, &mut waits, None);
 
     let (status, answer) = action_answer(run.outputs.first().cloned().flatten());
@@ -2394,7 +2414,7 @@ pub(crate) fn run_action(
     let (seq, kept) = log_run(deployments, slug, entry, Redactor::tokens(&waits.tokens).and(Redactor::handed(&calls::handed(&run.rounds))), action.log).map_or((None, Ok(())), |l| (l.seq, l.kept));
     // The state is kept by its head, written as the change landed (claims.rs); the deployments
     // file changes only with the deployment's definition, here its waiting runs.
-    let saved = if parked_any { persist_deployments(deployments_path, deployments) } else { Ok(()) };
+    let saved = if parked_any { persist_deployments(deployments_path, deployments, Some(slug)) } else { Ok(()) };
     let ran = |status: u16, reply: serde_json::Value, answer: Option<Value>, waiting: bool, error: Option<String>, why: Option<&'static str>| ActionRan { status, reply, answer, seq, waiting, waiting_at: if waiting { waiting_at.clone() } else { Vec::new() }, error, why };
     // A strict run whose record isn't on disk isn't answered as done: it may not be on record.
     if let Err(e) = kept {
@@ -2489,7 +2509,7 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     let brief = request.get_param("brief").is_some_and(|b| b == "1" || b == "true");
     // The table only to find the log (and the counts of its unrecorded handlers' runs, which
     // the log doesn't hold), so a page reading it never holds up another deployment.
-    let Some((log, tallies)) = deployments.lock().unwrap().get(slug).map(|dep| (Arc::clone(&dep.log), dep.tallies.clone())) else {
+    let Some((log, tallies, lost)) = deployments.lock().unwrap().get(slug).map(|dep| (Arc::clone(&dep.log), dep.tallies.clone(), dep.events.lost())) else {
         return err(404, format!("no deployment {slug:?}"));
     };
     // Planned under one lock, so the entries, the head and the breaks agree; the older runs read
@@ -2506,21 +2526,39 @@ fn log_page(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str, reque
     } else {
         tallies.into_iter().map(|(label, tally)| (label, Tally { last_failure: tally.last_failure.map(|f| Failure { error: None, ..f }), ..tally })).collect()
     };
+    // The page's runs a start named lost, by their commit (`Events::lost`), marked as they are read.
+    let mut marks = BTreeMap::new();
+    let mark = |marks: &mut BTreeMap<u64, LostMark>, e: &crate::recorder::LogEntry| {
+        if let Some(&(event, why)) = crate::events::named(&lost, e.commit.as_ref()) {
+            marks.insert(e.seq, LostMark { event, why, said: lost_said(why).to_string() });
+        }
+    };
     macro_rules! page {
-        ($entries:expr, $earlier:expr) => {
-            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier }
+        ($entries:expr, $earlier:expr, $marks:expr) => {
+            LogPage { entries: $entries, next, head: &head, breaks: &breaks, tallies: &tallies, syncs, earlier: $earlier, lost: $marks }
         };
     }
     let read = match wanted {
-        None => return Response::json(&page!(Vec::<()>::new(), None)),
+        None => return Response::json(&page!(Vec::<()>::new(), None, &BTreeMap::new())),
         Some(w) if whole && brief => {
             let mut briefs = Vec::new();
-            w.read_each(|e| briefs.push(crate::recorder::brief(&e))).map(|earlier| Response::json(&page!(briefs, earlier)))
+            let read = w.read_each(|e| {
+                mark(&mut marks, &e);
+                briefs.push(crate::recorder::brief(&e))
+            });
+            read.map(|earlier| Response::json(&page!(briefs, earlier, &marks)))
         }
-        Some(w) if whole => w.read_page().map(|(entries, earlier)| Response::json(&page!(entries, earlier))),
+        Some(w) if whole => w.read_page().map(|(entries, earlier)| {
+            entries.iter().for_each(|e| mark(&mut marks, e));
+            Response::json(&page!(entries, earlier, &marks))
+        }),
         Some(w) => {
             let mut heads: Vec<crate::recorder::RunHead> = Vec::new();
-            w.read_each(|e| heads.push((&e).into())).map(|earlier| Response::json(&page!(heads, earlier)))
+            let read = w.read_each(|e| {
+                mark(&mut marks, &e);
+                heads.push((&e).into())
+            });
+            read.map(|earlier| Response::json(&page!(heads, earlier, &marks)))
         }
     };
     read.unwrap_or_else(|_| err(500, crate::recorder::runs_unread(slug)))
@@ -2541,6 +2579,28 @@ struct LogPage<'a, E: Serialize> {
     /// `through=<earlier>` asks for the next page. Absent when it holds every run asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     earlier: Option<u64>,
+    /// The page's runs a start named lost (`Event::lost`, matched by their commit), by seq: their
+    /// line is what they did, their state isn't on disk. Absent when none was.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    lost: &'a BTreeMap<u64, LostMark>,
+}
+
+/// How a page of runs marks one a start named lost ([`LogPage::lost`]).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct LostMark {
+    /// The event that names it (`Event::seq`).
+    pub(crate) event: u64,
+    pub(crate) why: crate::events::LostWhy,
+    /// How it is said. A draft: the words are the owner's to set.
+    pub(crate) said: String,
+}
+
+/// What a page of runs says of a run a start named lost: the owner's words, settled 2026-12-11.
+pub(crate) fn lost_said(why: crate::events::LostWhy) -> &'static str {
+    match why {
+        crate::events::LostWhy::AfterHead => "the state it saved didn't reach the disk before the server stopped; the server started again from the state before it",
+        crate::events::LostWhy::LaterState => "the state it saved didn't reach the disk before the server stopped; the server started again from an earlier state",
+    }
 }
 
 /// Keep a flow's text in the content store, as a text value: its hash (hex).
@@ -2773,7 +2833,7 @@ pub(crate) fn handle_post_restore(state: &AppState, slug: &str, request: &Reques
             Ok(n) => n,
             Err(r) => return r,
         };
-        let saved = persist_deployments(&state.deployments_path, &state.deployments);
+        let saved = persist_deployments(&state.deployments_path, &state.deployments, Some(slug));
         state.activity.record("restored state", slug, by);
         if let Err(e) = saved {
             return err(500, format!("the state {label} left is put back, in session {session}, but {e}: after a restart its sessions are as they were before"));
@@ -3179,7 +3239,7 @@ pub(crate) fn handle_lifecycle(state: &AppState, slug: &str, action: &str, reque
         deployment_entry(slug, dep)
     };
     // Not saved, a pause or a stop doesn't hold past a restart: the caller is told.
-    if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments) {
+    if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug)) {
         return err(500, format!("{slug:?} is {}, but {e}: after a restart it is as it was before", status_word(entry.status)));
     }
     Response::json(&entry)
