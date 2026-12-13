@@ -12,12 +12,12 @@ import { createElement, useCallback, useEffect, useMemo, useState, type MutableR
 import type { Edge, Viewport } from "@xyflow/react";
 import type { DerivedServer } from "./canvasOps";
 import { documentUnits } from "./docUnits";
-import { bindingsOf, printHolon } from "./holonText";
+import { bindingsOfLater, printLater } from "./holonText";
 import { isWEncapError } from "./diagnostics";
 import { describeItemSending, type Evaluator } from "./holon";
-import { stageClosure } from "./canvasUnits";
+import { stageHeld } from "./canvasUnits";
 import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type FlowDocument } from "./server";
-import { flowToKeep, type KeptFlow } from "./keptFlow";
+import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import { browsersOf, type FlowSettings } from "./DeploySettings";
 import { canOn } from "./can";
 import { useToast } from "./ui/Toast";
@@ -37,6 +37,7 @@ export function useDeployFlow({
   nodes,
   live,
   derived,
+  settled,
   flowCapabilities,
   settings,
   source,
@@ -55,6 +56,9 @@ export function useDeployFlow({
   live: MutableRefObject<{ nodes: PrimitiveNodeType[]; edges: Edge[] }>;
   /** The server the canvas declares (canvasOps.deriveServer). */
   derived: DerivedServer;
+  /** The same as of now, once a large canvas's facts that got no answer in time are asked again
+   *  and answered (App.tsx): a deploy pressed again does what its error says. */
+  settled?: () => Promise<DerivedServer>;
   /** What the flow would ask for, by consent name. */
   flowCapabilities: string[];
   settings: FlowSettings;
@@ -132,21 +136,22 @@ export function useDeployFlow({
       return;
     }
     let hash: string;
-    const trace = derived.trace;
+    const now = settled ? await settled() : derived;
+    const trace = now.trace;
     // What is sent: its text (as typed, or the canvas printed), which the server compiles, and where
     // its nodes were moved. A canvas its text doesn't spell can't be deployed (keptFlow.ts).
     let kept: KeptFlow & { document: FlowDocument };
     try {
-      if (derived.errors.length > 0) throw new Error(derived.errors.join("; "));
-      if (derived.endpoints.length + derived.clocks.length + derived.files.length + derived.mails.length + derived.feeds.length + derived.queues.length + derived.websockets.length + derived.actions.length === 0) {
+      if (now.errors.length > 0) throw new Error(now.errors.join("; "));
+      if (now.endpoints.length + now.clocks.length + now.files.length + now.mails.length + now.feeds.length + now.queues.length + now.websockets.length + now.actions.length === 0) {
         throw new Error(live.current.nodes.length === 0 ? "nothing to deploy: the canvas is empty" : "nothing would start a run: add a route, a websocket, a clock, a file, mail, feed or queue handler or an action");
       }
-      if (!derived.serverHash) throw new Error(`"${settings.port}" is not a port (set it in Settings, in the bottom pane)`);
-      hash = derived.serverHash;
+      if (!now.serverHash) throw new Error(`"${settings.port}" is not a port (set it in Settings, in the bottom pane)`);
+      hash = now.serverHash;
       const { nodes: ns, edges: es } = live.current;
       const carried = documentUnits(ns.flatMap((n) => (n.data.body.kind === "Composite" ? [n.data.body.hash] : [])), ev);
       // The text's names ride with it, as they do with a save: a run then explains as the text reads.
-      const bindings = source !== null ? bindingsOf(source, { nodes: ns, edges: es }, ev) : null;
+      const bindings = source !== null ? await bindingsOfLater(source, { nodes: ns, edges: es }, ev, { flow: name }) : null;
       const document: FlowDocument = {
         nodes: ns,
         edges: es,
@@ -157,8 +162,9 @@ export function useDeployFlow({
         ...(source !== null ? { source } : {}),
         ...(bindings ? { bindings } : {}),
       };
-      const text = source ?? printHolon(name, document, ev);
-      kept = { ...flowToKeep(document, text, hash), document };
+      // Off the page's thread (compiler.ts): both read the whole flow.
+      const text = source ?? (await printLater(name, document, ev, { flow: name, by: "deploy" }).promise);
+      kept = { ...(await flowToKeepLater(document, text, hash, { flow: name })), document };
     } catch (err) {
       setError(isWEncapError(err) ? err.message : err instanceof Error ? err.message : String(err));
       return;
@@ -171,7 +177,9 @@ export function useDeployFlow({
     let ask: string[];
     let proposes = false;
     try {
-      await stageClosure(ev, hash, new Set());
+      // A large canvas's facts are worked out off the page (App.tsx), so the page's workspace
+      // doesn't hold the flow's unit yet: the units that came with the facts are put in.
+      await stageHeld(ev, hash);
       const preview = await previewDeploy(name, hash, requirements, browsersOf(settings));
       if (preview.refused) {
         setError(`this host can't grant that: ${preview.refused}`);
@@ -229,7 +237,7 @@ export function useDeployFlow({
     } finally {
       setDeployBusy(false);
     }
-  }, [flowName, setFlowName, dialog, derived, settings, source, live, ev, deployments, refreshDeployments, getViewport, setError, onDeployed, onProposedSave, toast]);
+  }, [flowName, setFlowName, dialog, derived, settled, settings, source, live, ev, deployments, refreshDeployments, getViewport, setError, onDeployed, onProposedSave, toast]);
 
   /** The code's hunk: the text it sends beside the deployed version's (none on a first deploy, or
    *  when that version keeps none). */

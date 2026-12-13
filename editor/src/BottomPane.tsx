@@ -6,6 +6,7 @@
 // both modes.
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { WORDS } from "./compilingWords";
 import { textMistakes } from "./holonText";
 import { follow, format, type Route } from "./routes";
 import { replaySummary, whyOf } from "./ReplayRuns";
@@ -83,6 +84,7 @@ export function EditBottomPane({
   tab,
   onTab,
   problems,
+  pending = false,
   panels,
   onClose,
 }: {
@@ -90,6 +92,8 @@ export function EditBottomPane({
   tab: EditTab;
   onTab: (t: EditTab) => void;
   problems: number;
+  /** The text's mistakes are not known yet: no count is a count of none. */
+  pending?: boolean;
   panels: Record<EditTab, ReactNode>;
   onClose: () => void;
 }) {
@@ -102,7 +106,7 @@ export function EditBottomPane({
           {EDIT_TABS.map(([t, label]) => (
             <button key={t} role="tab" aria-selected={t === tab} className="hl-bottom__tab" onClick={() => onTab(t)}>
               {label}
-              {t === "problems" && <span className={problems > 0 ? "hl-bottom__count hl-bottom__count--bad" : "hl-bottom__count"}>{problems}</span>}
+              {t === "problems" && <span className={problems > 0 ? "hl-bottom__count hl-bottom__count--bad" : "hl-bottom__count"}>{problems === 0 && pending ? "…" : problems}</span>}
             </button>
           ))}
         </div>
@@ -141,9 +145,18 @@ export function problemsOf(text: string | null): Problem[] {
   });
 }
 
+/** {@link problemsOf} from mistakes already found (the text's one compile, compiler.ts). */
+export function problemsFrom(text: string, found: { from: number; message: string }[]): Problem[] {
+  return found.map((m) => {
+    const from = Math.min(m.from, text.length);
+    return { from, line: text.slice(0, from).split("\n").length, message: m.message };
+  });
+}
+
 /** Problems: the text's mistakes, a row each; a row's click goes to its line. `checked` is what
- *  the last Check said. */
-export function ProblemsTab({ problems, checked, onGo }: { problems: Problem[]; checked: string; onGo: (p: Problem) => void }) {
+ *  the last Check said. `pending`: the text is still compiled or checked, so none found yet is
+ *  not none. */
+export function ProblemsTab({ problems, pending = false, checked, failed = "", onGo }: { problems: Problem[]; pending?: boolean; checked: string; /** Why they could not be worked out: said in their place. */ failed?: string; onGo: (p: Problem) => void }) {
   return (
     <div className="hl-problems">
       {checked && (
@@ -151,7 +164,15 @@ export function ProblemsTab({ problems, checked, onGo }: { problems: Problem[]; 
           {checked}
         </div>
       )}
-      {problems.length === 0 ? (
+      {problems.length === 0 && pending ? (
+        <p className="hl-bottom__none" role="status">
+          {WORDS.checkingProblems}
+        </p>
+      ) : problems.length === 0 && failed ? (
+        <p className="hl-bottom__none" role="alert">
+          {failed}
+        </p>
+      ) : problems.length === 0 ? (
         <p className="hl-bottom__none">No problems: the text reads as `holon check` would have it.</p>
       ) : (
         <ul className="hl-problems__list" aria-label="problems">
@@ -185,6 +206,7 @@ export function ReplayDraft({
   deployed,
   unit,
   why = "",
+  onAgain,
   shown,
   replay,
   navigate,
@@ -196,6 +218,9 @@ export function ReplayDraft({
   unit: string | null;
   /** Why it doesn't make one. */
   why?: string;
+  /** Asks again what the canvas declares, where `why` says it got no answer in time and offers
+   *  Try again (canvasFacts.ts); absent elsewhere. */
+  onAgain?: () => void;
   /** Whether the tab is shown: it replays only then. */
   shown: boolean;
   replay: (slug: string, unit: string) => Promise<Replayed>;
@@ -231,7 +256,20 @@ export function ReplayDraft({
   }, [shown, ask, replay, slug, unit]);
 
   if (!deployed || !slug) return <p className="hl-bottom__none">No runs to replay yet: deploy it first, or try a request.</p>;
-  if (!unit) return <p className="hl-bottom__none">It can't be replayed as it is: {why || "it doesn't make a version yet"}.</p>;
+  if (!unit)
+    return (
+      <p className="hl-bottom__none">
+        It can't be replayed as it is: {why || "it doesn't make a version yet"}.
+        {onAgain && (
+          <>
+            {" "}
+            <button className="hl-bottom__button" onClick={onAgain}>
+              {WORDS.again}
+            </button>
+          </>
+        )}
+      </p>
+    );
   const runLink = (seq: number) => {
     const to: Route = { kind: "run", slug, seq };
     return navigate ? (

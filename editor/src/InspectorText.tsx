@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { inspectAt, type FlowGraph, type GraphRow, type Inspected } from "./holonText";
+import { BACKGROUND, requestInspected, when } from "./compiler";
 import { IMPORT_WORD, importsOf, textCase, through, type Imported, type PickedRow } from "./inspectText";
 import type { RowMay } from "./canvasLevel";
 import { KIND_WORD, rowKey } from "./StatementGraph";
@@ -303,7 +304,21 @@ export function InspectorText({
   onManual?: () => void;
   onSample?: (name: string) => void;
 }) {
-  const said = useMemo(() => (text !== null && caret !== null ? inspectAt(text, caret) : null), [text, caret]);
+  // What the name at the cursor is, asked off the page's thread (compiler.ts); without workers,
+  // here and now, as it was.
+  const saidHere = useMemo(() => (!BACKGROUND && text !== null && caret !== null ? inspectAt(text, caret) : null), [text, caret]);
+  const [saidFor, setSaidFor] = useState<{ text: string; caret: number; said: Inspected | null } | null>(null);
+  useEffect(() => {
+    if (!BACKGROUND || text === null || caret === null) return;
+    const h = requestInspected(text, caret);
+    let on = true;
+    when(h, (s) => on && setSaidFor({ text, caret, said: s as Inspected | null }));
+    return () => {
+      on = false;
+      h.release();
+    };
+  }, [text, caret]);
+  const said = !BACKGROUND ? saidHere : text !== null && caret !== null && saidFor?.text === text && saidFor.caret === caret ? saidFor.said : null;
   const at = useMemo(() => (text !== null && caret !== null ? textCase(text, caret, graph, said, picked) : null), [text, caret, graph, said, picked]);
   const bands = graph?.bands ?? [];
   const routes = bands.some((b) => ROUTE.test(b.title));

@@ -12,6 +12,8 @@ import { useCallback, useRef, type MutableRefObject } from "react";
 import type { Edge, Viewport } from "@xyflow/react";
 import { restoreDocument } from "./docUnits";
 import { blankTab, settingsOf, type FlowMeta, type Mode, type TabState } from "./tabs";
+import { CompilerFailed } from "./compiler";
+import { takenDocument } from "./keptFlow";
 import { getDeployedDocument, getFlow, getRun, type DeploymentEntry, type FlowDocument } from "./server";
 import { newHistory, snapshotOf, type Snapshot } from "./useCanvasHistory";
 import type { History } from "./history";
@@ -83,7 +85,7 @@ export function useModeSwitch({
       const still = ask();
       let doc: FlowDocument;
       try {
-        doc = await getDeployedDocument(slug);
+        doc = await getDeployedDocument(slug, undefined, {}, "steps");
       } catch (e) {
         if (still()) setError(e instanceof Error ? e.message : String(e));
         return;
@@ -144,19 +146,30 @@ export function useModeSwitch({
       return;
     }
     // What is deployed now, not an earlier version a run may be shown on.
-    const doc = await getDeployedDocument(viewing).catch(() => viewDoc.current);
+    // To be edited, so from a text that is taken: the canvas in view was drawn from its steps.
+    // The editor's compiler failing says nothing of what is saved or deployed: it is said, and
+    // the tab stays in view mode (never opened from the deployed version in place of a saved
+    // draft that could not be read).
     let t: TabState | null = null;
-    if (flowName) {
-      try {
-        const rec = await getFlow(flowName);
-        t = tabFromDocument(flowName, rec.document, true, rec.saved_at_epoch_seconds);
-      } catch {
-        // not saved: start from what is deployed
+    try {
+      const doc = await getDeployedDocument(viewing).catch(() => takenDocument(viewDoc.current));
+      if (flowName) {
+        try {
+          const rec = await getFlow(flowName);
+          t = tabFromDocument(flowName, rec.document, true, rec.saved_at_epoch_seconds);
+        } catch (e) {
+          if (e instanceof CompilerFailed) throw e;
+          // not saved: start from what is deployed
+        }
       }
+      if (!t && doc) t = tabFromDocument(flowName, doc, false);
+    } catch (e) {
+      if (!(e instanceof CompilerFailed)) throw e;
+      if (still()) setError(e.message);
+      return;
     }
-    if (!t && doc) t = tabFromDocument(flowName, doc, false);
     if (t && still()) showTab(activeId, t);
-  }, [ask, viewing, flowName, beforeView, viewDoc, history, restoring, setNodes, setEdges, setViewport, bump, tabFromDocument, showTab, activeId, setViewing, setViewTrace, setInspectNode, setSelectedRun, setStep]);
+  }, [ask, viewing, flowName, beforeView, viewDoc, history, restoring, setNodes, setEdges, setViewport, bump, tabFromDocument, showTab, activeId, setViewing, setViewTrace, setInspectNode, setSelectedRun, setStep, setError]);
 
   const onMode = useCallback(
     (m: Mode) => {

@@ -77,7 +77,7 @@ export function useViewMode(input: ViewModeInput) {
   useEffect(() => {
     if (!viewing || !runUnit || runUnit === viewUnit) return;
     let stale = false;
-    getDeployedDocument(viewing, runUnit)
+    getDeployedDocument(viewing, runUnit, {}, "steps")
       .then((doc) => {
         if (stale) return;
         // A unit that won't decode stays unresolvable, as on Open.

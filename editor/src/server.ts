@@ -17,7 +17,8 @@ import type { WValue, ModuleEntry } from "./holon";
 import type { EndpointDraft } from "./endpoint";
 import type { NodeTiming, SkippedNote } from "./replay";
 import type { SettingChange, Touch } from "./touches";
-import { keptDocument, savedDocument, type KeptFlow, type Layout } from "./keptFlow";
+import { keptDocumentLater, savedDocumentLater, type KeptFlow, type Layout } from "./keptFlow";
+import type { Asked, Held } from "./compiler";
 
 /** The server: VITE_HOLON_SERVER when set; else, built (`npm run build`), the server it is served
  *  from (holon-server serves the editor itself, editor.rs), and in development the local one. */
@@ -1110,7 +1111,7 @@ export const listProposals = async () => (await asJson<{ proposals: Proposal[] }
  *  compiles here to other code than proposed throws, saying so (R79: it isn't what was proposed). */
 export const getProposal = async (id: number) => {
   const p = await asJson<Proposal>(await api(`${BASE}/proposals/${id}`));
-  return p.text === undefined ? p : { ...p, document: keptDocument(p.text, p.layout, p.unit) };
+  return p.text === undefined ? p : { ...p, document: await keptDocumentLater(p.text, p.layout, p.unit) };
 };
 /** Decline a waiting proposal, with a reason its author reads. */
 export const declineProposal = async (id: number, reason: string) => asJson<Proposal>(await post(`${BASE}/proposals/${id}/decline`, { reason }));
@@ -1664,10 +1665,12 @@ export async function getDeployedText(slug: string, unit?: string): Promise<Kept
 }
 
 /** The canvas a deployment runs, or version `unit`'s: its kept text compiled here, with its
- *  layout (keptFlow.ts); throws when it compiles here to other code than runs. */
-export async function getDeployedDocument(slug: string, unit?: string): Promise<FlowDocument> {
+ *  layout (keptFlow.ts); throws when it compiles here to other code than runs. `held`: a canvas
+ *  that is only read asks for `steps` (drawn before the text's check here has ended; it is held
+ *  to the unit the server runs); anything else gets it once the text is taken. */
+export async function getDeployedDocument(slug: string, unit?: string, asked: Asked = {}, held: Held = "checked"): Promise<FlowDocument> {
   const kept = await getDeployedText(slug, unit);
-  return keptDocument(kept.text, kept.layout, kept.unit);
+  return keptDocumentLater(kept.text, kept.layout, kept.unit, { flow: slug, label: `compile ${slug}`, ...asked }, held);
 }
 
 /** One version a deployment was deployed with (`GET /deployments/<slug>/versions`). */
@@ -2048,7 +2051,7 @@ export async function listFlows(): Promise<FlowListEntry[]> {
 export async function getFlow(name: string): Promise<FlowRecord> {
   const res = await api(`${BASE}/flows/${encodeURIComponent(name)}`);
   const rec = await asJson<Omit<FlowRecord, "document">>(res);
-  return { ...rec, document: savedDocument(rec.text, rec.layout) };
+  return { ...rec, document: await savedDocumentLater(rec.text, rec.layout, { flow: name, label: `compile ${name}` }) };
 }
 
 /** `DELETE /flows/<name>` — remove a saved flow. Throws (404) if it was never there. */

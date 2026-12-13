@@ -7,7 +7,24 @@ import { History } from "./history";
 
 export type Snapshot = { nodes: PrimitiveNodeType[]; edges: Edge[] };
 
-export const newHistory = (s: Snapshot) => new History<Snapshot>(s, (a, b) => JSON.stringify(a) === JSON.stringify(b));
+// Two snapshots are the same when they would be written the same. A snapshot's nodes are fresh
+// copies each time, but an untouched node's fields (its data, its position) are the same objects
+// as before, so the fields are compared as they are first and written out only where they
+// differ: a canvas of 23,469 nodes was written out whole, twice, after every change.
+const sameItem = (a: object, b: object): boolean => {
+  if (a === b) return true;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  if (keys.length !== Object.keys(y).length) return JSON.stringify(a) === JSON.stringify(b);
+  for (const k of keys) if (!Object.is(x[k], y[k]) && JSON.stringify(x[k]) !== JSON.stringify(y[k])) return false;
+  for (let i = 0; i < keys.length; i++) if (!(keys[i] in y)) return JSON.stringify(a) === JSON.stringify(b);
+  return true;
+};
+const sameItems = (a: object[], b: object[]): boolean => a.length === b.length && a.every((x, i) => sameItem(x, b[i]));
+export const sameSnapshot = (a: Snapshot, b: Snapshot): boolean => a === b || (sameItems(a.nodes, b.nodes) && sameItems(a.edges, b.edges));
+
+export const newHistory = (s: Snapshot) => new History<Snapshot>(s, sameSnapshot);
 
 // Selection and drag flags are normalized out of snapshots — undoing a *selection* would be
 // noise, and restoring a node mid-"dragging" would wedge it to the cursor — and so are the sizes

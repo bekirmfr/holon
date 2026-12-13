@@ -46,7 +46,7 @@ function useRun(slug: string, seq: number) {
         setRun(found);
         setHead(h);
         setBeside({ before, after });
-        if (found?.unit) getDeployedDocument(slug, found.unit).then((d) => !stale && setDoc(d), () => undefined);
+        if (found?.unit) getDeployedDocument(slug, found.unit, {}, "steps").then((d) => !stale && setDoc(d), () => undefined);
       })
       .catch((e: unknown) => {
         if (stale) return;

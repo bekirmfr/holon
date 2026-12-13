@@ -5,6 +5,9 @@
 // so it opens again where it was left. A row of the statement graph stands for nodes: opening it
 // frames them on the Nodes level, and what they may do is what its row may.
 
+import { compiledParts } from "./holonText";
+import type { Compiled } from "./compiler";
+import { restoreUnits } from "./docUnits";
 import type { Edge } from "@xyflow/react";
 import { describeItem, manifestItems, type Evaluator } from "./holon";
 import { compileHolon, type FlowGraph, type GraphRow } from "./holonText";
@@ -67,20 +70,58 @@ export function lineAt(text: string, offset: number): number {
   return line;
 }
 
+/** {@link lineAt} for many offsets of one text: where its lines start is read once, and each
+ *  offset found among them. (Asked per node, lineAt read a large flow's text from its start
+ *  each time: with the search of every node per part below, minutes for 23,000 nodes.) */
+export function linesOf(text: string): (offset: number) => number {
+  const starts = [0];
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+  return (offset) => {
+    // The last line starting at or before the offset: a line break belongs to the line it ends.
+    const at = Math.min(offset, text.length);
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+}
+
 /** A text compiled, to tell which nodes its rows stand for: its document, and each node's name in
  *  the text (else its id) and the line it is written on. Null when it doesn't compile. */
 export type RowsCompiled = { nodes: PrimitiveNodeType[]; edges: Edge[]; nameOf: (id: string) => string; lineOf: (id: string) => number | null };
 
+/** {@link compileRows} from the text's one compile (compiler.ts), had off the page's thread. */
+export function rowsFromCompiled(text: string, c: Compiled, ev: Evaluator): RowsCompiled | null {
+  if (!c.ok) return null;
+  restoreUnits(c.doc, ev);
+  const { names, spans } = compiledParts(c);
+  const lines = linesOf(text);
+  return {
+    nodes: c.doc.nodes as PrimitiveNodeType[],
+    edges: c.doc.edges as Edge[],
+    nameOf: (id) => names.get(id) ?? id,
+    lineOf: (id) => {
+      const s = spans.get(id);
+      return s ? lines(s.from) : null;
+    },
+  };
+}
+
 export function compileRows(text: string, ev: Evaluator): RowsCompiled | null {
   try {
     const c = compileHolon(text, ev);
+    const lines = linesOf(text);
     return {
       nodes: c.doc.nodes as PrimitiveNodeType[],
       edges: c.doc.edges as Edge[],
       nameOf: (id) => c.names.get(id) ?? id,
       lineOf: (id) => {
         const s = c.spans.get(id);
-        return s ? lineAt(text, s.from) : null;
+        return s ? lines(s.from) : null;
       },
     };
   } catch {
@@ -88,12 +129,31 @@ export function compileRows(text: string, ev: Evaluator): RowsCompiled | null {
   }
 }
 
+/** The nodes of a compiled text by their name in it, in the text's order: read once per compile,
+ *  not once per part of each row. */
+const namedOf = new WeakMap<RowsCompiled, Map<string, string[]>>();
+function namedIn(compiled: RowsCompiled): Map<string, string[]> {
+  let m = namedOf.get(compiled);
+  if (!m) {
+    m = new Map();
+    for (const n of compiled.nodes) {
+      const name = compiled.nameOf(n.id);
+      const had = m.get(name);
+      if (had) had.push(n.id);
+      else m.set(name, [n.id]);
+    }
+    namedOf.set(compiled, m);
+  }
+  return m;
+}
+
 /** The nodes of the compiled text a row stands for, by id: each of its parts by name, the one
  *  written on the row's lines where several have it (each route's `req`). */
 export function rowNodes(row: GraphRow, compiled: RowsCompiled): string[] {
   const ids: string[] = [];
+  const byName = namedIn(compiled);
   for (const part of row.parts) {
-    const named = compiled.nodes.filter((n) => compiled.nameOf(n.id) === part.name).map((n) => n.id);
+    const named = byName.get(part.name) ?? [];
     const here = named.filter((id) => {
       const l = compiled.lineOf(id);
       return l !== null && row.line <= l && l <= row.last;

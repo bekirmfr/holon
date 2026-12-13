@@ -21,7 +21,7 @@ import type { Browser, Locator } from "@playwright/test";
 import { givesOf, type Tagged } from "../src/access";
 import type { Principal, RoleEntry } from "../src/server";
 import { ADMIN, expect, HOLON, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, peopleTab } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, peopleTab, replaceText } from "./helpers";
 
 /** A call to the control plane as whoever `token` signs in. */
 const control = (token: string, path: string, data?: unknown, method?: string) =>
@@ -318,9 +318,7 @@ test("someone who may deploy a flow but not approve what it asks proposes it fro
     await gotoPage(asPia, "new");
     const canvas = asPia.locator(".hl-canvas");
     await canvas.getByRole("button", { name: "text off" }).click();
-    await asPia.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-    await asPia.keyboard.press("Control+A");
-    await asPia.keyboard.insertText(text("\nexport const ping = action(async () => await example.get(\"/\"))\n"));
+    await replaceText(asPia.getByRole("region", { name: "Text" }).locator(".cm-content"), text("\nexport const ping = action(async () => await example.get(\"/\"))\n"));
     // Compiled: the tools panel lists its new action.
     await expect(asPia.locator('[aria-label="action ping"]')).toBeVisible({ timeout: 15_000 });
     const deployButton = canvas.getByRole("button", { name: /^deploy/ });
@@ -366,9 +364,7 @@ test("a flow whose approval no one here can decide says so, and deploying it ask
     const canvas = page.locator(".hl-canvas");
     await canvas.getByRole("button", { name: "text off" }).click();
     const typed = page.getByRole("region", { name: "Text" }).locator(".cm-content");
-    await typed.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text(`{ role: "${first}" }`));
+    await replaceText(typed, text(`{ role: "${first}" }`));
     await expect(page.locator('[aria-label="action ask"]')).toBeVisible({ timeout: 15_000 });
 
     // The consent shows its approval's row, not ready, saying why; approving it asks again,
@@ -397,9 +393,7 @@ test("a flow whose approval no one here can decide says so, and deploying it ask
 
     // A version saved with a second step no one holds either: its review puts the approval first,
     // under what can't be decided here, and approving it asks again.
-    await typed.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text(`{ role: "${first}" }, { role: "${second}" }`));
+    await replaceText(typed, text(`{ role: "${first}" }, { role: "${second}" }`));
     // Compiled: what it may do names the second step (in the bottom pane, closed).
     await expect(page.getByText(`wait for approval "ok" by a person holding ${first}, then a person holding ${second}, and continue later`, { exact: true }).first()).toBeAttached({ timeout: 15_000 });
     // Saved a second after the deploy at least: both are kept in seconds, and a version saved in
@@ -445,9 +439,7 @@ test("a step whoever started the run may take says so in words, and with its one
     const canvas = page.locator(".hl-canvas");
     await canvas.getByRole("button", { name: "text off" }).click();
     const typed = page.getByRole("region", { name: "Text" }).locator(".cm-content");
-    await typed.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text(`{ role: "${role}" }`));
+    await replaceText(typed, text(`{ role: "${role}" }`));
     await expect(page.locator('[aria-label="action ask"]')).toBeVisible({ timeout: 15_000 });
 
     // Without `starter`, a run the admin starts can't be decided, and the consent says so; the runs
@@ -465,9 +457,7 @@ test("a step whoever started the run may take says so in words, and with its one
     // A version whose step says `starter: true`: a different permission, so its review shows the
     // row changed, in words; ready now, as the admin may take the step of a run they start, it
     // deploys without asking again.
-    await typed.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text(`{ role: "${role}", starter: true }`));
+    await replaceText(typed, text(`{ role: "${role}", starter: true }`));
     // Compiled: what it may do says so (in the bottom pane, closed).
     await expect(page.getByText(`wait for approval "ok" by a person holding ${role}, who may be whoever started the run, or acting for them, and continue later`, { exact: true }).first()).toBeAttached({ timeout: 15_000 });
     // Saved a second after the deploy at least (both are kept in seconds).

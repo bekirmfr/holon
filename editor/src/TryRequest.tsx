@@ -7,7 +7,8 @@
 // send it. Deploying is the bar's, for the whole flow.
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { buildPreimage, type Evaluator, type WUnit, type WValue } from "./holon";
+import { heldUnit } from "./canvasUnits";
+import { buildPreimage, type Evaluator, type WValue } from "./holon";
 import {
   matchRoute,
   METHODS,
@@ -22,6 +23,7 @@ import { feedStates, queueStates, sendRequest, ServerError, tickNow, tickSaid, t
 import { gateOf, type Answer } from "./can";
 import type { ActionDraft, ClockDraft, FeedDraft, FileDraft, MailDraft, QueueDraft, SocketDraft } from "./canvasOps";
 import { ActionRows } from "./ActionRows";
+import { WORDS } from "./compilingWords";
 import { useCovered } from "./covered";
 
 const field: CSSProperties = {
@@ -43,8 +45,10 @@ type TesterResult = ({ from: "local" | "live" } & HttpResponse) | { error: strin
 
 /** Answer `req` in the browser, as the deployed server would: route it across the draft's
  *  endpoints, evaluate the matched one, and write the response the way data.rs does. State reads
- *  see nothing stored, since no state lives in the browser. */
-function answerLocally(ev: Evaluator, endpoints: EndpointDraft[], req: TesterRequest): TesterResult {
+ *  see nothing stored, since no state lives in the browser.
+ *  A handler's unit is read through canvasUnits.ts's heldUnit: a large canvas's are worked out
+ *  off the page and come with its facts. */
+export function answerLocally(ev: Evaluator, endpoints: EndpointDraft[], req: TesterRequest): TesterResult {
   const headers = parseHeaders(req.headers);
   if (typeof headers === "string") return { error: headers };
   const json = (status: number, error: string, extra: [string, string][] = []): TesterResult => ({
@@ -64,7 +68,7 @@ function answerLocally(ev: Evaluator, endpoints: EndpointDraft[], req: TesterReq
   if (!request) return { error: `"${req.url}" doesn't match ${e.path}` };
   let outputs: (WValue | null)[];
   try {
-    outputs = ev.eval(buildPreimage(ev.get_unit(e.hash) as WUnit), [request]) as (WValue | null)[];
+    outputs = ev.eval(buildPreimage(heldUnit(ev, e.hash)), [request]) as (WValue | null)[];
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -118,6 +122,9 @@ type TryRequestProps = {
   tickSlug?: string;
   /** Why a request node's group couldn't become a route. */
   errors: string[];
+  /** Asks again what the canvas declares, where `errors` says it got no answer in time and
+   *  offers Try again (canvasFacts.ts); absent elsewhere. */
+  onAgain?: () => void;
   /** The flow's server deployment, for "send live"; empty when it isn't deployed. */
   liveSlug: string;
   /** Whether whoever is signed in may call the deployment (`run.call`: its actions, send live),
@@ -143,6 +150,7 @@ export function TryRequest({
   websockets = [],
   actions = [],
   errors,
+  onAgain,
   liveSlug,
   tickSlug = "",
   mayCall = true,
@@ -320,6 +328,13 @@ export function TryRequest({
             {e}
           </div>
         ))}
+        {onAgain && (
+          <div>
+            <button style={btn} onClick={onAgain}>
+              {WORDS.again}
+            </button>
+          </div>
+        )}
       </div>
       {/* ── request tester ── */}
       <div className="hl-try__request" role="group" aria-label="request">

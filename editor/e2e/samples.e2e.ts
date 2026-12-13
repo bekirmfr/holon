@@ -13,7 +13,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { SAVED_NOT_PLACED } from "../src/savedNotPlaced";
 import { dropWhole, expect, FOLDERS, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SAMPLES_RS, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified, expectSaved, notices } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified, expectSaved, notices, replaceText, fitCanvas } from "./helpers";
 
 const LEDGER_WATCH = "Ledger watch (a Postgres channel as a feed)";
 
@@ -40,9 +40,8 @@ test("shared-key reads the server's secret, which may go only where an admin sai
   // The text changed to send it elsewhere: the deploy is refused, saying why.
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).dispatchEvent("click");
   const text = readFileSync(new URL("../../crates/holon-author/samples/shared-key.holon.ts", import.meta.url), "utf8");
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(text.replace('"host:httpbin.dev"', '"host:postman-echo.com"').replace('"/bearer"', '"/get"'));
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace('"host:httpbin.dev"', '"host:postman-echo.com"').replace('"/bearer"', '"/get"'));
+  await fitCanvas(page);
   await expect(page.locator(".hl-node__secret").filter({ hasText: "postman-echo.com" })).toHaveCount(1);
   await page.locator(".hl-canvas").getByRole("button", { name: /^(deploy|update)/ }).dispatchEvent("click");
   await expect(page.getByText(`the server's secret "ops_api_key" may go only to https://httpbin.dev, and this flow sends it to https://postman-echo.com`)).toBeVisible();
@@ -63,9 +62,7 @@ test("a sample deployed as it is keeps its text and the names it binds", async (
   const port = 8115 + SAMPLE_SHIFT;
   const text = readFileSync(new URL("../../crates/holon-author/samples/cache-aside.holon.ts", import.meta.url), "utf8");
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).dispatchEvent("click");
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(text.replace("port: 8115", `port: ${port}`));
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace("port: 8115", `port: ${port}`));
   await settingsSayPort(page, String(port));
   expect(await deploy(page, 0)).toBe(port);
   // Kept as the text typed, comments and names and all: what a run explains by, compiled again.
@@ -85,9 +82,7 @@ test("a flow nothing would start can't deploy; given an action, it deploys and r
   await expect(canvas.getByRole("button", { name: /^deploy/ })).toBeDisabled();
   // Written as an action, which a person runs by hand, it starts.
   await canvas.getByRole("button", { name: "text off" }).click();
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText('import { action, flow } from "holon"\n\nflow("by-hand")\n\nexport const run = action(() => 1 + 2)\n');
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), 'import { action, flow } from "holon"\n\nflow("by-hand")\n\nexport const run = action(() => 1 + 2)\n');
   await expect(canvas.getByText("nothing would start a run", { exact: true })).toHaveCount(0, { timeout: 15_000 });
   // Deployed under a name of its own (asked, as for any new flow), its action answers. With the
   // text open the canvas's toolbar runs under the text pane at 1280px: pressed as a button, not at
@@ -133,9 +128,7 @@ test("Replay the draft on a deployed sample: its newest runs, run again on the t
   // Changed in the text, not deployed: the draft answers "Hi", where the runs were answered "Hello".
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).dispatchEvent("click");
   const text = readFileSync(new URL("../../crates/holon-author/samples/hello-api.holon.ts", import.meta.url), "utf8");
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(text.replace("`Hello, ", "`Hi, ").replace("port: 8101", `port: ${port}`));
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace("`Hello, ", "`Hi, ").replace("port: 8101", `port: ${port}`));
   const bottom = page.getByRole("region", { name: "bottom" });
   await bottom.getByRole("tab", { name: "Replay the draft" }).click();
   const replay = bottom.getByRole("tabpanel", { name: "Replay the draft" });
@@ -146,9 +139,7 @@ test("Replay the draft on a deployed sample: its newest runs, run again on the t
   // A run's number goes to it in view mode.
   await expect(rows.first().getByRole("link")).toHaveText(/^#\d+$/);
   // Back as deployed, every run is the same again.
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(text.replace("port: 8101", `port: ${port}`));
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace("port: 8101", `port: ${port}`));
   await expect(replay.getByLabel("replay summary")).toHaveText(/^(\d+) replayed · \1 same$/, { timeout: WAITS.replay });
 });
 
@@ -239,6 +230,7 @@ test("a run that answered but held a write says, in view mode, what it didn't ma
 test("a holon expands into a canvas of its own, and ungroups in place", async ({ page }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
+  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
@@ -259,6 +251,7 @@ test("a holon expands into a canvas of its own, and ungroups in place", async ({
 test("an edited holon applies as a new version of itself, and the flow runs it", async ({ page, request }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
+  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
@@ -288,6 +281,7 @@ test("an edited holon applies as a new version of itself, and the flow runs it",
 test("a port added inside a holon takes its first wire's type, and the flow's node gains it", async ({ page }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
+  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
@@ -430,9 +424,7 @@ test("a flow as text: exported as .holon.ts, checked by the command line, import
   await newFlow(page);
   const canvas = page.locator(".hl-canvas");
   await canvas.getByRole("button", { name: "text off" }).click();
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(`import { action, flow } from "holon"\n\nflow("${name}")\n\nexport const shout = action((input) => input.toUpperCase())\n`);
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), `import { action, flow } from "holon"\n\nflow("${name}")\n\nexport const shout = action((input) => input.toUpperCase())\n`);
   await expect(page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" })).toHaveCount(1, { timeout: 15_000 });
   await canvas.getByRole("button", { name: "save", exact: true }).dispatchEvent("click");
   await page.locator('[aria-modal="true"] input').fill(name);
@@ -587,9 +579,7 @@ test("price-rollback: an earlier version's code restored from its page's history
   // Another version: its fee changed in the text, on the same port.
   const text = readFileSync(new URL("../../crates/holon-author/samples/price-rollback.holon.ts", import.meta.url), "utf8");
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
-  await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(text.replace("port: 8160", `port: ${port}`).replace("const fee = 0.5", "const fee = 5"));
+  await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace("port: 8160", `port: ${port}`).replace("const fee = 0.5", "const fee = 5"));
   // Compiled: the canvas is no longer what is deployed. (Its port already was: Settings saying so
   // doesn't show the new text has landed.)
   await expect(page.locator(".hl-canvas").getByTitle("the canvas has changed since it was deployed")).toBeVisible({ timeout: 15_000 });
@@ -678,9 +668,7 @@ test("price-rules: a new version is replayed on its recent runs before it goes l
   // A bigger discount, in the text: before it goes live, the deploy replays it on those runs.
   const text = readFileSync(new URL("../../crates/holon-author/samples/price-rules.holon.ts", import.meta.url), "utf8").replace("port: 8185", `port: ${port}`);
   const typed = async (discount: string) => {
-    await page.getByRole("region", { name: "Text" }).locator(".cm-content").click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text.replace("total * 0.9", `total * ${discount}`));
+    await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace("total * 0.9", `total * ${discount}`));
     await expect(page.locator(".hl-canvas").getByTitle("the canvas has changed since it was deployed")).toBeVisible({ timeout: 15_000 });
     await settingsSayPort(page, String(port));
   };
@@ -816,9 +804,7 @@ data: ${JSON.stringify(data)}
     const text = readFileSync(new URL("../../crates/holon-author/samples/chat-proxy.holon.ts", import.meta.url), "utf8");
     await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
     const editor = page.getByRole("region", { name: "Text" }).locator(".cm-content");
-    await editor.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text.replaceAll('"host:api.anthropic.com"', `"host:${host}"`).replace("port: 8127", `port: ${8127 + SAMPLE_SHIFT}`));
+    await replaceText(editor, text.replaceAll('"host:api.anthropic.com"', `"host:${host}"`).replace("port: 8127", `port: ${8127 + SAMPLE_SHIFT}`));
     await settingsSayPort(page, String(8127 + SAMPLE_SHIFT));
     const port = await deploy(page, 0, async (settings) => {
       await settings.getByTitle("comma-separated host[:port]").fill(host);
@@ -911,9 +897,7 @@ test("gemini-chat forwards Gemini's streamed answer as it arrives, and says so w
     const text = readFileSync(new URL("../../crates/holon-author/samples/gemini-chat.holon.ts", import.meta.url), "utf8");
     await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
     const editor = page.getByRole("region", { name: "Text" }).locator(".cm-content");
-    await editor.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.insertText(text.replaceAll('"host:generativelanguage.googleapis.com"', `"host:${host}"`).replace("port: 8128", `port: ${8128 + SAMPLE_SHIFT}`));
+    await replaceText(editor, text.replaceAll('"host:generativelanguage.googleapis.com"', `"host:${host}"`).replace("port: 8128", `port: ${8128 + SAMPLE_SHIFT}`));
     await settingsSayPort(page, String(8128 + SAMPLE_SHIFT));
     const port = await deploy(page, 0, async (settings) => {
       await settings.getByTitle("comma-separated host[:port]").fill(host);
@@ -1089,9 +1073,7 @@ test("rolling-log keeps only its newest 5 runs, as its deploy settings ask, whil
   const text = page.getByRole("region", { name: "Text" }).locator(".cm-content");
   await expect(text).toContainText("keep: { runs: 5, days: 1 }");
   const source = readFileSync(new URL("../../crates/holon-author/samples/rolling-log.holon.ts", import.meta.url), "utf8");
-  await text.click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(source.replace("keep: { runs: 5, days: 1 }", "keep: { runs: 7, days: 1 }"));
+  await replaceText(text, source.replace("keep: { runs: 5, days: 1 }", "keep: { runs: 7, days: 1 }"));
   await expect(runs).toHaveValue("7", { timeout: 15_000 });
   await runs.fill("5");
   // Written again from the canvas.

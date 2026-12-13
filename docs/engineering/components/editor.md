@@ -70,8 +70,8 @@ the two relate. The language and compiler it calls are [holon-author](holon-auth
 
 - the catalog (`primitive_catalog`, `primitive_docs`), the wire check (`compatible`), hashing
   (`build_preimage`), and an `Evaluator` that holds units and evaluates, groups, freezes, derives
-  servers (`derive_server`, `flow_unit`), says capabilities and prints text (`print_holon`,
-  `print_holon_lines`);
+  servers (`derive_server`, `flow_unit`), says capabilities and prints text (`print_holon`:
+  the text, with each top-level node's line when asked, or the printer's refusal);
 - the routes (`derive.ts` → `find_routes`, `canvas_components`) and templates (`templates.ts`);
 - the language (`holonText.ts` → `compile_holon`, `holon_mistakes`, `holon_hover`,
   `holon_complete`, `holon_format`, `holon_highlight`), positions crossing as UTF-16 offsets,

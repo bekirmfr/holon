@@ -1,19 +1,13 @@
 // The flow's text beside its canvas (TextPane.tsx, useTextPane.ts; docs/L4s/text-pane-L4.md),
-// in the real editor: a mistake is marked while the canvas keeps the last version that compiled,
+// in the real editor: a mistake is marked while the canvas keeps the last working version,
 // a fix drives the canvas and leaves the nodes it didn't touch where they were, a node selected on
 // the canvas marks its line, completion offers a request's parts, Format writes what `holon fmt`
 // does, and a save keeps the text as typed, comments and all.
 
 import type { Locator, Page } from "@playwright/test";
 import { expect, SERVER, test } from "./fixtures";
-import { deploy, nodesLevel, openSample } from "./helpers";
-
-/** Replace the whole text, as typing it would. */
-async function typeText(editor: Locator, page: Page, text: string) {
-  await editor.click();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.insertText(text);
-}
+import { deploy, nodesLevel, openSample, replaceText, fitCanvas } from "./helpers";
+import { WORDS } from "../src/compilingWords";
 
 const nodeNamed = (page: Page, name: string) => page.locator(`.react-flow__node[data-id^="${name}-"]`);
 
@@ -32,10 +26,13 @@ test("a wide window opens a flow with its text beside the canvas", async ({ page
 });
 
 test("the flow's text drives its canvas, and the canvas its text", async ({ page, request, adminToken }) => {
+  // A window wide enough for the whole flow to be in view beside the text (the canvas draws only
+  // the nodes in view, and the tests' 1280 leaves it too little room even zoomed out); from
+  // 1600px wide the text opens beside the canvas (docs/L4s/text-graph-link-L4.md).
+  await page.setViewportSize({ width: 2400, height: 1400 });
   await openSample(page, "Hello API");
   await nodesLevel(page);
-  // Below 1600px wide (the tests' 1280) the text opens on asking (docs/L4s/text-graph-link-L4.md).
-  await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
+  await fitCanvas(page);
   const pane = page.getByRole("region", { name: "Text" });
   const editor = pane.locator(".cm-content");
   await expect(editor).toContainText('flow("hello-api", { port: 8101 })');
@@ -44,20 +41,20 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   const before = await nodes.count();
   const requestAt = await nodeNamed(page, "request").getAttribute("style");
 
-  // A mistake: marked where `holon check` says, and the canvas keeps the last version that compiled.
-  await typeText(editor, page, 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n');
+  // A mistake: marked where `holon check` says, and the canvas keeps the last working version (the pane says so).
+  await replaceText(editor, 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n');
   await expect(pane.getByRole("status")).toContainText('unknown name "nope"');
-  await expect(pane.getByRole("status")).toContainText("the last version that compiled");
+  await expect(pane.getByRole("status")).toContainText(WORDS.refused);
   await expect(pane.locator(".cm-lintRange-error")).toHaveText("nope");
   await expect(nodes).toHaveCount(before);
 
   // Fixed, with one call more and a comment: the canvas follows, the request where it was.
-  await typeText(
+  await replaceText(
     editor,
-    page,
     '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
   );
   await expect(pane.getByRole("status")).toHaveCount(0);
+  await fitCanvas(page);
   await expect(nodeNamed(page, "uppercase")).toHaveCount(1);
   await expect(nodes).toHaveCount(before + 1);
   expect(await nodeNamed(page, "request").getAttribute("style")).toBe(requestAt);
@@ -79,9 +76,8 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   await page.keyboard.press("Escape");
 
   // Format: as `holon fmt` writes it (the half-typed line is a mistake, so first take it out).
-  await typeText(
+  await replaceText(
     editor,
-    page,
     "// says hello, loudly\nimport { flow, route, uppercase } from 'holon'\n\nflow(  'hello-api', { port: 8101 });\n\nroute.get(\"/hello/:name\", (req) => {\n      return uppercase(`Hello, ${req.params.name}`);\n})\n",
   );
   await page.locator(".hl-canvas").getByRole("button", { name: "format", exact: true }).dispatchEvent("click");
@@ -136,9 +132,8 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
 
   // A canvas change a text can say writes the text again: the comment goes, and says so; undo
   // brings it back. Here the route logs a line, so without its answer it still answers (204).
-  await typeText(
+  await replaceText(
     editor,
-    page,
     '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  console.log("asked")\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
   );
   await expect(pane.getByRole("status")).toHaveCount(0);
@@ -166,9 +161,8 @@ test("the It may strip says what an edit adds to what the flow may do; Problems,
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
   const pane = page.getByRole("region", { name: "Text" });
   const editor = pane.locator(".cm-content");
-  await typeText(
+  await replaceText(
     editor,
-    page,
     'import { flow, route } from "holon"\nimport seen from "collection:seen"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  seen[req.params.name] = true\n  return `Hello, ${req.params.name}`\n})\n',
   );
   await expect(may.locator(".hl-may__chip--new")).not.toHaveCount(0);
@@ -185,7 +179,7 @@ test("the It may strip says what an edit adds to what the flow may do; Problems,
 
   // A mistake is listed in the bottom pane's Problems as it is typed; check counts it, and a click
   // on it goes there.
-  await typeText(editor, page, 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n');
+  await replaceText(editor, 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n');
   const bottom = page.getByRole("region", { name: "bottom" });
   await expect(bottom.getByRole("tab", { name: /^Problems/ })).toContainText("1");
   await page.locator(".hl-canvas").getByRole("button", { name: "check", exact: true }).dispatchEvent("click");

@@ -63,6 +63,9 @@ export type TextState = {
   synced: string | null;
   /** Whether `value` is as the person typed it (kept and saved with the flow), not a printing. */
   typed: boolean;
+  /** Why the pane is empty, where the compiler said this canvas can't be written as text: the
+   *  tab's, said whenever the pane is empty for that reason (also after another tab or View). */
+  cant?: string;
 };
 
 /** How wide a window opens a tab with its text beside the canvas: below it, the pane would leave

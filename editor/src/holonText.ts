@@ -5,11 +5,14 @@
 // through the wasm bridge: the same code the command line runs.
 
 import { compile_holon, holon_complete, holon_format, holon_graph, holon_highlight, holon_hover, holon_mistakes, holon_usage } from "../wasm/holon_wasm.js";
-import { knownNames, restoreDocument } from "./docUnits";
+import { documentUnits, knownNames, restoreDocument } from "./docUnits";
+import { checkedNow, compiledNow, mapped, requestChecked, requestPrinted, type Asked, type CompiledBad, type CompiledOk, type Handle } from "./compiler";
+import { writingKey } from "./flowDoc";
 import type { Evaluator } from "./holon";
 import type { FlowDocument } from "./server";
 import { restoreUnits } from "./docUnits";
 import { sameGraph, type Graph } from "./textSync";
+import { printed } from "./printed";
 
 /** A text that can't be read or built, and where (1-based line and column) it says why. */
 export class HolonTextError extends Error {
@@ -49,6 +52,28 @@ export function bindingsOf(source: string, canvas: Graph, ev: Evaluator): Record
   return Object.keys(bindings).length > 0 ? bindings : null;
 }
 
+/** {@link bindingsOf}, from the compile the page already keeps of `source` (it was compiled to
+ *  become the canvas), or one made off the page's thread: a deploy compiled a very large flow
+ *  again for its names, on the page. */
+export async function bindingsOfLater(source: string, canvas: Graph, ev: Evaluator, asked: Asked = {}): Promise<Record<string, string> | null> {
+  let c: CompiledOk | CompiledBad;
+  try {
+    // What a deploy sends: from a text that is taken, never from its steps alone.
+    c = checkedNow(source) ?? (await requestChecked(source, null, asked).promise);
+  } catch {
+    return null;
+  }
+  if (!c.ok) return null;
+  restoreUnits(c.doc, ev);
+  const toCanvas = sameGraph({ nodes: c.doc.nodes, edges: c.doc.edges } as Graph, canvas);
+  const bindings: Record<string, string> = {};
+  for (const [id, name] of Object.entries(c.names)) {
+    const on = toCanvas.get(id);
+    if (on !== undefined) bindings[on] = name;
+  }
+  return Object.keys(bindings).length > 0 ? bindings : null;
+}
+
 export function compileHolon(
   text: string,
   ev: Evaluator,
@@ -69,6 +94,29 @@ export function compileHolon(
     lines: new Map(Object.entries(compiled.lines ?? {})),
     spans: new Map(Object.entries(compiled.spans ?? {}).map(([id, [from, to]]) => [id, { from, to }])),
   };
+}
+
+/** What {@link compileHolon} gives beside the document, from a text compiled in the background
+ *  (compiler.ts): each node's name, line and range by id. Made once per compile. */
+export type CompiledParts = { names: Map<string, string>; lines: Map<string, number>; spans: Map<string, TextRange> };
+const parts = new WeakMap<CompiledOk, CompiledParts>();
+export function compiledParts(c: CompiledOk): CompiledParts {
+  let p = parts.get(c);
+  if (!p) {
+    p = {
+      names: new Map(Object.entries(c.names)),
+      lines: new Map(Object.entries(c.lines ?? {})),
+      spans: new Map(Object.entries(c.spans ?? {}).map(([id, [from, to]]) => [id, { from, to }])),
+    };
+    parts.set(c, p);
+  }
+  return p;
+}
+
+/** The mistake a background compile stopped at, as {@link compileHolon} throws it. */
+export function holonErrorOf(c: CompiledBad): Error {
+  const m = /^(\d+):(\d+): ([\s\S]*)$/.exec(c.error);
+  return m ? new HolonTextError(Number(m[1]), Number(m[2]), m[3]) : new Error(c.error);
 }
 
 type Printable = Pick<FlowDocument, "nodes" | "edges"> & Partial<FlowDocument>;
@@ -98,21 +146,85 @@ export function printedName(name: string | null, text: string | null, ev: Evalua
   }
 }
 
+/** {@link printedName} without compiling for it: the name the text's compile said, where that
+ *  compile is kept (it was compiled to become the tab's text), else none. */
+export function printedNameKept(name: string | null, text: string | null): string | null {
+  if (name !== null || text === null) return name;
+  const c = compiledNow(text);
+  return c?.ok ? c.name : null;
+}
+
+/** {@link printHolon}, written off the page's thread (compiler.ts). The worker has no units of
+ *  its own: the canvas's composites' go with it, as a save carries them. */
+export function printLater(name: string | null, doc: Printable, ev: Evaluator, asked: Asked = {}): Handle<string> {
+  // One writing per canvas state, whoever asks: the text is the one written with its lines
+  // (print.rs's `print` is `print_lines`'s text), so both kinds of asker share it, and a state
+  // takes one of the kept places, not two. No asker gives node names (bindings) any more.
+  return mapped(printLinesLater(name, doc, ev, asked), (said) => said.text);
+}
+
+/** The key a writing of a canvas is kept and shared under: everything the printer reads, and
+ *  nothing else (traced 2026-12-08 through print.rs's print_lines, read_back, same_actions,
+ *  same_flow, routes.rs and flow.rs):
+ *  - the flow's name (none and "" alike), the names known on the page (no node names are given:
+ *    every writing is asked without them, printLinesLater);
+ *  - the document's names of holons (merged into the known ones: text.rs's restore);
+ *  - of the settings: the port, the optional consents, the limits, browsers, tags, taint and
+ *    never_keep. All of `limits` (the printer reads most of them; its list is the server's
+ *    LIMIT_NAMES, not copied here, so a name it skips costs a writing shared less, never a
+ *    wrong one);
+ *  - the nodes in the list's order (handlers are written in the order of their first node:
+ *    print.rs `first`; statements' ties) with each node's id and data;
+ *  - the wires in the list's order (a block's wires by their place in the list; the last wire
+ *    into an input, the first out of one), each by its ends and handles.
+ *  Not in it, not read: positions, a node's type and own fields (selected, measured), a wire's
+ *  id and own fields, the viewport. Not in it, and covered otherwise: the units carried (each
+ *  named by its hash in a node's data, and a canvas whose units the page lacks is never sent:
+ *  withUnits throws first); the modules and the printer itself, which are the build's
+ *  (compiler.ts forgets what is kept when another build answers).
+ *  A digest (flowDoc.ts's writingKey, 128 bits): two states with one key hand one the other's
+ *  code, in a save or a deploy too (flowDoc.ts's digest128 says how likely). */
+export function writtenState(name: string | null, doc: Printable): string {
+  const s = doc.server;
+  const settings = s === undefined ? null : [s.port, s.requirements?.optional ?? null, s.requirements?.limits ?? null, s.browsers ?? null, s.tags ?? null, s.taint ?? null, s.never_keep ?? null];
+  const rest = JSON.stringify([name || "", knownNames(), doc.names ?? null, settings]);
+  return writingKey(rest, doc.nodes as { id: string; data: unknown }[], doc.edges as Parameters<typeof writingKey>[2]);
+}
+
+/** The canvas with its composites' units, for the worker to print it by. */
+export function withUnits(doc: Printable, ev: Evaluator): unknown {
+  const roots = new Set<string>();
+  for (const n of doc.nodes as { data?: { body?: { hash?: unknown }; params?: { kind?: string; name?: string; value?: unknown }[] } }[]) {
+    if (typeof n?.data?.body?.hash === "string") roots.add(n.data.body.hash);
+    // A list method's function is named by its hash in the node's `fn` (flowDoc.ts's closureOf
+    // follows the same inside a unit); a family's `fn` (`math`'s "sin") is a name.
+    for (const p of n?.data?.params ?? []) if (p.kind === "Frozen" && p.name === "fn" && typeof p.value === "string" && /^[0-9a-f]{64}$/.test(p.value)) roots.add(p.value);
+  }
+  const { units, modules } = documentUnits([...roots], ev);
+  return { ...doc, units: [...(doc.units ?? []), ...units], modules: [...(doc.modules ?? []), ...(modules ?? [])] };
+}
+
+/** {@link printHolonLines}, written off the page's thread. */
+export function printLinesLater(name: string | null, doc: Printable, ev: Evaluator, asked: Asked = {}): Handle<{ text: string; lines: Record<string, number> }> {
+  restoreDocument(doc, ev);
+  return requestPrinted(name, () => withUnits(doc, ev), knownNames(), null, () => printed(ev, name, doc, knownNames(), undefined, true), { ...asked, lines: true, state: writtenState(name, doc) });
+}
+
 /** A flow document as its text: its settings, its holons (each with its boundary given, so it
  *  compiles back to the same unit), its handlers. Positions
  *  are not part of a program. `bindings` names top-level nodes (from `compileHolon`), so a text
  *  imported and exported keeps its names. */
 export function printHolon(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>): string {
   restoreDocument(doc, ev);
-  return ev.print_holon(name ?? undefined, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined);
+  return printed(ev, name, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined, false);
 }
 
 /** `printHolon`, and the line (1-based) each top-level node is written on, by id: an inline
  *  node's is its consumer's statement, a route's request node's is the route header. */
 export function printHolonLines(name: string | null, doc: Printable, ev: Evaluator, bindings?: Map<string, string>): { text: string; lines: Map<string, number> } {
   restoreDocument(doc, ev);
-  const printed: { text: string; lines: Record<string, number> } = ev.print_holon_lines(name ?? undefined, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined);
-  return { text: printed.text, lines: new Map(Object.entries(printed.lines)) };
+  const said = printed(ev, name, doc, knownNames(), bindings ? Object.fromEntries(bindings) : undefined, true);
+  return { text: said.text, lines: new Map(Object.entries(said.lines)) };
 }
 
 /** The line of `nodeId` in the flow's text, and the text of that line, for the Inspector: null

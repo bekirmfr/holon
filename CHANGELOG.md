@@ -82,6 +82,21 @@
   paused, with the reason, until it can. While the disk won't take a flow's state, its lazy handlers
   save as strict ones do, and their runs fail, until a save goes through. Who notices: flows with
   lazy handlers that write, which now answer without waiting for the disk.
+- **The editor stays responsive on big flows.** Reading typed code into steps, checking it, and
+  writing the graph back as code used to run on the page itself: on a flow of 2,000 steps the
+  page stood still for seconds at every pause in typing, and for most of a minute after a change
+  on the graph. That work now runs in the background. A line says what is going on ("Working on
+  your code", "Updating the code…", "Updating the graph…") with an estimate of the time left.
+  While one side is being brought up to date the other takes no edit, so nothing typed or drawn
+  is lost to an answer that arrives late: the graph is locked while typed code is worked on, and
+  the code is locked while a graph change is written as code. If the typed code has a mistake,
+  the graph stays locked until it is fixed, and says so; before, a change on the graph then
+  replaced what was typed. If the editor itself fails (it stops, takes too long, or the page is
+  out of date) it says so in plain words, says it is not a mistake in your code, and offers "Try
+  again"; it never reports a flow as "not saved" or "no problems" because of it. A save of a big
+  flow waits a few seconds for the graph to finish loading rather than keeping the flow without
+  its layout. Who notices: anyone editing a flow of a few hundred steps or more; small flows
+  behave as before, except that the graph is now locked while the code has a mistake.
 
 - **Deploying a large flow again takes seconds instead of a minute.** Every deploy wrote each part
   of the flow's code to the storage folder again, even the parts already there, each forced to disk

@@ -4,11 +4,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Edge, Viewport } from "@xyflow/react";
+import { stoppedSaid } from "./compiler";
+import { WORDS } from "./compilingWords";
 import { documentUnits } from "./docUnits";
 import { listFlows, saveFlow, StaleSave, type FlowDocument } from "./server";
 import { savedKeyOf } from "./tabs";
-import { printHolon } from "./holonText";
-import { flowToKeep, type KeptFlow } from "./keptFlow";
+import { printLater } from "./holonText";
+import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import type { DerivedServer } from "./canvasOps";
 import type { Evaluator } from "./holon";
 import type { FlowSettings } from "./DeploySettings";
@@ -44,7 +46,9 @@ export function useSavedFlows({
   settings: FlowSettings;
   /** The server the canvas declares (canvasOps.deriveServer), its trace and unit, as of the last
    *  render (null before the first). */
-  derived: () => DerivedServer | null;
+  /** What the canvas declares, once known: a large canvas's is worked out off the page, and a
+   *  save waits for it (it rejects when that failed). */
+  derived: () => Promise<DerivedServer | null>;
   /** The text kept with the flow (the pane's, as typed), or null. */
   source: string | null;
   getViewport: () => Viewport;
@@ -89,21 +93,34 @@ export function useSavedFlows({
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
       return null;
     }
+    // Read before the text is written: an edit while it is must not be compared with this
+    // document. (A large canvas's facts may still be on their way: waited for here. An edit made
+    // during that wait is the one case left where they are of a later canvas, and the save is
+    // then refused, never kept wrong.)
+    let facts: DerivedServer | null;
+    try {
+      facts = await derived();
+    } catch (e) {
+      // Not kept without its layout, saying "saved": what the graph declares could not be read.
+      notify(WORDS.notSavedGraph(stoppedSaid(e)), "bad");
+      return null;
+    }
     const doc: FlowDocument = {
       nodes: nodes as unknown[],
       edges: edges as unknown[],
       viewport: getViewport(),
       ...carried,
       server: settings,
-      ...(derived()?.trace ? { trace: derived()!.trace } : {}),
+      ...(facts?.trace ? { trace: facts.trace } : {}),
       ...(source !== null ? { source } : {}),
     };
     // Kept as its text (as typed, or the canvas printed) and where its nodes were moved: a canvas
     // its text doesn't spell isn't saved, as it isn't deployed (keptFlow.ts).
     let flow: KeptFlow & { document: FlowDocument };
     try {
-      const text = source ?? printHolon(name, doc, ev);
-      flow = { ...keptOrDraft(doc, text, derived()), document: doc };
+      // Off the page's thread (compiler.ts): both read the whole flow.
+      const text = source ?? (await printLater(name, doc, ev, { flow: name, by: "save" }).promise);
+      flow = { ...(await keptOrDraft(doc, text, facts, name)), document: doc };
     } catch (e) {
       notify(`not saved: ${e instanceof Error ? e.message : String(e)}`, "bad");
       return null;
@@ -142,7 +159,7 @@ export function useSavedFlows({
 /** What a save keeps of `doc`: its text and layout (keptFlow.ts `flowToKeep`, which refuses a
  *  canvas its text doesn't spell); a canvas that doesn't derive a server yet (a draft) is kept as
  *  its text alone, laid out again when it is opened. */
-function keptOrDraft(doc: FlowDocument, text: string, derived: DerivedServer | null): KeptFlow {
+async function keptOrDraft(doc: FlowDocument, text: string, derived: DerivedServer | null, name: string): Promise<KeptFlow> {
   if (!derived || derived.errors.length > 0 || !derived.serverHash) return { text, layout: null };
-  return flowToKeep(doc, text, derived.serverHash);
+  return flowToKeepLater(doc, text, derived.serverHash, { flow: name });
 }

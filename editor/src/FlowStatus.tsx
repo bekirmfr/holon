@@ -3,7 +3,7 @@
 // version, approved by whom; changed in Settings), its latest runs, its versions (one that waits
 // for a person first, with its review), and its actions to run.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActionRows } from "./ActionRows";
 import type { Approval } from "./approvals";
 import { lastDay, sinceOf, type VersionItems } from "./statusFacts";
@@ -17,6 +17,24 @@ import { Said } from "./SecretSaid";
 
 /** How many versions back "since" looks. */
 const VERSIONS_READ = 20;
+
+/** Behind what a person asked for: an earlier version read ahead (compiler.ts's priority). */
+const READ_AHEAD = 5;
+
+/** Resolves once `el` is on screen (at once where that can't be told), or `leaving` aborts. */
+function lookedAt(el: Element | null, leaving: AbortSignal): Promise<void> {
+  if (!el || typeof IntersectionObserver === "undefined") return Promise.resolve();
+  return new Promise((resolve) => {
+    const seen = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) {
+        seen.disconnect();
+        resolve();
+      }
+    });
+    seen.observe(el);
+    leaving.addEventListener("abort", () => (seen.disconnect(), resolve()), { once: true });
+  });
+}
 
 const ms = (n: number | null) => (n === null ? "—" : n < 1 ? "<1 ms" : `${Math.round(n)} ms`);
 const when = (secs: number) => new Date(secs * 1000).toLocaleString();
@@ -62,26 +80,36 @@ export function StatusTab({
   const [since, setSince] = useState<ReturnType<typeof sinceOf>>(new Map());
   const [error, setError] = useState("");
   // What it may do now, and the versions before it: read when it changes (a deploy, a restore).
+  const mayList = useRef<HTMLElement>(null);
   useEffect(() => {
     let stale = false;
+    const leaving = new AbortController();
     (async () => {
       const [m, vs] = await Promise.all([getManifest(slug), getVersions(slug)]);
       if (stale) return;
       setMay({ items: m.items, notGranted: m.not_granted });
       setVersions(vs);
       // Each version's items: the server's for the one deployed now, each earlier one's from its
-      // text compiled (where it is kept).
-      const read: VersionItems[] = await Promise.all(
-        vs.slice(0, VERSIONS_READ).map(async (v, i) => ({
-          number: v.number,
-          by: v.by ?? null,
-          items: i === 0 ? m.items : v.text ? await getDeployedDocument(slug, v.unit).then((d) => manifestOf(d).items, () => null) : null,
-        })),
-      );
-      if (!stale) setSince(sinceOf(m.items, read));
+      // text compiled (where it is kept). An earlier version is compiled only once "It may" is
+      // looked at, one at a time, behind anything else asked of the compiler, and only as far
+      // back as some item still holds: what is shown says "or before" until then.
+      const shown = vs.slice(0, VERSIONS_READ);
+      const read: VersionItems[] = shown.map((v, i) => ({ number: v.number, by: v.by ?? null, items: i === 0 ? m.items : null }));
+      setSince(sinceOf(m.items, read));
+      await lookedAt(mayList.current, leaving.signal);
+      for (let i = 1; i < shown.length && !stale; i++) {
+        const before = read[i - 1].items;
+        // Unknown, or no item holds this far back: no earlier version changes what is said.
+        if (before === null || !shown[i].text || !m.items.some((item) => read.slice(0, i).every((v) => v.items!.includes(item)))) break;
+        const items = await getDeployedDocument(slug, shown[i].unit, { priority: READ_AHEAD, signal: leaving.signal, label: `compile ${slug} v${shown[i].number}` }, "steps").then((d) => manifestOf(d).items, () => null);
+        if (stale) return;
+        read[i] = { ...read[i], items };
+        setSince(sinceOf(m.items, read));
+      }
     })().catch((e: unknown) => !stale && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       stale = true;
+      leaving.abort();
     };
   }, [slug, entry.unit, entry.attention, manifestOf]);
 
@@ -133,7 +161,7 @@ export function StatusTab({
           </dl>
         </section>
 
-        <section className="hl-flow__section" aria-label="it may">
+        <section className="hl-flow__section" aria-label="it may" ref={mayList}>
           <h2>
             It may{" "}
             <a className="hl-flow__more" href={format({ kind: "flow", slug, tab: "settings" })} onClick={follow({ kind: "flow", slug, tab: "settings" }, navigate)} title="what it may do, its limits and its network, in its Settings">

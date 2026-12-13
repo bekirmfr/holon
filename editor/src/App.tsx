@@ -16,12 +16,14 @@ import {
   useEdgesState,
   useReactFlow,
   useStoreApi,
-  useNodesInitialized,
   addEdge,
   type NodeTypes,
   type Connection,
   type Edge,
+  type EdgeChange,
+  type NodeChange,
 } from "@xyflow/react";
+import { holdOff, lookingOnly, whenFree } from "./lockedGraph";
 import "@xyflow/react/dist/style.css";
 
 import {
@@ -59,7 +61,8 @@ import { DeploySettings, DEFAULT_SETTINGS } from "./DeploySettings";
 import { EditBottomPane, ProblemsTab, ReplayDraft, type Problem } from "./BottomPane";
 import { useBottomPane } from "./useBottomPane";
 import { templateNames } from "./templates";
-import { primitiveName, stageClosure, unitFor } from "./canvasUnits";
+import { primitiveName, stageClosure, stageHeld, unitFor, unitsCarried } from "./canvasUnits";
+import type { CarriedUnits } from "./carriedUnits";
 import {
   deriveServer,
   type DerivedServer,
@@ -112,7 +115,12 @@ import { Shell, type Waiting } from "./ui/Shell";
 import { PolicyPage, ResourcesPage } from "./HostPages";
 import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
-import { compileHolon, documentText, printHolon, sourceLineOf } from "./holonText";
+import { compileHolon, documentText, printHolon, printLinesLater, sourceOf, withUnits } from "./holonText";
+import { fitOf, sized, type FitOptions } from "./canvasSizes";
+import { BACKGROUND, requestFacts, requestTidied, stoppedSaid, when } from "./compiler";
+import { useCanvasFacts } from "./canvasFacts";
+import { Compiling } from "./Compiling";
+import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
 import type { Inspected } from "./holonText";
 import { useTextPane } from "./useTextPane";
@@ -188,8 +196,44 @@ function Canvas({
   const dark = useDark();
   const [nodes, setNodes, onNodesChange] = useNodesState<PrimitiveNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const { screenToFlowPosition, getNode, getNodes, getEdges, getViewport, setViewport, fitView, getInternalNode } =
+  const { screenToFlowPosition, getNode, getNodes, getEdges, getViewport, setViewport, getInternalNode } =
     useReactFlow<PrimitiveNodeType>();
+  // Fitting the view: the canvas library fits only nodes it has drawn, and only those
+  // in view are drawn, so the fit is worked out here from each node's size, measured or told
+  // (canvasSizes.ts). A flow too large to fit at the smallest zoom is shown from its start.
+  const fitStore = useStoreApi<PrimitiveNodeType>();
+  const fitWaiting = useRef<FitOptions | null>(null);
+  const fitView = useCallback(
+    (options: FitOptions = {}): Promise<boolean> => {
+      const { width, height, minZoom, maxZoom } = fitStore.getState();
+      const want = options.nodes ? new Set(options.nodes.map((n) => n.id)) : null;
+      // Asked before the flow's nodes are on the canvas (a flow opening): fitted when they are, as
+      // the canvas library's own fit waits for them. Else a flow kept with its layout, which
+      // nothing lays out again, stayed at the view its document says (zoom 0: nothing in sight).
+      if (want === null && getNodes().length === 0) {
+        fitWaiting.current = options;
+        return Promise.resolve(true);
+      }
+      fitWaiting.current = null;
+      const view = fitOf(want ? getNodes().filter((n) => want.has(n.id)) : getNodes(), width, height, options.minZoom ?? minZoom, options.maxZoom ?? maxZoom, options.padding ?? 0.1, want === null);
+      return view ? setViewport(view, { duration: options.duration }) : Promise.resolve(true);
+    },
+    [fitStore, getNodes, setViewport],
+  );
+  const hasNodes = nodes.length > 0;
+  useEffect(() => {
+    if (!hasNodes || !fitWaiting.current) return;
+    const r = requestAnimationFrame(() => fitWaiting.current && void fitView(fitWaiting.current));
+    return () => cancelAnimationFrame(r);
+  }, [hasNodes, fitView]);
+  // A canvas put in place whole with nodes already there (View to Edit and back, of a flow kept
+  // with its layout): nothing lays it out, so nothing fitted it, and it stayed at the view its
+  // document says (zoom 0: nothing in sight). Fitted whenever nodes are shown at no zoom at all.
+  useEffect(() => {
+    if (nodes.length === 0) return;
+    const r = requestAnimationFrame(() => getViewport().zoom === 0 && void fitView({ padding: 0.1 }));
+    return () => cancelAnimationFrame(r);
+  }, [nodes, getViewport, fitView]);
   const idRef = useRef(0);
   // The one in-browser workspace every placed composite lives in (see Projection below).
   // Declared first because saving and opening a flow read and fill it too.
@@ -287,29 +331,68 @@ function Canvas({
   // Whether a composite is open over the canvas (useCompositeOverlay, below): its undo, not the
   // flow's, then answers.
   const overlayOpen = useRef(false);
+  // What is typed in the text is ahead of the canvas (useTextPane.ts's `locked`): until it is
+  // taken or refused the canvas is looked at, not edited. `candidate`: that text's steps, drawn
+  // meanwhile in place of the flow's nodes, which they become only when the text is taken.
+  const textAhead = useRef(false);
+  // A locked graph takes no edit by any route (lockedGraph.ts): the page's own writes to the
+  // nodes and wires go through these, which refuse while it is locked. The plain setters are for
+  // what is not an edit of a person's: the code taken, undo, a tab or a mode shown.
+  // Why a write was refused, in the lock's own words (the ones shown on the canvas meanwhile).
+  const lockSaid = useRef<string>(WORDS.locked);
+  // An action the lock refuses says the lock's own line, in one place whatever was tried (a
+  // drop, tidy, group, ungroup, a wire): where a person looks after acting, not in the deploy's
+  // error box, and never nothing (review of 2026-12-07).
+  const refusedByLock = useCallback(() => {
+    if (!textAhead.current) return false;
+    toast(lockSaid.current);
+    return true;
+  }, [toast]);
+  const editNodes = useMemo(() => whenFree(() => textAhead.current, setNodes), [setNodes]);
+  const editEdges = useMemo(() => whenFree(() => textAhead.current, setEdges), [setEdges]);
+  const editSettings = useMemo(() => whenFree(() => textAhead.current, setSettings), [setSettings]);
+  const onNodesLooked = useCallback((cs: NodeChange<PrimitiveNodeType>[]) => onNodesChange(textAhead.current ? lookingOnly(cs) : cs), [onNodesChange]);
+  const onEdgesLooked = useCallback((cs: EdgeChange<Edge>[]) => onEdgesChange(textAhead.current ? lookingOnly(cs) : cs), [onEdgesChange]);
   const { history, restoring, histVersion, bump, undo, redo } = useCanvasHistory(
     nodes,
     edges,
     setNodes,
     setEdges,
-    () => viewing !== null || overlayOpen.current,
+    () => viewing !== null || overlayOpen.current || textAhead.current,
   );
   // The canvas as of this render, for callbacks that read it without depending on it.
   const live = useRef({ nodes, edges });
   live.current = { nodes, edges };
   // Tidy: the shared layout (graphLayout.ts) lays the nodes out, as the VS Code graph does. It moves the
   // nodes only, not the view; the move is one undoable step. Fit is its own button.
-  const tidied = useCallback(() => {
+  const measuredNow = useCallback(() => {
     // The layout reads each node's drawn size: the page's own box for the node, which is what it occupies.
-    const sized = live.current.nodes.map((n) => {
-      const el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(n.id)}"]`);
-      const measured = el ? { width: el.offsetWidth, height: el.offsetHeight } : (getInternalNode(n.id)?.measured ?? n.measured);
+    // One pass over the nodes drawn (those in view), not a search of the page for each node.
+    const drawnAt = new Map<string, HTMLElement>();
+    for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node[data-id]")) drawnAt.set(el.dataset.id!, el);
+    return live.current.nodes.map((n) => {
+      const el = drawnAt.get(n.id);
+      const m = el ? { width: el.offsetWidth, height: el.offsetHeight } : (getInternalNode(n.id)?.measured ?? n.measured);
+      const measured = m?.width !== undefined && m?.height !== undefined ? m : undefined;
       return measured ? { ...n, measured } : n;
     });
-    const at = tidyPositions(sized, live.current.edges);
-    return live.current.nodes.map((n) => ({ ...n, position: at.get(n.id) ?? n.position }));
   }, [getInternalNode]);
-  const tidyCanvas = useCallback(() => setNodes(tidied()), [setNodes, tidied]);
+  // A large canvas is laid out off the page's thread (compiler.ts), and shown once it is.
+  const [laying, setLaying] = useState(false);
+  const tidyCanvas = useCallback(() => {
+    if (refusedByLock()) return;
+    const ns = live.current.nodes;
+    if (!(BACKGROUND && ns.length > BIG_CANVAS)) {
+      const at = tidyPositions(measuredNow(), live.current.edges);
+      editNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })));
+      return;
+    }
+    when(requestTidied(measuredNow(), live.current.edges), (at) => {
+      // Laid out for the canvas as it was: one changed meanwhile keeps its places.
+      // Locked since it was asked: not laid out, and said.
+      if (live.current.nodes === ns && !editNodes(ns.map((n) => ({ ...n, position: at.get(n.id) ?? n.position })))) toast(lockSaid.current);
+    });
+  }, [setNodes, measuredNow]);
   // The text a save keeps with the flow (the pane's, as typed, while it stands for the canvas).
   const source = useMemo(() => sourceToSave(flow.text, syncKeyOf(nodes, edges, settings, flowName)), [flow.text, nodes, edges, settings, flowName]);
   const dirty = useMemo(
@@ -321,15 +404,40 @@ function Canvas({
   // typed into an empty one: canvasTidy.compilerLaid) opens tidied, once its nodes are drawn and
   // the tidy can read their sizes, and fitted. Not a step to undo, and not a change: a flow that
   // was saved stays so.
-  const drawn = useNodesInitialized();
+  // Only the nodes in view are drawn, so a canvas is ready to be laid out as soon as it has
+  // nodes (their sizes told: canvasSizes.ts).
+  const drawn = nodes.length > 0;
   useEffect(() => {
     if (!drawn || !compilerLaid(nodes)) return;
-    const ns = tidied();
-    const clean = !viewing && savedKey === savedKeyOf(nodes, edges, settings, source);
-    restoring.current = true;
-    setNodes(ns);
-    if (clean) setSavedKey(savedKeyOf(ns, edges, settings, source));
-    requestAnimationFrame(() => void fitView({ padding: 0.1 }));
+    const place = (at: Map<string, { x: number; y: number }>) => {
+      const ns = nodes.map((n) => ({ ...n, position: at.get(n.id) ?? n.position }));
+      const clean = !viewing && savedKey === savedKeyOf(nodes, edges, settings, source);
+      restoring.current = true;
+      setNodes(ns);
+      if (clean) setSavedKey(savedKeyOf(ns, edges, settings, source));
+      requestAnimationFrame(() => void fitView({ padding: 0.1 }));
+    };
+    if (!(BACKGROUND && nodes.length > BIG_CANVAS)) {
+      place(tidyPositions(measuredNow(), edges));
+      return;
+    }
+    let on = true;
+    setLaying(true);
+    const h = requestTidied(measuredNow(), edges, { flow: flowName ?? undefined });
+    when(
+      h,
+      (at) => {
+        if (!on) return;
+        place(at);
+        setLaying(false);
+      },
+      () => on && setLaying(false),
+    );
+    return () => {
+      on = false;
+      h.release();
+      setLaying(false);
+    };
     // Only a newly drawn canvas is looked at; the rest is read as of then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn, nodes]);
@@ -357,6 +465,13 @@ function Canvas({
     choose: dialog.choose,
     save: () => saveNow.current(),
   });
+  // Kept with the tab it was drawn for, and read as that tab's or nothing: a tab just shown
+  // never draws the steps of the tab left (they are cleared by an effect, a render later).
+  const [drawnFor, setDrawnFor] = useState<{ tab: typeof activeId; nodes: PrimitiveNodeType[]; edges: Edge[] } | null>(null);
+  const shownTab = useRef(activeId);
+  shownTab.current = activeId;
+  const setCandidate = useCallback((d: { nodes: PrimitiveNodeType[]; edges: Edge[] } | null) => setDrawnFor(d && { tab: shownTab.current, ...d }), []);
+  const candidate = drawnFor !== null && drawnFor.tab === activeId ? drawnFor : null;
   const tabFromDocument = useCallback((name: string | null, doc: FlowDocument, saved: boolean, savedAt: number | null = null) => tabFromDoc(name, doc, saved, ev, savedAt), [ev]);
   // What the work area shows: the page asked for; in the editor, its Home tab when asked for or
   // with no flow open.
@@ -417,6 +532,7 @@ function Canvas({
   // Saving it, the saved flows around it, and updating a holon placed from one (useSavedFlows.ts).
   // What the canvas derives is worked out below; a save reads it as of the last render.
   const derivedNow = useRef<DerivedServer | null>(null);
+  const derivedSettledNow = useRef<() => Promise<DerivedServer | null>>(async () => derivedNow.current);
   const { savedFlows, onSave } = useSavedFlows({
     refreshOn: page === "canvas" ? savedKey : null,
     flowName,
@@ -424,7 +540,7 @@ function Canvas({
     nodes,
     edges,
     settings,
-    derived: () => derivedNow.current,
+    derived: () => derivedSettledNow.current(),
     source,
     getViewport,
     ev,
@@ -477,7 +593,7 @@ function Canvas({
     (e: DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       const name = e.dataTransfer.getData(DND_MIME);
-      if (viewing) return;
+      if (viewing || refusedByLock()) return;
       // A holon from the marketplace, once its manifest is seen (useMarketplace.ts).
       if (name.startsWith(MARKET_PREFIX)) {
         const id = name.slice(MARKET_PREFIX.length);
@@ -485,8 +601,9 @@ function Canvas({
         market.place(id, `market-${idRef.current++}`, position).then((placed) => {
           if (placed === null) return;
           if (typeof placed === "string") return setDeployError(placed);
-          setDeployError("");
-          setNodes((ns) => ns.concat(placed));
+          // Locked since it was dropped: not placed, and said.
+          if (editNodes((ns) => ns.concat(placed))) setDeployError("");
+          else toast(lockSaid.current);
         });
         return;
       }
@@ -498,10 +615,10 @@ function Canvas({
       }
       const node = nodeFromPalette(name, byName, variadic, `${name}-${idRef.current++}`, screenToFlowPosition({ x: e.clientX, y: e.clientY }));
       if (!node) return;
-      setNodes((ns) => ns.concat(node));
+      editNodes((ns) => ns.concat(node));
       // A sink placed on a canvas with one trigger is tied to it; with several, it is flagged.
       const triggers = triggersOf(getNodes());
-      if (takesTrigger(node) && triggers.length === 1) setEdges((es) => es.concat(tieEdge(node.id, triggers[0])));
+      if (takesTrigger(node) && triggers.length === 1) editEdges((es) => es.concat(tieEdge(node.id, triggers[0])));
     },
     [byName, variadic, screenToFlowPosition, setNodes, setEdges, getNodes, viewing, ev, market],
   );
@@ -541,17 +658,62 @@ function Canvas({
 
   // The server this flow declares, derived from the canvas (canvasOps.deriveServer). Recomputed
   // when the canvas's structure changes, not on moves.
-  const derived = useMemo(() => {
+  // A large canvas: what it declares takes seconds to work out, so it is worked out off
+  // the page's thread (compiler.ts `requestFacts`), all four facts in one request. Until the
+  // answer comes the last ones stay on screen, without a unit and saying why, so nothing deploys
+  // or compares against a canvas that is behind.
+  const big = BACKGROUND && live.current.nodes.length > BIG_CANVAS;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const factsOf = useMemo(() => ({}), [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const facts = useCanvasFacts<CanvasFacts>(
+    big,
+    factsOf,
+    () => {
+      const { nodes: ns, edges: es } = live.current;
+      return requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
+        throw new Error("only asked where there is a worker");
+      }, { flow: flowName ?? undefined, by: "graph facts" });
+    },
+    // The units made for these facts off the page: put in when one is read (canvasUnits.ts).
+    (f) => unitsCarried(ev, f.built),
+    (e) => ({ derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(stoppedSaid(e))] }, caps: null, sent: undefined, marks: {}, failed: e }),
+  );
+  const laterNow = facts.now;
+  const later = facts.last;
+
+  const derivedHere = useMemo(() => {
+    if (big) return null;
     const { nodes: ns, edges: es } = live.current;
     return deriveServer(ns, es, ev, settings.port, settings);
     // live.current is read on purpose: canvasKey changes exactly when the structure does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const derived = useMemo(
+    (): DerivedServer => derivedHere ?? laterNow?.derived ?? { ...(later?.derived ?? NOTHING_DERIVED), serverHash: null, errors: [WORDS.readingCanvas] },
+    [derivedHere, laterNow, later],
+  );
   derivedNow.current = derived;
+  // What the canvas declares once it is known: at once, but for a large canvas whose facts are
+  // still worked out off the page (asked meanwhile, a save waits for them rather than keep the
+  // flow without its layout), asked again if they got no answer in time (a save pressed again
+  // does what its notice says), and failing as they failed.
+  const derivedSettled = useCallback(async (): Promise<DerivedServer> => {
+    const failed = await facts.settled({ wait: true });
+    if (failed !== undefined) throw failed;
+    return derivedNow.current!;
+  }, [facts.settled]);
+  derivedSettledNow.current = derivedSettled;
+  // The same for a deploy, which does not wait while they are worked out (it says so), but asks
+  // again where they got no answer in time, as its error says.
+  const derivedAgain = useCallback(async (): Promise<DerivedServer> => {
+    await facts.settled({ wait: false });
+    return derivedNow.current!;
+  }, [facts.settled]);
 
   // What the canvas's flow would ask for, by consent name (null while it doesn't derive): the
   // deploy settings offer each one but its trigger as something it can run without.
-  const flowCaps = useMemo(() => {
+  const flowCapsHere = useMemo(() => {
+    if (big) return null;
     try {
       const { nodes: ns, edges: es } = live.current;
       if (ns.length === 0) return null;
@@ -562,11 +724,13 @@ function Canvas({
     }
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const flowCaps = big ? (laterNow?.caps ?? later?.caps ?? null) : flowCapsHere;
   const flowCapabilities = useMemo(() => flowCaps ?? [], [flowCaps]);
   // Where the canvas's flow sends each secret it reads, and what is made with it (core's
   // `sent_secrets`): the It may strip says it beside the secret, as the approval will.
-  const flowSent = useMemo(() => {
+  const flowSentHere = useMemo(() => {
+    if (big) return undefined;
     try {
       const { nodes: ns, edges: es } = live.current;
       if (ns.length === 0) return undefined;
@@ -576,12 +740,14 @@ function Canvas({
     }
     // live.current is read on purpose, as `flowCaps` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const flowSent = big ? (laterNow?.sent ?? later?.sent) : flowSentHere;
   // The queues it sends to, by name: Try a request says what their messages came to.
   const sendsTo = useMemo(() => flowCapabilities.flatMap((c) => /^QueueSend\("(.*)"\)$/.exec(c)?.[1] ?? []), [flowCapabilities]);
   // What each node does with a secret (a request it is sent in, a write the host refuses, the
   // route's answer), by node id: the canvas marks them.
-  const secretMarks = useMemo(() => {
+  const secretMarksHere = useMemo(() => {
+    if (big) return NO_MARKS;
     try {
       const { nodes: ns, edges: es } = live.current;
       return ns.length === 0 ? {} : ((ev.secret_marks(ns, es, settings.port, ...unitArgs(settings)) ?? {}) as Record<string, string[]>);
@@ -590,7 +756,8 @@ function Canvas({
     }
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  const secretMarks = big ? (laterNow?.marks ?? later?.marks ?? NO_MARKS) : secretMarksHere;
   // Nothing would start a run: no route, clock, file, mail, feed or queue handler or action (docs/L4s/triggers-L4.md
   // fork 14). Deploy is greyed, saying what to add. Not said of a canvas that doesn't derive: that
   // has its own error.
@@ -625,11 +792,11 @@ function Canvas({
   // Resolved from `sourceHandle`, the same as isValidConnection above — not always the first output.
   const onConnect = useCallback(
     (c: Connection) => {
-      if (viewing) return;
+      if (viewing || refusedByLock()) return;
       const srcPort = getNode(c.source)?.data.outputs.find((p) => p.name === c.sourceHandle);
       const srcTy = srcPort?.ty ?? null;
       const edge = { ...c, style: { stroke: outputColor(srcTy), strokeWidth: 1.6 } };
-      setEdges((es) => addEdge(edge, es));
+      editEdges((es) => addEdge(edge, es));
     },
     [getNode, setEdges, viewing],
   );
@@ -681,6 +848,7 @@ function Canvas({
     nodes,
     live,
     derived,
+    settled: derivedAgain,
     flowCapabilities,
     settings,
     source,
@@ -736,12 +904,12 @@ function Canvas({
   // 20 runs, as the Review replays a version.
   const replayDraft = useCallback(
     async (slug: string, unit: string) => {
-      await stageClosure(ev, unit, new Set());
+      // A large canvas's unit was worked out off the page: what came with its facts is put in.
+      await stageHeld(ev, unit);
       return replayVersion(slug, unit, 20);
     },
     [ev],
   );
-
 
   // ── Modes: view a deployment, edit the flow (useModeSwitch.ts) ───────────────────────────
   const { onView, onMode } = useModeSwitch({
@@ -1024,6 +1192,7 @@ function Canvas({
   };
 
   const onProject = useCallback(() => {
+    if (refusedByLock()) return;
     const result = projectCanvas(nodes, edges, ev, canvasKey);
     if (result.ok) {
       setProjection(result.projection);
@@ -1039,13 +1208,14 @@ function Canvas({
   // Group the current selection into one placed composite node (P4.3.1). React Flow's own
   // selection (shift-click / drag-box) is already live and already used for delete.
   const onGroup = useCallback(() => {
+    if (refusedByLock()) return;
     const selected = nodes.filter((n) => n.selected);
     if (selected.length < 2) return; // mirrors the button's own disabled guard, defensively
     const result = groupSelection(selected, edges, ev, () => idRef.current++);
     if (result.ok) {
       const selectedIds = new Set(selected.map((n) => n.id));
-      setNodes((ns) => [...ns.filter((n) => !selectedIds.has(n.id)), result.node]);
-      setEdges(result.edges);
+      editNodes((ns) => [...ns.filter((n) => !selectedIds.has(n.id)), result.node]);
+      editEdges(result.edges);
       setProjError("");
       setErrorNodeIds(new Set());
     } else {
@@ -1065,12 +1235,13 @@ function Canvas({
 
   // Ungroup a composite: replace it with the nodes inside it, here (canvasOps.expandComposite).
   const ungroup = useCallback((id: string) => {
+    if (refusedByLock()) return;
     const target = live.current.nodes.find((n) => n.id === id);
     if (!target || target.data.body.kind !== "Composite") return;
     const result = expandComposite(target, live.current.edges, ev, () => idRef.current++, knownNames());
     if (result.ok) {
-      setNodes((ns) => [...ns.filter((n) => n.id !== target.id), ...result.nodes]);
-      setEdges(result.edges);
+      editNodes((ns) => [...ns.filter((n) => n.id !== target.id), ...result.nodes]);
+      editEdges(result.edges);
       setProjError("");
       setErrorNodeIds(new Set());
     } else {
@@ -1090,8 +1261,10 @@ function Canvas({
     viewing: viewing !== null,
     run: { selectedRun: flow.selectedRun, viewTrace: flow.viewTrace },
     closeOn: activeId,
-    setNodes,
-    setEdges,
+    setNodes: editNodes,
+    setEdges: editEdges,
+    refused: () => lockSaid.current,
+    locked: () => textAhead.current,
     onMessage: toast,
     onError: setProjError,
   });
@@ -1099,12 +1272,13 @@ function Canvas({
   overlayOpen.current = compositeOverlay.open;
   // A sink's quick fix: tie its trigger to the one picked.
   const tie = useCallback(
-    (id: string, trigger: { id: string; output: string }) => setEdges((es) => (es.some((e) => e.target === id && e.targetHandle === "trigger") ? es : es.concat(tieEdge(id, trigger)))),
+    (id: string, trigger: { id: string; output: string }) => editEdges((es) => (es.some((e) => e.target === id && e.targetHandle === "trigger") ? es : es.concat(tieEdge(id, trigger)))),
     [setEdges],
   );
   const nodeActions = useMemo(() => ({ expandComposite: expandNode, ungroup, tie }), [expandNode, ungroup, tie]);
 
   const onExpand = useCallback(() => {
+    if (refusedByLock()) return;
     const selected = nodes.filter((n) => n.selected);
     if (selected.length !== 1) return; // mirrors the button's own disabled guard, defensively
     const target = selected[0];
@@ -1119,10 +1293,31 @@ function Canvas({
   const inspected = viewing ? (nodes.find((n) => n.id === flow.inspectNode) ?? null) : picked.length === 1 ? picked[0] : null;
   // The inspected node's line in the flow as text (docs/LANGUAGE.md): the canvas printed through
   // the language, so a node is read as the expression it is part of.
-  const inspectedSource = useMemo(
-    () => (inspected ? sourceLineOf(inspected.id, flowName, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev) : null),
-    [inspected, nodes, edges, flow.settings, flowName, ev],
-  );
+  // Printed off the page's thread (compiler.ts), once per canvas: every node's line is in it.
+  const linesKey = `${canvasKey}\u0000${JSON.stringify(flow.settings)}\u0000${flowName ?? ""}`;
+  const [printedLines, setPrintedLines] = useState<{ key: string; said: { text: string; lines: Record<string, number> } | null } | null>(null);
+  const inspecting = inspected !== null;
+  useEffect(() => {
+    if (!inspecting || printedLines?.key === linesKey) return;
+    const h = printLinesLater(flowName, { nodes: nodes as unknown[], edges: edges as unknown[], server: flow.settings }, ev, { flow: flowName, label: flowName ? `write ${flowName} as text` : "write the text", by: "inspector: the node's line" });
+    let on = true;
+    when(
+      h,
+      (said) => on && setPrintedLines({ key: linesKey, said }),
+      // A canvas that can't be printed (unfinished, say) has no line to show.
+      () => on && setPrintedLines({ key: linesKey, said: null }),
+    );
+    return () => {
+      on = false;
+      h.release();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspecting, linesKey, ev]);
+  const inspectedSource = useMemo(() => {
+    const said = inspected && printedLines?.key === linesKey ? printedLines.said : null;
+    const line = said && inspected ? said.lines[inspected.id] : undefined;
+    return said && line ? { line, text: said.text.split("\n")[line - 1] ?? "" } : null;
+  }, [inspected, printedLines, linesKey]);
   // What the inspected node lets the flow do, in edit mode: its unit's capabilities as the
   // manifest says them, each marked when it is new against the deployed version (mayHere.ts).
   const inspectedMay = useMemo((): MayHere[] | null => {
@@ -1175,14 +1370,17 @@ function Canvas({
   // that onProject/onDrop read and write, so flagging a node as errored has zero effect on
   // hashing or identity (the same "cosmetic vs. structural" line I5 already draws elsewhere).
   // In view mode the run decorates them instead (useViewMode).
+  // While the text typed is checked, its steps are what is drawn (not what is edited or kept).
+  const typedNodes = candidate && !viewing ? candidate.nodes : nodes;
+  const typedEdges = candidate && !viewing ? candidate.edges : edges;
   const decoratedNodes = useMemo(() => {
     if (viewing) return view.viewNodes;
     // A sink nothing triggers, on a canvas with a trigger: flagged, a fix for each trigger.
-    const untied = untiedSinks(nodes, edges);
-    const triggers = untied.size > 0 ? triggersOf(nodes) : [];
+    const untied = untiedSinks(typedNodes, typedEdges);
+    const triggers = untied.size > 0 ? triggersOf(typedNodes) : [];
     const marked = Object.keys(secretMarks).length > 0;
-    if (errorNodeIds.size === 0 && untied.size === 0 && !marked) return nodes;
-    return nodes.map((n) => {
+    if (errorNodeIds.size === 0 && untied.size === 0 && !marked) return typedNodes;
+    return typedNodes.map((n) => {
       const flags = {
         ...(errorNodeIds.has(n.id) ? { error: true } : {}),
         ...(untied.has(n.id) ? { untied: triggers } : {}),
@@ -1190,10 +1388,10 @@ function Canvas({
       };
       return Object.keys(flags).length > 0 ? { ...n, data: { ...n.data, ...flags } } : n;
     });
-  }, [nodes, edges, errorNodeIds, viewing, view.viewNodes, secretMarks]);
+  }, [typedNodes, typedEdges, errorNodeIds, viewing, view.viewNodes, secretMarks]);
 
   // Trigger wires are drawn lighter than data wires (canvasOps.lighterTriggers).
-  const decoratedEdges = useMemo(() => lighterTriggers(viewing ? view.viewEdges : edges, nodes), [viewing, view.viewEdges, edges, nodes]);
+  const decoratedEdges = useMemo(() => lighterTriggers(viewing ? view.viewEdges : typedEdges, typedNodes), [viewing, view.viewEdges, typedEdges, typedNodes]);
 
   // The flow's text beside the canvas (useTextPane.ts, TextPane.tsx), and in view mode the run
   // shown in it.
@@ -1220,7 +1418,11 @@ function Canvas({
     },
     [flowStore, getInternalNode, fitView],
   );
-  const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
+  // In view mode, the text the version shown was kept as (its canvas is compiled from it).
+  const viewSource = viewing !== null && viewDoc.current ? sourceOf(flowName, viewDoc.current) : null;
+  const textPane = useTextPane({ flow, setFlow, nodes, edges, canvasKey, live, setNodes, setEdges, ev, idRef, viewing: viewing !== null, viewSource, tabId: activeId, onCandidate: setCandidate, run: textRun, onPick: view.pickNode, onCursorNodes: bringIntoView });
+  textAhead.current = textPane.locked;
+  lockSaid.current = textPane.held === "mistake" ? WORDS.heldMistake : textPane.held === "failed" ? WORDS.heldFailed : WORDS.locked;
   // The canvas's handlers, the same functions from one render to the next: a new one each render
   // went to each of its nodes, and every render of the editor drew all of them again (0.15 to
   // 0.8 s a time on a 2,000-node flow; in View runs, live, twice for each new run, 2026-11-20).
@@ -1274,6 +1476,7 @@ function Canvas({
     onOpened: frameNodes,
     onPicked: inspectRow,
     run: view.onCanvas,
+    viewSource,
     deployed: flowName && deployedEntry ? { slug: flowName, unit: deployedEntry.unit } : null,
   });
   const atStatements = canvasLevel.level === "statements";
@@ -1282,7 +1485,11 @@ function Canvas({
   // so they aren't dragged there, and the flow's own positions stay as they are.
   const grouped = canvasLevel.level === "grouped" ? canvasLevel.grouped : null;
   const drawnNodes = useMemo(
-    () => (grouped ? decoratedNodes.map((n) => (grouped.positions.has(n.id) ? { ...n, position: grouped.positions.get(n.id)! } : n)) : decoratedNodes),
+    () => {
+      const placed = grouped ? decoratedNodes.map((n) => (grouped.positions.has(n.id) ? { ...n, position: grouped.positions.get(n.id)! } : n)) : decoratedNodes;
+      // Only the nodes in view are drawn: each is told a size, so none is drawn just to be measured.
+      return placed.map(sized);
+    },
     [grouped, decoratedNodes],
   );
   // Shown grouped, the whole flow is fitted in the view; back at Nodes, it is fitted again.
@@ -1340,7 +1547,7 @@ function Canvas({
         onNew={start.onNew}
       />
     )}
-    <div className="hl-work">
+    <div className={textPane.locked ? "hl-work hl-work--text-ahead" : "hl-work"} onFocusCapture={textPane.locked ? holdOff : undefined} onKeyDownCapture={textPane.locked ? holdOff : undefined}>
     {/* The palette is the flow tab's, at the Nodes level: edit mode places nodes from it; view
         mode is read only. */}
     {!viewing && shown === "canvas" && canvasLevel.level === "nodes" && (
@@ -1429,17 +1636,19 @@ function Canvas({
           {...GESTURES}
           colorMode={dark ? "dark" : "light"}
           nodes={drawnNodes}
+          style={laying ? LAYING : undefined}
           onNodeClick={onNodeClick}
           onEdgeMouseEnter={viewing ? onWireIn : undefined}
           onEdgeMouseLeave={viewing ? onWireOut : undefined}
-          onNodesChange={onNodesChange}
+          onNodesChange={onNodesLooked}
           edges={decoratedEdges}
-          onEdgesChange={onEdgesChange}
+          onEdgesChange={onEdgesLooked}
           onConnect={onConnect}
           isValidConnection={isValidConnection}
           nodeTypes={nodeTypes}
           connectionLineStyle={{ stroke: "var(--accent)", strokeWidth: 1.6 }}
           fitView={false}
+          onlyRenderVisibleElements
           // The Grouped level fits a whole flow of many statements, to be zoomed into.
           minZoom={grouped ? 0.08 : 0.4}
           maxZoom={2}
@@ -1449,15 +1658,17 @@ function Canvas({
           // here). The default is Backspace only; Delete is added because it's the key most people
           // reach for first, especially on Windows. React Flow itself skips this handling while a
           // text input/select inside a node has focus, so editing a const's value or type is safe.
-          deleteKeyCode={viewing ? null : ["Backspace", "Delete"]}
+          deleteKeyCode={viewing || textPane.locked ? null : ["Backspace", "Delete"]}
           // A node dragged moves, in View runs too: there the flow shown is the deployed version's,
           // set aside on going back to Edit, so a move is for looking and is never saved. At
           // Grouped the nodes stand where their statements put them.
-          nodesDraggable={!grouped}
-          nodesConnectable={!viewing}
+          nodesDraggable={!grouped && !textPane.locked}
+          nodesConnectable={!viewing && !textPane.locked}
+          nodesFocusable={!textPane.locked}
+          edgesFocusable={!textPane.locked}
         >
           <Background variant={BackgroundVariant.Lines} gap={26} color="var(--border)" />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} onFitView={() => void fitView({ padding: 0.1 })} />
           {grouped && <StatementFrames frames={grouped.frames} />}
           {!viewing && !grouped && (
             <Panel position="bottom-right">
@@ -1476,7 +1687,29 @@ function Canvas({
             </Panel>
           )}
         </ReactFlow>
-        {nodes.length === 0 && page === "canvas" && !atStatements && (
+        {textPane.behind && (
+          <div className="hl-behind" role="status">
+            {textPane.checking ? WORDS.locked : WORDS.catchingUp}
+          </div>
+        )}
+        {/* The work on the typed text ended without the text taken: the canvas stays locked, and
+            says why (useTextPane.ts's `held`), with the pane closed too. */}
+        {textPane.held && (
+          <div className="hl-behind" role="status">
+            {textPane.held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}
+            {textPane.held === "failed" && (
+              <button className="hl-text__button hl-behind__again" onClick={textPane.retry}>
+                {WORDS.again}
+              </button>
+            )}
+            {textPane.back && (
+              <button className="hl-text__button hl-behind__again" onClick={textPane.back}>
+                {WORDS.back}
+              </button>
+            )}
+          </div>
+        )}
+        {nodes.length === 0 && !candidate && page === "canvas" && !atStatements && (
           <div className="hl-canvas__empty">drag a primitive here to place it</div>
         )}
         {/* The Statements level: over the nodes, which stay laid out beneath it (hidden), so
@@ -1557,9 +1790,10 @@ function Canvas({
           tab={bottom.tab}
           onTab={bottom.setTab}
           problems={bottom.problems.length}
+          pending={bottom.pending}
           onClose={() => onBottomShown(false)}
           panels={{
-            problems: <ProblemsTab problems={bottom.problems} checked={bottom.checked} onGo={goToProblem} />,
+            problems: <ProblemsTab problems={bottom.problems} pending={bottom.pending} checked={bottom.checked} failed={bottom.failed} onGo={goToProblem} />,
             try: (
               <TryRequest
                 key={flowName ?? ""}
@@ -1574,6 +1808,7 @@ function Canvas({
                 websockets={derived.websockets}
                 actions={derived.actions}
                 errors={derived.errors}
+                onAgain={facts.again ?? undefined}
                 liveSlug={deployedEntry && deployedEntry.port !== null ? (flowName ?? "") : ""}
                 tickSlug={deployedEntry && deployedEntry.status === "running" ? (flowName ?? "") : ""}
                 mayCall={canFlow.may("request")}
@@ -1588,6 +1823,7 @@ function Canvas({
                 deployed={deployedEntry !== undefined}
                 unit={derived.serverHash}
                 why={derived.errors.length > 0 ? derived.errors.join("; ") : startsNothing ? "nothing would start a run" : ""}
+                onAgain={facts.again ?? undefined}
                 shown={editing && bottomShown && bottom.tab === "replay"}
                 replay={replayDraft}
                 navigate={navigate}
@@ -1597,7 +1833,7 @@ function Canvas({
               <DeploySettings
                 open={editing && bottomShown && bottom.tab === "settings"}
                 settings={settings}
-                setSettings={setSettings}
+                setSettings={editSettings}
                 slug={flowName}
                 secretNames={secretNames}
                 capabilities={flowCapabilities}
@@ -1972,12 +2208,23 @@ function movePane(by: -1 | 1) {
   next.focus();
 }
 
+/** A canvas of more nodes than this has what it declares worked out off the page's thread. */
+const BIG_CANVAS = 2000;
+/** What a canvas declares, as the worker gives it (compileWorker.ts `facts`). */
+type CanvasFacts = { derived: DerivedServer; caps: string[] | null; sent: Record<string, string[]> | undefined; marks: Record<string, string[]>; /** The units made for them, for the page to put in (carriedUnits.ts). */ built?: CarriedUnits; /** Why they could not be worked out. */ failed?: unknown };
+const NOTHING_DERIVED: DerivedServer = { endpoints: [], clocks: [], files: [], mails: [], feeds: [], queues: [], websockets: [], actions: [], errors: [], serverHash: null, trace: {} };
+const NO_MARKS: Record<string, string[]> = {};
+
+/** A canvas being laid out is not shown where the compiler put it (boxes over one another). */
+const LAYING = { opacity: 0 };
+
 export default function App() {
   return (
     <DialogProvider>
       <ToastProvider>
         <AuthGate>{(me) => <Editor me={me} />}</AuthGate>
       </ToastProvider>
+      <Compiling />
     </DialogProvider>
   );
 }

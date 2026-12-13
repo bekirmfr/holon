@@ -491,6 +491,9 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .hl-sg__swatch--new::before { background: none; border: 1.5px dashed var(--warn); width: 7px; height: 7px; }
 .hl-sg__count { margin-left: auto; color: var(--faint); }
 .hl-sg__bands { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 18px 22px; }
+/* A band out of view keeps its place (its size is told: StatementGraph.tsx) and is neither laid out nor
+   painted: a flow of thousands of statements is drawn as far as it is looked at. */
+.hl-sg__band { content-visibility: auto; contain-intrinsic-size: auto var(--sg-w, 260px) auto var(--sg-h, 50px); }
 .hl-sg__rows { position: relative; display: flex; flex-direction: column; gap: 8px; }
 .hl-sg__wires { position: absolute; left: 0; top: 0; overflow: visible; }
 .hl-sg__wires path { fill: none; stroke: var(--faint); stroke-width: 1.25; }
@@ -1876,3 +1879,31 @@ td .hl-flow__button, .hl-flows__do .hl-flow__button, .hl-flow__section > h2 .hl-
 .hl-crash__message { margin: 0; font-family: var(--mono); white-space: pre-wrap; color: var(--ink); }
 .hl-crash__where { color: var(--muted); font-size: var(--fs-xs, 11px); max-width: 100%; }
 .hl-crash__where pre { white-space: pre-wrap; max-height: 240px; overflow: auto; }
+
+/* A compile running off the page's thread (Compiling.tsx): a panel in the corner. */
+.hl-compiling { position: fixed; z-index: 60; font-size: 12px; color: var(--ink); pointer-events: none; contain: layout style; }
+.hl-compiling--panel { right: 16px; bottom: 16px; width: 280px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border-strong, var(--border)); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 28%); }
+.hl-compiling__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.hl-compiling__title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hl-compiling__track { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+.hl-compiling__fill { width: 100%; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 1s linear; will-change: transform; }
+.hl-compiling__fill--over { background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgb(255 255 255 / 28%) 6px 12px); background-size: 34px 100%; animation: hl-compiling-over 1s linear infinite; }
+@keyframes hl-compiling-over { to { background-position: 34px 0; } }
+.hl-compiling__left { margin-top: 6px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.hl-compiling__more { color: var(--faint); }
+@media (prefers-reduced-motion: reduce) { .hl-compiling__fill--over { animation: none; } }
+/* The canvas while it shows an earlier text than the pane holds. */
+/* What is typed in the text is ahead of the canvas (useTextPane.ts): until it is taken or refused
+   the canvas is looked at, panned and zoomed, not edited, and neither is the flow from its panels. */
+.hl-work--text-ahead .hl-canvas__flow .react-flow__node,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__edge,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__handle,
+.hl-work--text-ahead .hl-canvas__flow .react-flow__panel.bottom.right,
+.hl-work--text-ahead .hl-palette,
+.hl-work--text-ahead .hl-settings { pointer-events: none !important; }
+/* !important: React Flow writes pointer-events on each node itself (inline), so without it a
+   node's own fields still took a click and what was typed there (seen live, 2026-12-05). */
+/* Under the canvas pane's head (32px), whose switches it must not cover. */
+.hl-behind__again { pointer-events: auto; margin-left: 8px; }
+.hl-text__again { margin-left: 8px; }
+.hl-behind { position: absolute; z-index: 6; top: 42px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 11.5px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-line, var(--border)); border-radius: 999px; pointer-events: none; }

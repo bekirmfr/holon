@@ -4,6 +4,7 @@
 // that reopens holds the ones of the render it began in. Read so, a deployed flow whose tab was
 // never saved was said not to exist (the e2e's slow runner, home.e2e.ts's "panes" test).
 
+import { CompilerFailed } from "./compiler";
 import { getFlow, listDeployments, type FlowRecord } from "./server";
 
 /** What a tab reopens as: the flow saved under its name, else that deployment's view, else
@@ -12,7 +13,12 @@ export type Reopening = { kind: "saved"; flow: FlowRecord } | { kind: "deployed"
 
 /** What the tab named `slug` reopens as, as the server says now. */
 export async function reopening(slug: string): Promise<Reopening> {
-  const flow = await getFlow(slug).catch(() => null);
+  // The editor's compiler failing says nothing of whether the flow is saved: it is said, not
+  // taken for "not saved" (which would reopen the deployed version, or nothing).
+  const flow = await getFlow(slug).catch((e: unknown) => {
+    if (e instanceof CompilerFailed) throw e;
+    return null;
+  });
   if (flow) return { kind: "saved", flow };
   const deployments = await listDeployments().catch(() => []);
   return deployments.some((d) => d.slug === slug) ? { kind: "deployed" } : { kind: "none" };

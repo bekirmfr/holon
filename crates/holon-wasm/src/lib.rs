@@ -1215,21 +1215,24 @@ impl Evaluator {
     /// A flow document as its TypeScript text (holon-author's lang/print.rs). Its units are
     /// inserted here; `names` names the composites the document doesn't; `bindings` (optional)
     /// names top-level nodes, by id, so a text imported and exported keeps its names.
-    pub fn print_holon(&mut self, name: Option<String>, doc: JsValue, names: JsValue, bindings: JsValue) -> Result<String, JsError> {
+    ///
+    /// Answers `{ok: true, text}`, with `lines` when asked (the line each top-level node is
+    /// written on, 1-based, by node id: what view mode shows beside a selected node), or
+    /// `{ok: false, refused}`: the printer's own refusal of this document, the same every time
+    /// this build is given it, which the editor keeps under the document's key. What can't be
+    /// read (the document, the names, the bindings) is thrown instead: it says nothing of the
+    /// flow, and the bridge reads strictly fields the printer doesn't (a node's position, the
+    /// viewport), so it is never kept.
+    pub fn print_holon(&mut self, name: Option<String>, doc: JsValue, names: JsValue, bindings: JsValue, lines: bool) -> Result<JsValue, JsError> {
         let doc: FlowDocument = from_js(doc, "document")?;
         let names: Names = from_js(names, "names")?;
         let bindings = bindings_from(bindings)?;
-        lang::print(name.as_deref(), &doc, &mut self.resolver, &names, &bindings).map_err(|e| JsError::new(&e))
-    }
-
-    /// [`Self::print_holon`], with the line each top-level node is written on: `{text, lines}`,
-    /// `lines` by node id (1-based). What view mode shows beside a selected node.
-    pub fn print_holon_lines(&mut self, name: Option<String>, doc: JsValue, names: JsValue, bindings: JsValue) -> Result<JsValue, JsError> {
-        let doc: FlowDocument = from_js(doc, "document")?;
-        let names: Names = from_js(names, "names")?;
-        let bindings = bindings_from(bindings)?;
-        let (text, lines) = lang::print::print_lines(name.as_deref(), &doc, &mut self.resolver, &names, &bindings).map_err(|e| JsError::new(&e))?;
-        to_js(&serde_json::json!({ "text": text, "lines": lines }))
+        let said = match lang::print::print_lines(name.as_deref(), &doc, &mut self.resolver, &names, &bindings) {
+            Ok((text, at)) if lines => serde_json::json!({ "ok": true, "text": text, "lines": at }),
+            Ok((text, _)) => serde_json::json!({ "ok": true, "text": text }),
+            Err(refused) => serde_json::json!({ "ok": false, "refused": refused }),
+        };
+        to_js(&said)
     }
 }
 
@@ -1292,6 +1295,233 @@ pub fn kept_layout_of(canvas: JsValue, text: &str) -> Result<JsValue, JsError> {
     let canvas: serde_json::Value = from_js(canvas, "canvas")?;
     let (unit, layout) = holon_author::agent::layout_of(&canvas, text).map_err(|e| JsError::new(&e))?;
     to_js(&serde_json::json!({ "unit": unit, "layout": layout }))
+}
+
+/// One reading of a text for every pane of the editor (its background compile): what
+/// [`compile_holon`], [`kept_canvas`] and [`holon_mistakes`] each say of `text`, from ONE
+/// `lang::compile` (each of the three compiles it again, and the compile is nearly all their
+/// time). `{ok: true, name, doc, names, lines, spans, mistakes, unit, placed, kept_error}`: `doc`
+/// is the kept canvas (its trace, bindings, source, and `layout` put on it) when the text has a
+/// unit, else the text's document as [`compile_holon`] gives it, with `kept_error` what
+/// [`kept_canvas`] would throw. A text that doesn't compile: `{ok: false, error, mistakes}`,
+/// `error` as [`compile_holon`] throws it (`line:col: message`).
+///
+/// The kept part repeats holon-author's `agent::plan` from the compiled text, since
+/// `plan` takes only the text; a test holds the two to the same answer for every sample.
+#[wasm_bindgen]
+pub fn compile_text(text: &str, layout: JsValue) -> Result<JsValue, JsError> {
+    let layout: Option<serde_json::Value> = if layout.is_null() || layout.is_undefined() { None } else { Some(from_js(layout, "layout")?) };
+    to_js(&compiled_once(text, layout.as_ref()))
+}
+
+/// The compiler this bridge is: what a result kept by the editor is a result of, beside its text
+/// and layout. The editor keeps results in the page's memory only, so one page has one.
+#[wasm_bindgen]
+pub fn compiler_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Room for `bytes` more, asked of the allocator in one piece and given straight back to it: the
+/// memory grows once, and what is allocated next is taken from it. Why: a compile of a very large
+/// text otherwise grows the memory a little at a time, and that growing was most of the time of
+/// the first compile of a fresh instance (the workroom copy, 900,000 characters: its steps 9 to
+/// 24 s the first time against 1.5 s after, its check 19 to 80 s against 3.5 s). False when the
+/// room can't be had: nothing is lost, the compile then grows the memory as it goes.
+#[wasm_bindgen]
+pub fn make_room(bytes: usize) -> bool {
+    let mut room: Vec<u8> = Vec::new();
+    room.try_reserve_exact(bytes).is_ok()
+}
+
+/// Everything [`compile_steps`] reads, as one value: the editor keeps a result under this whole
+/// value, so no input can be left out of what it is kept by. A field it doesn't know, or one
+/// missing, is refused: the value and what is read are the same thing.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompileInput {
+    text: String,
+    layout: Option<serde_json::Value>,
+    version: String,
+}
+
+/// Everything [`check_text`] reads (it does not read a layout).
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckInput {
+    text: String,
+    version: String,
+}
+
+/// `input` read as `T`, every field of it and no other: through JSON, which holds a struct to
+/// its fields (read straight from the JS value, a field it doesn't know is passed over).
+fn whole_input<T: serde::de::DeserializeOwned>(input: JsValue) -> Result<T, JsError> {
+    let value: serde_json::Value = from_js(input, "input")?;
+    serde_json::from_value(value).map_err(|e| JsError::new(&format!("input: {e}")))
+}
+
+fn this_compiler(version: &str) -> Result<(), JsError> {
+    if version == compiler_version() {
+        Ok(())
+    } else {
+        Err(JsError::new(&format!("asked of compiler {version}, and this is {}", compiler_version())))
+    }
+}
+
+/// [`compile_text`] of `input` (`{text, layout, version}`) without the write-back check: the
+/// text's steps as `lang::ts::compile` lowers them, for the editor to show at once. The same
+/// answer as [`compile_text`] for a text the check takes (a test holds it for every sample); a
+/// text the check refuses is answered here as if taken, and [`check_text`] says it is refused:
+/// the editor asks both, once per text, and lets nothing be kept or deployed before the second.
+#[wasm_bindgen]
+pub fn compile_steps(input: JsValue) -> Result<JsValue, JsError> {
+    let input: CompileInput = whole_input(input)?;
+    this_compiler(&input.version)?;
+    to_js(&compiled(&input.text, input.layout.as_ref(), false))
+}
+
+/// [`compile_steps`] and [`check_text`] of `input` in one pass (`lang::compile`, which lowers the
+/// text once and checks it): what the editor asks when it has neither and may show nothing before
+/// the verdict (an editable canvas). The same answer as [`compile_steps`] for a text taken, and as
+/// [`check_text`] for one refused (tests hold both).
+#[wasm_bindgen]
+pub fn compile_checked(input: JsValue) -> Result<JsValue, JsError> {
+    let input: CompileInput = whole_input(input)?;
+    this_compiler(&input.version)?;
+    to_js(&compiled(&input.text, input.layout.as_ref(), true))
+}
+
+/// Whether `input`'s text (`{text, version}`) is taken, as `lang::compile` decides it (its steps
+/// written back as a text that lowers to the same steps): `{ok: true}`, or `{ok: false, error,
+/// mistakes}` as [`compile_text`] says a text that doesn't compile. It lowers the text again to
+/// check it: holon-author has no entry point for the check alone.
+#[wasm_bindgen]
+pub fn check_text(input: JsValue) -> Result<JsValue, JsError> {
+    let input: CheckInput = whole_input(input)?;
+    this_compiler(&input.version)?;
+    to_js(&checked(&input.text))
+}
+
+fn checked(text: &str) -> serde_json::Value {
+    use serde_json::json;
+    match lang::compile(text) {
+        Ok(_) => json!({ "ok": true }),
+        Err(e) => refused(text, &e),
+    }
+}
+
+/// A text that isn't taken, as the editor is told: why, and where.
+fn refused(text: &str, e: &lang::LowerError) -> serde_json::Value {
+    use lang::ast::{Pos, Span};
+    const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } };
+    let at = Offsets::new(text);
+    let span = if e.span.start.line == 0 { START } else { e.span };
+    serde_json::json!({ "ok": false, "error": e.to_string(), "mistakes": [{ "from": at.offset(span.start), "to": at.offset(span.end), "message": e.message }] })
+}
+
+/// What a canvas sends to be kept beside its text, from a compile already made: `laid_out` is the
+/// text's document compiled with no layout ([`compile_steps`]'s `doc`), `unit` its unit.
+/// [`kept_layout_of`] without compiling the text again; `{unit, layout}` as it answers. Throws
+/// when the canvas isn't the code its text compiles to.
+#[wasm_bindgen]
+pub fn kept_layout_from(canvas: JsValue, unit: &str, laid_out: JsValue) -> Result<JsValue, JsError> {
+    let canvas: serde_json::Value = from_js(canvas, "canvas")?;
+    let laid_out: serde_json::Value = from_js(laid_out, "laid_out")?;
+    let layout = holon_author::kept_layout::of_canvas(&canvas, unit, &laid_out).map_err(|e| JsError::new(&e))?;
+    to_js(&serde_json::json!({ "unit": unit, "layout": layout }))
+}
+
+fn compiled_once(text: &str, layout: Option<&serde_json::Value>) -> serde_json::Value {
+    compiled(text, layout, true)
+}
+
+/// `check`: whether the text is held to its write-back (`lang::compile`) or only lowered
+/// (`lang::ts::compile`, the reading `lang::compile` starts with).
+fn compiled(text: &str, layout: Option<&serde_json::Value>, check: bool) -> serde_json::Value {
+    use lang::ast::{HeaderKind, Pos, Span};
+    use serde_json::json;
+    const START: Span = Span { start: Pos { line: 1, col: 1 }, end: Pos { line: 1, col: 1 } };
+    let at = Offsets::new(text);
+    let mistake = |span: Span, message: &str| json!({ "from": at.offset(span.start), "to": at.offset(span.end), "message": message });
+    let c = match if check { lang::compile(text) } else { lang::ts::compile(text) } {
+        Ok(c) => c,
+        Err(e) => return refused(text, &e),
+    };
+    let mut store = MapResolver::new();
+    holon_author::text::restore(&c.doc, &mut store, &Names::new());
+    let settings = c.doc.server.clone().unwrap_or_default();
+    let server = flow::derive_server(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit());
+    let unit = flow::flow_unit(&c.doc.nodes, &c.doc.edges, &mut store, &settings.port, settings.unit());
+    // The mistakes of a text that compiles, as editing.rs's `mistakes` says them: at its `flow(…)`.
+    let mut problems = server.errors.clone();
+    match &unit {
+        Err(e) => problems.push(e.clone()),
+        Ok(hash) => problems.extend(store.resolve(hash).and_then(|u| holon_core::unclassified(u, &store))),
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    problems.retain(|p| seen.insert(p.clone()));
+    let flow_span = lang::ts::parse(text).ok().and_then(|f| f.headers.iter().find(|h| matches!(h.kind, HeaderKind::Flow(_))).map(|h| h.span)).unwrap_or(START);
+    let mistakes: Vec<_> = problems.iter().map(|m| mistake(flow_span, m)).collect();
+    // The kept canvas, as agent.rs's `plan` and `canvas_of` make it.
+    let kept = (|| -> Result<(serde_json::Value, String, Option<&'static str>), String> {
+        c.name.as_ref().ok_or("the text needs a `flow <name>` line: the name is what it deploys as")?;
+        if !server.errors.is_empty() {
+            return Err(server.errors.join("\n"));
+        }
+        let hash = unit.clone()?;
+        let root = store.resolve(&hash).ok_or("the flow's unit wasn't stored")?.clone();
+        let handlers = !(server.endpoints.is_empty() && server.clocks.is_empty() && server.files.is_empty() && server.mails.is_empty() && server.feeds.is_empty() && server.queues.is_empty() && server.websockets.is_empty() && server.actions.is_empty());
+        let trace = if !handlers {
+            let all: Vec<_> = c.doc.nodes.iter().collect();
+            std::collections::BTreeMap::from([("*".to_string(), flow::trace_of(&root, &all))])
+        } else {
+            server.trace.clone()
+        };
+        let mut document = serde_json::to_value(&c.doc).map_err(|e| e.to_string())?;
+        document["trace"] = json!(trace);
+        if !c.names.is_empty() {
+            document["bindings"] = json!(c.names);
+        }
+        document["source"] = serde_json::Value::String(text.to_string());
+        let unit = to_hex(&hash);
+        let layout: Option<holon_author::kept_layout::Layout> = layout.filter(|l| !l.is_null()).map(|l| serde_json::from_value(l.clone()).map_err(|e| format!("its layout doesn't read: {e}"))).transpose()?;
+        let placed = layout.map(|l| match holon_author::kept_layout::apply(&mut document, &unit, &l) {
+            holon_author::kept_layout::Placed::AsDrawn => "as_drawn",
+            holon_author::kept_layout::Placed::OtherCode => "other_code",
+        });
+        Ok((document, unit, placed))
+    })();
+    let lines: std::collections::BTreeMap<&String, u32> = c.spans.iter().map(|(id, s)| (id, s.start.line)).collect();
+    let spans = spans_of(text, &c.spans);
+    let (doc, unit, placed, kept_error) = match kept {
+        Ok((doc, unit, placed)) => (doc, Some(unit), placed, None),
+        Err(e) => (serde_json::to_value(&c.doc).unwrap_or_default(), None, None, Some(e)),
+    };
+    json!({ "ok": true, "name": c.name, "doc": doc, "names": c.names, "lines": lines, "spans": spans, "mistakes": mistakes, "unit": unit, "placed": placed, "kept_error": kept_error })
+}
+
+/// The classes [`holon_highlight_flat`] numbers, by number: editing.rs's `Class`, lowercase.
+const CLASSES: [holon_author::editing::Class; 16] = {
+    use holon_author::editing::Class::*;
+    [Comment, Keyword, Noun, Function, Definition, Parameter, Member, Property, Method, Path, String, Escape, Interpolation, Number, Boolean, Operator]
+};
+
+/// The names of the classes [`holon_highlight_flat`] numbers.
+#[wasm_bindgen]
+pub fn holon_highlight_classes() -> Vec<String> {
+    CLASSES.iter().map(|c| format!("{c:?}").to_lowercase()).collect()
+}
+
+/// [`holon_highlight`] as numbers, three per stretch (`from`, `to`, its class's place in
+/// [`holon_highlight_classes`]): a large text's colours cross as one array, not an object each.
+#[wasm_bindgen]
+pub fn holon_highlight_flat(source: &str) -> Vec<u32> {
+    let at = Offsets::new(source);
+    let mut out = Vec::new();
+    for h in holon_author::editing::highlight(source) {
+        let class = CLASSES.iter().position(|c| *c == h.class).unwrap_or(0) as u32;
+        out.extend([at.offset(h.span.start) as u32, at.offset(h.span.end) as u32, class]);
+    }
+    out
 }
 
 /// Each node's range in `source`, as the editor counts it: `[from, to]` in UTF-16 offsets.
@@ -2368,5 +2598,132 @@ mod wasm_tests {
         assert!(compatible(s("Number"), s("Number")).unwrap());
         assert!(compatible(s("Number"), s("Any")).unwrap());
         assert!(!compatible(s("Number"), s("Text")).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod compiled_once_tests {
+    use super::*;
+
+    /// Room asked is given or refused, never a fall: more than can be had is refused.
+    #[test]
+    fn room_that_cannot_be_had_is_refused_not_a_fall() {
+        assert!(make_room(0));
+        assert!(make_room(1 << 20));
+        assert!(!make_room(usize::MAX / 2));
+    }
+
+    /// The editor's one compile says what the three bridge functions it stands for say, for every
+    /// sample: the kept canvas and its unit (`agent::canvas_of`), the names and ranges
+    /// (`compile_holon`'s), the mistakes (`editing::mistakes`).
+    #[test]
+    fn one_compile_says_what_the_three_say() {
+        for s in holon_author::samples::samples() {
+            let once = compiled_once(s.text, None);
+            assert_eq!(once["ok"], true, "{}", s.name);
+            let (doc, unit, placed) = holon_author::agent::canvas_of(s.text, None).unwrap();
+            assert_eq!(once["doc"], doc, "{}", s.name);
+            assert_eq!(once["unit"], unit.as_str(), "{}", s.name);
+            assert!(placed.is_none() && once["placed"].is_null());
+            let c = lang::compile(s.text).unwrap();
+            assert_eq!(once["names"], serde_json::json!(c.names), "{}", s.name);
+            assert_eq!(once["spans"], serde_json::json!(spans_of(s.text, &c.spans)), "{}", s.name);
+            let at = Offsets::new(s.text);
+            let mistakes: Vec<_> = holon_author::editing::mistakes(s.text).into_iter().map(|m| serde_json::json!({ "from": at.offset(m.span.start), "to": at.offset(m.span.end), "message": m.message })).collect();
+            assert_eq!(once["mistakes"], serde_json::json!(mistakes), "{}", s.name);
+            // Its colours as numbers are its colours.
+            let flat = holon_highlight_flat(s.text);
+            let names = holon_highlight_classes();
+            let coloured = holon_author::editing::highlight(s.text);
+            assert_eq!(flat.len(), coloured.len() * 3, "{}", s.name);
+            for (h, f) in coloured.iter().zip(flat.chunks(3)) {
+                assert_eq!((at.offset(h.span.start) as u32, at.offset(h.span.end) as u32, format!("{:?}", h.class).to_lowercase()), (f[0], f[1], names[f[2] as usize].clone()), "{}", s.name);
+            }
+        }
+    }
+
+    /// The steps without the check are the steps with it, for every sample (each is taken); and
+    /// the layout read off a canvas from that compile is the one `kept_layout_of` compiles for.
+    #[test]
+    fn the_steps_without_the_check_are_the_steps_with_it() {
+        for s in holon_author::samples::samples() {
+            let steps = compiled(s.text, None, false);
+            assert_eq!(steps, compiled_once(s.text, None), "{}", s.name);
+            assert_eq!(checked(s.text), serde_json::json!({ "ok": true }), "{}", s.name);
+            // The canvas as compiled, with one node moved: the layout either way.
+            let mut canvas = steps["doc"].clone();
+            if let Some(p) = canvas["nodes"].get_mut(0).and_then(|n| n.get_mut("position")) {
+                p["x"] = serde_json::json!(p["x"].as_f64().unwrap_or(0.0) + 40.0);
+            }
+            let unit = steps["unit"].as_str().unwrap();
+            let from = holon_author::kept_layout::of_canvas(&canvas, unit, &steps["doc"]).unwrap();
+            let (of_unit, of) = holon_author::agent::layout_of(&canvas, s.text).unwrap();
+            assert_eq!((unit, serde_json::json!(from)), (of_unit.as_str(), serde_json::json!(of)), "{}", s.name);
+        }
+    }
+
+    /// A text the write-back check refuses: its steps are answered, and the check says what
+    /// `compile_text` says of it.
+    #[test]
+    fn a_text_the_check_refuses_has_steps_and_a_refusal() {
+        // holon-author's on_par.rs `OWED`: taken by the reader, owed by the way back.
+        let text = "import { action, flow } from \"holon\"\nimport { go } from \"flow:me\"\n\nflow(\"me\")\n\nexport const go = action(async (input) => {\n  const r = await go(input)\n  return r\n})\n";
+        assert!(lang::ts::compile(text).is_ok(), "lowered");
+        let e = lang::compile(text).unwrap_err();
+        assert_eq!(compiled(text, None, false)["ok"], true);
+        let said = checked(text);
+        assert_eq!(said, compiled_once(text, None));
+        assert_eq!(said["ok"], false);
+        assert_eq!(said["error"], e.to_string());
+    }
+
+    /// A text that doesn't lower is refused the same by the steps and by the check.
+    #[test]
+    fn a_text_that_does_not_lower_is_refused_by_both() {
+        let bad = "import { flow } from \"holon\"\nflow(\"x\")\nconst a = nope(1)\n";
+        assert_eq!(compiled(bad, None, false), compiled_once(bad, None));
+        assert_eq!(checked(bad), compiled_once(bad, None));
+    }
+
+    /// A text nested near the bound and past it: the steps, the check and the two in one pass
+    /// each answer (none overflows its stack), the check and the one pass say the same, and past
+    /// the bound all three refuse it with the same words. The editor's worker runs these on the
+    /// wasm module's own stack: compiler.test.ts holds the same there.
+    #[test]
+    fn a_deeply_nested_text_is_answered_the_same_by_each() {
+        let nested = |n: usize| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ port: 8999 }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n  return {}a{}\n}})\n", "f(".repeat(n), ")".repeat(n));
+        let bound = lang::nesting::MAX_NESTING;
+        for n in [8, bound - 16, bound - 8, bound, bound + 1, 4 * bound] {
+            let text = nested(n);
+            let steps = compiled(&text, None, false);
+            let verdict = checked(&text);
+            let whole = compiled_once(&text, None);
+            if verdict["ok"] == true {
+                assert_eq!(steps, whole, "{n}");
+            } else {
+                assert_eq!(verdict, whole, "{n}");
+            }
+            if steps["ok"] == false {
+                assert_eq!(steps, verdict, "{n}");
+            }
+        }
+        assert_eq!(compiled(&nested(8), None, false)["ok"], true);
+        let past = compiled(&nested(4 * bound), None, false);
+        assert_eq!(past["ok"], false);
+        assert!(past["error"].as_str().unwrap().contains("levels deep"), "{past}");
+    }
+
+    /// A text that doesn't compile says its mistake where `compile_holon` and `holon_mistakes` do;
+    /// one that compiles to no unit keeps its document and says why it has no canvas to keep.
+    #[test]
+    fn one_compile_says_a_mistake_as_the_three_do() {
+        let bad = "import { flow } from \"holon\"\nflow(\"x\")\nconst a = nope(1)\n";
+        let once = compiled_once(bad, None);
+        let e = lang::compile(bad).unwrap_err();
+        assert_eq!(once["ok"], false);
+        assert_eq!(once["error"], e.to_string());
+        let at = Offsets::new(bad);
+        let m = &holon_author::editing::mistakes(bad)[0];
+        assert_eq!(once["mistakes"], serde_json::json!([{ "from": at.offset(m.span.start), "to": at.offset(m.span.end), "message": m.message }]));
     }
 }

@@ -152,7 +152,7 @@ route.get("/bye/:name", (req) => {
     const { c } = open("hello-api", draft, { slug: "hello-api", unit: "ab".repeat(32) });
     await act(async () => {});
     expect(getDeployedDocument).toHaveBeenCalledTimes(1);
-    expect(getDeployedDocument).toHaveBeenCalledWith("hello-api", "ab".repeat(32));
+    expect(getDeployedDocument).toHaveBeenCalledWith("hello-api", "ab".repeat(32), {}, "steps");
     const fresh = rows(c).filter((r) => r.getAttribute("data-new") === "true");
     expect(fresh.map((r) => r.querySelector(".hl-sg__name")!.firstChild!.textContent)).toEqual(["GET /bye/:name", "who", "return"]);
     expect(rows(c).length).toBeGreaterThan(fresh.length);

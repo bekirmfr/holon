@@ -31,6 +31,39 @@ const param = (n: PrimitiveNodeType, name: string) => {
  * then in order. A node of `a` with no like node in `b` is left out.
  */
 export function sameGraph(a: Graph, b: Graph): Map<string, string> {
+  // Asked again for the same two documents (each row picked asks), the last answer.
+  if (lastSame && lastSame.a.nodes === a.nodes && lastSame.a.edges === a.edges && lastSame.b.nodes === b.nodes && lastSame.b.edges === b.edges) return lastSame.to;
+  const to = sameAsIs(a, b) ?? sameByShape(a, b);
+  lastSame = { a, b, to };
+  return to;
+}
+
+let lastSame: { a: Graph; b: Graph; to: Map<string, string> } | null = null;
+
+const wireOf = (e: Edge) => `${e.source}\u0000${e.sourceHandle ?? ""}\u0000${e.target}\u0000${e.targetHandle ?? ""}`;
+
+/** The two documents are one canvas (the canvas was made from this compile, and nothing in it
+ *  changed since): each node of `a` is in `b` under its own id with the very same data, and the
+ *  wires are the same ones. Then each node is itself, and nothing has to be told apart: for a
+ *  large flow the telling apart was seconds (measured). Null when they differ. */
+function sameAsIs(a: Graph, b: Graph): Map<string, string> | null {
+  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return null;
+  const inB = new Map(b.nodes.map((n) => [n.id, n]));
+  if (inB.size !== b.nodes.length) return null;
+  const to = new Map<string, string>();
+  for (const n of a.nodes) {
+    const m = inB.get(n.id);
+    if (!m || (m !== n && m.data !== n.data)) return null;
+    to.set(n.id, n.id);
+  }
+  if (to.size !== a.nodes.length) return null;
+  const wires = new Set(b.edges.map(wireOf));
+  if (wires.size !== b.edges.length) return null;
+  for (const e of a.edges) if (!wires.has(wireOf(e))) return null;
+  return to;
+}
+
+function sameByShape(a: Graph, b: Graph): Map<string, string> {
   const codes = new Map<string, number>();
   const code = (s: string) => {
     let c = codes.get(s);
@@ -43,9 +76,14 @@ export function sameGraph(a: Graph, b: Graph): Map<string, string> {
   const refine = (g: Graph, c: Map<string, number>) => {
     const ins = new Map<string, string[]>();
     const outs = new Map<string, string[]>();
+    const add = (m: Map<string, string[]>, id: string, s: string) => {
+      const had = m.get(id);
+      if (had) had.push(s);
+      else m.set(id, [s]);
+    };
     for (const e of g.edges) {
-      ins.set(e.target, [...(ins.get(e.target) ?? []), `${e.targetHandle}<${e.sourceHandle}:${c.get(e.source)}`]);
-      outs.set(e.source, [...(outs.get(e.source) ?? []), `${e.sourceHandle}>${e.targetHandle}:${c.get(e.target)}`]);
+      add(ins, e.target, `${e.targetHandle}<${e.sourceHandle}:${c.get(e.source)}`);
+      add(outs, e.source, `${e.sourceHandle}>${e.targetHandle}:${c.get(e.target)}`);
     }
     return new Map(g.nodes.map((n) => [n.id, code(JSON.stringify([c.get(n.id), (ins.get(n.id) ?? []).sort(), (outs.get(n.id) ?? []).sort()]))]));
   };
@@ -60,13 +98,26 @@ export function sameGraph(a: Graph, b: Graph): Map<string, string> {
   }
   const out = new Map<string, string>();
   const taken = new Set<string>();
+  // The first node of `b` not yet taken that is alike (first by its params too, then by its
+  // colour alone), as looking through `b` for each node of `a` found it: `b`'s nodes are lined
+  // up by what makes them alike once, since that looking was the square of a large flow's nodes.
   for (const pass of [true, false]) {
+    const alike = (n: PrimitiveNodeType, c: Map<string, number>) => (pass ? `${c.get(n.id)}\u0000${paramsOf(n)}` : `${c.get(n.id)}`);
+    const lines = new Map<string, { ids: string[]; at: number }>();
+    for (const m of b.nodes) {
+      const k = alike(m, cb);
+      const line = lines.get(k);
+      if (line) line.ids.push(m.id);
+      else lines.set(k, { ids: [m.id], at: 0 });
+    }
     for (const n of a.nodes) {
       if (out.has(n.id)) continue;
-      const like = b.nodes.find((m) => !taken.has(m.id) && cb.get(m.id) === ca.get(n.id) && (!pass || paramsOf(m) === paramsOf(n)));
-      if (like) {
-        out.set(n.id, like.id);
-        taken.add(like.id);
+      const line = lines.get(alike(n, ca));
+      if (!line) continue;
+      while (line.at < line.ids.length && taken.has(line.ids[line.at])) line.at++;
+      if (line.at < line.ids.length) {
+        out.set(n.id, line.ids[line.at]);
+        taken.add(line.ids[line.at]);
       }
     }
   }
@@ -87,7 +138,20 @@ export function textKeys(g: Graph, names: Map<string, string>): Map<string, stri
     return n === 0 ? k : `${k}~${n}`;
   };
   const byId = new Map(g.nodes.map((n) => [n.id, n]));
-  const feeds = (id: string) => g.edges.filter((e) => e.source === id);
+  // Each node's wires out and in, in the edges' order, found once (filtering every edge for
+  // every node was nodes times wires).
+  const from = new Map<string, Edge[]>();
+  const into = new Map<string, Edge[]>();
+  for (const e of g.edges) {
+    const f = from.get(e.source);
+    if (f) f.push(e);
+    else from.set(e.source, [e]);
+    const t = into.get(e.target);
+    if (t) t.push(e);
+    else into.set(e.target, [e]);
+  }
+  const none: Edge[] = [];
+  const feeds = (id: string) => from.get(id) ?? none;
   // Anchors: a route's request, then names.
   for (const n of g.nodes) {
     if (n.data.name === "request" && n.data.body.kind !== "Composite") keys.set(n.id, unique(`route ${param(n, "method")} ${param(n, "path")}`));
@@ -97,7 +161,7 @@ export function textKeys(g: Graph, names: Map<string, string>): Map<string, stri
   // What feeds nothing: by what it is and the first anchored thing it reads.
   for (const n of g.nodes) {
     if (keys.has(n.id) || feeds(n.id).length > 0) continue;
-    const read = g.edges.filter((e) => e.target === n.id && keys.has(e.source)).sort((x, y) => String(x.targetHandle).localeCompare(String(y.targetHandle)))[0];
+    const read = (into.get(n.id) ?? none).filter((e) => keys.has(e.source)).sort((x, y) => String(x.targetHandle).localeCompare(String(y.targetHandle)))[0];
     keys.set(n.id, unique(read ? `${n.data.name}<${keys.get(read.source)}.${read.targetHandle}` : n.data.name));
   }
   // The rest: where it is written, the input of the first node it feeds.
@@ -134,22 +198,28 @@ export function carryOver(prev: Synced, next: { graph: Graph; names: Map<string,
   const toCanvas = new Map<string, string>();
   const placed = new Map<string, { x: number; y: number }>();
   const nodes = new Map<string, PrimitiveNodeType>();
+  // The canvas ids taken so far (a set: looking through every one taken, for every node, was
+  // the square of a large flow's nodes).
+  const taken = new Set<string>();
   for (const n of next.graph.nodes) {
     const was = before.get(keys.get(n.id) ?? "");
     const old = was === undefined ? undefined : onCanvas.get(prev.toCanvas.get(was) ?? "");
-    const free = old !== undefined && ![...toCanvas.values()].includes(old.id);
+    const free = old !== undefined && !taken.has(old.id);
     // The same node only if it is the same kind; another kind written in its place takes its
     // place, under an id of its own.
     const same = free && kindOf(old) === kindOf(n);
     const id = same ? old.id : freshId(n.data.name);
     toCanvas.set(n.id, id);
+    taken.add(id);
     const source = same && old.data.source ? { source: old.data.source } : {};
     if (free) placed.set(id, old.position);
     nodes.set(n.id, { ...n, id, data: { ...n.data, ...source } });
   }
   // New nodes beside what they feed or read, as those get places.
   const beside = new Map<string, number>();
-  for (let pass = 0; pass < next.graph.nodes.length && placed.size < nodes.size; pass++) {
+  for (let pass = 0, last = -1; pass < next.graph.nodes.length && placed.size < nodes.size && placed.size !== last; pass++) {
+    // A pass that places nothing leaves nothing for a later one to place beside.
+    last = placed.size;
     for (const n of next.graph.nodes) {
       const id = toCanvas.get(n.id)!;
       if (placed.has(id)) continue;
