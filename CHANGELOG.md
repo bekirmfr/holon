@@ -47,8 +47,9 @@
   Under a secret's history, whoever views the host is told how many lines of the whole history
   can't be read. The check of the run logs ("Check now", `POST /summary/check`) now also reads
   both lists, and tells whoever views the host how many lines of each can't be read. A new line
-  is never written onto an unfinished one. Who notices: only someone whose key file lacks a key
-  those lines were written under, or whose files were changed.
+  is never written onto an unfinished one. In the editor, the run log turns red for such a line
+  as it does for a break in the records, and says which of the two it is. Who notices: only
+  someone whose key file lacks a key those lines were written under, or whose files were changed.
 
 - **The activity list and a secret's history are read a line at a time.** Showing either held
   the whole file in memory; now only what is shown is held, so a long list costs no more memory
