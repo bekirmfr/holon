@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.41
+
 - **The wrong key file is named as the cause, wherever it is.** When a file the server kept is
   sealed under a key the key file doesn't have (an older key file put back after a key was
   rotated, for example), the server now says so and asks for the right key file back, for every
@@ -45,8 +47,9 @@
   Under a secret's history, whoever views the host is told how many lines of the whole history
   can't be read. The check of the run logs ("Check now", `POST /summary/check`) now also reads
   both lists, and tells whoever views the host how many lines of each can't be read. A new line
-  is never written onto an unfinished one. Who notices: only someone whose key file lacks a key
-  those lines were written under, or whose files were changed.
+  is never written onto an unfinished one. In the editor, the run log turns red for such a line
+  as it does for a break in the records, and says which of the two it is. Who notices: only
+  someone whose key file lacks a key those lines were written under, or whose files were changed.
 
 - **The activity list and a secret's history are read a line at a time.** Showing either held
   the whole file in memory; now only what is shown is held, so a long list costs no more memory
@@ -82,6 +85,7 @@
   paused, with the reason, until it can. While the disk won't take a flow's state, its lazy handlers
   save as strict ones do, and their runs fail, until a save goes through. Who notices: flows with
   lazy handlers that write, which now answer without waiting for the disk.
+
 - **The editor stays responsive on big flows.** Reading typed code into steps, checking it, and
   writing the graph back as code used to run on the page itself: on a flow of 2,000 steps the
   page stood still for seconds at every pause in typing, and for most of a minute after a change
