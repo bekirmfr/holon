@@ -117,7 +117,8 @@ import { OwnedPage, PeoplePage } from "./PeoplePages";
 import { checkRunLog, OverviewPage } from "./OverviewPage";
 import { compileHolon, documentText, printHolon, printLinesLater, sourceOf, withUnits } from "./holonText";
 import { fitOf, sized, type FitOptions } from "./canvasSizes";
-import { BACKGROUND, nextTask, requestFacts, requestTidied, stoppedSaid, Superseded, when, type Handle } from "./compiler";
+import { BACKGROUND, requestFacts, requestTidied, stoppedSaid, when } from "./compiler";
+import { useCanvasFacts } from "./canvasFacts";
 import { Compiling } from "./Compiling";
 import { WORDS } from "./compilingWords";
 import { askText, TextPane, type TextAsk } from "./TextPane";
@@ -664,37 +665,21 @@ function Canvas({
   const big = BACKGROUND && live.current.nodes.length > BIG_CANVAS;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const factsOf = useMemo(() => ({}), [canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
-  const [later, setLater] = useState<{ of: object; facts: CanvasFacts } | null>(null);
-  useEffect(() => {
-    if (!big) return;
-    const { nodes: ns, edges: es } = live.current;
-    let on = true;
-    let h: Handle<CanvasFacts> | null = null;
-    // Asked in a task of its own (the canvas is written out to be sent), after this drawing.
-    const off = nextTask(() => {
-      h = requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
+  const facts = useCanvasFacts<CanvasFacts>(
+    big,
+    factsOf,
+    () => {
+      const { nodes: ns, edges: es } = live.current;
+      return requestFacts<CanvasFacts>(() => withUnits({ nodes: ns, edges: es }, ev), settings.port, unitArgs(settings), () => {
         throw new Error("only asked where there is a worker");
       }, { flow: flowName ?? undefined, by: "graph facts" });
-      h.promise.then(
-        (facts) => {
-          if (!on) return;
-          // The units made for these facts off the page: put in when one is read (canvasUnits.ts).
-          unitsCarried(ev, facts.built);
-          setLater({ of: factsOf, facts });
-        },
-        // Not left at "still loading" for ever: what failed is said where the canvas's errors are.
-        (e) => on && !(e instanceof Superseded) && setLater({ of: factsOf, facts: { derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(stoppedSaid(e))] }, caps: null, sent: undefined, marks: {}, failed: e } }),
-      );
-    });
-    return () => {
-      on = false;
-      off();
-      h?.release();
-    };
-    // live.current and the settings are read as of `factsOf`, which changes when they do.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [big, factsOf]);
-  const laterNow = big && later !== null && later.of === factsOf ? later.facts : null;
+    },
+    // The units made for these facts off the page: put in when one is read (canvasUnits.ts).
+    (f) => unitsCarried(ev, f.built),
+    (e) => ({ derived: { ...NOTHING_DERIVED, errors: [WORDS.failedGraph(stoppedSaid(e))] }, caps: null, sent: undefined, marks: {}, failed: e }),
+  );
+  const laterNow = facts.now;
+  const later = facts.last;
 
   const derivedHere = useMemo(() => {
     if (big) return null;
@@ -704,26 +689,26 @@ function Canvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
   const derived = useMemo(
-    (): DerivedServer => derivedHere ?? laterNow?.derived ?? { ...(later?.facts.derived ?? NOTHING_DERIVED), serverHash: null, errors: [WORDS.readingCanvas] },
+    (): DerivedServer => derivedHere ?? laterNow?.derived ?? { ...(later?.derived ?? NOTHING_DERIVED), serverHash: null, errors: [WORDS.readingCanvas] },
     [derivedHere, laterNow, later],
   );
   derivedNow.current = derived;
   // What the canvas declares once it is known: at once, but for a large canvas whose facts are
   // still worked out off the page (asked meanwhile, a save waits for them rather than keep the
-  // flow without its layout), and failing as they failed.
-  const factsSettled = useRef<{ loading: boolean; failed: unknown }>({ loading: false, failed: undefined });
-  factsSettled.current = { loading: big && laterNow === null, failed: big ? laterNow?.failed : undefined };
-  const factsWaiters = useRef<(() => void)[]>([]);
-  useEffect(() => {
-    if (factsSettled.current.loading) return;
-    for (const go of factsWaiters.current.splice(0)) go();
-  });
+  // flow without its layout), asked again if they got no answer in time (a save pressed again
+  // does what its notice says), and failing as they failed.
   const derivedSettled = useCallback(async (): Promise<DerivedServer> => {
-    if (factsSettled.current.loading) await new Promise<void>((r) => factsWaiters.current.push(r));
-    if (factsSettled.current.failed !== undefined) throw factsSettled.current.failed;
+    const failed = await facts.settled({ wait: true });
+    if (failed !== undefined) throw failed;
     return derivedNow.current!;
-  }, []);
+  }, [facts.settled]);
   derivedSettledNow.current = derivedSettled;
+  // The same for a deploy, which does not wait while they are worked out (it says so), but asks
+  // again where they got no answer in time, as its error says.
+  const derivedAgain = useCallback(async (): Promise<DerivedServer> => {
+    await facts.settled({ wait: false });
+    return derivedNow.current!;
+  }, [facts.settled]);
 
   // What the canvas's flow would ask for, by consent name (null while it doesn't derive): the
   // deploy settings offer each one but its trigger as something it can run without.
@@ -740,7 +725,7 @@ function Canvas({
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
-  const flowCaps = big ? (laterNow?.caps ?? later?.facts.caps ?? null) : flowCapsHere;
+  const flowCaps = big ? (laterNow?.caps ?? later?.caps ?? null) : flowCapsHere;
   const flowCapabilities = useMemo(() => flowCaps ?? [], [flowCaps]);
   // Where the canvas's flow sends each secret it reads, and what is made with it (core's
   // `sent_secrets`): the It may strip says it beside the secret, as the approval will.
@@ -756,7 +741,7 @@ function Canvas({
     // live.current is read on purpose, as `flowCaps` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
-  const flowSent = big ? (laterNow?.sent ?? later?.facts.sent) : flowSentHere;
+  const flowSent = big ? (laterNow?.sent ?? later?.sent) : flowSentHere;
   // The queues it sends to, by name: Try a request says what their messages came to.
   const sendsTo = useMemo(() => flowCapabilities.flatMap((c) => /^QueueSend\("(.*)"\)$/.exec(c)?.[1] ?? []), [flowCapabilities]);
   // What each node does with a secret (a request it is sent in, a write the host refuses, the
@@ -772,7 +757,7 @@ function Canvas({
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
-  const secretMarks = big ? (laterNow?.marks ?? later?.facts.marks ?? NO_MARKS) : secretMarksHere;
+  const secretMarks = big ? (laterNow?.marks ?? later?.marks ?? NO_MARKS) : secretMarksHere;
   // Nothing would start a run: no route, clock, file, mail, feed or queue handler or action (docs/L4s/triggers-L4.md
   // fork 14). Deploy is greyed, saying what to add. Not said of a canvas that doesn't derive: that
   // has its own error.
@@ -863,6 +848,7 @@ function Canvas({
     nodes,
     live,
     derived,
+    settled: derivedAgain,
     flowCapabilities,
     settings,
     source,
@@ -1822,6 +1808,7 @@ function Canvas({
                 websockets={derived.websockets}
                 actions={derived.actions}
                 errors={derived.errors}
+                onAgain={facts.again ?? undefined}
                 liveSlug={deployedEntry && deployedEntry.port !== null ? (flowName ?? "") : ""}
                 tickSlug={deployedEntry && deployedEntry.status === "running" ? (flowName ?? "") : ""}
                 mayCall={canFlow.may("request")}
@@ -1836,6 +1823,7 @@ function Canvas({
                 deployed={deployedEntry !== undefined}
                 unit={derived.serverHash}
                 why={derived.errors.length > 0 ? derived.errors.join("; ") : startsNothing ? "nothing would start a run" : ""}
+                onAgain={facts.again ?? undefined}
                 shown={editing && bottomShown && bottom.tab === "replay"}
                 replay={replayDraft}
                 navigate={navigate}

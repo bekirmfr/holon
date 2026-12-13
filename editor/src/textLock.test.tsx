@@ -578,15 +578,15 @@ describe("the compiler itself fails: who waited lets go and says so", () => {
   // that their graph change is not shown when it is.
   it("a sentence offers Try again only where a button or an action beside it asks again", () => {
     for (const [how, , why] of WAYS) {
-      // No button there: what the graph declares is read again only when the graph changes.
-      expect(WORDS.failedGraph(why()), how).not.toContain("Try again");
-      expect(WORDS.notSavedGraph(why()), how).not.toContain("Try again");
+      // What the graph declares is asked again (a button beside it, a save or a deploy pressed
+      // again: canvasFacts.test.tsx) where it got no answer in time, and only there.
+      const offers = why() === WORDS.tookTooLong;
+      expect(WORDS.failedGraph(why()).includes("Try again"), how).toBe(offers);
+      expect(WORDS.notSavedGraph(why()).includes("Try again"), how).toBe(offers);
       // The graph is the newer side there: never said to be the last working version.
       expect(WORDS.staleCode(why()), how).not.toContain("last working version");
       expect(WORDS.staleCode(why()), how).toContain("Your change on the graph is kept");
     }
-    // What does work there is said in its place.
-    expect(WORDS.failedGraph(WORDS.tookTooLong)).toContain("Change the graph, or reload the page.");
   });
 });
 

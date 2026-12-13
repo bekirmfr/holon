@@ -206,6 +206,7 @@ export function ReplayDraft({
   deployed,
   unit,
   why = "",
+  onAgain,
   shown,
   replay,
   navigate,
@@ -217,6 +218,9 @@ export function ReplayDraft({
   unit: string | null;
   /** Why it doesn't make one. */
   why?: string;
+  /** Asks again what the canvas declares, where `why` says it got no answer in time and offers
+   *  Try again (canvasFacts.ts); absent elsewhere. */
+  onAgain?: () => void;
   /** Whether the tab is shown: it replays only then. */
   shown: boolean;
   replay: (slug: string, unit: string) => Promise<Replayed>;
@@ -252,7 +256,20 @@ export function ReplayDraft({
   }, [shown, ask, replay, slug, unit]);
 
   if (!deployed || !slug) return <p className="hl-bottom__none">No runs to replay yet: deploy it first, or try a request.</p>;
-  if (!unit) return <p className="hl-bottom__none">It can't be replayed as it is: {why || "it doesn't make a version yet"}.</p>;
+  if (!unit)
+    return (
+      <p className="hl-bottom__none">
+        It can't be replayed as it is: {why || "it doesn't make a version yet"}.
+        {onAgain && (
+          <>
+            {" "}
+            <button className="hl-bottom__button" onClick={onAgain}>
+              {WORDS.again}
+            </button>
+          </>
+        )}
+      </p>
+    );
   const runLink = (seq: number) => {
     const to: Route = { kind: "run", slug, seq };
     return navigate ? (

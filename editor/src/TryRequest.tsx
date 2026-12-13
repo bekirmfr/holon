@@ -23,6 +23,7 @@ import { feedStates, queueStates, sendRequest, ServerError, tickNow, tickSaid, t
 import { gateOf, type Answer } from "./can";
 import type { ActionDraft, ClockDraft, FeedDraft, FileDraft, MailDraft, QueueDraft, SocketDraft } from "./canvasOps";
 import { ActionRows } from "./ActionRows";
+import { WORDS } from "./compilingWords";
 import { useCovered } from "./covered";
 
 const field: CSSProperties = {
@@ -121,6 +122,9 @@ type TryRequestProps = {
   tickSlug?: string;
   /** Why a request node's group couldn't become a route. */
   errors: string[];
+  /** Asks again what the canvas declares, where `errors` says it got no answer in time and
+   *  offers Try again (canvasFacts.ts); absent elsewhere. */
+  onAgain?: () => void;
   /** The flow's server deployment, for "send live"; empty when it isn't deployed. */
   liveSlug: string;
   /** Whether whoever is signed in may call the deployment (`run.call`: its actions, send live),
@@ -146,6 +150,7 @@ export function TryRequest({
   websockets = [],
   actions = [],
   errors,
+  onAgain,
   liveSlug,
   tickSlug = "",
   mayCall = true,
@@ -323,6 +328,13 @@ export function TryRequest({
             {e}
           </div>
         ))}
+        {onAgain && (
+          <div>
+            <button style={btn} onClick={onAgain}>
+              {WORDS.again}
+            </button>
+          </div>
+        )}
       </div>
       {/* ── request tester ── */}
       <div className="hl-try__request" role="group" aria-label="request">
