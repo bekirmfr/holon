@@ -431,7 +431,9 @@ impl std::fmt::Debug for StoreError {
 /// from units: a deployment's state and its session snapshots hold value hashes, so a value
 /// shared by several snapshots is stored once.
 pub trait Store {
-    /// Persist `unit`; returns the hash it is filed under (its identity).
+    /// Persist `unit`; returns the hash it is filed under (its identity). Storing a unit that is
+    /// already there, and reads back as itself, is a no-op; one stored damaged is stored again,
+    /// and an error if it still doesn't read back.
     fn put(&mut self, unit: &Unit) -> Result<Hash, StoreError>;
     /// Fetch the unit filed under `key`. `Ok(None)` if absent; `Err(Corrupt)` if
     /// the stored bytes do not hash to `key`.
@@ -466,6 +468,15 @@ pub trait Store {
     /// none for a store with no journal.
     fn write_back(&mut self) -> Result<usize, StoreError> {
         Ok(0)
+    }
+    /// Make the names of the units put so far last a power loss: what a caller of `put` asks once
+    /// it has put what it puts (a deploy, its text's units), before it says they are stored. A
+    /// put that writes a file syncs its folder itself; one that finds the file there doesn't, and
+    /// a file read whole may have a name not yet made durable (its put's folder sync failed, or
+    /// the process ended between its rename and that sync). Nothing to do where nothing is kept
+    /// on disk.
+    fn sync(&mut self) -> Result<(), StoreError> {
+        Ok(())
     }
 }
 
@@ -1055,8 +1066,29 @@ impl Store for FileStore {
         let (key, bytes) = encode_keyed(unit)?;
         let path = self.path(&key);
         let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&path, e));
-        let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
-        self.at_rest.data_folder(&path).and_then(|()| write_atomically(&path, &sealed)).map_err(failed)?;
+        self.at_rest.data_folder(&path).map_err(failed)?;
+        // A file there is read and checked as this unit, as any read checks it: one that checks
+        // is left (a deploy puts every unit of its text, each write synced on its own, and most
+        // are there already; a read of a settled file costs a tenth of a millisecond, a write ten).
+        // One that doesn't (changed, cut short, emptied since), or none, is written, and read back
+        // once: still not this unit, the put fails. That read is most likely answered from the
+        // system's cache of what was just written: it catches what was written wrong (a seal
+        // that spoils its bytes, a file put in its place meanwhile), not a disk that damages
+        // what it keeps, which only a later read finds. Without the first read, a server holding
+        // the flow in memory would run it on over a damaged file, and the next start find it.
+        if !matches!(self.get(&key), Ok(Some(_))) {
+            let sealed = self.at_rest.seal(role::UNIT, &bytes).map_err(failed)?;
+            write_atomically(&path, &sealed).map_err(failed)?;
+            // Every way it doesn't read back said as the store's own failure of this file: a read's
+            // error passed through `failed` there already, a file that opens to another unit or
+            // none (Corrupt, Decode) through it here, never as the raw hashes.
+            match self.get(&key) {
+                Ok(Some(_)) => {}
+                Err(StoreError::Io(e)) => return Err(StoreError::Io(e)),
+                Err(e) => return Err(failed(io::Error::other(format!("written, it doesn't read back as the unit {}: {e:?}", holon_core::hex(key))))),
+                Ok(None) => return Err(failed(io::Error::other("written, it isn't there"))),
+            }
+        }
         Ok(key)
     }
     fn get(&self, key: &Hash) -> Result<Option<Unit>, StoreError> {
@@ -1069,6 +1101,12 @@ impl Store for FileStore {
         };
         // Opened, then checked against its hash as ever.
         decode_verified(key, &self.at_rest.open(role::UNIT, &bytes).map_err(failed)?).map(Some)
+    }
+    fn sync(&mut self) -> Result<(), StoreError> {
+        // One folder sync for every unit put before it: one a unit would cost a deploy a sync for
+        // each of its units again (a no-op on Windows, where NTFS journals the rename).
+        let failed = |e: io::Error| StoreError::Io(self.at_rest.failed(&self.root, e));
+        self.at_rest.data_folder(&self.root).and_then(|()| sync_dir(&self.root)).map_err(failed)
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
         self.written_back()?;

@@ -432,6 +432,8 @@ pub(crate) fn compiled(store: &SharedStore, mut body: DeployRequestBody) -> Resu
         let unit = holon_core::decode_preimage(bytes).map_err(|e| err(500, format!("the text's units don't read back: {e:?}")))?;
         put.put(&unit).map_err(|e| err(500, format!("store error: {e:?}")))?;
     }
+    // Their names made durable once, whether each put wrote its file or found it there.
+    put.sync().map_err(|e| err(500, format!("store error: {e:?}")))?;
     if !body.unit.is_empty() && body.unit != plan.unit {
         let ours = env!("CARGO_PKG_VERSION");
         return Err(err(
@@ -508,7 +510,8 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         return err(404, "no unit stored at that hash — stage or publish it first");
     };
-    let kinds_of_steps = crate::units::kinds_of_steps(store, unit_hash);
+    // From the closure just loaded: the store has no more to say of them, and takes as long again.
+    let kinds_of_steps = resolver.kinds_of_steps();
 
     // A flow is a server declaration: its routes answered on its own port (the data plane), its
     // clocks, file handlers and actions run by the host. A unit that isn't one, or a server with

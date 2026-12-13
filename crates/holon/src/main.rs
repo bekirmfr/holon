@@ -316,6 +316,9 @@ impl Store for SharedStore {
     fn journal_settle(&self) -> Option<holon_host::journal::Settle> {
         self.0.lock().unwrap().journal_settle()
     }
+    fn sync(&mut self) -> Result<(), StoreError> {
+        self.0.lock().unwrap().sync()
+    }
     fn get_value(&self, key: &Hash) -> Result<Option<Value>, StoreError> {
         // A value is its hash's forever, so one read from disk once is the same one kept.
         if let Some(value) = self.4.get(key) {
@@ -493,7 +496,7 @@ struct Deployment {
     /// such a deployment is answered on its own port by the data plane (`data.rs`), not by
     /// `/trigger` or the clock. Derived from the unit at deploy and load time, never persisted.
     server: Option<Server>,
-    /// The kinds of step its unit holds (`units::kinds_of_steps`), from the store at deploy and
+    /// The kinds of step its unit holds (`units::kinds_of_steps`), from its closure at deploy and
     /// load, a paused one's too. Never persisted.
     kinds_of_steps: Vec<String>,
     /// When this deployment was first created. Persisted, so a restart doesn't reset it to

@@ -84,6 +84,9 @@ mod sweep_start;
 mod held;
 /// A lazy handler's state reaches the disk within a second; a strict run of its flow never stands on it.
 mod lazy_saving;
+/// A unit already in the storage folder is neither written nor read again by a deploy, and a
+/// damaged one never ends in a deploy that says it worked for a flow that can't run.
+mod stored_units;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.
 mod heavy;

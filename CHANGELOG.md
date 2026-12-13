@@ -83,6 +83,23 @@
   save as strict ones do, and their runs fail, until a save goes through. Who notices: flows with
   lazy handlers that write, which now answer without waiting for the disk.
 
+- **Deploying a large flow again takes seconds instead of a minute.** Every deploy wrote each part
+  of the flow's code to the storage folder again, even the parts already there, each forced to disk
+  on its own, and did it twice (once to show what the deploy asks for, once to deploy). Now a part
+  already there is read and checked, and left as it is; only what is new is written. On the machine
+  measured (Windows), a flow of about 10,600 lines took 69 seconds to deploy again with the same
+  text; it now takes 12.5, also right after the server restarts. Its first deploy took 100 seconds
+  and now takes 37 to 70 (the first write of many new files costs more or less from one run to the
+  next). Who notices: anyone who deploys large flows, most of all again and again while working on
+  one. Small flows were already quick.
+
+- **A deploy finds a damaged code file and writes it again.** If a file of a flow's code in the
+  storage folder was changed, cut short, emptied or removed while the server was running, deploying
+  the flow again finds it and writes it anew, so the flow starts whole the next time the server
+  starts. If the file written anew still doesn't read back as it should, the deploy is refused and
+  says so, and the flow goes on running as it was. Who notices: anyone whose storage folder was
+  damaged by a disk, a backup tool or a hand; before, the damage showed only at the next start.
+
 ## 0.1.0-rc.40
 
 - **One broken flow no longer stops the server.** A flow whose files can't be read is paused, with
