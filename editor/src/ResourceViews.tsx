@@ -14,6 +14,7 @@ import { secretRollbackReport, sourceLabel } from "./DeploySettings";
 import { format } from "./routes";
 import { versionName } from "./policyMeans";
 import { quiet, small } from "./hostStyles";
+import { historyUnreadableSaid } from "./SecretSaid";
 import { lineLabel, type ResourceLine } from "./resourceRows";
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -450,6 +451,7 @@ function SecretHistory({ name, onChanged, may }: { name: string; onChanged: () =
                 {e.by ? ` · by ${e.by}` : ""}
               </div>
             ))}
+          {historyUnreadableSaid(history.unreadable) && <div style={quiet}>{historyUnreadableSaid(history.unreadable)}</div>}
         </div>
       )}
       {dryRun.modal}

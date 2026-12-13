@@ -11,6 +11,7 @@ import { THEMES, type Theme, type Ui } from "../look";
 import { pageOf, type AppPage } from "../Pages";
 import { crumbs, follow, format, labelOf, type Route } from "../routes";
 import { ServerError, getSummary, getVersion, hostAddress, type Summary } from "../server";
+import { logSaid } from "../overview";
 import type { HostPages } from "../can";
 
 type Entry = { label: string; to: Route; icon: keyof typeof ICON; key?: number | string };
@@ -256,11 +257,11 @@ export function Shell({
 /** The Terminal interface's status bar: the flows and how many are live, what waits for a person,
  *  the run log's newest head and whether it is intact, and the keys worth knowing here. The host's
  *  summary is read again every 15 s while it shows. */
-function StatusBar({ route, waiting }: { route: Route; waiting: Waiting }) {
+export function StatusBar({ route, waiting }: { route: Route; waiting: Waiting }) {
   const { summary } = useSummary(15_000, 15_000);
   const newest = summary?.latest[0] && summary.deployments.find((d) => d.slug === summary.latest[0].slug);
   const head = newest?.head ?? summary?.deployments[0]?.head;
-  const breaks = summary ? (summary.chain.checked ? summary.chain.checked.breaks.length : summary.chain.breaks) : 0;
+  const log = summary ? logSaid(summary.chain) : null;
   return (
     <footer className="hl-status" aria-label="status">
       <span>{summary ? `${summary.deployments.length} flow${summary.deployments.length === 1 ? "" : "s"} · ${summary.totals.running} live` : "…"}</span>
@@ -270,7 +271,9 @@ function StatusBar({ route, waiting }: { route: Route; waiting: Waiting }) {
           chain{" "}
           {head ? (
             <>
-              <code title={head}>{head.slice(0, 8)}</code> <span className={breaks ? "hl-status__bad" : undefined}>{breaks ? `${breaks} break${breaks === 1 ? "" : "s"}` : "intact"}</span>
+              <code title={head}>{head.slice(0, 8)}</code> <span className={log?.bad ? "hl-status__bad" : undefined} title={log?.sentences.join(" ") || undefined}>
+                {log?.value}
+              </span>
             </>
           ) : (
             "empty"
@@ -352,7 +355,7 @@ function useSummary(
  *  of the version's before one), whether its run log is intact, how many runs it holds and the
  *  newest head, as of when it was last read (dimmed while it doesn't answer); the refresh reads it
  *  again now. The version is the brand's. */
-function HostCard({ version }: { version: string | null | undefined }) {
+export function HostCard({ version }: { version: string | null | undefined }) {
   const { summary, answers, reading, refresh } = useSummary(60_000, 10_000);
   const up = answers ?? (version === null ? false : version ? true : undefined);
   // A page's request that got no answer: read the host now, not at the next turn of the clock.
@@ -361,7 +364,7 @@ function HostCard({ version }: { version: string | null | undefined }) {
     window.addEventListener("holon:unanswered", unanswered);
     return () => window.removeEventListener("holon:unanswered", unanswered);
   }, [reading, answers, refresh]);
-  const breaks = summary ? (summary.chain.checked ? summary.chain.checked.breaks.length : summary.chain.breaks) : 0;
+  const log = summary ? logSaid(summary.chain) : null;
   const newest = summary?.latest[0] && summary.deployments.find((d) => d.slug === summary.latest[0].slug);
   const head = newest?.head ?? summary?.deployments[0]?.head;
   const asOf = summary && new Date(summary.at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -390,7 +393,9 @@ function HostCard({ version }: { version: string | null | undefined }) {
         <>
           <span className="hl-host__row hl-host__log">
             <span>Run log</span>
-            <span className={breaks ? "hl-host__bad" : "hl-host__ok"}>{breaks ? `${breaks} break${breaks === 1 ? "" : "s"}` : "intact"}</span>
+            <span className={log?.bad ? "hl-host__bad" : "hl-host__ok"} title={log?.sentences.join(" ") || undefined}>
+              {log?.value}
+            </span>
           </span>
           <span className="hl-host__row hl-host__runs">
             <span>
