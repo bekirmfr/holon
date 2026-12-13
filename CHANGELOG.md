@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.41
+
 - **The wrong key file is named as the cause, wherever it is.** When a file the server kept is
   sealed under a key the key file doesn't have (an older key file put back after a key was
   rotated, for example), the server now says so and asks for the right key file back, for every
@@ -82,6 +84,7 @@
   paused, with the reason, until it can. While the disk won't take a flow's state, its lazy handlers
   save as strict ones do, and their runs fail, until a save goes through. Who notices: flows with
   lazy handlers that write, which now answer without waiting for the disk.
+
 - **The editor stays responsive on big flows.** Reading typed code into steps, checking it, and
   writing the graph back as code used to run on the page itself: on a flow of 2,000 steps the
   page stood still for seconds at every pause in typing, and for most of a minute after a change
