@@ -597,7 +597,9 @@ impl Found {
         if holder && shows.is_some_and(|c| !said.contains(c)) {
             self.wrong.push(format!("{what} doesn't show {caller}, a holder, {}: {}", shows.unwrap(), said.chars().take(300).collect::<String>()));
         }
-        if failed && (said.contains("403") || said.contains("may not")) {
+        // A refusal by its status as the command says it, not "403" anywhere in the text: the
+        // text carries the server's address, and a port such as 40305 has "403" in it.
+        if failed && (said.contains("answered 403") || said.contains("may not")) {
             self.refused += 1;
             if !names_a_grant(said) {
                 self.wrong.push(format!("{what} refuses {caller} without naming the grant: {}", said.chars().take(300).collect::<String>()));
