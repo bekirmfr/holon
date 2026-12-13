@@ -16,6 +16,24 @@ export function menuEntry(page: Page, name: MenuPage): Locator {
   return nav.getByRole("link", { name: label, exact: true });
 }
 
+/** Replace the whole text in the code pane `content` (its `.cm-content`) at once, as a paste does.
+ *  Waits for the pane to take edits first: while the canvas is being written as code (the pane
+ *  says "Updating the code…": a new flow, a sample just opened, a canvas just changed) the code
+ *  takes none, by design (useTextPane.ts, `older`), and what is pasted then is not taken. */
+export async function replaceText(content: Locator, text: string) {
+  await expect(content).not.toHaveAttribute("aria-readonly", "true");
+  await content.click();
+  await content.page().keyboard.press("Control+A");
+  await content.page().keyboard.insertText(text);
+}
+
+/** Fit the flow's canvas to the whole flow, as a person does to see all of it (its Fit View
+ *  button). The canvas draws only the nodes in view (`onlyRenderVisibleElements`): a node off
+ *  screen is not on the page until it comes into view. */
+export async function fitCanvas(page: Page) {
+  await page.locator(".hl-canvas__flow > .react-flow").getByRole("button", { name: "Fit View" }).dispatchEvent("click");
+}
+
 /** The side nav's entry `label` ("Flows", "Getting started"…): the page shown is its
  *  `aria-current`. */
 export function navLink(page: Page, label: string): Locator {
