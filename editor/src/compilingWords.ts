@@ -39,7 +39,7 @@ export const WORDS = {
   notLoaded: (why: string) => `The editor could not start working on your code (${why}). Reload the page.`,
   /** The wasm it loaded is of another version than the page (the server was upgraded under it). */
   otherVersion: "This page is out of date. Reload the page.",
-  // Drafts for the owner (2026-12-07), by one rule: a sentence says "Try again" only where a
+  // The owner's (approved 2026-12-13), by one rule: a sentence says "Try again" only where a
   // button or an action beside it does that; elsewhere it says what does work there. And "the
   // graph still shows the last working version" only where the graph is the older side.
   /** In the text pane, when a change on the graph could not be written as code because the
@@ -49,7 +49,7 @@ export const WORDS = {
   /** A deploy, a replay or a request tried asked for a version of the flow the graph has moved
    *  on from since (its pieces are no longer kept): pressing it again takes the graph as it is. */
   unitGone: "The graph changed while this was being prepared. Try again.",
-  /** A draft (2026-12-07), for the owner: a unit a deploy, a replay or a request tried needs is
+  /** A unit a deploy, a replay or a request tried needs is
    *  not there, and not because the graph changed. Trying again would end the same; a page
    *  loaded anew works the flow out again. In place of the core's own error. */
   unitMissing: "The editor could not prepare this flow. Reload the page.",

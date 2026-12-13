@@ -572,7 +572,7 @@ describe("the compiler itself fails: who waited lets go and says so", () => {
     expect(seen.pane!.pane.status).toBe(WORDS.staleCode(WORDS.workerFailed("out of memory")));
   });
 
-  // One rule for what a failure says (drafts of 2026-12-07): "Try again" only where something
+  // One rule for what a failure says (the owner's, approved 2026-12-13): "Try again" only where something
   // beside the sentence does that; "the graph still shows the last working version" only where
   // the graph is the older side. If it fails: a person is told to press what is not there, or
   // that their graph change is not shown when it is.
