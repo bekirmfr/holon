@@ -37,6 +37,7 @@ import { WORDS } from "./compilingWords";
 import { buildSample, samples } from "./samples";
 import { sourceToSave, syncKeyOf, tabFromDocument, type FlowMeta, type TabState } from "./tabs";
 import type { useTextPane as UseTextPane } from "./useTextPane";
+import { DROPPED_KEPT_MS } from "./useTextPane";
 import type { useBottomPane as UseBottomPane } from "./useBottomPane";
 
 // Compiled once: each test's editor is of modules of its own (`opened`), all on this one module.
@@ -914,6 +915,73 @@ describe("while the canvas is written as text, the text takes no edit", () => {
     expect(seen.pane!.pane.readOnly).toBe(false);
     expect(seen.nodes).toBe(to.nodes);
     expect(seen.flow!.text.value).toContain("Hi, ");
+  });
+
+  // An edit the pane drops while the text is written is said (the owner's, 2026-12-13: "Yes,
+  // say it"; the pane tells each way an edit is dropped, droppedEdits.test.tsx): in place of the
+  // writing's line, and kept a while once the text takes edits, to be read, where nothing else is
+  // said; an edit taken ends it.
+  // Not where the writing failed (the code is said to be locked there) nor in view (said read
+  // only), nor in another tab. If it fails: a paste just after a flow opened is lost unsaid, or
+  // the line stays where nothing was dropped.
+  it("an edit dropped during the writing is said, and kept a while once the text takes edits", async () => {
+    const { seen } = await opened();
+    await rewriting(seen, greeting);
+    expect(seen.pane!.pane.status).toBe(WORDS.writing);
+    act(() => seen.pane!.pane.onDropped());
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    expect(seen.pane!.pane.status).toBe(WORDS.editDropped);
+    // This writing drops the sample's comments and says so: once the text takes edits, a line of
+    // its own is not hidden by this one.
+    expect(await answer("print")).toBe(true);
+    expect(seen.pane!.pane.status).toContain("comment");
+    // The next drops none: the line said alone, and kept.
+    await rewriting(seen, CHANGES[4][1]);
+    expect(seen.pane!.pane.status).toBe(WORDS.writing);
+    act(() => seen.pane!.pane.onDropped());
+    expect(seen.pane!.pane.status).toBe(WORDS.editDropped);
+    // Its writing answered, and what else waits (what the canvas stands for).
+    await drain();
+    expect(seen.pane!.pane.readOnly).toBe(false);
+    expect(seen.pane!.pane.status).toBe(WORDS.editDropped);
+    await act(async () => {
+      await tick(DROPPED_KEPT_MS / 2);
+    });
+    expect(seen.pane!.pane.status).toBe(WORDS.editDropped);
+    await act(async () => {
+      await tick(DROPPED_KEPT_MS / 2 + 100);
+    });
+    expect(seen.pane!.pane.status).toBe("");
+  });
+
+  it("an edit dropped during the writing, then one taken: the line is over at once", async () => {
+    const { seen } = await opened();
+    await rewriting(seen, greeting);
+    act(() => seen.pane!.pane.onDropped());
+    expect(await answer("print")).toBe(true);
+    act(() => seen.pane!.pane.onEdit(LOUDER, false));
+    expect(seen.pane!.pane.status).not.toBe(WORDS.editDropped);
+  });
+
+  it("an edit dropped where nothing is written says nothing: taking edits, in view, a writing that failed, another tab", async () => {
+    const { seen, show } = await opened();
+    act(() => seen.pane!.pane.onDropped());
+    expect(seen.pane!.pane.status).toBe("");
+    show(1, true);
+    expect(seen.pane!.pane.readOnly).toBe(true);
+    act(() => seen.pane!.pane.onDropped());
+    expect(seen.pane!.pane.status).not.toBe(WORDS.editDropped);
+    show(1);
+    await rewriting(seen, greeting);
+    act(() => seen.pane!.pane.onDropped());
+    show(2);
+    expect(seen.pane!.pane.status).not.toBe(WORDS.editDropped);
+    act(() => root!.unmount());
+    root = null;
+
+    const failed = await failedWriting(WAYS[1][1]);
+    act(() => failed.seen.pane!.pane.onDropped());
+    isStale(failed.seen, failed.before, failed.to, WAYS[1][2]());
   });
 });
 
