@@ -7,7 +7,7 @@
 // run: what didn't run dimmed, the step marked, values in notes beside what made them.
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Annotation, ChangeSet, Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction, type ChangeDesc } from "@codemirror/state";
+import { Annotation, ChangeSet, Compartment, EditorState, Facet, Prec, RangeSetBuilder, StateEffect, StateField, Transaction, type ChangeDesc, type TransactionSpec } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -18,10 +18,12 @@ import {
   hoverTooltip,
   keymap,
   lineNumbers,
+  type Command,
   type DecorationSet,
+  type KeyBinding,
   type ViewUpdate,
 } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redoDepth, undoDepth } from "@codemirror/commands";
 import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { linter, lintGutter } from "@codemirror/lint";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
@@ -36,6 +38,73 @@ const outside = Annotation.define<boolean>();
 /** The cursor put somewhere from outside the pane (a row of the statement graph picked): told as
  *  the person's own move, though the pane has no focus. */
 const placed = Annotation.define<boolean>();
+
+/** Whether the pane takes edits: read only in view mode, and while the text is not the canvas's
+ *  (useTextPane's `readOnly`). A compartment is the state's: one serves every pane. */
+const takesEdits = new Compartment();
+/** Told of each edit the pane did not take because it is read only. */
+const onDroppedEdit = Facet.define<() => void, () => void>({ combine: (fs) => () => fs.forEach((f) => f()) });
+const dropped = (view: EditorView) => view.state.facet(onDroppedEdit)();
+
+// An edit the pane does not take is said, whichever way it came; read only, CodeMirror drops each
+// without a word. Two ways in, between them every edit: what the browser hands the pane (typing,
+// Enter, its own undo, a paste, a cut, a drop: as events, seen here before CodeMirror's own
+// handlers drop them) and the pane's own keys (Backspace, Delete, Tab, undo, redo: commands that
+// edit nothing while it is read only, and would edit were it taking edits). Format says it where
+// it stops (`format`).
+const droppedEdits = Prec.highest(
+  EditorView.domEventHandlers({
+    beforeinput: (e, view) => {
+      // Every input type is an edit; an undo or redo only where there is one to make.
+      const edits = e.inputType === "historyUndo" ? undoDepth(view.state) > 0 : e.inputType === "historyRedo" ? redoDepth(view.state) > 0 : true;
+      if (view.state.readOnly && edits) dropped(view);
+      return false;
+    },
+    paste: (e, view) => {
+      if (view.state.readOnly && (e.clipboardData ? e.clipboardData.getData("text/plain") !== "" || e.clipboardData.getData("text/uri-list") !== "" : true)) dropped(view);
+      return false;
+    },
+    // A cut with nothing selected takes the line.
+    cut: (_, view) => {
+      if (view.state.readOnly && view.state.doc.length > 0) dropped(view);
+      return false;
+    },
+    drop: (e, view) => {
+      if (view.state.readOnly && e.dataTransfer && (e.dataTransfer.files.length > 0 || e.dataTransfer.getData("Text") !== "")) dropped(view);
+      return false;
+    },
+  }),
+);
+
+/** Whether a key's command, which did nothing, would change the text were the pane taking edits:
+ *  run on the pane as it would be then, nothing it dispatches applied. */
+function wouldEdit(view: EditorView, run: Command): boolean {
+  const state = view.state.update({ effects: takesEdits.reconfigure(EditorState.readOnly.of(false)) }).state;
+  let edits = false;
+  const dispatch = (...given: (Transaction | TransactionSpec)[]) => {
+    const trs = given.every((g) => g instanceof Transaction) ? (given as Transaction[]) : [state.update(...(given as TransactionSpec[]))];
+    edits ||= trs.some((tr) => tr.docChanged);
+  };
+  const probe = new Proxy(view, { get: (v, k) => (k === "state" ? state : k === "dispatch" ? dispatch : Reflect.get(v, k)) });
+  try {
+    run(probe);
+  } catch {
+    return false;
+  }
+  return edits;
+}
+
+/** The pane's keys, each saying when its edit was not taken. */
+function saying(bindings: readonly KeyBinding[]): KeyBinding[] {
+  const say = (run: Command | undefined): Command | undefined =>
+    run &&
+    ((view) => {
+      if (run(view)) return true;
+      if (view.state.readOnly && wouldEdit(view, run)) dropped(view);
+      return false;
+    });
+  return bindings.map((b) => ({ ...b, run: say(b.run), shift: say(b.shift) }));
+}
 
 /** Markdown as the language's answers write it (code blocks, `code`, **bold**), into `el`. */
 export function markdownInto(el: HTMLElement, md: string) {
@@ -275,7 +344,7 @@ const braces = foldService.of((state, from) => {
 });
 
 /** Find and replace (Ctrl+F; the selection is what is looked for), with Ctrl+D left to deploy. */
-const finding = [search({ top: true }), highlightSelectionMatches(), keymap.of(searchKeymap.filter((k) => k.key !== "Mod-d"))];
+const finding = [search({ top: true }), highlightSelectionMatches(), keymap.of(saying(searchKeymap.filter((k) => k.key !== "Mod-d")))];
 
 const hover = hoverTooltip(async (view, pos) => {
   const said = await requestHover(view.state.doc.toString(), pos).promise.catch(() => null);
@@ -357,7 +426,7 @@ export function askText(ask: TextAsk): boolean {
  *  text stays as it was) when it has a mistake. A text typed on meanwhile is left as typed. */
 function format(view: EditorView, said: (ok: boolean) => void) {
   // A text that takes no edit (in view; while the canvas is written as text) is not formatted.
-  if (view.state.readOnly) return;
+  if (view.state.readOnly) return dropped(view);
   const text = view.state.doc.toString();
   when(
     requestFormatted(text),
@@ -377,6 +446,7 @@ export function TextPane({
   onEdit,
   onRetry,
   onBack,
+  onDropped,
   linked: link = NOTHING_LINKED,
   onCursor,
   onInspect,
@@ -398,6 +468,9 @@ export function TextPane({
   onRetry?: () => void;
   /** Given when what was typed was not taken: lets it go, for the text taken last. */
   onBack?: () => void;
+  /** An edit the pane did not take, it being read only: told of each (typed, pasted, cut,
+   *  dropped, undone, formatted). */
+  onDropped?: () => void;
   /** What the canvas links to the text: the ranges of what is picked there, and the run. */
   linked?: TextLinked;
   /** Where the cursor moved to, by the person (an offset), and where its selection starts. */
@@ -416,11 +489,10 @@ export function TextPane({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const editable = useRef(new Compartment());
   const look = useRef(new Compartment());
   const dark = useDark();
-  const handlers = useRef({ onEdit, onCursor, onInspect, onCaret });
-  handlers.current = { onEdit, onCursor, onInspect, onCaret };
+  const handlers = useRef({ onEdit, onCursor, onInspect, onCaret, onDropped });
+  handlers.current = { onEdit, onCursor, onInspect, onCaret, onDropped };
   const [formatError, setFormatError] = useState("");
   const inspecting = useRef<Handle<unknown> | null>(null);
 
@@ -444,9 +516,11 @@ export function TextPane({
           mistakes,
           hover,
           autocompletion({ override: [complete], icons: false }),
-          keymap.of([{ key: "Shift-Alt-f", run: (view) => (format(view, (ok) => setFormatError(ok ? "" : "it has a mistake: fix it, then format")), true) }, indentWithTab, ...completionKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),
+          keymap.of(saying([{ key: "Shift-Alt-f", run: (view) => (format(view, (ok) => setFormatError(ok ? "" : "it has a mistake: fix it, then format")), true) }, indentWithTab, ...completionKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap])),
           // Read only still takes a cursor: in view mode it picks the node under it.
-          editable.current.of(EditorState.readOnly.of(readOnly)),
+          takesEdits.of(EditorState.readOnly.of(readOnly)),
+          droppedEdits,
+          onDroppedEdit.of(() => handlers.current.onDropped?.()),
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !u.transactions.some((t) => t.annotation(outside))) {
               setFormatError("");
@@ -532,7 +606,7 @@ export function TextPane({
   }, []);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: editable.current.reconfigure(EditorState.readOnly.of(readOnly)) });
+    view.current?.dispatch({ effects: takesEdits.reconfigure(EditorState.readOnly.of(readOnly)) });
   }, [readOnly]);
 
   useEffect(() => {

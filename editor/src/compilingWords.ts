@@ -46,6 +46,10 @@ export const WORDS = {
    *  editor failed: the graph is the newer side, the code shown is the older one and takes no
    *  edit until it is written (a button beside it asks again). */
   staleCode: (stopped: string) => `${stopped} Your change on the graph is kept. The code shown is from before that change, and is locked until it has been updated.`,
+  /** In the text pane, when an edit (typed, pasted, cut, dropped, undone, formatted) was not taken
+   *  because the code was being updated from the graph and took none meanwhile; kept a few
+   *  seconds after it takes edits again (useTextPane.ts). */
+  editDropped: "Updating the code. Your edit was not taken. You can edit the code again in a moment.",
   /** A deploy, a replay or a request tried asked for a version of the flow the graph has moved
    *  on from since (its pieces are no longer kept): pressing it again takes the graph as it is. */
   unitGone: "The graph changed while this was being prepared. Try again.",

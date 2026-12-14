@@ -42,6 +42,9 @@ import { settingsSaid, syncKeyOf, type FlowMeta, type TextState } from "./tabs";
 const WIDTH_KEY = "holon.textWidth";
 /** How long typing pauses before the text is compiled: for the person, not the machine. */
 const PAUSE_MS = 300;
+/** How long the line said of an edit dropped while the text was written stays, once the text
+ *  takes edits again: long enough to be read. */
+export const DROPPED_KEPT_MS = 4000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -242,6 +245,25 @@ export function useTextPane({
    *  with what the pane says of it. */
   const [failedFor, setFailedFor] = useState<{ tab: number | string; key: string; why: string } | null>(null);
   const stale = older && failedFor !== null && failedFor.tab === tabId && failedFor.key === key;
+  const staleNow = useRef(stale);
+  staleNow.current = stale;
+  const tabNow = useRef(tabId);
+  tabNow.current = tabId;
+  // An edit dropped while the text is written from the canvas (the pane read only, `older`) is
+  // said: the owner's, 2026-12-13 ("Yes, say it"): a paste in the moment after a flow opened was
+  // lost without a word. Said in place of the writing's own line, and kept a while once the text
+  // takes edits again, to be read. Not where the writing failed (`stale` says the code is locked)
+  // nor in view (the pane says it is read only).
+  const [dropped, setDropped] = useState<number | string | null>(null);
+  const onDropped = useCallback(() => {
+    if (olderNow.current && !staleNow.current) setDropped(tabNow.current);
+  }, []);
+  const droppedHere = dropped !== null && dropped === tabId;
+  useEffect(() => {
+    if (dropped === null || older) return;
+    const t = setTimeout(() => setDropped(null), DROPPED_KEPT_MS);
+    return () => clearTimeout(t);
+  }, [dropped, older]);
   /** Counted up to have the text written from the canvas again (the button, after a failure). */
   const [rewrite, setRewrite] = useState(0);
   const rewriteAgain = useCallback(() => setRewrite((n) => n + 1), []);
@@ -257,6 +279,8 @@ export function useTextPane({
     const remembered = typedTexts.current.get(key);
     const before = text.typed ? text.value : null;
     setFailedFor((f) => (f?.tab === tabId ? null : f));
+    // A new writing: what was said of an edit dropped during an earlier one is over.
+    setDropped(null);
     const at = stay;
     const written = (value: string | null, why?: string) => {
       // Answered after another tab was shown, before this effect was let go (effects run a
@@ -467,6 +491,8 @@ export function useTextPane({
       // The canvas is being written as text: the text takes no edit meanwhile (the editor is
       // read only then; held here too, whatever reaches it).
       if (olderNow.current) return;
+      // An edit taken: what was said of one dropped before is over.
+      setDropped(null);
       const was = now.current.flow.text;
       if (!notTaken(was)) {
         // The latest tabs typed in only (as `typedTexts`): a tab closed is never asked again.
@@ -690,6 +716,10 @@ export function useTextPane({
     setRevealSerial((s) => s + 1);
   }, []);
 
+  /** What the pane says, with an edit dropped while the text was written said: in place of the
+   *  writing's line, then once it takes edits where nothing else is said. */
+  const droppedSaid = (said: string) => (droppedHere && !viewing && !stale && (older || said === "") ? WORDS.editDropped : said);
+
   return {
     open: text.open,
     /** The canvas waits for what was typed (its steps, then its check). */
@@ -721,7 +751,8 @@ export function useTextPane({
       onBack: untaken && held && text.synced !== null ? back : undefined,
       linked,
       onCursor,
-      status: viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : stale ? failedFor!.why : older ? WORDS.writing : mine && mine.said ? (untaken && held ? `${mine.said} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : mine.said) : text.value === null && text.key === key && text.cant ? text.cant : notice !== null && notice.tab === tabId ? notice.text : "",
+      status: droppedSaid(viewing ? (viewText === null && printView ? WORDS.writing : "") : ahead === "checking" ? WORDS.checking : ahead === "compiling" ? WORDS.behind : stale ? failedFor!.why : older ? WORDS.writing : mine && mine.said ? (untaken && held ? `${mine.said} ${held === "mistake" ? WORDS.heldMistake : WORDS.heldFailed}` : mine.said) : text.value === null && text.key === key && text.cant ? text.cant : notice !== null && notice.tab === tabId ? notice.text : ""),
+      onDropped,
       width,
       onWidth: setWidth,
       onClose: toggle,

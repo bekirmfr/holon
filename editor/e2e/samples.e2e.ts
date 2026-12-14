@@ -13,7 +13,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { SAVED_NOT_PLACED } from "../src/savedNotPlaced";
 import { dropWhole, expect, FOLDERS, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SAMPLES_RS, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, expectVerified, expectSaved, notices, replaceText, fitCanvas } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, marked, expectVerified, expectSaved, notices, replaceText, fitCanvas } from "./helpers";
 
 const LEDGER_WATCH = "Ledger watch (a Postgres channel as a feed)";
 
@@ -1221,19 +1221,20 @@ test("calc's switch answers the chosen arm or 400 when it has no value, and view
   // beside `a` and `b`, the step marked, and the cursor picks the node under it.
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
   const text = page.getByRole("region", { name: "Text" });
-  await expect(text.locator(".hl-text__mark")).toHaveText("a - b");
-  await expect(text.locator(".hl-text__dim")).toHaveText(["a + b", "a - b", "a * b"]);
+  await expect.poll(() => marked(text, "mark")).toEqual(["a - b"]);
+  await expect.poll(() => marked(text, "dim")).toEqual(["a + b", "a - b", "a * b"]);
   const values = text.locator(".hl-text__value");
   await expect(values.first()).toHaveText("1");
   await expect(values.nth(1)).toHaveText("0");
   await page.locator(".hl-view__bottom").getByRole("button", { name: "Timeline" }).click();
   await page.getByTitle("step forward one node").click();
-  await expect(text.locator(".hl-text__step")).toHaveCount(1);
+  // The run's first node, the route, marked at the step (and picked: the two marks share its range).
+  await expect.poll(() => marked(text, "step")).toEqual(['post("/calc"']);
   // The cursor just after `a / b`, its case's answer before `?? status(400)`.
   await text.locator(".cm-line", { hasText: "return a / b" }).click();
   await page.keyboard.press("End");
   for (const _ of " ?? status(400)") await page.keyboard.press("ArrowLeft");
-  await expect(text.locator(".hl-text__mark")).toHaveText("a / b");
+  await expect.poll(() => marked(text, "mark")).toEqual(["a / b"]);
   await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("divide");
   await page.screenshot({ path: "test-results/text-run.png" });
 });

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The code side says when it didn't take your edit.** For a moment after a flow opens, and
+  each time a change on the graph is being written into the code, the code side takes no edits.
+  Anything typed, pasted, cut, dropped or undone in that moment used to be lost without a word.
+  Now the code side says "Updating the code. Your edit was not taken. You can edit the code again
+  in a moment." The line stays a few seconds after the code takes edits again. Who notices:
+  anyone who pastes or types in the code right after opening a flow or changing the graph.
+
 ## 0.1.0-rc.41
 
 - **The wrong key file is named as the cause, wherever it is.** When a file the server kept is

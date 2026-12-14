@@ -188,6 +188,31 @@ export async function dropFromPalette(page: Page, entry: string) {
   await flow.dispatchEvent("drop", { dataTransfer, clientX: box.x + Math.min(300, box.width / 4), clientY: box.y + Math.min(200, box.height / 4) });
 }
 
+/** What a mark of the text pane covers (`.hl-text__mark`, `__dim`, `__step`), one string per
+ *  range, in the text's order. One range can be drawn in several pieces: where another mark covers
+ *  the same text (the step and the node picked, both on the route's `post("/calc"`), CodeMirror
+ *  nests them one way over one token and the other way over the next, and which it draws changes
+ *  from run to run. Pieces with no text between them are one range, so a test reads what is
+ *  marked, never how many pieces it is drawn in. Poll it: `expect.poll(() => marked(…)).toEqual(…)`. */
+export async function marked(pane: Locator, cls: "mark" | "dim" | "step"): Promise<string[]> {
+  return pane.locator(`.hl-text__${cls}`).evaluateAll((pieces) => {
+    const ranges: string[] = [];
+    let last: Element | null = null;
+    for (const p of pieces) {
+      const between = document.createRange();
+      if (last) {
+        between.setStartAfter(last);
+        between.setEndBefore(p);
+      }
+      const joined = last !== null && last.closest(".cm-line") === p.closest(".cm-line") && between.toString() === "";
+      if (joined) ranges[ranges.length - 1] += p.textContent ?? "";
+      else ranges.push(p.textContent ?? "");
+      last = p;
+    }
+    return ranges;
+  });
+}
+
 /** View mode on the active tab, with the newest run selected (the log follows it live). */
 export async function viewNewestRun(page: Page) {
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");

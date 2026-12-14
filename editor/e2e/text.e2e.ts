@@ -6,7 +6,7 @@
 
 import type { Locator, Page } from "@playwright/test";
 import { expect, SERVER, test } from "./fixtures";
-import { deploy, nodesLevel, openSample, replaceText, fitCanvas } from "./helpers";
+import { deploy, marked, nodesLevel, openSample, replaceText, fitCanvas } from "./helpers";
 import { WORDS } from "../src/compilingWords";
 
 const nodeNamed = (page: Page, name: string) => page.locator(`.react-flow__node[data-id^="${name}-"]`);
@@ -62,7 +62,7 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   // A node selected on the canvas marks its line, and the range it is written over.
   await pick(nodeNamed(page, "uppercase"));
   await expect(pane.locator(".hl-text__picked")).toContainText("uppercase(");
-  await expect(pane.locator(".hl-text__mark")).toHaveText("uppercase(`Hello, ${req.params.name}`)");
+  await expect.poll(() => marked(pane, "mark")).toEqual(["uppercase(`Hello, ${req.params.name}`)"]);
 
   // Completion: after `req.`, the request's parts.
   await editor.click();
