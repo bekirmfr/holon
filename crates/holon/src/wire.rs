@@ -318,15 +318,20 @@ pub(crate) struct DeployRequestBody {
     /// compiler laid out.
     #[serde(default)]
     pub(crate) layout: Option<holon_author::kept_layout::Layout>,
-    /// What it needs beyond its graph: limits, exceptions (permissions.rs).
+    /// What it needs beyond its graph: limits, exceptions (permissions.rs). The deployment's
+    /// values: sent, they replace what it has; absent, it keeps what it has (a first deploy:
+    /// none), so a deploy that doesn't say them (the terminal's, `holon deploy`'s, an agent's)
+    /// never takes back what someone set (docs/L4s/one-deploy-plan.md, D2).
     #[serde(default)]
-    pub(crate) requirements: Requirements,
+    pub(crate) requirements: Option<Requirements>,
+    /// The saved flows its version places as nodes; absent, as the deployment has them.
     #[serde(default)]
     pub(crate) uses: Option<Vec<HolonUse>>,
     /// The web pages it answers from other sites (CORS): `*` for any, else origins
-    /// (`https://example.com`); none by default, as a browser then refuses them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) browsers: Vec<String>,
+    /// (`https://example.com`); none by default, as a browser then refuses them. Absent, as the
+    /// deployment has them, as `requirements`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) browsers: Option<Vec<String>>,
     /// An agent's, when it needs a person's approval and is kept as a proposal: what it changes,
     /// in a line, and more to say (proposals.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -427,6 +432,11 @@ pub(crate) struct DeploymentRecord {
     /// The saved flows its version places as nodes (`FlowRecord::uses`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) uses: Option<Vec<HolonUse>>,
+    /// What was asked for it beyond its graph, before what its unit adds (its modules' limits,
+    /// its unrecorded handlers, its tags): what a deploy that doesn't say them keeps. Absent in a
+    /// file from before: its latest version's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) asked: Option<Requirements>,
     /// A person turned off agents proposing its versions (proposals.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) agents_propose_off: bool,

@@ -508,6 +508,9 @@ struct Deployment {
     uses: Option<Vec<HolonUse>>,
     /// The web pages it answers from other sites (wire.rs's `browsers`; listeners.rs).
     browsers: Vec<String>,
+    /// What was asked for it beyond its graph, before its unit's additions (wire.rs's
+    /// `DeploymentRecord::asked`): the deployment's, kept by a deploy that doesn't say them.
+    asked: Requirements,
     /// Running, paused or stopped, and every run session so far with its end-of-session state
     /// snapshot (lifecycle.rs). Persisted.
     life: Lifecycle,

@@ -110,6 +110,11 @@ struct Previous {
     logs: BTreeMap<String, holon_core::LogLevel>,
     /// The port its routes answer on.
     port: Option<u16>,
+    /// What was asked for it beyond its graph (`Deployment::asked`): what a deploy that doesn't
+    /// say it keeps.
+    asked: Requirements,
+    /// The saved flows its version places.
+    uses: Option<Vec<HolonUse>>,
 }
 
 fn previous_of(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) -> Previous {
@@ -126,6 +131,8 @@ fn previous_of(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) ->
             handlers: d.server.iter().flat_map(|s| s.handlers()).map(|(label, _, h)| (label, h)).collect(),
             logs: d.server.iter().flat_map(|s| s.handlers()).map(|(label, log, _)| (label, log)).collect(),
             port: d.server.as_ref().and_then(|s| s.port),
+            asked: d.asked.clone(),
+            uses: d.uses.clone(),
         },
         None => Previous::default(),
     }
@@ -144,9 +151,29 @@ impl Previous {
                     && self.versions == d.versions.len()
                     && self.grant.as_ref() == Some(&d.grant)
                     && (self.agents_deploy_at_once, self.agents_propose_off) == (d.agents_deploy_at_once, d.agents_propose_off)
+                    && (&self.asked, &self.browsers) == (&d.asked, &d.browsers)
             }
         }
     }
+
+    /// What a deploy of `body` asks beyond its unit, the web pages it answers and the saved flows
+    /// it places: `body`'s where it says them, else as the deployment has them (a first deploy:
+    /// none). The deployment's values, so a deploy that doesn't say them (the terminal's,
+    /// `holon deploy`'s, an agent's, a restore) never takes back what someone set
+    /// (docs/L4s/one-deploy-plan.md, D2).
+    fn asked_by(&self, body: &DeployRequestBody) -> (Requirements, Vec<String>, Option<Vec<HolonUse>>) {
+        (
+            body.requirements.clone().unwrap_or_else(|| self.asked.clone()),
+            body.browsers.clone().unwrap_or_else(|| self.browsers.clone()),
+            body.uses.clone().or_else(|| self.uses.clone()),
+        )
+    }
+}
+
+/// Where a deploy's `asked` came from, for what it says of one that doesn't fit the version: the
+/// deploy's own, or the deployment's settings, kept.
+fn whose(body: &DeployRequestBody) -> &'static str {
+    if body.requirements.is_some() { "" } else { " (as this deployment's settings say)" }
 }
 
 /// A held deploy's two ends: it says it is there, then waits to be let go.
@@ -381,7 +408,7 @@ fn refused_before_compiling(state: &AppState, body: &DeployRequestBody, who: &Ca
     if let Err(e) = crate::flows::check_uses(body.uses.as_deref()) {
         return Some(err(400, e));
     }
-    if let Some(bad) = body.browsers.iter().find(|o| !crate::listeners::is_origin_or_any(o)) {
+    if let Some(bad) = body.browsers.iter().flatten().find(|o| !crate::listeners::is_origin_or_any(o)) {
         return Some(err(400, format!("browsers: {bad:?} isn't an origin (https://example.com) or *")));
     }
     None
@@ -445,15 +472,15 @@ pub(crate) fn compiled(store: &SharedStore, mut body: DeployRequestBody) -> Resu
             ),
         ));
     }
-    let said: BTreeSet<&str> = plan.browsers.as_deref().unwrap_or_default().split_whitespace().collect();
-    // The text alone says them: a body that doesn't repeat them takes the text's.
-    if body.browsers.is_empty() {
-        body.browsers = said.iter().map(|s| s.to_string()).collect();
-    }
-    let asked: BTreeSet<&str> = body.browsers.iter().map(String::as_str).collect();
-    if said != asked {
-        let line = |set: &BTreeSet<&str>| if set.is_empty() { "none".to_string() } else { set.iter().copied().collect::<Vec<_>>().join(" ") };
-        return Err(err(400, format!("the text's browsers line ({}) isn't the browsers sent ({}): a person reads the text", line(&said), line(&asked))));
+    // Sites not sent are the deployment's as they are, not the text's to say
+    // (docs/L4s/one-deploy-plan.md); sent, they are the text's line, as a person reads it there.
+    if let Some(sent) = &body.browsers {
+        let said: BTreeSet<&str> = plan.browsers.as_deref().unwrap_or_default().split_whitespace().collect();
+        let asked: BTreeSet<&str> = sent.iter().map(String::as_str).collect();
+        if said != asked {
+            let line = |set: &BTreeSet<&str>| if set.is_empty() { "none".to_string() } else { set.iter().copied().collect::<Vec<_>>().join(" ") };
+            return Err(err(400, format!("the text's browsers line ({}) isn't the browsers sent ({}): a person reads the text", line(&said), line(&asked))));
+        }
     }
     if let Some(layout) = &body.layout {
         holon_author::kept_layout::check(layout).map_err(|why| err(400, why))?;
@@ -496,7 +523,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     if let Err(e) = crate::flows::check_uses(body.uses.as_deref()) {
         return err(400, e);
     }
-    if let Some(bad) = body.browsers.iter().find(|o| !crate::listeners::is_origin_or_any(o)) {
+    if let Some(bad) = body.browsers.iter().flatten().find(|o| !crate::listeners::is_origin_or_any(o)) {
         return err(400, format!("browsers: {bad:?} isn't an origin (https://example.com) or *"));
     }
     let Some(unit_hash) = parse_hash(&body.unit) else {
@@ -545,42 +572,45 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     if let Some(why) = holon_core::unclassified(root_unit, &resolver) {
         return err(400, why);
     }
+    let previous = previous_of(deployments, &body.slug);
+    let (asked, browsers, uses) = previous.asked_by(&body);
+    let whose = whose(&body);
     let caps = holon_core::deployed_capabilities(root_unit, &resolver);
     let arrivals = Arc::new(arrivals::Watch::open(deployments_path, &body.slug, &caps, holon_core::file_triggers(root_unit, &resolver)));
     // What starts its clocks' runs is never optional, beside routes too (the manifest names one
     // trigger, `NetworkIngress`, then).
-    if !server.clocks.is_empty() && body.requirements.optional.contains("Clock") {
-        return err(400, "Clock starts this flow's clocks (its `every` handlers): it can't be optional");
+    if !server.clocks.is_empty() && asked.optional.contains("Clock") {
+        return err(400, format!("Clock starts this flow's clocks (its `every` handlers): it can't be optional{whose}"));
     }
     // Nor is what starts its file handlers' runs.
     for f in &server.files {
         let named = format!("FileArrival({:?})", f.trigger.folder);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", f.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", f.label));
         }
     }
     for m in &server.mails {
         let named = format!("MailArrival({:?})", m.mail);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", m.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", m.label));
         }
     }
     for f in &server.feeds {
         let named = format!("FeedEvent({:?})", f.feed);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", f.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", f.label));
         }
     }
     for q in &server.queues {
         let named = format!("QueueMessage({:?})", q.queue);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", q.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", q.label));
         }
     }
     for w in &server.websockets {
         let named = format!("WebSocket({:?})", w.path);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} opens this flow's WebSocket {}: it can't be optional", w.path));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} opens this flow's WebSocket {}: it can't be optional{whose}", w.path));
         }
     }
     // A flow that never keeps a key doesn't wait, for now: a waiting run is stored whole until it
@@ -591,14 +621,14 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         return err(400, format!("a flow that never keeps {key:?} can't wait yet: a waiting run is stored whole until it goes on, and what it holds under the key would be stored with it"));
     }
     // Agents may run only actions it has.
-    if let Some(name) = body.requirements.agents.iter().find(|n| server.action(n).is_none()) {
-        return err(400, format!("agents may run {name:?}, but it has no action {name:?}"));
+    if let Some(name) = asked.agents.iter().find(|n| server.action(n).is_none()) {
+        return err(400, format!("agents may run {name:?}{whose}, but it has no action {name:?}"));
     }
     // Nor its actions'.
     for a in &server.actions {
         let named = format!("Action({:?})", a.name);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", a.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", a.label));
         }
     }
 
@@ -606,7 +636,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     // what its author declares; policy refuses what it never grants, grants what it grants
     // without asking, and everything else must be acknowledged. A redeploy asks only for what
     // the previous grant didn't already cover.
-    let manifest = Manifest::new(caps.iter(), body.requirements.clone().of_unit(root_unit, &resolver));
+    let manifest = Manifest::new(caps.iter(), asked.clone().of_unit(root_unit, &resolver));
     // Two waits named alike (a canvas can build them; the language refuses them): the second
     // would take the first's decision, never asking what a review shows it asks.
     if let Some(why) = holon_core::approval::named_apart(manifest.items().iter().map(String::as_str)) {
@@ -626,7 +656,6 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     if let Some(refused) = deployments.lock().unwrap().get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
         return refused;
     }
-    let previous = previous_of(deployments, &body.slug);
     // What it runs of other flows that whoever deploys it may not run: a person who approves is
     // refused it, and what someone proposes waits for someone who may run it.
     let borrowed = borrowed(deployments, &manifest.items(), &body.slug, who, DEPLOYS_IT);
@@ -635,7 +664,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     }
     let (mut needed, withheld) = approval_needed(policy, &manifest, &previous, Some(&server), &body.slug, unit_hash, &resolver, !approves);
     if !approves {
-        needed.extend(browsers_added(&body.browsers, &previous.browsers));
+        needed.extend(browsers_added(&browsers, &previous.browsers));
         needed.extend(untainted(&server.taint, &server.never_keep, &previous.taint));
         needed.extend(kept_again(&server.never_keep, &previous.never_keep));
         needed.extend(borrowed.into_iter().map(|(item, _)| item));
@@ -852,11 +881,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             deployed_at: Some(now_secs),
             by: by.map(String::from),
             restored_from,
-            request: Some(VersionRequest {
-                requirements: body.requirements.clone(),
-                uses: body.uses.clone(),
-                browsers: body.browsers.clone(),
-            }),
+            request: Some(VersionRequest { requirements: asked.clone(), uses: uses.clone(), browsers: browsers.clone() }),
             text_ref,
             layout_ref,
             state_at_deploy,
@@ -904,8 +929,9 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 kinds_of_steps,
                 deployed_at: SystemTime::now(),
                 deployed_by: by.map(String::from),
-                uses: body.uses.clone(),
-                browsers: body.browsers.clone(),
+                uses,
+                browsers,
+                asked,
                 life,
                 log,
                 channels,
@@ -1135,8 +1161,9 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         return Err(err(404, "no unit stored at that hash — stage or publish it first"));
     };
-    let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), body.requirements.clone().of_unit(root_unit, &resolver));
     let previous = previous_of(deployments, &body.slug);
+    let (asked, browsers, _) = previous.asked_by(body);
+    let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), asked.clone().of_unit(root_unit, &resolver));
     let server = read_server(root_unit, &resolver).ok();
     let (mut needs, withheld) = approval_needed(policy, &manifest, &previous, server.as_ref(), &body.slug, unit_hash, &resolver, proposes);
     let taint: Vec<String> = server.as_ref().map(|s| s.taint.clone()).unwrap_or_default();
@@ -1155,7 +1182,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         })
         .collect();
     if proposes {
-        needs.extend(browsers_added(&body.browsers, &previous.browsers));
+        needs.extend(browsers_added(&browsers, &previous.browsers));
         needs.extend(untainted(&taint, &never_keep, &previous.taint));
         needs.extend(kept_again(&never_keep, &previous.never_keep));
         needs.extend(borrowed.iter().map(|(item, _)| item.clone()));
@@ -1191,7 +1218,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
     // Beside the version deployed now: none for a first deploy, all of which is new.
     let settings = match previous.unit {
         Some(_) => touches::settings(touches::Settings {
-            browsers: [&previous.browsers, &body.browsers],
+            browsers: [&previous.browsers, &browsers],
             taint: [&previous.taint, &taint],
             never_keep: [&previous.never_keep, &never_keep],
             port: [previous.port, port],
@@ -1204,6 +1231,10 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         // this server is ready for it (touches.rs).
         "touches": touches,
         "settings": settings,
+        // What it asks beyond its unit, and the web pages it answers: the deploy's where it says
+        // them, else the deployment's as they are (a first deploy: none).
+        "asked": asked,
+        "browsers": browsers,
         "manifest": to_hex(&manifest.hash()),
         "items": items,
         "needs_approval": needs,
@@ -2968,24 +2999,17 @@ fn restore_plan(state: &AppState, slug: &str, point: Point, code: bool, with_sta
     let code = match version {
         None => None,
         Some(v) => {
-            let Some(asked) = v.request.clone() else {
-                return Err(err(
-                    409,
-                    format!(
-                        "version {} was deployed before Holon kept what a deploy asks (rc.29 or earlier), so it can't be restored as it was: open its canvas and deploy it again from the editor",
-                        v.number
-                    ),
-                ));
-            };
+            // Its code under the deployment's settings as they are now (requirements and browsers
+            // not said: kept), with the saved flows its canvas places (docs/L4s/one-deploy-plan.md).
             let body = DeployRequestBody {
                 slug: slug.to_string(),
                 unit: v.unit.clone(),
                 acknowledge: Vec::new(),
                 text: version_text(&state.store, &v),
                 layout: version_layout(&state.store, &v),
-                requirements: asked.requirements,
-                uses: asked.uses,
-                browsers: asked.browsers,
+                requirements: None,
+                uses: v.request.as_ref().and_then(|r| r.uses.clone()),
+                browsers: None,
                 why: None,
                 note: None,
             };

@@ -2744,7 +2744,8 @@ fn staging(c: &Client, slug: String, plan: agent::Plan, text: String, before: Op
     // While it runs, and the host's policy it relies on, as the web's review says them; the policy
     // read only by whoever may (policy.view).
     let policy = c.may("policy.view", None).ok().and_then(|_| c.get("/permissions").ok());
-    let asks = plan.requirements.clone().unwrap_or_default();
+    // What it asks: the text's on a first deploy, the deployment's own after (its settings).
+    let asks = staged.asked.clone();
     let mut foot = vec![(Tone::Head, "While it runs".to_string())];
     let defaults = policy.as_ref().map_or(Value::Null, |p| p["defaults"].clone());
     foot.extend(super::policy::while_it_runs(plan.port, &staged.touches, &asks["limits"], &defaults).into_iter().map(|(k, v)| (Tone::Plain, format!("  {k:<11} {v}"))));

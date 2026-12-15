@@ -514,9 +514,10 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
     let plan = agent::plan(text)?;
     let slug = slug.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&plan.name).to_string();
     // The text is what is deployed: the server compiles it (docs/L4s/text-deploy-plan.md), and the
-    // unit compiled here is the one it must come to, the code this agent checked.
-    let mut body = crate::deploycmd::flow_body(&slug, &plan, text);
-    let preview = json_of(api, "POST", "/deploy/preview", Some(Body::Json(body.clone())))?;
+    // unit compiled here is the one it must come to, the code this agent checked. As `holon deploy`
+    // and the terminal ask it: the deployment's settings kept, a first deploy's from the text
+    // (deploycmd.rs).
+    let (mut body, preview) = crate::deploycmd::previewed(api, &plan, &slug, text)?;
     if let Some(why) = preview.get("refused").and_then(Value::as_str) {
         return Err(format!("this server won't run it: {why}"));
     }
@@ -1693,10 +1694,11 @@ mod tests {
         let saved = serde_json::from_slice::<Value>(&body_bytes(route(&state, &req_as(&p.ada, "GET", "/flows/slugs", vec![])))).unwrap();
         assert_eq!(saved["text"], text, "the saved flow is the text a deploy sends");
         assert!(serde_json::from_slice::<Value>(&body_bytes(route(&state, &req_as(&p.ada, "GET", "/deployments", vec![])))).unwrap()["deployments"].as_array().unwrap().is_empty());
-        // A person approves it (the editor's deploy: everything the preview asked).
+        // A person approves it (the editor's deploy: everything the preview asked, and, a first
+        // deploy, what its text asks: its secret optional).
         let plan = agent::plan(text).unwrap();
-        let preview: Value = serde_json::from_slice(&body_bytes(route(&state, &req_as(&p.ada, "POST", "/deploy/preview", serde_json::to_vec(&json!({ "slug": "slugs", "unit": plan.unit })).unwrap())))).unwrap();
-        let approve = json!({ "slug": "slugs", "unit": plan.unit, "acknowledge": preview["needs_approval"], "text": text });
+        let preview: Value = serde_json::from_slice(&body_bytes(route(&state, &req_as(&p.ada, "POST", "/deploy/preview", serde_json::to_vec(&json!({ "slug": "slugs", "unit": plan.unit, "requirements": plan.requirements })).unwrap())))).unwrap();
+        let approve = json!({ "slug": "slugs", "unit": plan.unit, "acknowledge": preview["needs_approval"], "text": text, "requirements": plan.requirements });
         assert_eq!(route(&state, &req_as(&p.ada, "POST", "/deploy", serde_json::to_vec(&approve).unwrap())).status_code, 200);
         // A new version waits for a person too, whatever it changes; this one asks for nothing new.
         let v2 = text.replace("\"unsigned\"", "\"not signed\"");
@@ -1837,14 +1839,14 @@ mod tests {
         assert_eq!(json_of(&person, "GET", "/flows/agent-slugs", None).unwrap()["saved_by"], "claude", "proposed under its own name");
         // Approving it itself is refused; deploying what needs approval proposes it.
         let plan = agent::plan(SLUGS_TEXT).unwrap();
-        let ask = |acknowledge: Value| Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit, "acknowledge": acknowledge, "text": SLUGS_TEXT })));
+        let ask = |acknowledge: Value| Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit, "acknowledge": acknowledge, "text": SLUGS_TEXT, "requirements": plan.requirements })));
         let approved = json_of(&agent, "POST", "/deploy", ask(json!(["NetworkIngress"]))).unwrap_err();
         assert!(approved.contains("refused") && approved.contains("an agent doesn't approve"), "{approved}");
         let unasked = json_of(&agent, "POST", "/deploy", ask(json!([]))).unwrap();
         assert_eq!(unasked["proposal"]["state"], "waiting", "{unasked}");
         // The person approves, and lets its agent versions that ask for nothing more deploy at
         // once; then the agent's next version deploys, and it calls it.
-        let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit })))).unwrap();
+        let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit, "requirements": plan.requirements })))).unwrap();
         json_of(&person, "POST", "/deploy", ask(preview["needs_approval"].clone())).unwrap();
         let_at_once(&person, "agent-slugs");
         let v2 = SLUGS_TEXT.replace("\"unsigned\"", "\"not signed\"");
@@ -2264,11 +2266,12 @@ mod tests {
         call_tool(name, &args, &connect, &Ctx::default())
     }
 
-    /// What a flow lets out through its settings is a person's to widen: the sites whose pages read
-    /// what it answers (`browsers`), in their visitors' browsers, and the values its records keep (a
-    /// key it no longer taints is recorded, where an agent may read it). An agent's version that
-    /// keeps them, or narrows them, deploys; one that widens them waits for a person as a proposal,
-    /// and the deployment keeps them as the person left them. A person's review says the change.
+    /// What a flow lets out is a person's to widen. The values its records keep (a key it no longer
+    /// taints is recorded, where an agent may read it) are its text's: an agent's version that keeps
+    /// them, or narrows them, deploys; one that widens them waits for a person as a proposal, and the
+    /// deployment keeps them as the person left them. The sites whose pages read what it answers
+    /// (`browsers`) are the deployment's: an agent's text changes none of them. A person's review
+    /// says the change.
     #[test]
     fn an_agent_doesnt_widen_what_a_flow_lets_out() {
         let mut state = test_state();
@@ -2307,15 +2310,6 @@ mod tests {
         }
         let rows = [
             Row {
-                slug: "sites",
-                base: r#", browsers: "https://app.example""#,
-                wider: r#", browsers: ["https://app.example", "https://other.example"]"#,
-                narrower: "",
-                words: "answer web pages from https://other.example",
-                review: ("answers pages from", "https://app.example", "https://app.example https://other.example"),
-                held: |d| d.browsers.clone(),
-            },
-            Row {
                 slug: "keys",
                 base: r#", taint: ["x-api-key", "number"]"#,
                 wider: r#", taint: ["x-api-key"]"#,
@@ -2342,6 +2336,21 @@ mod tests {
             assert_eq!(preview["settings"], json!([{ "name": setting, "now": now, "then": then }]), "{slug}");
             assert_eq!(person.send("POST", &format!("/deployments/{slug}/stop"), None).unwrap().0, 200);
         }
+        // The sites whose pages read what it answers are the deployment's (docs/L4s/one-deploy-plan.md):
+        // an agent's version whose text names others, more or fewer, deploys and changes none of
+        // them; a person's deploy that sends them sets them, and the review says how.
+        let slug = "sites";
+        let (base, wider) = (r#", browsers: "https://app.example""#, r#", browsers: ["https://app.example", "https://other.example"]"#);
+        let browsers = |state: &AppState| state.deployments.lock().unwrap()[slug].browsers.clone();
+        deployed_by_person(&text(slug, base, "hi"), slug);
+        let_at_once(&person, slug);
+        for (says, other) in [("hello", wider), ("hey", "")] {
+            assert!(deploy(&agent, &text(slug, other, says), Some(slug)).unwrap().starts_with("Deployed \"sites\""), "{other}");
+            assert_eq!(browsers(&state), ["https://app.example"], "as the person left them, whatever the agent's text says");
+        }
+        let preview = deployed_by_person(&text(slug, wider, "hi"), slug);
+        assert_eq!(preview["settings"], json!([{ "name": "answers pages from", "now": "https://app.example", "then": "https://app.example https://other.example" }]));
+        assert_eq!(browsers(&state), ["https://app.example", "https://other.example"]);
     }
 
     /// An agent's new code never inherits a secret a person let the old code read (redaction

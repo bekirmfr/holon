@@ -36,6 +36,8 @@ mod meanwhile;
 mod slug_meanwhile;
 /// What a value computed from a secret only steers is kept; what uses it as a value isn't (S2 2i).
 mod steering;
+/// A deployment keeps its settings when a deploy doesn't say them (docs/L4s/one-deploy-plan.md).
+mod kept_settings;
 mod scopes;
 mod never_keep;
 mod tried_again;
