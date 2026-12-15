@@ -10,7 +10,7 @@ use super::*;
 use serde_json::{json, Value};
 
 /// A flow with a route, an action and a host it calls: every setting has something to hold to.
-fn flow(n: u32) -> String {
+pub(super) fn flow(n: u32) -> String {
     format!(
         r#"import {{ action, flow, route }} from "holon"
 import api from "host:api.example.com"
@@ -60,11 +60,12 @@ fn held(state: &AppState) -> (crate::permissions::Requirements, BTreeSet<String>
     (d.asked.clone(), d.grant.items.clone(), d.browsers.clone())
 }
 
-#[test]
-fn a_deployments_settings_stay_when_a_deploy_doesnt_say_them() {
-    // Each setting, as the deploy request says it, and what holding it looks like.
-    type Holds = fn(&crate::permissions::Requirements, &BTreeSet<String>, &[String]) -> bool;
-    let rows: [(&str, Value, Holds); 7] = [
+/// Whether a setting holds: of what was asked of the deployment, its grant's items, its web pages.
+type Holds = fn(&crate::permissions::Requirements, &BTreeSet<String>, &[String]) -> bool;
+
+/// Each setting, as a deploy or a settings change says it, and what holding it looks like.
+fn rows() -> [(&'static str, Value, Holds); 7] {
+    [
         ("a limit", json!({ "requirements": { "limits": { "request_timeout_ms": 60000 } } }), |a, items, _| {
             a.limits.get("request_timeout_ms") == Some(&60000) && items.contains("Limit(request_timeout_ms=60000)")
         }),
@@ -76,8 +77,12 @@ fn a_deployments_settings_stay_when_a_deploy_doesnt_say_them() {
         ("agents may run an action", json!({ "requirements": { "agents": ["reset"] } }), |a, items, _| a.agents.contains("reset") && items.contains("AgentRuns(\"reset\")")),
         ("agents may read its logs", json!({ "requirements": { "agent_logs": true } }), |a, items, _| a.agent_logs && items.contains("AgentReadsLogs")),
         ("the web pages it answers", json!({ "browsers": ["https://app.example"] }), |_, _, browsers| browsers == ["https://app.example"]),
-    ];
-    for (what, set, holds) in rows {
+    ]
+}
+
+#[test]
+fn a_deployments_settings_stay_when_a_deploy_doesnt_say_them() {
+    for (what, set, holds) in rows() {
         let state = test_state();
         *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
         let (one, two) = (staged(&state, 1), staged(&state, 2));
@@ -99,6 +104,80 @@ fn a_deployments_settings_stay_when_a_deploy_doesnt_say_them() {
         deployed(&state, two, json!({ "requirements": {}, "browsers": [] }));
         let (asked, items, browsers) = held(&state);
         assert!(!holds(&asked, &items, &browsers), "{what}: still set after a deploy that took it away");
+    }
+}
+
+/// `POST /deployments/kept-settings/settings` with `body`: its status and answer.
+fn change(state: &AppState, body: Value) -> (u16, Value) {
+    let r = route(state, &req("POST", "/deployments/kept-settings/settings", serde_json::to_vec(&body).unwrap()));
+    let code = r.status_code;
+    (code, serde_json::from_slice(&body_bytes(r)).unwrap_or(Value::Null))
+}
+
+/// What a settings change of `set` needs approving, as the preview says it: the deploy of the
+/// version it runs, under those settings.
+fn needs(state: &AppState, set: &Value) -> Value {
+    let unit = to_hex(&state.deployments.lock().unwrap()["kept-settings"].unit);
+    let mut ask = json!({ "slug": "kept-settings", "unit": unit });
+    for (k, v) in set.as_object().unwrap() {
+        ask[k] = v.clone();
+    }
+    body_json(route(state, &req("POST", "/deploy/preview", serde_json::to_vec(&ask).unwrap())))["needs_approval"].clone()
+}
+
+/// A deployment's settings change in place, each through one route that asks what a deploy asks
+/// (docs/L4s/one-deploy-plan.md, part 1 step 2): every setting, a row, is set by
+/// `POST …/settings` approving what its preview needs, with no new version and a line on its
+/// timeline, and taken off the same way. Whatever the setting, the host's policy refuses what it
+/// never grants, what needs approving and isn't acknowledged is refused, a limit the host lowered
+/// stays lowered, and a refused change changes nothing.
+#[test]
+fn a_settings_change_is_asked_as_a_deploy_asks_it() {
+    for (what, set, holds) in rows() {
+        let state = test_state();
+        *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
+        deployed(&state, staged(&state, 1), json!({}));
+        let (asked, items, browsers) = held(&state);
+        assert!(!holds(&asked, &items, &browsers), "{what}: set before it was asked");
+        let lowered = change(&state, json!({ "lower": { "max_requests": 5 } }));
+        assert_eq!(lowered.0, 200, "{what}: {}", lowered.1);
+
+        let mut ask = set.clone();
+        ask["acknowledge"] = needs(&state, &set);
+        let (code, answer) = change(&state, ask);
+        assert_eq!(code, 200, "{what}: {answer}");
+        let (asked, items, browsers) = held(&state);
+        assert!(holds(&asked, &items, &browsers), "{what}, as set: asked {asked:?}, granted {items:?}, browsers {browsers:?}");
+        {
+            let deployments = state.deployments.lock().unwrap();
+            let d = &deployments["kept-settings"];
+            assert_eq!(d.versions.len(), 1, "{what}: no new version");
+            assert_eq!(d.grant.lowered.get("max_requests"), Some(&5), "{what}: the lowered limit stays");
+            assert!(d.events.entries().iter().any(|e| e.kind == "settings" && e.what.starts_with("settings: ")), "{what}: said on its timeline");
+        }
+
+        // Taken off as it was set.
+        let off = json!({ "requirements": {}, "browsers": [] });
+        assert_eq!(change(&state, off).0, 200, "{what}");
+        let (asked, items, browsers) = held(&state);
+        assert!(!holds(&asked, &items, &browsers), "{what}: still set after it was taken off");
+    }
+
+    // Refused, it changes nothing: what the host never grants, and what isn't acknowledged.
+    let state = test_state();
+    deployed(&state, staged(&state, 1), json!({}));
+    let before = held(&state);
+    let refusals = [
+        ("plain HTTP, on a host that never grants it", json!({ "requirements": { "plain_http": ["api.example.com"] } }), 400, "this host can't grant that"),
+        ("agents, not acknowledged", json!({ "requirements": { "agents": ["reset"] } }), 400, "AgentRuns(\"reset\")"),
+        ("an action it hasn't", json!({ "requirements": { "agents": ["nope"] } }), 400, "it has no action \"nope\""),
+        ("a page that isn't an origin", json!({ "browsers": ["app.example"] }), 400, "isn't an origin"),
+    ];
+    for (what, ask, want, said) in refusals {
+        let (code, answer) = change(&state, ask);
+        assert_eq!(code, want, "{what}: {answer}");
+        assert!(answer["error"].as_str().unwrap_or_default().contains(said), "{what}: {answer}");
+        assert_eq!(held(&state), before, "{what}: changed nothing");
     }
 }
 
@@ -134,4 +213,39 @@ fn live_kept_settings() {
     }
     let versions = json_of(&api, "GET", "/deployments/kept-settings/versions", None).unwrap();
     println!("versions: {}", versions["versions"].as_array().map_or(0, Vec::len));
+}
+
+/// A settings change, live: a fresh server at `HOLON_LIVE` (set up with the code `HOLON-LIVE`).
+/// Ada deploys the flow saying nothing, then lets agents run `reset` and answers a web page through
+/// `POST …/settings`, approving what its preview needs: granted, with no new version, said on its
+/// timeline.
+#[test]
+#[ignore = "runs against a live server at HOLON_LIVE"]
+fn live_settings_change() {
+    use crate::mcp::{json_of, Body, Http};
+    let server = std::env::var("HOLON_LIVE").expect("HOLON_LIVE: the server's address");
+    let setup = json!({ "code": "HOLON-LIVE", "name": "ada", "password": "correct horse battery" });
+    let ada = json_of(&Http::new(&server, None), "POST", "/auth/setup", Some(Body::Json(setup))).unwrap()["token"].as_str().unwrap().to_string();
+    let api = Http::new(&server, Some(&ada));
+    let one = holon_author::agent::plan(&flow(1)).unwrap();
+    let mut ask = json!({ "slug": "kept-settings", "unit": one.unit, "text": flow(1) });
+    let preview = json_of(&api, "POST", "/deploy/preview", Some(Body::Json(ask.clone()))).unwrap();
+    ask["acknowledge"] = preview["needs_approval"].clone();
+    json_of(&api, "POST", "/deploy", Some(Body::Json(ask))).unwrap();
+    let set = json!({ "slug": "kept-settings", "unit": one.unit, "requirements": { "agents": ["reset"] }, "browsers": ["https://app.example"] });
+    let needs = json_of(&api, "POST", "/deploy/preview", Some(Body::Json(set))).unwrap()["needs_approval"].clone();
+    println!("the settings change needs approving: {needs}");
+    let change = json!({ "requirements": { "agents": ["reset"] }, "browsers": ["https://app.example"], "acknowledge": needs });
+    let entry = json_of(&api, "POST", "/deployments/kept-settings/settings", Some(Body::Json(change))).unwrap();
+    println!("answered: browsers {}", entry["browsers"]);
+    let items = json_of(&api, "GET", "/deployments/kept-settings/grant", None).unwrap()["grant"]["items"].clone();
+    println!("granted: {items}");
+    assert!(items.as_array().unwrap().contains(&json!("AgentRuns(\"reset\")")), "{items}");
+    let versions = json_of(&api, "GET", "/deployments/kept-settings/versions", None).unwrap()["versions"].as_array().map_or(0, Vec::len);
+    println!("versions: {versions}");
+    assert_eq!(versions, 1, "no new version");
+    let events = json_of(&api, "GET", "/deployments/kept-settings/events", None).unwrap();
+    let said: Vec<&str> = events["events"].as_array().into_iter().flatten().filter(|e| e["kind"] == "settings").filter_map(|e| e["what"].as_str()).collect();
+    println!("on its timeline: {said:?}");
+    assert!(!said.is_empty(), "{events}");
 }

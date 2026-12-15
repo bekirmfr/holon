@@ -370,7 +370,7 @@ pub(crate) fn handle_post_deploy(
         Ok(b) => b,
         Err(r) => return r,
     };
-    deploy(state, body, by, who, None)
+    deploy(state, body, by, who, Kind::Deploy)
 }
 
 /// What a deploy (`deploying`) or its preview is refused for without its text compiled: a slug
@@ -492,11 +492,27 @@ pub(crate) fn compiled(store: &SharedStore, mut body: DeployRequestBody) -> Resu
     Ok(body)
 }
 
-/// Deploy `body` (`POST /deploy`'s, or a restore's: `restored_from` names the version it deploys
-/// again). Every deploy is a new version, kept for good. One by `who`, who doesn't approve what a
-/// deploy needs (an agent), that needs a person's approval is kept as a proposal instead
-/// (proposals.rs).
-fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Caller, restored_from: Option<u32>) -> Response {
+/// What a call of [`deploy`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A new version (`POST /deploy`).
+    Deploy,
+    /// An older version's code deployed again, as a new version.
+    Restore(u32),
+    /// The deployment's settings changed under the version it runs (`POST …/settings`): no new
+    /// version, but checked, approved and proposed as a deploy is, by the same code.
+    Settings,
+}
+
+/// Deploy `body` (`POST /deploy`'s, a restore's, or a settings change's, `kind`). Every deploy and
+/// restore is a new version, kept for good; a settings change changes the deployment in place. One
+/// by `who`, who doesn't approve what a deploy needs (an agent), that needs a person's approval is
+/// kept as a proposal instead (proposals.rs).
+fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Caller, kind: Kind) -> Response {
+    let restored_from = match kind {
+        Kind::Restore(n) => Some(n),
+        Kind::Deploy | Kind::Settings => None,
+    };
     let (store, deployments, deployments_path, secrets, folders, activity) = (&state.store, &state.deployments, &state.deployments_path, &state.secrets, &state.folders, &state.activity);
     let policy = &*state.policy();
     if !is_valid_slug(&body.slug) {
@@ -692,7 +708,8 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 ),
             );
         }
-        return crate::proposals::propose(state, &body, missing, who);
+        let settings = (kind == Kind::Settings).then(|| crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone() });
+        return crate::proposals::propose(state, &body, missing, who, settings);
     }
     if !missing.is_empty() {
         return err(
@@ -703,7 +720,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             ),
         );
     }
-    let mut grant = Grant::for_manifest(&manifest, epoch_now(), "deploy");
+    let mut grant = Grant::for_manifest(&manifest, epoch_now(), if kind == Kind::Settings { "settings" } else { "deploy" });
     if !withheld.is_empty() {
         grant.items.retain(|item| !withheld.contains(item));
         let named = withheld.iter().cloned().collect::<Vec<_>>().join(", ");
@@ -765,6 +782,32 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         // One held takes no version: its state, its log and its events aren't open to go on from.
         if let Some(refused) = deployments.get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
             return refused;
+        }
+        // A settings change: the deployment as it was, its grant and settings as now asked, said on
+        // its timeline. No new version: its code is the same.
+        if kind == Kind::Settings {
+            let Some(dep) = deployments.get_mut(&body.slug) else { return err(404, format!("no deployment {:?}", body.slug)) };
+            // Whether it keeps running when what it needs isn't granted is a person's, as it was.
+            grant.keep_running = dep.grant.keep_running;
+            let said = settings_said(&dep.asked, &dep.browsers, &asked, &browsers);
+            let settings = crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone() };
+            dep.permit = Arc::new(Permit::new(unit_hash, &grant, policy).never_keeping(dep.server.as_ref()));
+            dep.grant = grant;
+            dep.asked = asked;
+            dep.browsers = browsers;
+            if let Some(said) = said {
+                let seq = dep.log.next_seq();
+                dep.events.push("settings", said, by, seq, crate::events::Detail { note: note.clone(), ..Default::default() });
+            }
+            let entry = deployment_entry(&body.slug, dep);
+            drop(deployments);
+            if approves {
+                state.proposals.approved(&body.slug, &to_hex(&unit_hash), Some(&settings), by);
+            }
+            if let Err(e) = persist_deployments(deployments_path, &state.deployments, Some(body.slug.as_str())) {
+                return err(500, format!("{:?}'s settings are changed, but {e}: after a restart they are as they were before", body.slug));
+            }
+            return Response::json(&entry);
         }
         // Two deploys at once of slugs alike but for case both passed the look above.
         if let Some((code, why)) = new_slug_refusal(deployments.keys(), &body.slug) {
@@ -958,7 +1001,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     activity.record_noted(if restored_from.is_some() { "restored" } else { "deployed" }, &body.slug, by, note.as_deref());
     // A person's deploy of a version proposed approves the proposal.
     if approves {
-        state.proposals.approved(&body.slug, &to_hex(&unit_hash), by);
+        state.proposals.approved(&body.slug, &to_hex(&unit_hash), None, by);
     }
     if let Err(e) = saved {
         return err(500, format!("{:?} is deployed, but {e}: after a restart it is as it was before", body.slug));
@@ -1020,6 +1063,54 @@ pub(crate) fn borrowed(deployments: &Mutex<BTreeMap<String, Deployment>>, items:
             ))
         })
         .collect()
+}
+
+/// `slug`'s settings changed to `requirements` and `browsers`, each where sent (the rest as they
+/// are), approving `acknowledge` (`POST /deployments/{slug}/settings`): the deploy of the version it
+/// runs now, under those settings, as [`deploy`] works one out, policy, approvals and proposals
+/// alike, but no new version. An agent's, or one by someone who doesn't approve its deploys, that
+/// asks for more waits for a person, as a proposal of the settings.
+pub(crate) fn change_settings(
+    state: &AppState,
+    slug: &str,
+    requirements: Option<Requirements>,
+    browsers: Option<Vec<String>>,
+    acknowledge: Vec<String>,
+    why: Option<String>,
+    who: &Caller,
+) -> Response {
+    // The text and layout of the version it runs, for a proposal's reviewer: its code, as it is.
+    let Some((unit, version)) = state.deployments.lock().unwrap().get(slug).map(|d| (to_hex(&d.unit), d.versions.last().cloned())) else {
+        return err(404, format!("no deployment {slug:?}"));
+    };
+    let text = version.as_ref().and_then(|v| version_text(&state.store, v));
+    let layout = version.as_ref().and_then(|v| version_layout(&state.store, v));
+    let body = DeployRequestBody { slug: slug.into(), unit, acknowledge, text, layout, requirements, uses: None, browsers, why, note: None };
+    deploy(state, body, who.name.as_deref(), who, Kind::Settings)
+}
+
+/// What a settings change changed, in words, for the deployment's timeline: none when nothing did.
+fn settings_said(was: &Requirements, was_browsers: &[String], now: &Requirements, now_browsers: &[String]) -> Option<String> {
+    let said = |r: &Requirements, browsers: &[String]| {
+        let mut s: Vec<String> = r.limits.iter().map(|(k, v)| format!("{k} at {v}")).collect();
+        s.extend(r.plain_http.iter().map(|h| format!("plain HTTP to {h}")));
+        s.extend(r.private_addresses.then(|| "private addresses".to_string()));
+        s.extend(r.optional.iter().map(|o| format!("{o} optional")));
+        s.extend(r.agents.iter().map(|a| format!("agents may run {a}")));
+        s.extend(r.agent_logs.then(|| "agents may read its logs".to_string()));
+        s.extend(browsers.iter().map(|b| format!("answers pages from {b}")));
+        s
+    };
+    let (before, after) = (said(was, was_browsers), said(now, now_browsers));
+    let set: Vec<&String> = after.iter().filter(|s| !before.contains(s)).collect();
+    let gone: Vec<&String> = before.iter().filter(|s| !after.contains(s)).collect();
+    let join = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+    match (set.is_empty(), gone.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(format!("settings: {}", join(&set))),
+        (true, false) => Some(format!("settings: no longer {}", join(&gone))),
+        (false, false) => Some(format!("settings: {}; no longer {}", join(&set), join(&gone))),
+    }
 }
 
 /// Its code beside the version deployed now, handler by handler, as dry-run rows in the group
@@ -2856,7 +2947,7 @@ pub(crate) fn handle_post_restore(state: &AppState, slug: &str, request: &Reques
     let mut answer = serde_json::json!({ "slug": slug });
     if let Some((number, body)) = code {
         let deployed =
-            deploy(state, body, by, who, Some(number));
+            deploy(state, body, by, who, Kind::Restore(number));
         if !deployed.is_success() {
             return deployed;
         }

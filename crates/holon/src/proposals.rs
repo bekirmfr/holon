@@ -60,6 +60,18 @@ pub(crate) struct Proposal {
     /// Where its canvas's nodes were drawn by hand, as proposed (`kept_layout`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) layout: Option<holon_author::kept_layout::Layout>,
+    /// A settings change's: the deployment's settings as it asks them, under the version it runs
+    /// (deploy.rs `change_settings`); none for a version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) settings: Option<AskedSettings>,
+}
+
+/// The settings a settings change asks of a deployment: what it may do beyond its code, and the
+/// web pages it answers.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct AskedSettings {
+    pub(crate) requirements: crate::permissions::Requirements,
+    pub(crate) browsers: Vec<String>,
 }
 
 /// How many decided proposals `GET /proposals` lists, newest first.
@@ -118,11 +130,13 @@ impl Proposals {
         proposal
     }
 
-    /// A person deployed `unit` as `slug`: the proposal of it that waits is approved.
-    pub(crate) fn approved(&self, slug: &str, unit: &str, by: Option<&str>) {
+    /// A person deployed `unit` as `slug`, or set its settings to `settings`: the proposal of it
+    /// that waits is approved (a version's by a deploy of its unit, a settings change's by setting
+    /// what it asked).
+    pub(crate) fn approved(&self, slug: &str, unit: &str, settings: Option<&AskedSettings>, by: Option<&str>) {
         let mut kept = self.kept.lock().unwrap();
         let mut changed = false;
-        for p in kept.iter_mut().filter(|p| p.slug == slug && p.unit == unit && p.state == Decision::Waiting) {
+        for p in kept.iter_mut().filter(|p| p.slug == slug && p.unit == unit && p.settings.as_ref() == settings && p.state == Decision::Waiting) {
             p.state = Decision::Approved;
             p.decided_by = by.map(String::from);
             p.decided_at_ms = Some(now_ms());
@@ -194,14 +208,20 @@ fn on_timeline(state: &AppState, slug: &str, what: String, by: Option<&str>) {
 /// service's, whatever it asks for (`needs`, maybe nothing), or one by a person who doesn't
 /// approve its deploys that asks for more. The flow saved under its author's name (never over
 /// someone else's), and kept as a proposal. 202, with the proposal.
-pub(crate) fn propose(state: &AppState, body: &DeployRequestBody, needs: Vec<String>, who: &crate::access::Caller) -> Response {
+pub(crate) fn propose(state: &AppState, body: &DeployRequestBody, needs: Vec<String>, who: &crate::access::Caller, settings: Option<AskedSettings>) -> Response {
     let by = who.name.as_deref();
-    let Some(text) = body.text.clone() else {
+    // A settings change's code is the deployment's as it is (its version's text, kept to read):
+    // nothing new to save.
+    let text = body.text.clone();
+    if text.is_none() && settings.is_none() {
         return err(400, "a proposal keeps its text for the person who reviews it: send \"text\"");
-    };
-    let saved_at = match crate::flows::save(state, &body.slug, text.clone(), body.layout.clone(), body.uses.clone(), who, None) {
-        Ok(at) => at,
-        Err(refused) => return refused,
+    }
+    let saved_at = match (settings.as_ref(), text.clone()) {
+        (None, Some(text)) => match crate::flows::save(state, &body.slug, text, body.layout.clone(), body.uses.clone(), who, None) {
+            Ok(at) => Some(at),
+            Err(refused) => return refused,
+        },
+        _ => None,
     };
     let why = body.why.as_deref().map(str::trim).filter(|w| !w.is_empty()).unwrap_or("").to_string();
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(String::from);
@@ -215,17 +235,21 @@ pub(crate) fn propose(state: &AppState, body: &DeployRequestBody, needs: Vec<Str
         agent: who.kind == Some(crate::accounts::Kind::Agent),
         at_ms: now_ms(),
         needs,
-        saved_at: Some(saved_at),
+        saved_at,
         state: Decision::Waiting,
         decided_by: None,
         decided_at_ms: None,
         reason: None,
-        text: Some(text),
+        text,
         layout: body.layout.clone(),
+        settings,
     });
-    let version = next_version(state, &body.slug);
     let said = if proposal.why.is_empty() { String::new() } else { format!(": {}", proposal.why) };
-    on_timeline(state, &body.slug, format!("version {version} proposed{said}"), by);
+    let what = match &proposal.settings {
+        Some(_) => format!("a settings change proposed{said}"),
+        None => format!("version {} proposed{said}", next_version(state, &body.slug)),
+    };
+    on_timeline(state, &body.slug, what, by);
     state.activity.record("proposed", &body.slug, by);
     Response::json(&json!({ "proposal": listed(state, &proposal, false) })).with_status_code(202)
 }
@@ -304,14 +328,29 @@ struct SettingsBody {
     #[serde(default)]
     agents_deploy_at_once: Option<bool>,
     /// Limits to lower in place, by name (`keep_runs` and `keep_run_days` among them): each to at
-    /// most what it is now. Raising one widens what it may do, so it is a new version, which a
-    /// person approves (docs/L4s/web-console-L4.md §8.4).
+    /// most what it is now, at once, asking no one (docs/L4s/web-console-L4.md §8.4).
     #[serde(default)]
     lower: BTreeMap<String, u64>,
+    /// What it may do beyond its code (limits, plain HTTP, private addresses, what agents may run
+    /// and read, what is optional), all of it, replacing what it has; and the web pages it answers.
+    /// Each a deploy of the version it runs under them would ask (deploy.rs `change_settings`):
+    /// what needs approving is acknowledged, or waits for a person as a proposal.
+    #[serde(default)]
+    requirements: Option<crate::permissions::Requirements>,
+    #[serde(default)]
+    browsers: Option<Vec<String>>,
+    #[serde(default)]
+    acknowledge: Vec<String>,
+    /// A proposal's line: what the change is for.
+    #[serde(default)]
+    why: Option<String>,
 }
 
-/// `POST /deployments/<slug>/settings`, `{ "agents_propose", "agents_deploy_at_once", "lower" }`,
-/// each optional: the settings a deployer changes in place. Whether agents may propose its
+/// `POST /deployments/<slug>/settings`, `{ "requirements", "browsers", "acknowledge", "why",
+/// "agents_propose", "agents_deploy_at_once", "lower" }`, each optional: the settings a deployer
+/// changes in place. What it may do and the pages it answers first, as a deploy would ask them
+/// (deploy.rs `change_settings`): what that refuses, or keeps as a proposal, is the answer, and
+/// nothing else changes. Whether agents may propose its
 /// versions (off, an agent's deploy of it is refused, deploy.rs), and whether an agent's version
 /// that asks for nothing more deploys without a person, each kept as an event; and limits
 /// lowered, as its grant's (grants.rs), which a deploy that asks for them could have set without
@@ -326,11 +365,23 @@ pub(crate) fn handle_post_settings(state: &AppState, slug: &str, request: &Reque
         Ok(Err(e)) => return err(400, format!("not a valid settings JSON: {e}")),
         Err(r) => return r,
     };
-    if body.agents_propose.is_none() && body.agents_deploy_at_once.is_none() && body.lower.is_empty() {
-        return err(400, "nothing to change: send agents_propose, agents_deploy_at_once, or limits to lower");
+    let (asks, rest) = (body.requirements.is_some() || body.browsers.is_some(), body.agents_propose.is_some() || body.agents_deploy_at_once.is_some() || !body.lower.is_empty());
+    if !asks && !rest {
+        return err(400, "nothing to change: send requirements, browsers, agents_propose, agents_deploy_at_once, or limits to lower");
     }
     if !state.deployments.lock().unwrap().contains_key(slug) {
         return err(404, format!("no deployment {slug:?}"));
+    }
+    // What changes in place, asking no one, is for whoever deploys it; what it may do is asked as
+    // a deploy asks it, by whoever may propose one.
+    if rest && let Err(refusal) = can(who, Action::FlowDeploy, &Resource::Flow(slug)) {
+        return refusal.response();
+    }
+    if asks {
+        let changed = crate::deploy::change_settings(state, slug, body.requirements, body.browsers, body.acknowledge, body.why, who);
+        if changed.status_code != 200 || !rest {
+            return changed;
+        }
     }
     if body.agents_deploy_at_once == Some(true) {
         if let Err(refusal) = can(who, Action::FlowApproveDeploy, &Resource::Flow(slug)) {
@@ -399,6 +450,7 @@ mod tests {
             reason: None,
             text: None,
             layout: None,
+            settings: None,
         }
     }
 
@@ -412,9 +464,9 @@ mod tests {
         let state = |id: u64| kept.all().into_iter().find(|p| p.id == id).unwrap().state;
         assert_eq!((state(1), state(2), state(3)), (Decision::Replaced, Decision::Waiting, Decision::Waiting));
         // A deploy of another unit approves nothing; of its unit, it.
-        kept.approved("a", "u1", Some("mira"));
+        kept.approved("a", "u1", None, Some("mira"));
         assert_eq!(state(3), Decision::Waiting);
-        kept.approved("a", "u2", Some("mira"));
+        kept.approved("a", "u2", None, Some("mira"));
         assert_eq!(state(3), Decision::Approved);
         assert_eq!(kept.all()[2].decided_by.as_deref(), Some("mira"));
     }

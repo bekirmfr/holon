@@ -22202,6 +22202,8 @@ fn a_change_the_deployments_file_didnt_take_is_never_answered_as_done() {
     // Every caller, as "file function": those that answer for a change, reading the result...
     const ANSWER: &[&str] = &[
         "deploy.rs deploy",
+        // A settings change, which puts in no version, and a deploy.
+        "deploy.rs deploy",
         "deploy.rs handle_delete_deployment",
         "deploy.rs handle_lifecycle",
         "deploy.rs handle_post_restore",

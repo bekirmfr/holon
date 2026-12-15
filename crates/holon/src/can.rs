@@ -697,7 +697,9 @@ pub(crate) static ROUTES: &[Route] = &[
     asks("POST", "/deployments/{slug}/pause", FlowLifecycle, On::Slug),
     asks("POST", "/deployments/{slug}/stop", FlowLifecycle, On::Slug),
     asks("POST", "/deployments/{slug}/request", RunCall, On::Slug),
-    asks("POST", "/deployments/{slug}/settings", FlowDeploy, On::Slug),
+    // As a deploy: what it may do and the pages it answers are asked as one, an agent's waiting as
+    // a proposal; what changes in place (agents' toggles, limits lowered) is a deployer's.
+    asks("POST", "/deployments/{slug}/settings", FlowPropose, On::Slug),
     // Its outputs, a run's values, only to whoever holds run.steps: to anyone else, left out (R57).
     asks("POST", "/deployments/{slug}/tick", FlowLifecycle, On::Slug),
     asks("DELETE", "/deployments/{slug}", FlowDelete, On::Slug),

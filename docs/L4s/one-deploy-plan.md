@@ -255,7 +255,12 @@ Part 1:
 1. Tests that show today's differences, failing now: D2 (a redeploy from the terminal drops a
    browser setting), D3, D4 (confirms or corrects it).
 2. The settings record and its one change function; `POST …/settings` takes every field; the
-   policy class test.
+   policy class test. *As built:* the one function is `deploy` itself, of the version running, as
+   `Kind::Settings` (`change_settings`): policy, approvals, proposals and the under-lock re-check
+   are a deploy's, with no new version and a `settings` line on the timeline. The route asks
+   `flow.propose`, as `/deploy` does; its in-place parts (agents' toggles, limits lowered) ask
+   `flow.deploy` inside. An agent's change is a proposal carrying `settings`, approved by a
+   person setting what it asks. Port and keep join the record with `recommends` (after R70).
 3. The deploy body without `requirements` and `browsers`; `VersionRequest` gone; restore under
    today's settings, its review in two parts; the redeploy class test. Goldens move.
 4. Needs inferred: the `scheme` param, `PlainHttp` and `PrivateAddresses` from the code, the

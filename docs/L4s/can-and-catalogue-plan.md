@@ -164,7 +164,7 @@ the check a handler adds once it knows more.
 | `GET /deployments` | :281 | all | flow.view | Flows |
 | `GET /deployments/<slug>/document`, `/versions`, `/events`, `/changes`, `/history`, `/manifest`, `/grant` | :347, :355, :351, :322, :327, :369 | all | flow.view | Flow |
 | `POST /deployments/<slug>/grant` | :375 | E | flow.approve-deploy | Flow |
-| `POST /deployments/<slug>/settings` | :399 | E | flow.deploy | Flow |
+| `POST /deployments/<slug>/settings` | :399 | E | flow.propose (inside, flow.deploy for what changes in place) | Flow |
 | `POST /deployments/<slug>/run`, `/pause`, `/stop` | :382 | E | flow.lifecycle | Flow |
 | `POST /deployments/<slug>/tick` | :403 | E | flow.lifecycle | Flow |
 | `POST /deployments/<slug>/restore` | :363 | E+G | flow.restore-dry-run | Flow → flow.restore unless a dry run (`deploy.rs:1282`) |

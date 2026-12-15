@@ -823,3 +823,52 @@ fn an_approval_whose_steps_no_one_here_can_take_is_not_ready() {
         assert_eq!(preview["refused"].as_str(), refused, "{what}");
     }
 }
+
+/// An agent's settings change waits for a person, as its version does (docs/L4s/one-deploy-plan.md
+/// §8): sent to `POST …/settings`, it changes nothing and is kept as a proposal naming the
+/// settings it asks, the flow left unsaved and its version count as it was; a person who sets
+/// those settings approves it, and one who sets others doesn't. The agent can't acknowledge.
+#[test]
+fn an_agents_settings_change_waits_for_a_person() {
+    let (state, book, ada) = server();
+    let scout = agent(&book, "scout");
+    let slug = "kept-settings";
+    let unit = stage(&state, &ada, &super::kept_settings::flow(1));
+    assert_eq!(deploy_as(&state, &ada, slug, &unit, false).0, 200);
+    let asked = || state.deployments.lock().unwrap()[slug].asked.agents.clone();
+    let path = format!("/deployments/{slug}/settings");
+    let set = json!({ "requirements": { "agents": ["reset"] }, "why": "to reset it" });
+
+    let mut acknowledged = set.clone();
+    acknowledged["acknowledge"] = json!(["AgentRuns(\"reset\")"]);
+    let (code, said) = send(&state, &scout, "POST", &path, acknowledged);
+    assert_eq!(code, 403, "an agent approves nothing: {said}");
+
+    let (code, said) = send(&state, &scout, "POST", &path, set.clone());
+    assert_eq!(code, 202, "{said}");
+    let proposal = &said["proposal"];
+    assert_eq!(proposal["settings"]["requirements"], json!({ "agents": ["reset"] }), "{said}");
+    assert_eq!(proposal["needs"], json!(["AgentRuns(\"reset\")"]), "{said}");
+    assert!(proposal["saved_at"].is_null(), "its code is the deployment's: nothing saved: {said}");
+    assert!(asked().is_empty(), "nothing changed while it waits");
+    let id = proposal["id"].as_u64().unwrap();
+    let decided = |id: u64| state.proposals.all().into_iter().find(|p| p.id == id).unwrap().state;
+    assert_eq!(decided(id), crate::proposals::Decision::Waiting);
+    let deployments = state.deployments.lock().unwrap();
+    assert_eq!(deployments[slug].versions.len(), 1, "no new version");
+    assert!(deployments[slug].events.entries().iter().any(|e| e.kind == "proposal" && e.what == "a settings change proposed: to reset it"));
+    drop(deployments);
+
+    // A person's change to other settings leaves it waiting; setting what it asks approves it.
+    let other = json!({ "requirements": { "agent_logs": true }, "acknowledge": ["AgentReadsLogs"] });
+    assert_eq!(send(&state, &ada, "POST", &path, other).0, 200);
+    assert_eq!(decided(id), crate::proposals::Decision::Waiting);
+    let (code, said) = send(&state, &scout, "POST", &path, set.clone());
+    assert_eq!(code, 202, "{said}");
+    let id = said["proposal"]["id"].as_u64().unwrap();
+    let approve = json!({ "requirements": { "agents": ["reset"] }, "acknowledge": said["proposal"]["needs"] });
+    let (code, said) = send(&state, &ada, "POST", &path, approve);
+    assert_eq!(code, 200, "{said}");
+    assert_eq!(asked(), BTreeSet::from(["reset".to_string()]));
+    assert_eq!(decided(id), crate::proposals::Decision::Approved);
+}
