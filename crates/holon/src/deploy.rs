@@ -728,12 +728,15 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         grant.revoked = withheld;
     }
     // Limits the host lowered stay lowered: a new version doesn't undo the host's choice, unless
-    // the deploy asks for that limit anew and a person approves it.
+    // the deploy asks for that limit anew and a person approves it; or a person who approves its
+    // deploys sets that limit in its settings (a settings change says what the limit is now, a
+    // higher one asked of no one when the host grants it without asking).
+    let set_anew = |name: &str| kind == Kind::Settings && approves && asked.limits.get(name) != previous.asked.limits.get(name);
     if let Some(previous) = &previous.grant {
         grant.lowered = previous
             .lowered
             .iter()
-            .filter(|(name, _)| !approved.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
+            .filter(|(name, _)| !set_anew(name) && !approved.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
             .map(|(name, n)| (name.clone(), *n))
             .collect();
     }
@@ -789,12 +792,16 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             let Some(dep) = deployments.get_mut(&body.slug) else { return err(404, format!("no deployment {:?}", body.slug)) };
             // Whether it keeps running when what it needs isn't granted is a person's, as it was.
             grant.keep_running = dep.grant.keep_running;
+            (grant.paused, grant.paused_full) = (dep.grant.paused, dep.grant.paused_full);
             let said = settings_said(&dep.asked, &dep.browsers, &asked, &browsers);
             let settings = crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone() };
-            dep.permit = Arc::new(Permit::new(unit_hash, &grant, policy).never_keeping(dep.server.as_ref()));
             dep.grant = grant;
             dep.asked = asked;
             dep.browsers = browsers;
+            // Checked again under its new grant, as a grant change is (grants.rs): why it can't
+            // run, if it can't (a limit lowered and now set anew no longer says so), paused or
+            // resumed where the grant decides it, and its permit.
+            crate::grants::recheck(dep, &caps, policy, epoch_now());
             if let Some(said) = said {
                 let seq = dep.log.next_seq();
                 dep.events.push("settings", said, by, seq, crate::events::Detail { note: note.clone(), ..Default::default() });
@@ -1179,6 +1186,7 @@ pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry 
         deployed_by: dep.deployed_by.clone(),
         uses: dep.uses.clone(),
         browsers: dep.browsers.clone(),
+        requirements: dep.asked.clone(),
         attention: dep.attention.clone(),
         listen_error: dep.listen_error.clone(),
         waiting: dep.parked.len(),

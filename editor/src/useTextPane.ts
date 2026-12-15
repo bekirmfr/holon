@@ -37,7 +37,7 @@ import { restoreUnits } from "./docUnits";
 import { WORDS } from "./compilingWords";
 import { dimmed, pickAt } from "./textLink";
 import { carryOver, commentCount, syncedFromCanvas, type Graph, type Synced } from "./textSync";
-import { settingsSaid, syncKeyOf, type FlowMeta, type TextState } from "./tabs";
+import { settingsOf, syncKeyOf, type FlowMeta, type TextState } from "./tabs";
 
 const WIDTH_KEY = "holon.textWidth";
 /** How long typing pauses before the text is compiled: for the person, not the machine. */
@@ -345,8 +345,9 @@ export function useTextPane({
       const o = old.get(n.id);
       return o ? { ...o, data: n.data, position: n.position } : n;
     });
-    // The settings the text says; the limits it doesn't say are the flow's as they were.
-    const settings = settingsSaid(compiled.doc.server, f.settings);
+    // The settings the text says, and only those: what it no longer says is gone (the
+    // deployment's own are its, not the flow's).
+    const settings = settingsOf(compiled.doc.server);
     const to = syncKeyOf(ns, out.edges, settings, f.name);
     return { typed, from: k, to, nodes: ns, edges: out.edges, settings, entry: { key: to, synced: { ...next, toCanvas: out.toCanvas }, lines, spans } };
   };

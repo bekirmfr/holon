@@ -18,7 +18,7 @@ import { reviewQueue, routeOf, said, versionsSaid, type Approval, type Reviewabl
 import type { Me } from "./AuthGate";
 import { canOn, useCan } from "./can";
 import { approvalSaid, chainOf, chainSaid, clipped, decidedLine, decidedSaid, inSteps, isApproval, shownSaid, stepName, waitsAfter, yourDecision, yourSteps, type ChainStep, type WaitingPoint, type WaitingStep } from "./decisions";
-import { browsersOf } from "./DeploySettings";
+import { textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { cardRows, mayGroups, textLines, type CardRows } from "./reviewMay";
 import { follow, format, type ApprovalsTab, type Route } from "./routes";
@@ -166,10 +166,12 @@ const deployKey = (a: Approval, i: number) => `${a.kind}:${a.slug}:${i}`;
 const proposed = (a: Approval): a is Reviewable & { proposal: Proposal } => (a.kind === "first" || a.kind === "update") && a.proposal !== undefined;
 
 /** The rows a proposal changes, as its review reads them: its document, and a preview of its unit
- *  against the grant now, each row pointing at its line. */
-export async function readCard(p: Proposal, textOf: (slug: string, doc: FlowDocument) => string): Promise<CardRows> {
-  const { document } = await getProposal(p.id);
-  const preview = await previewDeploy(p.slug, p.unit, document?.server?.requirements, document?.server ? browsersOf(document.server) : undefined);
+ *  against the grant now, each row pointing at its line: under the settings a settings change
+ *  asks, a first deploy's text's (`first`), or else the deployment's own, which approving keeps. */
+export async function readCard(p: Proposal, textOf: (slug: string, doc: FlowDocument) => string, first = false): Promise<CardRows> {
+  const { document, settings } = await getProposal(p.id);
+  const sending = settings ?? (first ? textSettings(document?.server) : undefined);
+  const preview = await previewDeploy(p.slug, p.unit, sending?.requirements, sending?.browsers);
   let text = document?.source ?? "";
   try {
     if (document) text = textOf(p.slug, document);
@@ -229,7 +231,7 @@ export function ProposalCard({
     if (!seen) return;
     let fresh = true;
     setError("");
-    readCard(p, textOf).then(
+    readCard(p, textOf, a.kind === "first").then(
       (r) => fresh && setRows(r),
       (e: unknown) => fresh && setError(e instanceof Error ? e.message : String(e)),
     );

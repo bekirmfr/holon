@@ -9,7 +9,6 @@
 // (VITE_HOLON_SERVER names another). Everyone signs in (crates/holon/src/access.rs): every request
 // carries the session this browser was given, a bearer token, never a cookie (AuthGate.tsx).
 
-import { browsersOf } from "./DeploySettings";
 import { ANSWER_WITHIN, READ_AGAIN_MS } from "./limits";
 import { signedIn, signInExpired, signOut, type AuthConfig } from "./signin";
 import { usesIn, type Placed } from "./holonUsage";
@@ -854,11 +853,13 @@ export async function deployUnit(
   unitHash: string,
   acknowledge: string[],
   /** The flow as it is kept (keptFlow.ts): its text, which the server compiles and must come to
-   *  `unitHash`, the code reviewed here, and its layout; with the canvas it is, for what it places
-   *  and the sites it answers. Absent: the unit staged, deployed as it is, keeping no text. */
+   *  `unitHash`, the code reviewed here, and its layout; with the canvas it is, for what it places.
+   *  Absent: the unit staged, deployed as it is, keeping no text. */
   flow?: KeptFlow & { document: FlowDocument },
-  /** What it needs beyond its graph (limits, exceptions): part of its manifest. */
-  requirements?: Requirements,
+  /** A first deploy's settings: what it may do beyond its code, and the web pages it answers
+   *  (docs/L4s/one-deploy-plan.md). Left out, the deployment keeps the settings it has: a
+   *  redeploy sends none, as every path's does, and its settings change on their own. */
+  settings?: DeploymentSettings,
   /** What the person deploying it says: kept with the grant, on its event (events.rs). */
   note?: string,
 ): Promise<DeployResult> {
@@ -871,11 +872,10 @@ export async function deployUnit(
       acknowledge,
       ...(flow !== undefined ? { text: flow.text } : {}),
       ...(flow?.layout ? { layout: flow.layout } : {}),
-      ...(requirements !== undefined ? { requirements } : {}),
+      ...(settings?.requirements !== undefined ? { requirements: settings.requirements } : {}),
+      ...(settings?.browsers !== undefined ? { browsers: settings.browsers } : {}),
       // What it places (holonUsage.ts): who uses a holon, from listings.
       ...(document !== undefined ? { uses: usesIn(document) } : {}),
-      // The web pages from other sites it answers (its Settings), when it says any.
-      ...(document?.server ? { browsers: browsersOf(document.server) } : {}),
       ...(note?.trim() ? { note: note.trim() } : {}),
     }),
   );
@@ -894,6 +894,10 @@ export async function flowRequest(body: unknown): Promise<RequestInit> {
   const packed = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer();
   return { method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" }, body: packed };
 }
+
+/** A deployment's settings (its instance's, docs/L4s/one-deploy-plan.md): what it may do beyond
+ *  its code, and the web pages from other sites it answers (`*`, or origins). */
+export type DeploymentSettings = { requirements?: Requirements; browsers?: string[] };
 
 /** What a flow declares it needs beyond its graph (permissions.rs's `Requirements`): limits set
  *  away from the host defaults, by name, and exceptions to the outbound rules. */
@@ -1103,6 +1107,9 @@ export type Proposal = {
   text?: string;
   layout?: Layout | null;
   document?: FlowDocument;
+  /** A settings change's: the deployment's settings as it asks them, under the version it runs
+   *  (proposals.rs `AskedSettings`); absent for a version. Approved by setting them. */
+  settings?: { requirements: Requirements; browsers: string[] };
 };
 
 /** `GET /proposals`: the waiting ones, oldest first (the queue), then the decided, newest first. */
@@ -1123,9 +1130,16 @@ export const setAgentsDeployAtOnce = async (slug: string, on: boolean) => change
 /** `POST /deployments/<slug>/settings`: what a deployer changes in place: whether agents may
  *  propose its versions, whether an agent's version that asks for nothing more deploys at once
  *  (turned on only by someone who may approve its deploys), and limits lowered (fewer runs kept
- *  among them). A limit raised is refused: that is a new version, which a person approves. */
+ *  among them), at once. What it may do is `askSettings`. */
 export const changeSettings = async (slug: string, change: { agents_propose?: boolean; agents_deploy_at_once?: boolean; lower?: Record<string, number> }) =>
   asJson<DeploymentEntry>(await post(`${BASE}/deployments/${encodeURIComponent(slug)}/settings`, change));
+/** `POST /deployments/<slug>/settings` with what it may do: the deployment's settings, all of them
+ *  (what it may do beyond its code, the pages it answers), replacing its own, asked as a deploy of
+ *  the version it runs would ask them (deploy.rs `change_settings`). `acknowledge`: what its
+ *  preview (`previewDeploy` of the unit it runs, with them) says needs approving; whoever may not
+ *  approve it proposes it (answered with the proposal), `why` its line. */
+export const askSettings = async (slug: string, settings: DeploymentSettings & { acknowledge: string[]; why?: string }) =>
+  asJson<DeployResult>(await post(`${BASE}/deployments/${encodeURIComponent(slug)}/settings`, settings));
 
 /** A secret's history: a deployment's, or (`slug` null) the server's own. */
 export async function getSecretHistory(slug: string | null, name: string): Promise<SecretHistory> {
@@ -1257,6 +1271,11 @@ export type DeploymentEntry = {
   /** The tags its version is deployed with (`flow("payout", { tags: ["payments"] })`): a binding
    *  on one of them holds on it. */
   tags?: string[];
+  /** Its settings, the deployment's own (docs/L4s/one-deploy-plan.md): what it may do beyond its
+   *  code, absent when none is set; and the web pages from other sites it answers. A redeploy keeps
+   *  them; `askSettings` changes them. */
+  requirements?: Requirements;
+  browsers?: string[];
   /** The number of the version deployed now (`v3`), as its versions count them. */
   version?: number | null;
 };

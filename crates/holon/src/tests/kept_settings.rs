@@ -165,6 +165,30 @@ fn a_settings_change_is_asked_as_a_deploy_asks_it() {
         assert!(!holds(&asked, &items, &browsers), "{what}: still set after it was taken off");
     }
 
+    // A limit set anew in its settings, by a person who approves its deploys, is no longer held to
+    // what it was lowered to: the change says what it is now (a raise past a lowering, from the
+    // browser's Limits or the terminal's Settings).
+    // Lowered below what it asked for, the item it was granted is taken back and it needs
+    // attention; set anew, it no longer does.
+    let state = test_state();
+    deployed(&state, staged(&state, 1), json!({}));
+    let set = |state: &AppState, n: u64| {
+        let mut ask = json!({ "requirements": { "limits": { "max_requests": n } } });
+        ask["acknowledge"] = needs(state, &ask);
+        let (code, answer) = change(state, ask);
+        assert_eq!(code, 200, "{answer}");
+    };
+    set(&state, 50);
+    assert_eq!(change(&state, json!({ "lower": { "max_requests": 5 } })).0, 200);
+    assert!(state.deployments.lock().unwrap()["kept-settings"].attention.is_some(), "lowered below what it asked for");
+    set(&state, 80);
+    {
+        let deployments = state.deployments.lock().unwrap();
+        let d = &deployments["kept-settings"];
+        assert_eq!((d.asked.limits.get("max_requests"), d.grant.lowered.get("max_requests")), (Some(&80), None), "lowered: {:?}", d.grant.lowered);
+        assert_eq!(d.attention, None, "set anew: {:?}", d.attention);
+    }
+
     // Refused, it changes nothing: what the host never grants, and what isn't acknowledged.
     let state = test_state();
     deployed(&state, staged(&state, 1), json!({}));

@@ -101,8 +101,9 @@ describe("ProposalCard", () => {
 
     await act(async () => shown!([{ isIntersecting: true }]));
     expect(getProposal).toHaveBeenCalledWith(7);
-    // With the sites whose pages it answers, as its deploy sends them: a new one is approved here.
-    expect(previewDeploy).toHaveBeenCalledWith("refunds", proposal.unit, undefined, ["https://shop.example", "*"]);
+    // A version of a deployed flow, under the deployment's settings, which approving it keeps:
+    // what its text says of them (the pages it answers) changes nothing there.
+    expect(previewDeploy).toHaveBeenCalledWith("refunds", proposal.unit, undefined, undefined);
     const rows = [...card.querySelectorAll("li")].map((li) => li.textContent);
     // Its text as typed, when the document can't be printed here.
     expect(rows).toEqual(["+host api.stripe.com: callline 2", "−host api.old.com: call"]);

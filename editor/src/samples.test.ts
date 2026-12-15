@@ -28,9 +28,9 @@ import { describeItem, describeItemSending, manifestItems, manifestTrigger, perm
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import type { Edge } from "@xyflow/react";
 import { buildSample, samples } from "./samples";
-import { settingsOf, settingsSaid } from "./tabs";
+import { settingsOf } from "./tabs";
+import { textSettings } from "./deploymentSettings";
 import { compilerLaid } from "./canvasTidy";
-import { DEFAULT_SETTINGS } from "./DeploySettings";
 import { bindingsOf, compileHolon } from "./holonText";
 import { templateDoc, templateNames } from "./templates";
 import { nodeDescriber } from "./NodeDocs";
@@ -122,8 +122,10 @@ describe("sample flows", () => {
       for (const name of ["tags", "taint"] as const) expect(settingsOf(doc.server)[name] ?? [], name).toEqual(listed(name));
       // Its tags are in its manifest.
       expect(manifestItems(caps, { tags: settingsOf(doc.server).tags }).filter((i) => i.startsWith("Tag("))).toEqual(listed("tags").map((t) => `Tag("${t}")`));
-      // Typed in the text pane, every setting its text says is the flow's.
-      expect(settingsSaid(doc.server, DEFAULT_SETTINGS)).toEqual(settingsOf(doc.server));
+      // Its first deploy starts from what its text says: its limits, and what it can run without.
+      const first = textSettings(settingsOf(doc.server));
+      expect(first.requirements?.limits ?? {}).toEqual(limits);
+      expect(first.requirements?.optional ?? []).toEqual([...(s.optional ?? [])].sort());
     });
   }
 

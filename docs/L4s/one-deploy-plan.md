@@ -284,6 +284,20 @@ Part 1:
 6. One acknowledge rule.
 7. The browser: the panel on the deployment's values, filled from the recommendations; wasm rebuilt
    (`wasm-pack build`, then `wasm-pack test --node crates/holon-wasm`); the same-deploy class test.
+   *As built (before the recommendations):* a deployment's entry says its settings
+   (`requirements`, `browsers`). The editor's Settings pane shows the deployment's values, or, for
+   a flow not deployed yet, what its text says (a first deploy's); a change made there is the
+   tab's (`FlowMeta.ask`), never saved with the flow, and carried by the next deploy or set at once
+   ("apply now", `POST …/settings` after its preview). A redeploy that changed nothing there sends
+   none, and its question says where the text says otherwise than the deployment
+   (`deploymentSettings.ts` `deploySends`, `textBeside`; the review and the Approvals cards go by
+   the same rule, a settings proposal approved by setting it). The pane no longer rewrites the
+   text's `keep`/`limits`/`browsers`: those are what a first deploy starts from. Plain HTTP and
+   private addresses are shown as inferred (`Evaluator.hosts_needs`), not set. A deployment's
+   Settings tab raises a limit in place, as a settings change. `settingsSaid` and `TEXT_LIMITS` are
+   gone; `settingsOf` reads only what a text says. A limit a person who approves its deploys sets
+   anew in its settings is no longer held to what it was lowered to, and a settings change checks
+   the deployment again under its new grant (`grants::recheck`: its attention, paused or resumed).
 8. The terminal, `holon deploy`, `holon settings`, the MCP tools.
 9. A sample flow that calls a service on this machine over `http://`, recommends a run budget with
    its reason, and lets agents run one action once set up; run live; e2e.

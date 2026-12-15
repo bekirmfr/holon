@@ -465,6 +465,10 @@ pub(crate) struct RouteEntry {
     pub(crate) log: String,
 }
 
+fn is_default<T: Default + PartialEq>(t: &T) -> bool {
+    *t == T::default()
+}
+
 #[derive(Serialize)]
 pub(crate) struct DeploymentEntry {
     pub(crate) slug: String,
@@ -503,6 +507,11 @@ pub(crate) struct DeploymentEntry {
     /// (`https://example.com`); none by default, as a browser then refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) browsers: Vec<String>,
+    /// What it may do beyond its code, as set on the deployment (limits, what agents may run and
+    /// read, what is optional; docs/L4s/one-deploy-plan.md): what a deploy that doesn't say them
+    /// keeps, and what its settings change replaces. Absent when none is set.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) requirements: Requirements,
     /// Why it can't run until deployed again, if so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) attention: Option<String>,

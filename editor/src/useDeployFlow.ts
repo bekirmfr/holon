@@ -16,9 +16,10 @@ import { bindingsOfLater, printLater } from "./holonText";
 import { isWEncapError } from "./diagnostics";
 import { describeItemSending, type Evaluator } from "./holon";
 import { stageHeld } from "./canvasUnits";
-import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type FlowDocument } from "./server";
+import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type DeploymentSettings, type FlowDocument } from "./server";
 import { flowToKeepLater, type KeptFlow } from "./keptFlow";
-import { browsersOf, type FlowSettings } from "./DeploySettings";
+import type { FlowSettings } from "./DeploySettings";
+import { deploymentSettings, deploySends, settingsChanges, textBeside, textSettings } from "./deploymentSettings";
 import { canOn } from "./can";
 import { useToast } from "./ui/Toast";
 import { askAgain, touchLines } from "./touches";
@@ -40,6 +41,8 @@ export function useDeployFlow({
   settled,
   flowCapabilities,
   settings,
+  ask: asked,
+  onAskSent,
   source,
   getViewport,
   ev,
@@ -62,6 +65,12 @@ export function useDeployFlow({
   /** What the flow would ask for, by consent name. */
   flowCapabilities: string[];
   settings: FlowSettings;
+  /** Its deployment's settings as changed in the Settings pane, not yet on it (tabs.ts
+   *  `FlowMeta.ask`): a first deploy sends them (or, untouched, what the text says); a redeploy
+   *  sends them only when changed, and otherwise none, the deployment keeping its own. */
+  ask: DeploymentSettings | null;
+  /** The deploy carried `ask`: it is the deployment's now. */
+  onAskSent?: () => void;
   /** The flow's text as typed, when it stands for the canvas (tabs.ts `sourceToSave`); null when
    *  the text is only the canvas printed. */
   source: string | null;
@@ -172,22 +181,25 @@ export function useDeployFlow({
     // The host decides what needs approval (its policy, and what this deployment was already
     // granted): ask it, then show asked against granted, and acknowledge exactly what it asks;
     // proposed, nothing (the server refuses an acknowledgement from someone who doesn't approve).
-    const existing = deployments.some((d) => d.slug === name);
-    const requirements = settings.requirements;
+    const entry = deployments.find((d) => d.slug === name);
+    const existing = entry !== undefined;
+    // What it sends of its deployment's settings: a first deploy's, or a change made in the
+    // Settings pane; else none, and the deployment keeps its own (docs/L4s/one-deploy-plan.md).
+    const { sending, under } = deploySends(entry, asked, textSettings(settings));
     let ask: string[];
     let proposes = false;
     try {
       // A large canvas's facts are worked out off the page (App.tsx), so the page's workspace
       // doesn't hold the flow's unit yet: the units that came with the facts are put in.
       await stageHeld(ev, hash);
-      const preview = await previewDeploy(name, hash, requirements, browsersOf(settings));
+      const preview = await previewDeploy(name, hash, sending?.requirements, sending?.browsers);
       if (preview.refused) {
         setError(`this host can't grant that: ${preview.refused}`);
         return;
       }
       ask = preview.needs_approval;
       // Each item says whether the flow can run without it (deploy settings' optional ones).
-      const optional = requirements?.optional ?? [];
+      const optional = under.requirements?.optional ?? [];
       const said = (i: string) => `• ${saidAsText(i, describeItemSending(i, preview.sent))}${optional.includes(i) ? " (optional: it runs without it)" : ""}`;
       // Someone who may not approve what it asks proposes it: it waits in Approvals.
       const notApproving = can.may("approve");
@@ -209,8 +221,16 @@ export function useDeployFlow({
       if (touches.length === 0 && preview.missing_secrets.length > 0) {
         lines.push("", `Not set yet: ${preview.missing_secrets.join(", ")} (set them in Settings → secrets, in the bottom pane; until then those nodes stay empty)`);
       }
-      const pages = browsersOf(settings);
+      const pages = under.browsers ?? [];
       if (pages.length > 0) lines.push("", `Web pages from ${pages.includes("*") ? "any site" : pages.join(", ")} may call its routes.`);
+      if (entry && sending) {
+        const changes = settingsChanges(deploymentSettings(entry), sending);
+        if (changes.length > 0) lines.push("", "Its settings change, as set in Settings:", ...changes.map((l) => `• ${l}`));
+      } else if (entry) {
+        // A deploy keeps the deployment's settings: where the text says otherwise, it says so.
+        const beside = textBeside(textSettings(settings), deploymentSettings(entry));
+        if (beside.length > 0) lines.push("", "Its settings stay as its deployment has them (change them in Settings, in the bottom pane):", ...beside.map((l) => `• ${l}`));
+      }
       if (existing) lines.push("", "Its state and sessions are kept.");
       const action = proposes ? "Propose" : ask.length > 0 ? "Approve and deploy" : existing ? "Update" : "Deploy";
       // A deployed flow's new version, replayed on its recent runs first (G11).
@@ -225,7 +245,8 @@ export function useDeployFlow({
     }
     setDeployBusy(true);
     try {
-      const done = await deployUnit(name, hash, proposes ? [] : ask, kept, requirements);
+      const done = await deployUnit(name, hash, proposes ? [] : ask, kept, sending);
+      if (sending) onAskSent?.();
       refreshDeployments();
       // Proposed (as the dialog said, or as the server decided): nothing deployed yet.
       if (done.proposal) {
@@ -237,7 +258,7 @@ export function useDeployFlow({
     } finally {
       setDeployBusy(false);
     }
-  }, [flowName, setFlowName, dialog, derived, settled, settings, source, live, ev, deployments, refreshDeployments, getViewport, setError, onDeployed, onProposedSave, toast]);
+  }, [flowName, setFlowName, dialog, derived, settled, settings, asked, onAskSent, source, live, ev, deployments, refreshDeployments, getViewport, setError, onDeployed, onProposedSave, toast]);
 
   /** The code's hunk: the text it sends beside the deployed version's (none on a first deploy, or
    *  when that version keeps none). */
