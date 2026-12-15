@@ -832,14 +832,23 @@ fn a_return_before_the_first_wait_answers_without_it() {
         ("a send of the wait's", "  updates.send({ via: go.method, id: order.id })\n"),
         ("a request whose body is the wait's", "  const sent = await api.post(\"/x\", { body: JSON.stringify({ via: go.method, id: order.id }) })\n  state.status = sent.status\n"),
         ("a collection write keyed by the wait's", "  orders[go.method] = { id: order.id }\n"),
+        ("a collection delete keyed by the wait's", "  delete orders[go.method]\n"),
     ];
     // A call of one of the flow's own functions written after the wait, reading nothing of the
     // wait: what the function sends, writes or requests comes after the wait, as its call does.
-    // Each with the function's text.
+    // Each with the text of what it calls (a function, or another action it starts).
     let called = [
         ("a function that sends", "function tell(o) {\n  updates.send({ told: o.id })\n  return o.id\n}\n\n", "  const told = tell(order)\n"),
         ("a function that writes a collection", "function keep(o) {\n  orders[o.id] = { kept: true }\n  return o.id\n}\n\n", "  const kept = keep(order)\n"),
         ("a function that requests", "async function ask(o) {\n  const sent = await api.post(\"/x\", { body: o.id })\n  return sent.status\n}\n\n", "  const status = await ask(order)\n  state.status = status\n"),
+        ("a start of nothing of the wait", "export const charge = action(async (c) => {\n  return c.by\n})\n\n", "  charge({ by: order.id })\n"),
+        ("a function with a try of its own that sends", "function pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\n", "  const paid = pay(order)\n"),
+        // A start, or one of the flow's own functions, given what the wait gave, or placed in a
+        // branch on it: a run that answered above the wait must not ask for the wait to work that out.
+        ("a start given the wait's", "export const charge = action(async (c) => {\n  return c.by\n})\n\n", "  charge({ by: go.method })\n"),
+        ("a writing function given the wait's", "function note(id) {\n  state.noted = id\n  return \"noted\"\n}\n\n", "  note(go.method)\n"),
+        ("a start in a choice on the wait's", "export const charge = action(async (c) => {\n  return c.by\n})\n\n", "  const j = go.method === \"POST\" ? charge(order.id) : undefined\n  state.job = j?.run ?? \"none\"\n"),
+        ("a writing function in a branch on the wait's", "function note(id) {\n  state.noted = id\n  return \"noted\"\n}\n\n", "  if (go.method === \"POST\") note(order.id)\n"),
     ];
     let steps: Vec<(&str, &str, &str)> = afters.iter().map(|(name, after)| (*name, "", *after)).chain(called.iter().copied()).collect();
     let mut wrong = Vec::new();
@@ -851,7 +860,7 @@ fn a_return_before_the_first_wait_answers_without_it() {
         holon_author::text::restore(&lowered.doc, &mut store, &BTreeMap::new());
         let port = lowered.doc.server.as_ref().map(|s| s.port.clone()).unwrap_or_default();
         let server = holon_author::flow::derive_server(&lowered.doc.nodes, &lowered.doc.edges, &mut store, &port, lowered.doc.unit_settings());
-        let [action] = server.actions.as_slice() else { panic!("{case}: one action: {:?}", server.actions.iter().map(|a| &a.label).collect::<Vec<_>>()) };
+        let Some(action) = server.actions.iter().find(|a| a.label.contains("job")) else { panic!("{case}: the action job: {:?}", server.actions.iter().map(|a| &a.label).collect::<Vec<_>>()) };
         let unit = holon_core::Resolver::resolve(&store, &holon_core::parse_hash(&action.hash).unwrap()).expect("its unit").clone();
         let run = |input: &str| {
             let mut asked = Asked(vec![]);
