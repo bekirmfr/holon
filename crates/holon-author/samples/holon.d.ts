@@ -1578,21 +1578,21 @@ declare module "holon" {
   export function fail(...args: any[]): any
 
   /**
-   * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: GET, host: example.com}`
+   * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: GET, host: example.com, scheme}`
    *
-   * Calls the host set on the node (HTTPS) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
+   * Calls the host set on the node (HTTPS, or plain HTTP with scheme set to http, which the deployment then needs granted) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
    */
   export function http_request(...args: any[]): any
 
   /**
-   * `http_upload(path: Text, headers: Record, file: Record, trigger: Any) -> out: Record, failed: Record  {method: PUT, host: example.com}`
+   * `http_upload(path: Text, headers: Record, file: Record, trigger: Any) -> out: Record, failed: Record  {method: PUT, host: example.com, scheme}`
    *
    * Calls the host set on the node like http_request, with the file a handle names as the body: the server streams its bytes from the folder (one the deployment reads), never through the flow, and fails the call if the file changed since the run read it.
    */
   export function http_upload(...args: any[]): any
 
   /**
-   * `http_stream(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: POST, host: example.com, pipe}`
+   * `http_stream(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: POST, host: example.com, scheme, pipe}`
    *
    * Calls the host set on the node like http_request, and the server forwards the answer's body to the route's caller as it arrives (a 2xx answer; the reply is 200 with the answer's content type): a model's tokens, say, as they come. With pipe set to a channel's name, the pieces go to that channel's subscribers instead, as they arrive (a shared live transcript). The flow still gets the whole answer, as http_request's.
    */

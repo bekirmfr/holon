@@ -1782,7 +1782,8 @@ An import names something the flow uses from outside a run; its source says what
 | `import ops from "mail:ops"` | a mail an admin bound to an SMTP server, a mailbox, or both | `mail_send{mail}`; `on.mail`'s trigger |
 | `import prices from "feed:prices"` | a feed an admin bound to a stream of server-sent events | `on.feed`'s trigger |
 | `import payouts from "queue:payouts"` | a queue an admin bound to an Amazon SQS queue | `queue_send{queue}`; `on.queue`'s trigger |
-| `import api from "host:api.example.com"` | a host the flow calls | `http_request{host}` and its kin |
+| `import api from "host:api.example.com"` | a host the flow calls, over HTTPS (written bare or `https://`) | `http_request{host}` and its kin |
+| `import meter from "host:http://192.168.1.20:8080"` | a host it calls over plain HTTP: the flow then needs plain HTTP to it, and, written as a private address (`localhost`, `192.168.…`), private addresses, both inferred and asked at deploy | the same, `scheme: http` |
 | `import { now } from "holon:clock"` | the time the run started | `clock()`; in a clock, the tick |
 | `import { random } from "holon:random"` | one random number for the run | `random()` |
 | `import { random_bytes } from "holon:random"` | the run's 32 random bytes | `random_bytes()` |

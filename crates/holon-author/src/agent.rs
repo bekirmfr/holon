@@ -70,6 +70,11 @@ pub fn plan(source: &str) -> Result<Plan, String> {
     // A module (a js node) adds no capability; its budgets are limits the deploy asks for, and
     // the person approving sees them (the server merges them into the manifest the same way).
     may.extend(holon_core::module_limits_of(&root, &store).iter().map(|(name, n)| format!("Limit({name}={n})")));
+    // What its calls say they need: plain HTTP to a host written `http://`, private addresses for
+    // one written as an address (the server infers them alike, permissions.rs `with_inferred`).
+    let (plain, private) = holon_core::hosts_needs(&root, &store);
+    may.extend(plain.iter().map(|h| format!("PlainHttp({h:?})")));
+    may.extend(private.then(|| "PrivateAddresses".to_string()));
     may.sort();
     let sent = holon_core::sent_secrets(&root, &store);
     let mut steered: Vec<String> = Vec::new();

@@ -695,9 +695,11 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         "egress" => prim(vec![port("payload", Any)], vec![], Effect),
         // `method` and `host` are frozen (the host is the capability); the path, headers and
         // body arrive on wires. The response is `{status, headers, body}`, filled in by the host.
+        // `scheme` is empty for HTTPS, `http` for a call over plain HTTP, which the flow then
+        // needs (`PlainHttp`, inferred from it: kind.rs `hosts_of`).
         "http_request" => prim(
             vec![port("path", Text), port("headers", Type::Record), port("body", Any)],
-            vec![Param::frozen("method", "GET"), Param::frozen("host", "example.com")],
+            vec![Param::frozen("method", "GET"), Param::frozen("host", "example.com"), Param::frozen("scheme", "")],
             Type::Record,
         ),
         // A request whose answer the host also forwards as it arrives: to the route's caller (a
@@ -705,7 +707,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // the whole answer.
         "http_stream" => prim(
             vec![port("path", Text), port("headers", Type::Record), port("body", Any)],
-            vec![Param::frozen("method", "POST"), Param::frozen("host", "example.com"), Param::frozen("pipe", "")],
+            vec![Param::frozen("method", "POST"), Param::frozen("host", "example.com"), Param::frozen("scheme", ""), Param::frozen("pipe", "")],
             Type::Record,
         ),
         // A call to the action `action` of the deployed flow `flow`, both frozen (they are the
@@ -729,7 +731,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // A request whose body is the file a handle names, its bytes streamed by the host.
         "http_upload" => prim(
             vec![port("path", Text), port("headers", Type::Record), port("file", Type::Record)],
-            vec![Param::frozen("method", "PUT"), Param::frozen("host", "example.com")],
+            vec![Param::frozen("method", "PUT"), Param::frozen("host", "example.com"), Param::frozen("scheme", "")],
             Type::Record,
         ),
 

@@ -3277,6 +3277,12 @@ impl<'s> Printer<'s> {
 /// The names a host is imported by: its first label that says something (`api.anthropic.com` is
 /// `anthropic`), and its last label, added when two hosts would share one.
 fn host_names(host: &str) -> (String, String) {
+    // Named for the host, not its scheme or port: an address (`192.168.1.20`) by "host".
+    let host = host.strip_prefix("http://").unwrap_or(host);
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    if name.split('.').all(|l| l.bytes().all(|b| b.is_ascii_digit())) {
+        return ("host".into(), "host".into());
+    }
     let labels: Vec<&str> = host.split('.').collect();
     let meaningful: Vec<&str> = labels.iter().take(labels.len().saturating_sub(1).max(1)).copied().filter(|l| !matches!(*l, "api" | "www")).collect();
     let base = identifier(meaningful.first().copied().unwrap_or(host));
@@ -5748,7 +5754,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 if !["get", "post", "put", "patch", "delete", "head"].contains(&method.as_str()) {
                     return Err(format!("a request with the method {} has no TypeScript form: get, post, put, patch, delete or head", node.param("method")));
                 }
-                let host = self.p.host(node.param("host"));
+                // A call over plain HTTP is to the host as its import writes it, `http://`.
+                let address = if node.param("scheme") == "http" { format!("http://{}", node.param("host")) } else { node.param("host").to_string() };
+                let host = self.p.host(&address);
                 let path = self.required(node, "path", COND).map_err(|_| format!("a request to {} without a path has no TypeScript form: wire its path", node.param("host")))?;
                 let mut opts = Vec::new();
                 for input in ["headers", "body", "file"] {

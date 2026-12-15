@@ -38,6 +38,8 @@ mod slug_meanwhile;
 mod steering;
 /// A deployment keeps its settings when a deploy doesn't say them (docs/L4s/one-deploy-plan.md).
 mod kept_settings;
+/// What a flow needs for the hosts it calls (plain HTTP, private addresses), from its code (docs/L4s/one-deploy-plan.md).
+mod inferred_needs;
 mod scopes;
 mod never_keep;
 mod tried_again;
@@ -668,15 +670,25 @@ fn deploy_needs_each_requested_host_acknowledged_by_name() {
 /// host is this machine (127.0.0.1), which no deployment may reach without an explicit grant, so
 /// the request is refused at perform time. The refusal is the node's response, so the request
 /// fails (S2 3a) and the action with it, and the flow log records the round: the request, the
-/// response, and its node.
+/// response, and its node. Written as an address, the host makes the flow need private addresses,
+/// which a host that never grants them refuses at deploy; granted, then taken back as it keeps
+/// running, the call is held to the grant in force.
 #[test]
 fn a_deployed_request_is_performed_between_rounds_and_logged() {
     let state = test_state();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let unit = stage_text(&state, &caller_text(&host));
-    let ack = serde_json::json!({ "acknowledge": ["Action(\"call\")", format!("HttpRequest({host:?})")] });
+    let ack = serde_json::json!({ "acknowledge": ["Action(\"call\")", format!("HttpRequest({host:?})"), "PrivateAddresses"] });
+    let refused = deploy_json(&state, "caller", unit, ack.clone());
+    assert_eq!(refused.status_code, 400, "a host that never grants private addresses");
+    assert!(body_json(refused)["error"].as_str().unwrap().contains("this host can't grant that"));
+    *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]
+allow_private_addresses = true
+").unwrap());
     assert_eq!(deploy_json(&state, "caller", unit, ack).status_code, 200);
+    let taken = change_grant(&state, "caller", serde_json::json!({ "revoke": ["PrivateAddresses"], "keep_running": true }));
+    assert_eq!(taken.status_code, 200);
     let answered = body_json(run_action_named(&state, "caller", "call", serde_json::json!("/status")));
     // A request refused fails as a fetch that got no answer does (S2 3a): uncaught, the run fails.
     assert_eq!(answered["error"], "TypeError: fetch failed (blocked_address)", "this machine is a private address: {answered}");

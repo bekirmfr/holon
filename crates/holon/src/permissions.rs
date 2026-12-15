@@ -377,10 +377,22 @@ impl Requirements {
         self
     }
 
-    /// [`with_module_limits`](Requirements::with_module_limits) and
-    /// [`with_declared`](Requirements::with_declared): what the unit itself asks for.
+    /// These requirements with what `root`'s calls say they need (docs/L4s/one-deploy-plan.md
+    /// §3.1): plain HTTP to each host it calls written `http://`, and private addresses when a host
+    /// it calls is written as one (`localhost`, `192.168.1.20`). Inferred from the code, as its
+    /// hosts are, never only asked: a deploy that doesn't ask for them still needs them.
+    pub(crate) fn with_inferred(mut self, root: &holon_core::Unit, resolver: &impl holon_core::Resolver) -> Requirements {
+        let (plain, private) = holon_core::hosts_needs(root, resolver);
+        self.plain_http.extend(plain);
+        self.private_addresses |= private;
+        self
+    }
+
+    /// [`with_module_limits`](Requirements::with_module_limits),
+    /// [`with_declared`](Requirements::with_declared) and
+    /// [`with_inferred`](Requirements::with_inferred): what the unit itself asks for.
     pub(crate) fn of_unit(self, root: &holon_core::Unit, resolver: &impl holon_core::Resolver) -> Requirements {
-        self.with_module_limits(root, resolver).with_declared(root, resolver)
+        self.with_module_limits(root, resolver).with_declared(root, resolver).with_inferred(root, resolver)
     }
 }
 

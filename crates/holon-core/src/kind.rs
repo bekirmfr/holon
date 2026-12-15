@@ -414,10 +414,12 @@ pub fn capabilities_of(name: &str, params: &[Param]) -> Option<Capabilities> {
         // An outbound HTTP request: performed by the host between rounds, its response sourced
         // back into the next one (the run observer's `answer`). The host is a frozen param, so
         // the capability names it exactly.
-        "http_request" => vec![HttpRequest(http_host(params)?)],
+        "http_request" => vec![HttpRequest(http_host(params).filter(|_| http_plain(params).is_some())?)],
         // The same request with a file's bytes as its body, streamed by the host from the folder
         // the handle names (one the deployment reads, checked when it is sent).
-        "http_upload" => vec![HttpRequest(http_host(params)?)],
+        "http_upload" => vec![HttpRequest(http_host(params).filter(|_| http_plain(params).is_some())?)],
+        // A request's scheme anything but HTTPS or plain HTTP ⇒ fail closed, as a bad host does.
+        "http_stream" if http_plain(params).is_none() => return None,
         // A call to another flow's action: performed by the host between rounds, in-process, its
         // answer sourced back as an http response is. Both names are frozen params, so the
         // capability names the action exactly.
@@ -599,6 +601,45 @@ pub(crate) fn http_host(params: &[Param]) -> Option<String> {
         });
     let port_ok = port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0));
     (name_ok && port_ok).then(|| host.to_ascii_lowercase())
+}
+
+/// Whether a request goes over plain HTTP: its `"scheme"` frozen param, empty (or missing, a unit
+/// made before it) for HTTPS, `http` for plain. `None` (fail closed) for anything else.
+pub(crate) fn http_plain(params: &[Param]) -> Option<bool> {
+    match params.iter().find(|p| p.name() == "scheme") {
+        None => Some(false),
+        Some(p) => match p.value()? {
+            "" => Some(false),
+            "http" => Some(true),
+            _ => None,
+        },
+    }
+}
+
+/// Each host `root`'s closure calls (`http_request`, `http_stream`, `http_upload`), as its
+/// capability names it (`api.example.com`, `192.168.1.20:8080`), and whether any call to it goes
+/// over plain HTTP: what a flow needs that its code says, `PlainHttp` and, for a host written as
+/// a private address, `PrivateAddresses` (docs/L4s/one-deploy-plan.md §3.1).
+pub fn hosts_of(root: &Unit, resolver: &impl crate::Resolver) -> std::collections::BTreeMap<String, bool> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stack = vec![root];
+    while let Some(unit) = stack.pop() {
+        if let crate::UnitBody::Primitive { name } = &unit.body
+            && matches!(name.as_str(), "http_request" | "http_stream" | "http_upload")
+            && let (Some(host), Some(plain)) = (http_host(&unit.params), http_plain(&unit.params))
+        {
+            *out.entry(host).or_insert(false) |= plain;
+        }
+        for h in crate::inspect::child_refs(unit) {
+            if seen.insert(h)
+                && let Some(u) = resolver.resolve(&h)
+            {
+                stack.push(u);
+            }
+        }
+    }
+    out
 }
 
 /// The required `"name"` frozen param of `secret`: letters, digits, `-` and `_`, 1 to 64 of

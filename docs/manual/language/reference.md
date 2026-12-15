@@ -89,6 +89,7 @@ An import names something the flow uses from outside a run. Its source says what
 | `import prices from "feed:NAME"` | a feed of server-sent events, a WebSocket or a Postgres channel, bound by an admin: `on.feed(prices, (e) => …)` runs on each event it sends |
 | `import payouts from "queue:NAME"` | an Amazon SQS queue, bound by an admin: `payouts.send({ data, group })` sends to it once the run is over; `on.queue(payouts, (m) => …)` runs on each message it holds |
 | `import api from "host:HOST"` | a host the flow calls over HTTPS, as `await api.get("/path")` |
+| `import meter from "host:http://HOST"` | a host it calls over plain HTTP: the deploy asks for plain HTTP to it, and for private addresses when it is written as one (`localhost`, `192.168.1.20:8080`) |
 | `import { now } from "holon:clock"` | the time the run started |
 | `import { random } from "holon:random"` | one random number for the run |
 | `import { random_bytes } from "holon:random"` | the run's 32 random bytes |

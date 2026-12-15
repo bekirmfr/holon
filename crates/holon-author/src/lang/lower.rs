@@ -3520,7 +3520,15 @@ impl<'a> Lowerer<'a> {
                 };
                 let sent = if pipe.is_some() { "http_stream" } else { sent };
                 let (inputs, params) = leaf(sent);
-                let mut preset = vec![("method".to_string(), m), ("host".to_string(), host.clone())];
+                // A host written `http://` is called over plain HTTP.
+                let (host, plain) = match host.strip_prefix("http://") {
+                    Some(h) => (h, true),
+                    None => (host.as_str(), false),
+                };
+                let mut preset = vec![("method".to_string(), m), ("host".to_string(), host.to_string())];
+                if plain {
+                    preset.push(("scheme".to_string(), "http".to_string()));
+                }
                 preset.extend(pipe.map(|c| ("pipe".to_string(), c)));
                 self.unit_call(sent, &inputs, &params, &preset, args, span)
             }

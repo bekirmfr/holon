@@ -746,7 +746,10 @@ impl<'s, 't> Reader<'s, 't> {
             }
             ("host", host) if !host.is_empty() => {
                 let local = one("a host", "import api from \"host:api.example.com\"")?;
-                self.imports.insert(local, Noun::Host(host.into()));
+                // Called over HTTPS, written bare or `https://`; over plain HTTP, written
+                // `http://`, which the flow then needs (docs/L4s/one-deploy-plan.md §3.1).
+                let address = host.strip_prefix("https://").unwrap_or(host);
+                self.imports.insert(local, Noun::Host(address.into()));
             }
             ("holon", "clock") | ("holon", "random") => {
                 for n in named() {

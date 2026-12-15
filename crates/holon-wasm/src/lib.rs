@@ -822,6 +822,15 @@ impl Evaluator {
         Ok(holon_core::deployed_capabilities(unit, &self.resolver).iter().map(|c| holon_core::consent_name(&c)).collect())
     }
 
+    /// What a unit's calls say they need (core's `hosts_needs`, the rule the server's deploy infers
+    /// by): `{plain_http, private_addresses}`, plain HTTP to each host written `http://` and whether
+    /// one is written as a private address, as a deploy's `requirements` names them.
+    pub fn hosts_needs(&self, hash: &str) -> Result<JsValue, JsError> {
+        let unit = self.resolve_hash(hash)?;
+        let (plain_http, private_addresses) = holon_core::hosts_needs(unit, &self.resolver);
+        to_js(&serde_json::json!({ "plain_http": plain_http, "private_addresses": private_addresses }))
+    }
+
     /// Where each secret a unit reads goes, as a flow deploys (core's `sent_secrets`, what the
     /// server's deploy preview answers as `sent`): secret → destinations, for the editor to say
     /// beside the secret's read while the flow is edited, before anything is sent to a server.
@@ -2386,6 +2395,24 @@ mod wasm_tests {
         let hex = ev.insert(&encode_preimage(&binop("add")).unwrap()).unwrap();
         assert_eq!(ev.capability_names(&hex).unwrap(), Vec::<String>::new());
         assert_eq!(ev.deployed_capability_names(&hex).unwrap(), Vec::<String>::new());
+    }
+
+    // What a call says it needs (core's `hosts_needs`, as the server's deploy infers it): plain
+    // HTTP to a host called `http://`, private addresses for one written as an address.
+    #[wasm_bindgen_test]
+    fn hosts_needs_cross_js_boundary() {
+        let mut ev = Evaluator::new();
+        for (scheme, host, want) in [
+            ("", "api.example.com", serde_json::json!({ "plain_http": [], "private_addresses": false })),
+            ("http", "api.example.com", serde_json::json!({ "plain_http": ["api.example.com"], "private_addresses": false })),
+            ("http", "192.168.1.20:8080", serde_json::json!({ "plain_http": ["192.168.1.20:8080"], "private_addresses": true })),
+        ] {
+            let mut call = holon_core::interface_of("http_request").unwrap();
+            call.params = vec![holon_core::Param::frozen("method", "GET"), holon_core::Param::frozen("host", host), holon_core::Param::frozen("scheme", scheme)];
+            let hex = ev.insert(&encode_preimage(&call).unwrap()).unwrap();
+            let said: serde_json::Value = serde_wasm_bindgen::from_value(ev.hosts_needs(&hex).unwrap()).unwrap();
+            assert_eq!(said, want, "{scheme} {host}");
+        }
     }
 
     // get_unit (P4.3.1, expand-to-inspect's actual primitive): a hash already resolved in this

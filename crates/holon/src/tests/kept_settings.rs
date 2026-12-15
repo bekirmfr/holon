@@ -5,6 +5,8 @@
 //!
 //! One class test, a row a setting: each set by one deploy, then the flow deployed again with
 //! nothing said, and an older version restored, and each is still set, as asked and as granted.
+//!
+//! **Marks:** docs/manual/guides/deploying.md#Deploy settings; docs/engineering/themes/security.md#2.4
 
 use super::*;
 use serde_json::{json, Value};

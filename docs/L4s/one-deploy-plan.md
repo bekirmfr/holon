@@ -116,8 +116,9 @@ what is asked").
 - **Plain HTTP:** the host import may carry its scheme, `import meter from
   "host:http://192.168.1.20:8080"`. Written `http://`, its calls are plain and the flow needs
   `PlainHttp("192.168.1.20:8080")`; written bare or `https://`, they are HTTPS. Lowered as a frozen
-  `scheme` param on each call to it, written only for `http`, so a call without one hashes as
-  before.
+  `scheme` param on each call to it, empty for HTTPS and `http` for plain. *As built (step 4):*
+  every request leaf has it, empty by default, so every flow that calls a host hashes anew (the
+  builder writes every catalog param; dev phase).
 - **Private addresses:** a host written as `localhost` or a private or loopback IP needs
   `PrivateAddresses`, from the code. A name (`db.internal`) is private on one network and public on
   another: the deploy's preview looks it up on the host deploying it and says so ("db.internal is
@@ -191,6 +192,12 @@ The fix for D1-D4 and D6, useful on its own; the name still joins a flow and its
    values. `VersionRequest` goes; restore deploys a version's unit under today's settings.
 3. **Needs inferred** (§3.1): the `scheme` param and `PlainHttp` from it; `PrivateAddresses` from a
    literal host; the preview's lookup of a named host; the replay's report of what recent runs used.
+   *As built:* the scheme and both needs, in core (`hosts_needs`, `is_private_host`, the outbound
+   check's rule moved there), read by the server's manifest, `agent::plan`'s `may`, `holon check`
+   and the wasm bridge (`Evaluator.hosts_needs`, for the browser's settings step). A deployment's
+   own `plain_http`/`private_addresses` still add to them until the deploy body loses them. The
+   named host's lookup and the replay's report are steps of their own: a lookup at preview is a
+   network call to pace and test apart.
 4. **The flow line** (§3.2): `recommends` with `port`, `keep`, `limits`, `browsers`, each value
    with an optional reason; `taint`, `never_keep`, `tags` stay where they are; one `recommends`
    unit param; the import attribute `optional` refused (its fix: set it on the deployment). Parsed in `ts.rs` `kind`, lowered in `lower.rs` `settings`, printed in `print.rs`

@@ -242,7 +242,7 @@ pub fn check(file: &str, source: &str) -> Report {
         out.push(if alone { "a server of actions, run by hand, listening on no port" } else { "and its actions, run by hand" }.into());
         out.extend(server.actions.iter().map(|a| format!("  {}", a.label)));
     }
-    let (caps, modules, sent, mut problems) = match unit {
+    let (caps, modules, sent, needs, mut problems) = match unit {
         Ok((hash, caps)) => {
             out.push(format!("unit {hash}"));
             let root = holon_core::parse_hash(&hash).and_then(|h| store.resolve(&h));
@@ -251,12 +251,17 @@ pub fn check(file: &str, source: &str) -> Report {
             let modules = root.map(|root| holon_core::module_limits_of(root, &store)).unwrap_or_default();
             // Where each secret goes, said beside it as the approval says it.
             let sent = root.map(|root| holon_core::sent_secrets(root, &store)).unwrap_or_default();
-            (caps, modules, sent, vec![])
+            // What its calls say they need, as the approval says it: plain HTTP to a host written
+            // `http://`, private addresses for one written as an address.
+            let (plain, private) = root.map(|root| holon_core::hosts_needs(root, &store)).unwrap_or_default();
+            let needs: Vec<String> = plain.iter().map(|h| format!("PlainHttp({h:?})")).chain(private.then(|| "PrivateAddresses".to_string())).collect();
+            (caps, modules, sent, needs, vec![])
         }
-        Err(e) => (vec![], Default::default(), Default::default(), vec![e]),
+        Err(e) => (vec![], Default::default(), Default::default(), vec![], vec![e]),
     };
     out.push(if caps.is_empty() && modules.is_empty() { "it only computes: it reads and changes nothing outside" } else { "it may:" }.into());
     out.extend(caps.iter().map(|c| format!("  {}", describe_item_sending(c, &sent))));
+    out.extend(needs.iter().map(|n| format!("  {}", describe_item(n))));
     if let (Some(fuel), Some(memory)) = (modules.get(holon_core::FUEL_LIMIT), modules.get(holon_core::MEMORY_LIMIT)) {
         out.push(format!("  run code it carries (a js node): up to {fuel} instructions and {} MiB per call, reaching nothing outside", memory / (1024 * 1024)));
     }
