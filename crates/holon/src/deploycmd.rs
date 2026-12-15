@@ -192,7 +192,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if let Some(note) = note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         staged.body["note"] = json!(note);
     }
-    match commit(&api, &plan, staged) {
+    match commit(&api, staged) {
         Err(e) => {
             eprintln!("holon deploy: {e}");
             return 1;
@@ -354,13 +354,11 @@ pub(crate) fn previewed(api: &dyn Api, plan: &agent::Plan, slug: &str, text: &st
 /// approve), or
 /// what it needs is beyond them (proposals.rs): their deploy acknowledges nothing, which the
 /// server would refuse.
-pub(crate) fn commit(api: &dyn Api, plan: &agent::Plan, staged: Staged) -> Result<Option<Value>, String> {
+pub(crate) fn commit(api: &dyn Api, staged: Staged) -> Result<Option<Value>, String> {
     let Staged { mut body, needs, approves, .. } = staged;
-    let mut acknowledge = Vec::new();
-    if approves {
-        acknowledge = plan.may.clone();
-        acknowledge.extend(needs.iter().filter(|n| !plan.may.contains(n)).cloned());
-    }
+    // What the preview said needs approving, as the browser approves it: one rule, whichever path
+    // (docs/L4s/one-deploy-plan.md, D4). Nothing, for one who doesn't approve.
+    let acknowledge = if approves { needs } else { Vec::new() };
     body["acknowledge"] = json!(acknowledge);
     post_json(api, "/deploy", &body).map(|answer| answer.get("proposal").cloned())
 }

@@ -41,7 +41,7 @@ fn a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text() {
     let (person, agent) = (Signed { state: &state, token: &p.ada }, Signed { state: &state, token: &p.claude });
     // A person deploys it as `holon deploy` does.
     let staged = crate::deploycmd::stage(&person, &plan, "big", &text).unwrap();
-    assert!(crate::deploycmd::commit(&person, &plan, staged).unwrap().is_none(), "deployed, not proposed");
+    assert!(crate::deploycmd::commit(&person, staged).unwrap().is_none(), "deployed, not proposed");
     let kept = crate::mcp::kept(&person, "big", "").unwrap();
     assert_eq!((kept["unit"].as_str(), kept["text"].as_str()), (Some(plan.unit.as_str()), Some(text.as_str())));
 

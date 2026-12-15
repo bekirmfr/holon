@@ -1637,7 +1637,7 @@ mod tests {
             let plan = agent::plan(text).unwrap();
             let staged = crate::deploycmd::stage(api, &plan, "slugs", text).unwrap();
             let approves = staged.approves;
-            let kept = crate::deploycmd::commit(api, &plan, staged).unwrap_or_else(|e| panic!("{e}"));
+            let kept = crate::deploycmd::commit(api, staged).unwrap_or_else(|e| panic!("{e}"));
             (approves, kept.map(|p| (p["state"].as_str().unwrap_or_default().to_string(), p["needs"].as_array().is_some_and(|n| !n.is_empty()))))
         };
         let deployed = || json_of(&ada, "GET", "/deployments", None).unwrap()["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == "slugs").map(|d| d["unit"].clone());

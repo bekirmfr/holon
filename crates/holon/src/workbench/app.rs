@@ -1262,7 +1262,7 @@ impl App {
         let Some(c) = self.client.as_ref() else { return };
         let needs = staged.needs.len();
         let _ = &text;
-        match c.commit(&plan, staged) {
+        match c.commit(staged) {
             // Kept for someone who may approve what it needs.
             Ok(Some(proposal)) => {
                 let waits: Vec<&str> = proposal["needs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();

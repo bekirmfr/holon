@@ -453,8 +453,8 @@ impl Client {
 
     /// Deploy what was staged (its text), approving what it needs as us; the proposal it was kept
     /// as instead, when what it needs is beyond us.
-    pub(crate) fn commit(&self, plan: &agent::Plan, staged: Staged) -> Result<Option<Value>, String> {
-        deploycmd::commit(self.api.as_ref(), plan, staged)
+    pub(crate) fn commit(&self, staged: Staged) -> Result<Option<Value>, String> {
+        deploycmd::commit(self.api.as_ref(), staged)
     }
 
     /// Save a flow without deploying it, as the flows page lists it, over `base` when said (the save

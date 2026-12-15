@@ -669,7 +669,11 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         needed.extend(kept_again(&server.never_keep, &previous.never_keep));
         needed.extend(borrowed.into_iter().map(|(item, _)| item));
     }
-    let missing: Vec<String> = needed.into_iter().filter(|item| !body.acknowledge.contains(item)).collect();
+    // What it approves is what it needed approving: an item acknowledged that the grant already
+    // covered asks nothing anew (so it doesn't raise a limit the host lowered, below), whichever
+    // path sent it, all it may do or only what the preview named (docs/L4s/one-deploy-plan.md).
+    let approved: BTreeSet<&String> = body.acknowledge.iter().filter(|item| needed.contains(*item)).collect();
+    let missing: Vec<String> = needed.iter().filter(|item| !approved.contains(item)).cloned().collect();
     // An agent approves nothing: each version it deploys waits for a person, as a proposal, what
     // it asks for or not, unless the host takes none; so does a service's that doesn't approve.
     // A person who may approve its deploys may let a deployed flow's take theirs at once (its
@@ -712,7 +716,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         grant.lowered = previous
             .lowered
             .iter()
-            .filter(|(name, _)| !body.acknowledge.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
+            .filter(|(name, _)| !approved.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
             .map(|(name, n)| (name.clone(), *n))
             .collect();
     }

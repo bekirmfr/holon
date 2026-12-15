@@ -74,7 +74,12 @@ who may edit it (`flows.rs:43` `may`, `:54` `deployed`). The Flows page shows on
   says needs approval; the terminal also everything the flow may do, its modules' limits included
   (`holon-author/src/agent.rs` `plan.may`), and a lowered limit stays lowered only while a deploy
   doesn't acknowledge it again (`deploy.rs:537`). As the code reads, a module limit an admin
-  lowered comes back after a terminal redeploy. To be confirmed by a test (step 1).
+  lowered comes back after a terminal redeploy. Checked in step 2: it doesn't happen. A limit the
+  flow asks for, lowered below that, takes its item back, so a redeploy needs it approved on
+  either path; one it doesn't ask for isn't in `plan.may`. The rule is made exact anyway: only an
+  acknowledged item the deploy needed approves anything (and lifts a lowered limit), and the
+  terminal acknowledges the preview's list, as the browser does
+  (`a_limit_can_be_lowered_without_a_redeploy_but_not_raised`).
 - **D5. A flow can't be deployed twice on one host.** Two customers of one marketplace flow need
   two copies under two names; a fix reaches one of them.
 - **D6. Which saved flows a flow places** (`uses`) is sent by the browser only.

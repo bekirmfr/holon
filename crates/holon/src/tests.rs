@@ -2970,6 +2970,14 @@ fn a_limit_can_be_lowered_without_a_redeploy_but_not_raised() {
     assert_eq!(redeployed.status_code, 200);
     assert_eq!(limits(&state).max_requests, 5, "still lowered after a redeploy");
     assert_eq!(limits(&state).request_timeout, Duration::from_secs(60), "what the deploy asked anew is granted");
+
+    // Nor does one that acknowledges what it didn't need approving: only what the preview says
+    // needs approval approves anything, whichever path sent the list (docs/L4s/one-deploy-plan.md D4).
+    let mut more = ack.as_array().unwrap().clone();
+    more.push(serde_json::json!("Limit(max_requests=100)"));
+    let redeployed = deploy_json(&state, "w", writer, serde_json::json!({ "acknowledge": more, "requirements": requirements }));
+    assert_eq!(redeployed.status_code, 200);
+    assert_eq!(limits(&state).max_requests, 5, "still lowered after a deploy that acknowledges it unasked");
 }
 
 /// The policy file read again holds every deployment to it at once: a ceiling lowered below what a

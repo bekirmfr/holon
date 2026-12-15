@@ -126,7 +126,7 @@ fn live_kept_settings() {
     let two = holon_author::agent::plan(&flow(2)).unwrap();
     let staged = crate::deploycmd::stage(&api, &two, "kept-settings", &flow(2)).unwrap();
     println!("the terminal's preview asks: {} (needs approval: {:?})", staged.asked, staged.needs);
-    crate::deploycmd::commit(&api, &two, staged).unwrap();
+    crate::deploycmd::commit(&api, staged).unwrap();
     let items = granted();
     println!("deployed again from the terminal's request, granted: {items}");
     for item in ["AgentRuns(\"reset\")", "PlainHttp(\"api.example.com\")"] {
