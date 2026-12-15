@@ -800,10 +800,11 @@ fn a_return_before_the_first_wait_answers_without_it() {
             }
         }
     }
-    let text = |returns: &str, after: &str| {
-        let import = |name: &str, line: &str| if after.contains(&format!("{name}.")) || after.contains(&format!("{name}[")) { format!("{line}\n") } else { String::new() };
+    let text = |returns: &str, defs: &str, after: &str| {
+        let uses = format!("{defs}{after}");
+        let import = |name: &str, line: &str| if uses.contains(&format!("{name}.")) || uses.contains(&format!("{name}[")) { format!("{line}\n") } else { String::new() };
         format!(
-            "import {{ action, event, flow, route }} from \"holon\"\n{}{}{}{}\nflow(\"early\", {{ port: 8997 }})\n\nroute.post(\"/start\", (req) => job(req.json).waiting)\n\nroute.post(\"/go/:token\", () => \"ok\", {{ resumes: \"go\" }})\n\nexport const job = action(async (order) => {{\n{returns}  const go = await event(\"go\", {{ expires: \"1d\" }})\n{after}  return go.method\n}})\n",
+            "import {{ action, event, flow, route }} from \"holon\"\n{}{}{}{}\nflow(\"early\", {{ port: 8997 }})\n\nroute.post(\"/start\", (req) => job(req.json).waiting)\n\nroute.post(\"/go/:token\", () => \"ok\", {{ resumes: \"go\" }})\n\n{defs}export const job = action(async (order) => {{\n{returns}  const go = await event(\"go\", {{ expires: \"1d\" }})\n{after}  return go.method\n}})\n",
             import("state", "import state from \"state\""),
             import("updates", "import updates from \"channel:updates\""),
             import("orders", "import orders from \"collection:orders\""),
@@ -826,11 +827,25 @@ fn a_return_before_the_first_wait_answers_without_it() {
         ("a write in if (x !== undefined)", "  const m = go.method\n  if (m !== undefined) {\n    state.m = m\n  }\n"),
         ("a request", "  const sent = await api.post(\"/x\", { body: order.id })\n  state.status = sent.status\n"),
         ("a branch", "  if (go.method === \"POST\") updates.send({ posted: order.id })\n"),
+        // A step that reads the wait in what it is given, not only in when it runs: a run that
+        // answered above the wait must not ask for the wait to work out that input.
+        ("a send of the wait's", "  updates.send({ via: go.method, id: order.id })\n"),
+        ("a request whose body is the wait's", "  const sent = await api.post(\"/x\", { body: JSON.stringify({ via: go.method, id: order.id }) })\n  state.status = sent.status\n"),
+        ("a collection write keyed by the wait's", "  orders[go.method] = { id: order.id }\n"),
     ];
+    // A call of one of the flow's own functions written after the wait, reading nothing of the
+    // wait: what the function sends, writes or requests comes after the wait, as its call does.
+    // Each with the function's text.
+    let called = [
+        ("a function that sends", "function tell(o) {\n  updates.send({ told: o.id })\n  return o.id\n}\n\n", "  const told = tell(order)\n"),
+        ("a function that writes a collection", "function keep(o) {\n  orders[o.id] = { kept: true }\n  return o.id\n}\n\n", "  const kept = keep(order)\n"),
+        ("a function that requests", "async function ask(o) {\n  const sent = await api.post(\"/x\", { body: o.id })\n  return sent.status\n}\n\n", "  const status = await ask(order)\n  state.status = status\n"),
+    ];
+    let steps: Vec<(&str, &str, &str)> = afters.iter().map(|(name, after)| (*name, "", *after)).chain(called.iter().copied()).collect();
     let mut wrong = Vec::new();
-    for ((head, returns, first, waits), (after_case, after)) in heads.iter().flat_map(|h| afters.iter().map(move |a| (h, a))) {
+    for ((head, returns, first, waits), (after_case, defs, after)) in heads.iter().flat_map(|h| steps.iter().map(move |a| (h, a))) {
         let case = format!("{head}, then {after_case}");
-        let src = text(returns, after);
+        let src = text(returns, defs, after);
         let lowered = holon_author::lang::compile(&src).unwrap_or_else(|e| panic!("{case}: {e}\n{src}"));
         let mut store = holon_core::MapResolver::new();
         holon_author::text::restore(&lowered.doc, &mut store, &BTreeMap::new());

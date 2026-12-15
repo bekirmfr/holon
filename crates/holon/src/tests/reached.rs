@@ -546,6 +546,72 @@ fn rows() -> Vec<Row> {
             today: Today::AsJavascript,
             long: None,
         },
+        // A function with a try of its own: what the try and its catch send is tied to the function
+        // being entered, so a call the run doesn't reach sends nothing (the last row: a call it
+        // reaches does, so the rows before it can tell).
+        Row {
+            name: "a function with a try of its own that sends, called under an if that doesn't hold",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-39\", { port: 19680 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
+            request: r#"{"go":false,"id":"a","note":"{}"}"#,
+            answer: true,
+            javascript: "answers \"end\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function whose catch sends, called under an if that doesn't hold",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-40\", { port: 19681 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
+            request: r#"{"go":false,"id":"a","note":"{bad"}"#,
+            answer: true,
+            javascript: "answers \"end\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function with a try of its own that sends, called after a return that answered",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-41\", { port: 19682 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"end\"\n  const paid = pay(req.json)\n  return \"paid\"\n})\n",
+            request: r#"{"stop":true,"id":"a","note":"{}"}"#,
+            answer: true,
+            javascript: "answers \"end\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function with a try of its own that sends, called on the side of a ternary not taken",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-42\", { port: 19683 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go ? pay(req.json) : \"none\"\n  return \"end\"\n})\n",
+            request: r#"{"go":false,"id":"a","note":"{}"}"#,
+            answer: true,
+            javascript: "answers \"end\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function with a try of its own that sends, called after an and that decided",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-43\", { port: 19684 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go && pay(req.json)\n  return \"end\"\n})\n",
+            request: r#"{"go":false,"id":"a","note":"{}"}"#,
+            answer: true,
+            javascript: "answers \"end\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function with a try of its own that sends, called in a switch case not taken",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-44\", { port: 19685 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  switch (req.json.kind) {\n    case \"pay\":\n      const paid = pay(req.json)\n      return \"paid\"\n    default:\n      return \"end\"\n  }\n})\n",
+            request: r#"{"kind":"hold","id":"a","note":"{}"}"#,
+            answer: true,
+            javascript: "answers \"end\"",
+            today: Today::AsJavascript,
+            long: None,
+        },
+        Row {
+            name: "a function with a try of its own that sends, called under an if that holds",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-45\", { port: 19686 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
+            request: r#"{"go":true,"id":"a","note":"{}"}"#,
+            answer: true,
+            javascript: "answers \"end\"; sends updates",
+            today: Today::AsJavascript,
+            long: None,
+        },
     ]
 }
 
