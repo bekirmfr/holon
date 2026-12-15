@@ -482,8 +482,8 @@ pub(crate) fn warnings(state: &AppState) -> Vec<Warning> {
         if disk > 0 && store * 10 > disk {
             out.push(Warning {
                 key: "sweep-off".into(),
-                told: "the server doesn't sweep on its own, and its store takes over a tenth of its disk",
-                says: format!("the server doesn't sweep on its own, and its store takes {} of its disk's {}", size(store), size(disk)),
+                told: "the server doesn't sweep on its own, and its storage folder takes over a tenth of its disk",
+                says: format!("the server doesn't sweep on its own, and its storage folder takes {} of its disk's {}", size(store), size(disk)),
                 todo: "sweep now (holon store sweep), or turn sweeping on: holon policy --sweep-every 10m".into(),
             });
         }

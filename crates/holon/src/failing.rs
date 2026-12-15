@@ -158,7 +158,7 @@ impl std::error::Error for Failed {}
 
 /// What a store of the server's (holon-host's, its units and values) is told to say when a file
 /// of its own fails: StoreKeys's `failed`.
-pub(crate) const STORE_FAILED: &str = "the server couldn't read or write its store";
+pub(crate) const STORE_FAILED: &str = "the server couldn't read or write its storage folder";
 
 /// What a file the server reads under its data folder (at_rest::disk) says when it fails.
 pub(crate) const FILE_UNREAD: &str = "the server couldn't read one of its files";

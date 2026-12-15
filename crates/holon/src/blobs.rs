@@ -187,7 +187,7 @@ impl Blobs {
         };
         // Where the store is, and the error's own text, go to the admin (stderr); a read whose text
         // it couldn't keep says only that, in its run's record (audit R72).
-        let failed = |e: std::io::Error| crate::failing::Failed::new("the server couldn't keep its text", format!("its store of texts {}: {e}", dir.display())).said();
+        let failed = |e: std::io::Error| crate::failing::Failed::new("the server couldn't keep its text", format!("its texts in the storage folder {}: {e}", dir.display())).said();
         let text = dir.join(file_of(&id));
         if text.is_file() {
             std::fs::File::options()

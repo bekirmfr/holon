@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Three messages say "storage folder".** The message for a file the server can't read or
+  write, the admin's detail when a flow's text can't be kept, and the storage report's warning
+  that sweeping is off all said "its store". They now say "storage folder", as the rest of the
+  server does. Who notices: anyone who reads one of these messages.
+
 - **The code side says when it didn't take your edit.** For a moment after a flow opens, and
   each time a change on the graph is being written into the code, the code side takes no edits.
   Anything typed, pasted, cut, dropped or undone in that moment used to be lost without a word.
