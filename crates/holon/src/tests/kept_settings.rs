@@ -194,6 +194,43 @@ fn a_settings_change_is_asked_as_a_deploy_asks_it() {
         assert_eq!(d.attention, None, "set anew: {:?}", d.attention);
     }
 
+    // Set anew between the lowering and what is granted, it asks nothing (the granted limit covers
+    // it), so nothing is acknowledged: the lowering is lifted all the same, the limit being what
+    // the change says it is now.
+    let state = test_state();
+    deployed(&state, staged(&state, 1), json!({}));
+    set(&state, 50);
+    assert_eq!(change(&state, json!({ "lower": { "max_requests": 5 } })).0, 200);
+    let between = json!({ "requirements": { "limits": { "max_requests": 30 } } });
+    assert_eq!(needs(&state, &between), json!([]), "covered by the limit granted");
+    let (code, answer) = change(&state, between);
+    assert_eq!(code, 200, "{answer}");
+    {
+        let deployments = state.deployments.lock().unwrap();
+        let d = &deployments["kept-settings"];
+        assert_eq!((d.asked.limits.get("max_requests"), d.grant.lowered.get("max_requests")), (Some(&30), None), "lowered: {:?}", d.grant.lowered);
+    }
+
+    // Paused for want of a grant (an item a person revoked), it runs again once a settings change
+    // grants it: checked again under its new grant, as a grant change is.
+    let state = test_state();
+    deployed(&state, staged(&state, 1), json!({}));
+    set(&state, 50);
+    let revoke = json!({ "revoke": ["Limit(max_requests=50)"] });
+    assert_eq!(route(&state, &req("POST", "/deployments/kept-settings/grant", serde_json::to_vec(&revoke).unwrap())).status_code, 200);
+    {
+        let deployments = state.deployments.lock().unwrap();
+        let d = &deployments["kept-settings"];
+        assert!(d.attention.is_some() && d.life.status == Status::Paused, "revoked: {:?} {:?}", d.attention, d.life.status);
+    }
+    set(&state, 60);
+    {
+        let deployments = state.deployments.lock().unwrap();
+        let d = &deployments["kept-settings"];
+        assert_eq!((d.attention.as_deref(), d.life.status), (None, Status::Running), "granted by its settings");
+        assert!(!d.grant.paused, "no longer paused by its grant");
+    }
+
     // Refused, it changes nothing: what the host never grants, and what isn't acknowledged.
     let state = test_state();
     deployed(&state, staged(&state, 1), json!({}));
