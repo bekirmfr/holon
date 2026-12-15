@@ -133,6 +133,7 @@ mod stopping;
 mod sync;
 mod secret_sources;
 mod secretcmd;
+mod settingscmd;
 mod secrets;
 mod selfmanage;
 mod skipped;
@@ -601,6 +602,8 @@ const USAGE: &str = "usage: holon <command>
                                      (--level, --run N, --until N, --limit N, --follow)
   wait <slug> [--timeout SECONDS]    hold until a person decides the flow's proposal: how, and why
                                      (for an agent to run in the background after it proposes)
+  settings <slug>                    its deployment's settings (limits, what agents may run and
+                                     read, its web pages); --limit, --agent, --browsers change them
   grant <slug>                       what it is granted; --revoke, --grant, --lower LIMIT=N
   grants | policy [--reload]         who holds what (admin); the host's policy
   secret list|history|set|rollback|remove|bind|cap|bound|unbind|env
@@ -768,6 +771,7 @@ fn main() {
         Some("logs") => std::process::exit(logscmd::run(&rest)),
         Some("wait") => std::process::exit(waitcmd::run(&rest)),
         Some("grant") => std::process::exit(grantcmd::grant(&rest)),
+        Some("settings") => std::process::exit(settingscmd::run(&rest)),
         Some("grants") => std::process::exit(grantcmd::grants(&rest)),
         Some("policy") => std::process::exit(grantcmd::policy(&rest)),
         Some("secret") => std::process::exit(secretcmd::cli(&rest)),

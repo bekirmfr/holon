@@ -529,6 +529,7 @@ fn showing(seq: u64, kept: u64, files: &Path, export: &Path) -> Vec<Try> {
         try_of("activity", &["activity"], None, None),
         try_of("flows list", &["flows"], None, None),
         try_of("grant", &["grant", "steps"], None, None),
+        try_of("settings", &["settings", "steps"], None, None),
         try_of("secret list", &["secret", "list", "steps"], None, None),
         try_of("host", &["host", "--for", "kept"], None, None),
     ]
@@ -549,6 +550,8 @@ fn tool_tries(seq: u64, kept: u64, steps_text: &str, steps2_text: &str) -> Vec<(
         ("explain", json!({ "slug": "steps", "run": seq }), Some(CANARY)),
         ("explain", json!({ "slug": "steps" }), None),
         ("history", json!({ "slug": "kept" }), None),
+        ("settings", json!({ "slug": "kept" }), None),
+        ("settings", json!({ "slug": "kept", "browsers": ["https://agent.example"], "why": "its dashboard" }), None),
         ("history", json!({ "slug": "kept", "cell": "note" }), Some(KEPT_CANARY)),
         ("replay", json!({ "slug": "steps", "text": steps2_text }), None),
         ("restore", json!({ "slug": "kept", "run": kept, "state": true }), Some(KEPT_CANARY)),
@@ -810,6 +813,7 @@ fn everything_else(world: &World, callers: &[Caller], found: &mut Found) {
     run(ada, "store sweep", &["store", "sweep", "--dry-run"], "");
     run(ada, "key status", &["key", "status"], "");
     run(ada, "key rotate", &["key", "rotate", "d:kept"], "");
+    run(ada, "settings", &["settings", "kept", "--browsers", "https://shop.example", "--approve"], "");
     run(ada, "grant", &["grant", "kept", "--json"], "");
     run(ada, "grant", &["grant", "kept", "--keep-running"], "");
     run(ada, "grants", &["grants"], "");

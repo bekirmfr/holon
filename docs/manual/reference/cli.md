@@ -24,6 +24,7 @@ Everything is one program, `holon`. `holon help` lists the commands; `serve`, `e
 | [`holon decide`](#holon-decide) | approve, or decline with a reason, an approval a run waits at |
 | [`holon logs`](#holon-logs) | the lines a flow wrote with `console.log`, kept apart from its runs |
 | [`holon wait`](#holon-wait) | hold until a person decides a flow's proposal, and say how and why |
+| [`holon settings`](#holon-settings) | a deployment's settings: limits, what agents may run and read, its web pages |
 | [`holon grant`](#holon-grant) | what a deployment is granted; revoke, grant back, lower |
 | [`holon grants`](#holon-grants) | who holds what |
 | [`holon policy`](#holon-policy) | the host's policy, and reading it again |
@@ -569,6 +570,30 @@ same way, for up to 45 seconds a call, or up to 600 when the request asks for pr
 
 ## Grants and policy
 
+### `holon settings`
+
+```
+holon settings <slug> [--json]
+holon settings <slug> [--limit NAME=N|default]… [--agent ACTION]… [--no-agent ACTION]… [--agent-logs on|off]
+                      [--optional ITEM]… [--required ITEM]… [--browsers SITES] [--approve] [--why TEXT]
+```
+
+A deployment's settings: its limits, which of its actions agents may run, whether agents may read
+its log lines, what it can run without, and the web pages it answers. They are the deployment's,
+not the flow's: its text says what its first deploy starts from, and from then on every deploy
+keeps them, from the editor, `holon deploy` or an agent alike. The options change them on the
+version it runs, with no new version, as a deploy would ask it: what that needs approving makes
+it exit 1 and change nothing, unless `--approve` approves it, as you. Someone who doesn't approve
+its deploys (an agent, through `holon mcp`'s `settings`) proposes the change instead, for a person
+to approve in the editor's Approvals. A limit set here is no longer held to what `holon grant
+--lower` lowered it to. What its code needs (plain HTTP to a host its import writes `http://`,
+private addresses) follows from its code, and isn't set here.
+
+```
+holon settings shop --limit run_budget_ms=3000 --agent reset --approve
+holon settings shop --browsers "https://shop.example https://admin.example"
+```
+
 ### `holon grant`
 
 ```
@@ -580,8 +605,8 @@ What a deployment is granted, as its card's grant panel shows it: each item, tho
 since, the limits lowered, what its version asks for that the grant doesn't cover, and the last
 changes. Changed without a redeploy, the whole change or none of it: `--revoke` takes an item
 back (written as this prints it: `StateWrite("orders")`), `--grant` gives back one its version
-asks for, `--lower` holds a limit below what it was (raising one takes a deploy, which asks for
-approval). A grant that no longer covers the deployment pauses it until it does again, unless
+asks for, `--lower` holds a limit below what it was (raising one is [`holon settings`](#holon-settings),
+which asks for approval). A grant that no longer covers the deployment pauses it until it does again, unless
 `--keep-running`: then the calls it lacks fail. Editors and admins; a call of another flow's
 action (`RunsAction("billing/charge")`) is granted back only by someone who may run it, as its
 deploy is. See [Changing a grant](../guides/deploying.md#changing-a-grant).

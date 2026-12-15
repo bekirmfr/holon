@@ -170,6 +170,7 @@ pub(crate) const COMMANDS: &[Surface] = &[
     routes("decide", &["GET /deployments/{slug}/runs", "POST /deployments/{slug}/runs/{id}/decide"], &[RunValues]),
     routes("logs", &["GET /deployments/{slug}/logs"], &[LogLines]),
     routes("wait", &["GET /proposals"], &[]),
+    routes("settings", &["GET /deployments", "POST /deploy/preview", "POST /deployments/{slug}/settings"], &[]),
     routes("grant", &["GET /deployments/{slug}/grant", "GET /deployments/{slug}/manifest", "POST /deployments/{slug}/grant"], &[]),
     routes("grants", &["GET /admin/grants"], &[]),
     routes("policy", &["GET /permissions", "POST /permissions/reload", "POST /admin/storage"], &[]),
@@ -263,7 +264,7 @@ pub(crate) const COMMANDS: &[Surface] = &[
             "GET /deployments/{slug}/runs", "GET /deployments/{slug}/log", "GET /deployments/{slug}/log/heads", "GET /deployments/{slug}/logs",
             "GET /deployments/{slug}/state", "GET /deployments/{slug}/events", "GET /deployments/{slug}/versions", "GET /deployments/{slug}/changes",
             "GET /deployments/{slug}/replay", "POST /deployments/{slug}/restore", "POST /deployments/{slug}/request", "POST /trigger/{slug}/{name}",
-            "POST /deployments/{slug}/runs/{id}/decide", "POST /unit", "POST /deploy/preview", "POST /deploy",
+            "POST /deployments/{slug}/runs/{id}/decide", "POST /unit", "POST /deploy/preview", "POST /deploy", "POST /deployments/{slug}/settings",
         ],
         "the agent's token kept in ~/.holon/tokens.json; on a server the user runs, the run file, to make their agent and its token",
         "the OS's permissions: tokens.json and the run file are readable only by the user",
@@ -325,6 +326,7 @@ pub(crate) const TOOLS: &[Surface] = &[
         &[State],
     ),
     routes("restore", &["POST /deployments/{slug}/restore"], &[State]),
+    routes("settings", &["GET /deployments", "POST /deploy/preview", "POST /deployments/{slug}/settings"], &[]),
 ];
 
 /// Whether `called` (`METHOD /path?query`, as sent) is a call of `route` (`METHOD /path/{param}`,

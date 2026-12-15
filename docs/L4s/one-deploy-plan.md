@@ -299,6 +299,15 @@ Part 1:
    anew in its settings is no longer held to what it was lowered to, and a settings change checks
    the deployment again under its new grant (`grants::recheck`: its attention, paused or resumed).
 8. The terminal, `holon deploy`, `holon settings`, the MCP tools.
+   *As built (before the recommendations):* `holon deploy` and the MCP `deploy` already sent the
+   text's settings on a first deploy only (`deploycmd::previewed`). One module, `settingscmd.rs`,
+   changes a deployment's settings by named changes (`Op`: a limit, an action agents may run,
+   agents reading its log lines, optional, its web pages), previewing the version it runs under
+   them and asking `POST …/settings` with what needs approving acknowledged or not: `holon
+   settings <slug>` (exit 1 when it needs `--approve`), the MCP `settings` tool (an agent's is a
+   proposal), and the terminal's Settings page (a higher limit, the actions agents may run, their
+   reading its log lines, its web pages; what it asks is confirmed, then approved) all go through
+   it. The terminal's first-deploy dialog still starts from what the text says.
 9. A sample flow that calls a service on this machine over `http://`, recommends a run budget with
    its reason, and lets agents run one action once set up; run live; e2e.
 10. The manual: deploying.md, cli.md, permissions.md; the replay's report of what runs used.

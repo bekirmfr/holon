@@ -1,9 +1,10 @@
 //! A deployment's Settings section, as the web console's flow Settings (editor/src/FlowSettings.tsx):
-//! its limits and the runs it keeps (lowered at once; raised by a new version), the plain-HTTP
-//! hosts and private addresses it was granted (each revoked here), whether it keeps running when
-//! something it requires is revoked, whether agents propose its versions and whether theirs deploy
-//! at once, its waiting runs, its sessions (a stopped flow runs again from one), and removing it,
-//! its keys forgotten too.
+//! its limits and the runs it keeps (lowered at once; raised as a change of the deployment's
+//! settings, settingscmd.rs), the plain-HTTP hosts and private addresses it was granted (each
+//! revoked here), whether it keeps running when something it requires is revoked, whether agents
+//! propose its versions and whether theirs deploy at once, which of its actions agents may run and
+//! whether they may read its log lines, the web pages it answers, its waiting runs, its sessions (a
+//! stopped flow runs again from one), and removing it, its keys forgotten too.
 
 use serde_json::{json, Value};
 
@@ -11,6 +12,7 @@ use super::app::{App, Ask, Modal, Then, Tone};
 use super::client::Detail;
 use super::flow::Row;
 use crate::mcp::seg;
+use crate::settingscmd::{self, pages, Op, Outcome};
 
 /// The limits Settings shows by name, in words and their unit, whether asked for or not (the web's
 /// `SETTING_LIMITS`, flowFacts.ts); any other the flow asked for after them.
@@ -37,6 +39,12 @@ pub(crate) enum Setting {
     KeepRunning(bool),
     AgentsPropose(bool),
     AgentsAtOnce(bool),
+    /// Whether agents may run its action.
+    AgentRuns { action: String, on: bool },
+    /// Whether agents may read its log lines.
+    AgentLogs(bool),
+    /// The web pages it answers (`*`: any site).
+    Browsers(Vec<String>),
     /// Its runs waiting for something, by how many.
     Waiting(u64),
     /// A session: its number, what it started from, when it ended (none while it runs), whether it
@@ -103,6 +111,14 @@ pub(crate) fn settings_rows(d: &Detail) -> Vec<Setting> {
     rows.push(Setting::Head("Agents"));
     rows.push(Setting::AgentsPropose(d.entry["agents_propose"] != false));
     rows.push(Setting::AgentsAtOnce(d.entry["agents_deploy_at_once"] == true));
+    // Its deployment's settings (settingscmd.rs): what agents may run and read, its web pages.
+    let settings = settingscmd::Settings::of(&d.entry);
+    let agents: Vec<String> = settings.requirements.get("agents").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let triggers = super::client::strings(&d.entry, "triggers");
+    rows.extend(triggers.iter().filter_map(|t| t.strip_prefix("action ")).map(|a| Setting::AgentRuns { action: a.to_string(), on: agents.iter().any(|x| x == a) }));
+    rows.push(Setting::AgentLogs(settings.requirements.get("agent_logs") == Some(&Value::Bool(true))));
+    rows.push(Setting::Head("Web pages it answers"));
+    rows.push(Setting::Browsers(settings.browsers));
     let waiting = d.entry["waiting"].as_u64().unwrap_or(0);
     if waiting > 0 {
         rows.push(Setting::Head("Waiting runs"));
@@ -144,6 +160,9 @@ pub(crate) fn setting_line(s: &Setting, status: &str) -> (Tone, String, String) 
         Setting::KeepRunning(b) => (Tone::Plain, "  keep running".into(), if *b { "on: it keeps running, and a run that needs it fails".into() } else { "off: it pauses until a person decides".into() }),
         Setting::AgentsPropose(b) => (Tone::Plain, "  agents may propose versions".into(), on(*b).into()),
         Setting::AgentsAtOnce(b) => (if *b { Tone::Warn } else { Tone::Plain }, "  an agent's version deploys at once".into(), if *b { "on: one that asks for nothing more deploys without a person".into() } else { "off: each waits for a person".into() }),
+        Setting::AgentRuns { action, on: b } => (Tone::Plain, format!("  agents may run {action}"), if *b { "yes".into() } else { "no".into() }),
+        Setting::AgentLogs(b) => (Tone::Plain, "  agents may read its log lines".into(), if *b { "yes".into() } else { "no".into() }),
+        Setting::Browsers(b) => (Tone::Plain, "  pages from".into(), pages(b)),
         Setting::Waiting(n) => (Tone::Warn, format!("  {n} run{} waiting", if *n == 1 { "" } else { "s" }), "enter: Approvals › Runs waiting".into()),
         Setting::Session { number, from, ended, state } => {
             let when = match ended {
@@ -174,7 +193,7 @@ pub(crate) fn settings_pane(d: &Detail, s: &Setting) -> Vec<Row> {
             if let Some(c) = ceiling {
                 rows.push(field("Ceiling", said(*c, unit)));
             }
-            rows.push(t(Tone::Dim, "enter: lower it now, without a new version: the next runs are held to it. Raising it takes a new version, which a person approves."));
+            rows.push(t(Tone::Dim, "enter: change it, on the version it runs: a lower one holds from the next run, asking no one; a higher one is a change of its settings, which you approve, or which waits for someone who does."));
             rows
         }
         Setting::PlainHttp { host, held } => vec![
@@ -201,6 +220,21 @@ pub(crate) fn settings_pane(d: &Detail, s: &Setting) -> Vec<Row> {
             t(Tone::Head, "An agent's version deploys at once"),
             t(Tone::Plain, if *b { "An agent's version that asks for nothing more deploys without a person; what asks for more still waits for one." } else { "Each version an agent deploys waits for a person." }),
             t(Tone::Dim, "enter: turn it the other way (on takes flow.approve-deploy, and a host that lets it)"),
+        ],
+        Setting::AgentRuns { action, on } => vec![
+            t(Tone::Head, &format!("Agents may run {action}")),
+            t(Tone::Plain, if *on { "An agent may run this action (holon mcp's run), under this flow's grant." } else { "No agent runs this action." }),
+            t(Tone::Dim, "enter: turn it the other way, as a change of its settings: letting them is approved, by you or someone who may"),
+        ],
+        Setting::AgentLogs(on) => vec![
+            t(Tone::Head, "Agents may read its log lines"),
+            t(Tone::Plain, if *on { "An agent may read what its flow wrote with console.log (holon mcp's logs)." } else { "No agent reads its log lines." }),
+            t(Tone::Dim, "enter: turn it the other way, as a change of its settings"),
+        ],
+        Setting::Browsers(b) => vec![
+            t(Tone::Head, "Web pages it answers"),
+            t(Tone::Plain, &if b.is_empty() { "No web page in a browser may call its routes; other clients still may.".to_string() } else { format!("Web pages from {} may call its routes from a browser.", pages(b)) }),
+            t(Tone::Dim, "enter: change them: origins separated by spaces, * for any site, none for no page"),
         ],
         Setting::Waiting(n) => vec![t(Tone::Head, &format!("{n} waiting")), t(Tone::Dim, "enter: Approvals › Runs waiting, where they are decided")],
         Setting::Session { number, .. } => {
@@ -240,8 +274,8 @@ impl App {
         self.modal = match s {
             Setting::Head(_) => None,
             Setting::Limit { name, label, unit, now, .. } => Some(Modal::input(
-                format!("Lower {label} of {slug}"),
-                vec![format!("It holds {} now. A lower one applies at once, from the next run; a higher one is a new version, which a person approves.", said(now, &unit))],
+                format!("Change {label} of {slug}"),
+                vec![format!("It holds {} now. A lower one applies at once, from the next run; a higher one is a change of its settings, on the version it runs, which you approve or which waits for someone who does.", said(now, &unit))],
                 String::new(),
                 false,
                 Ask::Lower { slug: slug_, name, now },
@@ -279,6 +313,15 @@ impl App {
                 },
                 Then::Settings { slug: slug_, grant: false, body: json!({ "agents_deploy_at_once": !on }), said: format!("agents' versions {}", if on { "wait for a person again" } else { "that ask for nothing more deploy at once" }) },
             ),
+            Setting::AgentRuns { action, on } => return self.settings_ops(slug_, vec![Op::Agent(action, !on)], false),
+            Setting::AgentLogs(on) => return self.settings_ops(slug_, vec![Op::AgentLogs(!on)], false),
+            Setting::Browsers(b) => Some(Modal::input(
+                format!("Web pages {slug} answers"),
+                vec!["Origins separated by spaces (https://shop.example), * for any site, none for no page.".into()],
+                if b.is_empty() { "none".into() } else { b.join(" ") },
+                false,
+                Ask::Browsers { slug: slug_ },
+            )),
             Setting::Waiting(_) => return self.show_waiting_run(None),
             Setting::Session { number, ended: Some(_), state: true, .. } if status == "stopped" => ask(
                 format!("Run {slug} from session {number}?"),
@@ -299,16 +342,51 @@ impl App {
         };
     }
 
-    /// A limit typed: lowered at once; a higher one, or the same, said so.
+    /// A limit typed: lowered at once; a higher one asked as a change of its settings; the same,
+    /// said so.
     pub(crate) fn lower_limit(&mut self, slug: String, name: String, now: u64, typed: String) {
         let Ok(n) = typed.trim().parse::<u64>() else { return self.fail("a whole number, 0 or more") };
         if n == now {
             return self.tell("the same: nothing changed");
         }
         if n > now {
-            return self.fail(format!("{n} is higher than {now}: raising it takes a new version, which a person approves (e opens it in the editor)"));
+            return self.settings_ops(slug, vec![Op::Limit(name, Some(n))], false);
         }
         self.change_settings(slug, false, json!({ "lower": { name.clone(): n } }), format!("{name} lowered to {n}: it holds from the next run"));
+    }
+
+    /// The web pages typed: its settings changed to them.
+    pub(crate) fn browsers_typed(&mut self, slug: String, typed: String) {
+        let pages = if typed.trim() == "none" { vec![] } else { typed.split_whitespace().map(str::to_string).collect() };
+        self.settings_ops(slug, vec![Op::Browsers(pages)], false);
+    }
+
+    /// Change `slug`'s deployment's settings by `ops`, as `holon settings` does (settingscmd.rs):
+    /// what it asks that needs approving is asked first, then approved; one who doesn't approve
+    /// its deploys proposes it.
+    pub(crate) fn settings_ops(&mut self, slug: String, ops: Vec<Op>, approve: bool) {
+        let Some(c) = self.client.as_ref() else { return };
+        let server = c.api.server();
+        match settingscmd::change(c.api.as_ref(), &slug, &ops, approve, None) {
+            Ok(Outcome::Same) => self.tell("the same: nothing changed"),
+            Ok(Outcome::NeedsApproval { lines, needs }) => {
+                let mut said: Vec<String> = lines.iter().map(|l| format!("• {l}")).collect();
+                said.push("It asks you to approve:".into());
+                said.extend(needs.iter().map(|n| format!("• {}", holon_author::agent::describe_sending(n, &Default::default()))));
+                said.push("It holds from its next run, on the version it runs.".into());
+                self.modal = Some(Modal::Confirm { title: format!("Approve and change {slug}'s settings?"), lines: said, then: Then::SettingsOps { slug, ops } });
+            }
+            Ok(outcome @ (Outcome::Changed { .. } | Outcome::Proposed { .. })) => {
+                let said = settingscmd::said(&slug, &server, &outcome);
+                let line = match &outcome {
+                    Outcome::Changed { lines, .. } => format!("changed {slug}'s settings: {}; it holds from its next run", lines.join("; ")),
+                    _ => said.first().cloned().unwrap_or_default(),
+                };
+                self.refresh();
+                self.say(line);
+            }
+            Err(e) => self.fail(e),
+        }
     }
 
     /// Send a settings change (`…/settings`, or `…/grant` for keep running), then read it again.

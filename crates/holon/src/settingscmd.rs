@@ -1,0 +1,483 @@
+//! A deployment's settings (docs/L4s/one-deploy-plan.md): its limits, what agents may run and read,
+//! what it can run without, and the web pages it answers. A flow is a class, a deployment its
+//! instance: these are the deployment's, kept by every deploy, and changed here as a deploy of the
+//! version it runs would ask them (`POST /deployments/{slug}/settings`), so what needs approving is
+//! approved by a person, or waits for one as a proposal. What its code needs (plain HTTP to a host
+//! written `http://`, private addresses) is inferred from the code, never set here. `holon settings`,
+//! the agents' `settings` tool (mcp.rs) and the terminal's Settings page all go through [`change`].
+
+use serde_json::{json, Map, Value};
+
+use holon_author::{agent, LIMIT_NAMES};
+
+use crate::cmdline::{self, SIGN_IN};
+use crate::deploycmd::{self, Person};
+use crate::local;
+use crate::mcp::{seg, Api, Body};
+
+/// A deployment's settings: what it may do beyond its code, as the server keeps it (permissions.rs
+/// `Requirements`, passed through whole), and the web pages it answers.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Settings {
+    pub(crate) requirements: Map<String, Value>,
+    pub(crate) browsers: Vec<String>,
+}
+
+/// One change to a deployment's settings.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Op {
+    /// A limit set to a number, or back to the host's default (`None`).
+    Limit(String, Option<u64>),
+    /// Whether agents may run its action.
+    Agent(String, bool),
+    /// Whether agents may read its log lines.
+    AgentLogs(bool),
+    /// Whether it can run without an item (`SecretRead("k")`): optional, or required again.
+    Optional(String, bool),
+    /// The web pages it answers, all of them (`*`: any site; none: no page).
+    Browsers(Vec<String>),
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+impl Settings {
+    /// A deployment's, as `GET /deployments` lists it.
+    pub(crate) fn of(entry: &Value) -> Settings {
+        Settings { requirements: entry["requirements"].as_object().cloned().unwrap_or_default(), browsers: strings(&entry["browsers"]) }
+    }
+
+    fn set(&self, key: &str) -> Vec<String> {
+        strings(&self.requirements.get(key).cloned().unwrap_or(Value::Null))
+    }
+
+    fn limits(&self) -> Map<String, Value> {
+        self.requirements.get("limits").and_then(Value::as_object).cloned().unwrap_or_default()
+    }
+
+    fn agent_logs(&self) -> bool {
+        self.requirements.get("agent_logs") == Some(&Value::Bool(true))
+    }
+
+    /// These settings with `ops` made, or why one can't be.
+    pub(crate) fn with(&self, ops: &[Op]) -> Result<Settings, String> {
+        let mut now = self.clone();
+        let r = &mut now.requirements;
+        let toggle = |r: &mut Map<String, Value>, key: &str, item: &str, on: bool| {
+            let mut set: Vec<String> = strings(r.get(key).unwrap_or(&Value::Null));
+            set.retain(|s| s != item);
+            if on {
+                set.push(item.to_string());
+            }
+            set.sort();
+            if set.is_empty() {
+                r.remove(key);
+            } else {
+                r.insert(key.into(), json!(set));
+            }
+        };
+        for op in ops {
+            match op {
+                Op::Limit(name, n) => {
+                    if !LIMIT_NAMES.contains(&name.as_str()) {
+                        return Err(format!("there is no limit {name:?}; the limits are {}", LIMIT_NAMES.join(", ")));
+                    }
+                    let mut limits = r.get("limits").and_then(Value::as_object).cloned().unwrap_or_default();
+                    match n {
+                        Some(n) => _ = limits.insert(name.clone(), json!(n)),
+                        None => _ = limits.remove(name),
+                    }
+                    if limits.is_empty() {
+                        r.remove("limits");
+                    } else {
+                        r.insert("limits".into(), Value::Object(limits));
+                    }
+                }
+                Op::Agent(action, on) => toggle(r, "agents", action, *on),
+                Op::Optional(item, on) => toggle(r, "optional", item, *on),
+                Op::AgentLogs(on) => {
+                    if *on {
+                        r.insert("agent_logs".into(), json!(true));
+                    } else {
+                        r.remove("agent_logs");
+                    }
+                }
+                Op::Browsers(b) => {
+                    let mut b: Vec<String> = b.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                    b.sort();
+                    b.dedup();
+                    now.browsers = b;
+                }
+            }
+        }
+        Ok(now)
+    }
+}
+
+pub(crate) fn pages(b: &[String]) -> String {
+    if b.iter().any(|s| s == "*") {
+        "any site".into()
+    } else if b.is_empty() {
+        "none".into()
+    } else {
+        b.join(", ")
+    }
+}
+
+/// What changes from `was` to `now`, line by line in words: none when nothing does.
+pub(crate) fn changes(was: &Settings, now: &Settings) -> Vec<String> {
+    let mut out = vec![];
+    let (a, b) = (was.limits(), now.limits());
+    let mut names: Vec<&String> = a.keys().chain(b.keys()).collect();
+    names.sort();
+    names.dedup();
+    let value = |v: Option<&Value>| v.and_then(Value::as_u64).map_or("the host's default".to_string(), |n| n.to_string());
+    for name in names {
+        if a.get(name) != b.get(name) {
+            out.push(format!("{name}: {} → {}", value(a.get(name)), value(b.get(name))));
+        }
+    }
+    let diff = |key: &str, on: &dyn Fn(&str) -> String, off: &dyn Fn(&str) -> String, out: &mut Vec<String>| {
+        let (a, b) = (was.set(key), now.set(key));
+        out.extend(b.iter().filter(|x| !a.contains(x)).map(|x| on(x)));
+        out.extend(a.iter().filter(|x| !b.contains(x)).map(|x| off(x)));
+    };
+    diff("agents", &|x| format!("agents may run {x}"), &|x| format!("agents may no longer run {x}"), &mut out);
+    if was.agent_logs() != now.agent_logs() {
+        out.push(if now.agent_logs() { "agents may read its log lines" } else { "agents may no longer read its log lines" }.into());
+    }
+    diff(
+        "optional",
+        &|x| format!("it can run without this: {}", holon_author::describe::describe_item(x)),
+        &|x| format!("it requires this again: {}", holon_author::describe::describe_item(x)),
+        &mut out,
+    );
+    if was.browsers != now.browsers {
+        out.push(format!("web pages it answers: {} → {}", pages(&was.browsers), pages(&now.browsers)));
+    }
+    out
+}
+
+/// What a settings change came to.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Outcome {
+    /// Nothing to change: the settings are as asked already.
+    Same,
+    /// Changed, from its next run; with what it approved, as whoever asked.
+    Changed { lines: Vec<String>, approved: Vec<String> },
+    /// What it asks needs approving, and whoever asked approves it but didn't say so: nothing changed.
+    NeedsApproval { lines: Vec<String>, needs: Vec<String> },
+    /// Kept for a person, as a proposal (an agent's, or one by someone who doesn't approve its
+    /// deploys): nothing changed yet.
+    Proposed { lines: Vec<String>, needs: Vec<String>, proposal: Value },
+}
+
+/// `slug`'s deployment, as `GET /deployments` lists it.
+pub(crate) fn entry(api: &dyn Api, slug: &str) -> Result<Value, String> {
+    let all = deploycmd::call(api, "GET", "/deployments", None)?;
+    all["deployments"].as_array().into_iter().flatten().find(|d| d["slug"] == slug).cloned().ok_or_else(|| format!("nothing is deployed as {slug:?} on {}", api.server()))
+}
+
+/// Change `slug`'s settings by `ops`, as a deploy of the version it runs would ask them: approving
+/// what that needs if `approve` (and whoever asks approves it), with `why` for the person who
+/// reviews a proposal.
+pub(crate) fn change(api: &dyn Api, slug: &str, ops: &[Op], approve: bool, why: Option<&str>) -> Result<Outcome, String> {
+    let entry = entry(api, slug)?;
+    let was = Settings::of(&entry);
+    let now = was.with(ops)?;
+    let lines = changes(&was, &now);
+    if lines.is_empty() {
+        return Ok(Outcome::Same);
+    }
+    let asked = json!({ "requirements": now.requirements, "browsers": now.browsers });
+    let mut preview_body = json!({ "slug": slug, "unit": entry["unit"] });
+    preview_body["requirements"] = asked["requirements"].clone();
+    preview_body["browsers"] = asked["browsers"].clone();
+    let preview = deploycmd::call(api, "POST", "/deploy/preview", Some(Body::Json(preview_body)))?;
+    if let Some(why) = preview.get("refused").and_then(Value::as_str) {
+        return Err(format!("this server won't run {slug:?} so: {why}"));
+    }
+    let needs = strings(&preview["needs_approval"]);
+    let approves = preview.get("approves").and_then(Value::as_bool).unwrap_or(true);
+    if approves && !needs.is_empty() && !approve {
+        return Ok(Outcome::NeedsApproval { lines, needs });
+    }
+    let mut body = asked;
+    body["acknowledge"] = json!(if approves { needs.clone() } else { vec![] });
+    if let Some(w) = why.map(str::trim).filter(|w| !w.is_empty()) {
+        body["why"] = json!(w);
+    }
+    let answer = deploycmd::call(api, "POST", &format!("/deployments/{}/settings", seg(slug)), Some(Body::Json(body)))?;
+    Ok(match answer.get("proposal") {
+        Some(p) => Outcome::Proposed { lines, needs, proposal: p.clone() },
+        None => Outcome::Changed { lines, approved: if approves { needs } else { vec![] } },
+    })
+}
+
+/// `slug`'s settings as a person reads them, line by line.
+pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
+    let s = Settings::of(entry);
+    let mut out = vec![format!("{slug:?} on {server}: its deployment's settings (every deploy keeps them)")];
+    let limits = s.limits();
+    if limits.is_empty() {
+        out.push("  limits: the host's defaults".into());
+    } else {
+        out.push("  limits:".into());
+        out.extend(limits.iter().map(|(k, v)| format!("    {k} {v}")));
+    }
+    let agents = s.set("agents");
+    out.push(format!("  agents may run: {}", if agents.is_empty() { "none of its actions".into() } else { agents.join(", ") }));
+    out.push(format!("  agents may read its log lines: {}", if s.agent_logs() { "yes" } else { "no" }));
+    let optional = s.set("optional");
+    if !optional.is_empty() {
+        out.push("  it can run without:".into());
+        out.extend(optional.iter().map(|o| format!("    {}", holon_author::describe::describe_item(o))));
+    }
+    out.push(format!("  web pages it answers: {}", pages(&s.browsers)));
+    let plain = s.set("plain_http");
+    let private = s.requirements.get("private_addresses") == Some(&Value::Bool(true));
+    if !plain.is_empty() || private {
+        out.push("  what its code needs (read from its code, not set here):".into());
+        out.extend(plain.iter().map(|h| format!("    plain HTTP to {h}")));
+        if private {
+            out.push("    private addresses".into());
+        }
+    }
+    out
+}
+
+/// What an outcome says, line by line, for `slug` on `server`.
+pub(crate) fn said(slug: &str, server: &str, outcome: &Outcome) -> Vec<String> {
+    let listed = |lines: &[String]| lines.iter().map(|l| format!("  - {l}")).collect::<Vec<_>>();
+    let asks = |needs: &[String]| needs.iter().map(|n| format!("    - {}", agent::describe_sending(n, &Default::default()))).collect::<Vec<_>>();
+    match outcome {
+        Outcome::Same => vec![format!("{slug:?}'s settings are already so: nothing changed")],
+        Outcome::Changed { lines, approved } => {
+            let mut out = vec![format!("changed {slug:?}'s settings on {server}: they hold from its next run, on the version it runs")];
+            out.extend(listed(lines));
+            if !approved.is_empty() {
+                out.push("  approved, as you:".into());
+                out.extend(asks(approved));
+            }
+            out
+        }
+        Outcome::NeedsApproval { lines, needs } => {
+            let mut out = vec![format!("{slug:?}'s settings would change so:")];
+            out.extend(listed(lines));
+            out.push("  which asks for:".into());
+            out.extend(asks(needs));
+            out.push("Nothing changed. Approve it here with --approve, or in the editor, in the flow's Settings.".into());
+            out
+        }
+        Outcome::Proposed { lines, needs, proposal } => {
+            let id = proposal.get("id").and_then(Value::as_u64).unwrap_or(0);
+            let mut out = vec![format!("proposed a change to {slug:?}'s settings on {server} (proposal {id}): it waits for a person to approve it")];
+            out.extend(listed(lines));
+            if !needs.is_empty() {
+                out.push("  it asks for:".into());
+                out.extend(asks(needs));
+            }
+            out.push("  they approve it in the editor's Approvals, which changes them, or decline it with a reason".into());
+            out.push(format!("  holon wait {slug} --server {server} ends when they decide"));
+            out
+        }
+    }
+}
+
+const USAGE: &str = "usage: holon settings <slug> [options]
+
+  Prints a deployment's settings: its limits, what agents may run and read, what it can run
+  without, and the web pages it answers. They are the deployment's, not the flow's: every deploy
+  keeps them. The options change them, on the version it runs (no new version), as a deploy
+  would ask it: what needs approving waits for --approve, or, for whoever doesn't approve its
+  deploys (an agent), for a person, as a proposal. What its code needs (plain HTTP to a host
+  written http://, private addresses) is read from its code, not set here.
+
+  --limit NAME=N           set a limit (run_budget_ms=3000, keep_runs=500) (repeatable)
+  --limit NAME=default     back to the host's default
+  --agent ACTION           let agents run its action ACTION (repeatable)
+  --no-agent ACTION        no longer (repeatable)
+  --agent-logs on|off      whether agents may read its log lines
+  --optional ITEM          it can run without ITEM, named as holon grant prints it (repeatable)
+  --required ITEM          it requires ITEM again (repeatable)
+  --browsers SITES         the web pages it answers, all of them: origins separated by spaces,
+                           * for any site, none for no page
+  --approve                approve, as you, what the change asks for, and say what that was
+  --why TEXT               what the change is for, kept with it (on a proposal, for its reviewer)
+  --json                   print the settings, or the outcome, as JSON
+  --server PORT|URL        which holon server to ask (see below)
+
+examples:
+  holon settings shop
+  holon settings shop --limit run_budget_ms=3000 --approve
+  holon settings shop --agent reset --agent-logs on --why \"so the on-call agent can reset it\"
+  holon settings shop --browsers \"https://shop.example https://admin.example\"
+";
+
+/// The options' changes, in order, or why one can't be read.
+fn ops_of(args: &cmdline::Args) -> Result<Vec<Op>, String> {
+    let mut ops = vec![];
+    for l in args.all("--limit") {
+        let (name, n) = l.split_once('=').ok_or_else(|| format!("--limit is NAME=N or NAME=default (run_budget_ms=3000), not {l:?}"))?;
+        let n = match n.trim() {
+            "default" => None,
+            n => Some(n.parse::<u64>().map_err(|_| format!("--limit {name}: {n:?} isn't a whole number"))?),
+        };
+        ops.push(Op::Limit(name.trim().to_string(), n));
+    }
+    ops.extend(args.all("--agent").into_iter().map(|a| Op::Agent(a.to_string(), true)));
+    ops.extend(args.all("--no-agent").into_iter().map(|a| Op::Agent(a.to_string(), false)));
+    if let Some(v) = args.value("--agent-logs") {
+        ops.push(Op::AgentLogs(match v {
+            "on" | "yes" | "true" => true,
+            "off" | "no" | "false" => false,
+            v => return Err(format!("--agent-logs is on or off, not {v:?}")),
+        }));
+    }
+    ops.extend(args.all("--optional").into_iter().map(|i| Op::Optional(i.to_string(), true)));
+    ops.extend(args.all("--required").into_iter().map(|i| Op::Optional(i.to_string(), false)));
+    if let Some(b) = args.value("--browsers") {
+        ops.push(Op::Browsers(if b.trim() == "none" { vec![] } else { b.split_whitespace().map(str::to_string).collect() }));
+    }
+    Ok(ops)
+}
+
+/// `holon settings`.
+pub(crate) fn run(args: &[String]) -> i32 {
+    const WHO: &str = "holon settings";
+    let usage = format!("{USAGE}\n{SIGN_IN}");
+    let args = match cmdline::parse(WHO, &usage, args, &["--limit", "--agent", "--no-agent", "--agent-logs", "--optional", "--required", "--browsers", "--why"], &["--approve", "--json"]) {
+        Ok(a) => a,
+        Err(code) => return code,
+    };
+    let Some(slug) = args.word(0) else {
+        eprintln!("{usage}");
+        return 2;
+    };
+    let ops = match ops_of(&args) {
+        Ok(o) => o,
+        Err(why) => {
+            eprintln!("{WHO}: {why}");
+            return 2;
+        }
+    };
+    let target = match local::target(args.server()) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{WHO}: {e}");
+            return 1;
+        }
+    };
+    let server = target.server.clone();
+    let api = Person(target);
+    if ops.is_empty() {
+        let entry = match entry(&api, slug) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("{WHO}: {e}");
+                return 1;
+            }
+        };
+        if args.flag("--json") {
+            let s = Settings::of(&entry);
+            cmdline::print_json(&json!({ "slug": slug, "requirements": s.requirements, "browsers": s.browsers }));
+        } else {
+            shown(slug, &server, &entry).iter().for_each(|l| println!("{l}"));
+        }
+        return 0;
+    }
+    let outcome = match change(&api, slug, &ops, args.flag("--approve"), args.value("--why")) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{WHO}: {e}");
+            return 1;
+        }
+    };
+    if args.flag("--json") {
+        let (what, lines, needs, proposal) = match &outcome {
+            Outcome::Same => ("same", &vec![], &vec![], None),
+            Outcome::Changed { lines, approved } => ("changed", lines, approved, None),
+            Outcome::NeedsApproval { lines, needs } => ("needs_approval", lines, needs, None),
+            Outcome::Proposed { lines, needs, proposal } => ("proposed", lines, needs, Some(proposal)),
+        };
+        cmdline::print_json(&json!({ "outcome": what, "changes": lines, "needs": needs, "proposal": proposal }));
+    } else {
+        let lines = said(slug, &server, &outcome);
+        if matches!(outcome, Outcome::NeedsApproval { .. }) {
+            lines.iter().for_each(|l| eprintln!("{l}"));
+        } else {
+            lines.iter().for_each(|l| println!("{l}"));
+        }
+    }
+    i32::from(matches!(outcome, Outcome::NeedsApproval { .. }))
+}
+
+/// The agents' `settings` tool (mcp.rs): `slug`'s settings, or, with changes asked, the change,
+/// which an agent proposes for a person.
+pub(crate) fn tool(api: &dyn Api, args: &Value) -> Result<String, String> {
+    let slug = args.get("slug").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or("`slug` is missing")?;
+    let mut ops = vec![];
+    for (name, n) in args.get("limits").and_then(Value::as_object).into_iter().flatten() {
+        ops.push(Op::Limit(name.clone(), match n {
+            Value::Null => None,
+            n => Some(n.as_u64().ok_or_else(|| format!("limits.{name}: a whole number, or null for the host's default"))?),
+        }));
+    }
+    for (action, on) in args.get("agents").and_then(Value::as_object).into_iter().flatten() {
+        ops.push(Op::Agent(action.clone(), on.as_bool().ok_or_else(|| format!("agents.{action}: true or false"))?));
+    }
+    if let Some(on) = args.get("agent_logs") {
+        ops.push(Op::AgentLogs(on.as_bool().ok_or("agent_logs: true or false")?));
+    }
+    for (item, on) in args.get("optional").and_then(Value::as_object).into_iter().flatten() {
+        ops.push(Op::Optional(item.clone(), on.as_bool().ok_or_else(|| format!("optional.{item}: true or false"))?));
+    }
+    if let Some(b) = args.get("browsers") {
+        ops.push(Op::Browsers(b.as_array().ok_or("browsers: a list of origins")?.iter().filter_map(Value::as_str).map(str::to_string).collect()));
+    }
+    let server = api.server();
+    if ops.is_empty() {
+        return Ok(shown(slug, &server, &entry(api, slug)?).join("\n"));
+    }
+    let why = args.get("why").and_then(Value::as_str);
+    Ok(said(slug, &server, &change(api, slug, &ops, false, why)?).join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(r: Value, b: &[&str]) -> Settings {
+        Settings { requirements: r.as_object().cloned().unwrap(), browsers: b.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn each_change_is_made_and_said_and_the_rest_kept() {
+        let was = settings(json!({ "limits": { "run_budget_ms": 2000 }, "agents": ["reset"], "plain_http": ["10.0.0.5"] }), &[]);
+        let table: Vec<(Op, &str)> = vec![
+            (Op::Limit("run_budget_ms".into(), Some(3000)), "run_budget_ms: 2000 → 3000"),
+            (Op::Limit("run_budget_ms".into(), None), "run_budget_ms: 2000 → the host's default"),
+            (Op::Limit("keep_runs".into(), Some(500)), "keep_runs: the host's default → 500"),
+            (Op::Agent("pay".into(), true), "agents may run pay"),
+            (Op::Agent("reset".into(), false), "agents may no longer run reset"),
+            (Op::AgentLogs(true), "agents may read its log lines"),
+            (Op::Optional("SecretRead(\"k\")".into(), true), "it can run without this: "),
+            (Op::Browsers(vec!["*".into()]), "web pages it answers: none → any site"),
+        ];
+        for (op, line) in table {
+            let now = was.with(std::slice::from_ref(&op)).unwrap();
+            let said = changes(&was, &now);
+            assert_eq!(said.len(), 1, "{op:?}: {said:?}");
+            assert!(said[0].starts_with(line), "{op:?}: {said:?}");
+            // What the code needs is never touched by a change here.
+            assert_eq!(now.requirements["plain_http"], json!(["10.0.0.5"]), "{op:?}");
+            // Undone, it says nothing changed.
+            let back = Settings { requirements: was.requirements.clone(), browsers: was.browsers.clone() };
+            assert!(changes(&back, &was).is_empty());
+        }
+        assert!(was.with(&[Op::Limit("nonsense".into(), Some(1))]).unwrap_err().contains("no limit"));
+        // Asking what it has changes nothing.
+        assert!(changes(&was, &was.with(&[Op::Agent("reset".into(), true), Op::Limit("run_budget_ms".into(), Some(2000))]).unwrap()).is_empty());
+    }
+}

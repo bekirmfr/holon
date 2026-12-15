@@ -361,6 +361,8 @@ pub(crate) enum Then {
     ApprovePicked,
     /// A flow's settings changed (`…/settings`, or `…/grant` for keep running), and what to say.
     Settings { slug: String, grant: bool, body: Value, said: String },
+    /// A deployment's settings changed by these, what they ask approved (settingscmd.rs).
+    SettingsOps { slug: String, ops: Vec<crate::settingscmd::Op> },
     /// A secret rolled back to a version, its dry run read.
     Rollback { slug: String, name: String, version: u64 },
 }
@@ -402,8 +404,10 @@ pub(crate) enum Ask {
     AccessDecline { id: u64, withdraw: bool },
     /// A note kept with a deploy: the deploy dialog it was typed from, back once it is.
     DeployNote(Box<Modal>),
-    /// A limit of a flow, lowered: to what, typed (it holds `now`).
+    /// A limit of a flow, changed: to what, typed (it holds `now`).
     Lower { slug: String, name: String, now: u64 },
+    /// The web pages a flow answers: which, typed.
+    Browsers { slug: String },
     /// A flow removed, its name typed; its keys forgotten too, when asked.
     Remove { slug: String, forget: bool },
     /// A secret rolled back: to which version, typed.
@@ -2387,6 +2391,7 @@ impl App {
             }
             Then::ApprovePicked => self.approve_picked_now(),
             Then::Settings { slug, grant, body, said } => self.change_settings(slug, grant, body, said),
+            Then::SettingsOps { slug, ops } => self.settings_ops(slug, ops, true),
             Then::Rollback { slug, name, version } => self.rollback(slug, name, version),
         }
     }

@@ -2869,9 +2869,20 @@ fn pick_setting(app: &mut App, pick: impl Fn(&super::settings::Setting) -> bool)
     app.flow_load();
 }
 
-/// A flow's Settings, as the web console's: a limit lowered at once and a higher one refused
-/// (a new version raises it); keep running turned on; agents' proposals turned off; the flow stopped, then run again from a session's state; a secret rolled
-/// back after its dry run; and the flow removed, its name typed.
+/// A settings change asked (settingscmd.rs): approved where it asks for approval, then said.
+fn approve_settings(app: &mut App) {
+    if let Some(Modal::Confirm { title, .. }) = &app.modal {
+        assert!(title.starts_with("Approve and change"), "{title}");
+        press(app, KeyCode::Enter);
+    }
+    assert!(note(app).starts_with("changed bump's settings"), "{}", note(app));
+}
+
+/// A flow's Settings, as the web console's: a limit lowered at once, and raised again as a change
+/// of its deployment's settings, the lowering lifted; agents let run its action, and read its log
+/// lines; the pages it answers; keep running turned on; agents' proposals turned off; the flow
+/// stopped, then run again from a session's state; a secret rolled back after its dry run; and the
+/// flow removed, its name typed.
 #[test]
 fn a_flows_settings_lower_its_limits_turn_its_switches_and_remove_it() {
     use super::flow::{access_rows, Access};
@@ -2892,7 +2903,30 @@ fn a_flows_settings_lower_its_limits_turn_its_switches_and_remove_it() {
     pick_setting(&mut app, |s| matches!(s, Setting::Limit { name, .. } if name == "keep_runs"));
     press(&mut app, KeyCode::Enter);
     typed(&mut app, "50\n");
-    assert!(note(&app).contains("raising it takes a new version"), "{}", note(&app));
+    approve_settings(&mut app);
+    let d = app.detail.as_ref().unwrap();
+    assert!(super::settings::settings_rows(d).iter().any(|s| matches!(s, Setting::Limit { name, now: 50, lowered: None, .. } if name == "keep_runs")), "{:?}", super::settings::settings_rows(d));
+
+    // Agents may run its action, and read its log lines: each a change of its settings, approved.
+    pick_setting(&mut app, |s| matches!(s, Setting::AgentRuns { action, on: false } if action == "bump"));
+    press(&mut app, KeyCode::Enter);
+    approve_settings(&mut app);
+    pick_setting(&mut app, |s| matches!(s, Setting::AgentLogs(false)));
+    press(&mut app, KeyCode::Enter);
+    approve_settings(&mut app);
+    let entry = app.client.as_ref().unwrap().deployment("bump").unwrap();
+    assert_eq!((entry["requirements"]["agents"].clone(), entry["requirements"]["agent_logs"].clone()), (serde_json::json!(["bump"]), serde_json::json!(true)), "{entry}");
+    assert!(app.detail.as_ref().unwrap().grant["grant"]["items"].as_array().unwrap().iter().any(|i| i == "AgentRuns(\"bump\")"), "{}", app.detail.as_ref().unwrap().grant);
+
+    // The pages it answers, typed over what it answers now.
+    pick_setting(&mut app, |s| matches!(s, Setting::Browsers(b) if b.is_empty()));
+    press(&mut app, KeyCode::Enter);
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "https://shop.example\n");
+    approve_settings(&mut app);
+    assert_eq!(app.client.as_ref().unwrap().deployment("bump").unwrap()["browsers"], serde_json::json!(["https://shop.example"]));
 
     // Keep running, on.
     pick_setting(&mut app, |s| matches!(s, Setting::KeepRunning(false)));
@@ -2991,7 +3025,14 @@ fn live_settings() {
     pick_setting(&mut app, |s| matches!(s, Setting::Limit { name, .. } if name == "keep_runs"));
     press(&mut app, KeyCode::Enter);
     typed(&mut app, "50\n");
-    assert!(note(&app).contains("raising it takes a new version"), "{}", note(&app));
+    keep("keep_runs raised, asked", &mut app);
+    approve_settings(&mut app);
+    keep("keep_runs raised", &mut app);
+    pick_setting(&mut app, |s| matches!(s, Setting::AgentRuns { action, on: false } if action == "bump"));
+    press(&mut app, KeyCode::Enter);
+    keep("agents may run bump, asked", &mut app);
+    approve_settings(&mut app);
+    keep("agents may run bump", &mut app);
 
     pick_setting(&mut app, |s| matches!(s, Setting::KeepRunning(false)));
     press(&mut app, KeyCode::Enter);

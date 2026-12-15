@@ -379,6 +379,25 @@ pub(crate) fn tool_list() -> Value {
                 "required": ["slug"]
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
+        },
+        {
+            "name": "settings",
+            "title": "A deployment's settings, or propose a change to them",
+            "description": "A deployment's settings: its limits, which of its actions agents may run, whether agents may read its log lines, what it can run without, and the web pages it answers. They are the deployment's, not the flow's text's: every deploy keeps them, so a new version never changes them. With a change, it is proposed for a person, on the version it runs (no new version), with your why; the answer says what would change and where they approve it. What its code needs (plain HTTP to a host written `http://`, private addresses) follows from its code, not from here.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": slug,
+                    "limits": { "type": "object", "additionalProperties": { "type": ["integer", "null"], "minimum": 0 }, "description": "limits to set, by name (run_budget_ms, keep_runs, max_requests…): a number, or null for the host's default" },
+                    "agents": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "its actions, by name: true lets agents run it, false no longer" },
+                    "agent_logs": { "type": "boolean", "description": "whether agents may read its log lines" },
+                    "optional": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "items it asks for, named as the grant lists them (SecretRead(\"k\")): true it can run without it, false it requires it" },
+                    "browsers": { "type": "array", "items": { "type": "string" }, "description": "the web pages it answers, all of them: origins, or \"*\" for any site; [] for none" },
+                    "why": { "type": "string", "description": "what the change is for, in one line, for the person who reviews it" }
+                },
+                "required": ["slug"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
         }
     ])
 }
@@ -465,6 +484,7 @@ pub(crate) fn call_tool(name: &str, args: &Value, connect: &Connect, ctx: &Ctx) 
             }
         }
         "restore" => restore(&*connect()?, args),
+        "settings" => crate::settingscmd::tool(&*connect()?, args),
         other => Err(format!("there is no tool \"{other}\"")),
     }
 }
@@ -1881,6 +1901,46 @@ mod tests {
         assert_eq!(person.send("POST", "/deployments/agent-slugs/stop", None).unwrap().0, 200);
     }
 
+    /// **Guards:** a deployment's settings are its own (docs/L4s/one-deploy-plan.md, settingscmd.rs):
+    /// an agent reads them, and a change it asks is a proposal, nothing changed; a person who sets
+    /// the same makes it, approving what it asks, and the proposal with it.
+    #[test]
+    fn an_agent_proposes_a_settings_change_and_a_person_makes_it() {
+        use crate::settingscmd::{change, Op, Outcome};
+        let mut state = test_state();
+        let p = with_people(&mut state);
+        let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
+        let text = "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"knob\")\n\nexport const reset = action((input) => {\n  state.n = 0\n  return 0\n})\n";
+        let plan = agent::plan(text).unwrap();
+        for unit in &plan.units {
+            json_of(&person, "POST", "/unit", Some(Body::Bytes(unit.clone()))).unwrap();
+        }
+        let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "knob", "unit": plan.unit })))).unwrap();
+        json_of(&person, "POST", "/deploy", Some(Body::Json(json!({ "slug": "knob", "unit": plan.unit, "acknowledge": preview["needs_approval"], "document": plan.document })))).unwrap();
+
+        let shown = tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap();
+        assert!(shown.contains("agents may run: none of its actions") && shown.contains("limits: the host's defaults"), "{shown}");
+        let asked = tool_as(&agent, "settings", json!({ "slug": "knob", "agents": { "reset": true }, "limits": { "run_budget_ms": 3000 }, "why": "so on-call can reset it" })).unwrap();
+        assert!(asked.starts_with("proposed a change to \"knob\"'s settings"), "{asked}");
+        assert!(asked.contains("agents may run reset") && asked.contains("run_budget_ms: the host's default → 3000"), "{asked}");
+        // Nothing changed yet; and a limit it doesn't know is said, not sent.
+        assert!(tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap().contains("none of its actions"));
+        assert!(tool_as(&agent, "settings", json!({ "slug": "knob", "limits": { "nonsense": 1 } })).unwrap_err().contains("no limit"));
+        let waiting = state.proposals.all().into_iter().find(|p| p.slug == "knob").expect("its proposal");
+        assert_eq!((waiting.state, waiting.why.as_str()), (crate::proposals::Decision::Waiting, "so on-call can reset it"));
+
+        // The person sets the same: asked first, then made, the proposal approved with it.
+        let ops = [Op::Agent("reset".into(), true), Op::Limit("run_budget_ms".into(), Some(3000))];
+        let first = change(&person, "knob", &ops, false, None).unwrap();
+        assert!(matches!(&first, Outcome::NeedsApproval { needs, .. } if needs.iter().any(|n| n == "AgentRuns(\"reset\")")), "{first:?}");
+        let made = change(&person, "knob", &ops, true, None).unwrap();
+        assert!(matches!(&made, Outcome::Changed { approved, .. } if !approved.is_empty()), "{made:?}");
+        let shown = tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap();
+        assert!(shown.contains("agents may run: reset") && shown.contains("run_budget_ms 3000"), "{shown}");
+        assert_eq!(state.proposals.all().into_iter().find(|p| p.slug == "knob").unwrap().state, crate::proposals::Decision::Approved);
+        assert!(matches!(change(&person, "knob", &ops, true, None).unwrap(), Outcome::Same));
+    }
+
     /// An agent reads a deployment's history, and sees what going back would change: the code's
     /// text beside today's, the prices put back. It restores nothing: a person does.
     #[test]
@@ -2665,7 +2725,7 @@ mod tests {
         assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(answers[0]["result"]["serverInfo"]["name"], "holon");
         let names: Vec<&str> = answers[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["reference", "check", "save", "deploy", "replay", "call", "run", "whoami", "deployments", "flows", "runs", "decide", "logs", "state", "explain", "history", "restore"]);
+        assert_eq!(names, ["reference", "check", "save", "deploy", "replay", "call", "run", "whoami", "deployments", "flows", "runs", "decide", "logs", "state", "explain", "history", "restore", "settings"]);
         assert_eq!(answers[2]["result"]["isError"], false);
         assert!(answers[2]["result"]["content"][0]["text"].as_str().unwrap().starts_with("concat("));
         assert_eq!(answers[3]["result"]["isError"], true, "a mistake is a tool's failure, said: {}", answers[3]);

@@ -122,6 +122,7 @@ fn tool_calls() -> Vec<(&'static str, Value)> {
         ("explain", json!({ "slug": "steps" })),
         ("history", json!({ "slug": "steps" })),
         ("restore", json!({ "slug": "steps", "run": 1 })),
+        ("settings", json!({ "slug": "steps" })),
     ]
 }
 
