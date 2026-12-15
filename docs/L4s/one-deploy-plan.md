@@ -308,9 +308,16 @@ Part 1:
    proposal), and the terminal's Settings page (a higher limit, the actions agents may run, their
    reading its log lines, its web pages; what it asks is confirmed, then approved) all go through
    it. The terminal's first-deploy dialog still starts from what the text says.
-9. A sample flow that calls a service on this machine over `http://`, recommends a run budget with
+9. Lowering never pauses (§3.2, the owner, 2026-11-19): a granted limit covers any lower value of
+   it, so `lower` (and a settings change to a lower value) takes nothing back; the floor check's
+   first case, refused only below a floor, once floors exist. Next, before the deployment block.
+   *As built:* `change_grant`'s `lower` no longer takes the item back, and `needs_approval`
+   counts a limit at or below a granted value of it as covered, as one at or below the host's
+   default is; the lowering a person made stays across redeploys, lifted by a settings change
+   that sets that limit (step 7).
+10. A sample flow that calls a service on this machine over `http://`, recommends a run budget with
    its reason, and lets agents run one action once set up; run live; e2e.
-10. The manual: deploying.md, cli.md, permissions.md; the replay's report of what runs used.
+11. The manual: deploying.md, cli.md, permissions.md; the replay's report of what runs used.
 
 Part 2, after part 1 is on main:
 

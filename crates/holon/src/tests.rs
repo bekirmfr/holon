@@ -2532,7 +2532,7 @@ fn settings_lower_in_place_and_a_raise_takes_a_new_version() {
     let raised = settings(serde_json::json!({ "lower": { "keep_runs": 4 }, "agents_propose": true }));
     assert_eq!(raised.status_code, 400);
     let said = body_json(raised)["error"].as_str().unwrap_or_default().to_string();
-    assert!(said.contains("keep_runs is 2") && said.contains("a new version, which a person approves"), "{said}");
+    assert!(said.contains("keep_runs is 2") && said.contains("a change of its settings (holon settings), which a person approves"), "{said}");
     assert_eq!(grant()["lowered"]["keep_runs"], 2);
     assert!(state.deployments.lock().unwrap()["w"].agents_propose_off, "nothing in the change applied");
 
@@ -2946,8 +2946,9 @@ fn a_revocation_can_keep_the_deployment_running_with_the_revoked_calls_failing()
     assert_eq!(view["status"], "paused");
 }
 
-/// Lowering a limit applies to the next run, and needs nobody's approval; raising one takes a
-/// deploy. Lowering a limit the flow asked for below what it asked takes that item back.
+/// Lowering a limit applies to the next run, and needs nobody's approval; raising one is a change
+/// of its settings. Lowering never pauses (docs/L4s/one-deploy-plan.md §3.2): below what it asked
+/// for, that item stays granted, a granted limit covering any lower value of it, and it runs on.
 #[test]
 fn a_limit_can_be_lowered_without_a_redeploy_but_not_raised() {
     let state = test_state();
@@ -2968,20 +2969,23 @@ fn a_limit_can_be_lowered_without_a_redeploy_but_not_raised() {
     assert_eq!(change_grant(&state, "w", serde_json::json!({ "lower": { "max_requests": 6 } })).status_code, 400, "raising");
     assert_eq!(change_grant(&state, "w", serde_json::json!({ "lower": { "max_request": 1 } })).status_code, 400, "unknown");
 
-    // Below what it asked for: that item is no longer granted, so it pauses.
+    // Below what it asked for: it keeps running, held to the lower one, what it asked for granted.
     let view = body_json(change_grant(&state, "w", serde_json::json!({ "lower": { "request_timeout_ms": 20000 } })));
-    assert_eq!(view["status"], "paused");
+    assert_eq!((view["status"].as_str(), view["attention"].as_str()), (Some("running"), None), "{view}");
+    assert!(view["grant"]["items"].as_array().unwrap().contains(&serde_json::json!("Limit(request_timeout_ms=60000)")), "{view}");
+    assert!(view["grant"]["revoked"].as_array().is_none_or(|r| r.is_empty()), "{view}");
     assert_eq!(limits(&state).request_timeout, Duration::from_secs(20));
-    let view = body_json(change_grant(&state, "w", serde_json::json!({ "grant": ["Limit(request_timeout_ms=60000)"] })));
-    assert_eq!(view["status"], "running");
-    assert_eq!(limits(&state).request_timeout, Duration::from_secs(60));
-    assert_eq!(limits(&state).max_requests, 5, "the other lowered limit stays");
 
-    // A redeploy doesn't undo what the host lowered.
+    // A redeploy doesn't undo what was lowered: what it asks for was granted already.
     let redeployed = deploy_json(&state, "w", writer, serde_json::json!({ "acknowledge": ack, "requirements": requirements }));
     assert_eq!(redeployed.status_code, 200);
     assert_eq!(limits(&state).max_requests, 5, "still lowered after a redeploy");
-    assert_eq!(limits(&state).request_timeout, Duration::from_secs(60), "what the deploy asked anew is granted");
+    assert_eq!(limits(&state).request_timeout, Duration::from_secs(20), "still lowered after a redeploy");
+
+    // A lower value of a granted limit asks no one: a settings change to it needs no approval,
+    // and holds it there, the lowering no longer needed.
+    let preview = body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": "w", "unit": to_hex(&writer), "requirements": { "limits": { "request_timeout_ms": 40000 } } })).unwrap())));
+    assert_eq!(preview["needs_approval"].as_array().unwrap().iter().filter(|i| i.as_str().unwrap().starts_with("Limit(")).count(), 0, "{preview}");
 
     // Nor does one that acknowledges what it didn't need approving: only what the preview says
     // needs approval approves anything, whichever path sent the list (docs/L4s/one-deploy-plan.md D4).

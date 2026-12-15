@@ -475,7 +475,9 @@ can narrow it:
 - **grant back** restores a revoked item. A call of another flow's action comes back only from
   someone who may run that action, as its deploy would (a call runs it under that flow's grant,
   with what this flow sends).
-- a limit can be **lowered**. Raising one needs a new deploy, and approval.
+- a limit can be **lowered**, at once and asking no one; the deployment keeps running, whatever
+  it was raised to before. Raising one is a change of its settings, which a person approves
+  (`holon settings`, or the flow's Limits).
 
 Each change goes on the deployment's [timeline](#the-timeline), with who made it, and each run
 records the grant it ran under.

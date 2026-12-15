@@ -168,8 +168,8 @@ fn a_settings_change_is_asked_as_a_deploy_asks_it() {
     // A limit set anew in its settings, by a person who approves its deploys, is no longer held to
     // what it was lowered to: the change says what it is now (a raise past a lowering, from the
     // browser's Limits or the terminal's Settings).
-    // Lowered below what it asked for, the item it was granted is taken back and it needs
-    // attention; set anew, it no longer does.
+    // Lowered below what it asked for, it keeps running, that item still granted (lowering never
+    // pauses); set anew, the lowering is lifted.
     let state = test_state();
     deployed(&state, staged(&state, 1), json!({}));
     let set = |state: &AppState, n: u64| {
@@ -180,7 +180,12 @@ fn a_settings_change_is_asked_as_a_deploy_asks_it() {
     };
     set(&state, 50);
     assert_eq!(change(&state, json!({ "lower": { "max_requests": 5 } })).0, 200);
-    assert!(state.deployments.lock().unwrap()["kept-settings"].attention.is_some(), "lowered below what it asked for");
+    {
+        let deployments = state.deployments.lock().unwrap();
+        let d = &deployments["kept-settings"];
+        assert_eq!((d.attention.as_deref(), d.life.status), (None, Status::Running), "lowered below what it asked for");
+        assert!(d.grant.items.contains("Limit(max_requests=50)"), "{:?}", d.grant.items);
+    }
     set(&state, 80);
     {
         let deployments = state.deployments.lock().unwrap();
