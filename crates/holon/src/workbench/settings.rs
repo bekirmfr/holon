@@ -6,9 +6,11 @@
 //! whether they may read its log lines, the web pages it answers, its waiting runs, its sessions (a
 //! stopped flow runs again from one), and removing it, its keys forgotten too.
 
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{json, Value};
 
 use super::app::{App, Ask, Modal, Then, Tone};
+use super::review::Review;
 use super::client::Detail;
 use super::flow::Row;
 use crate::mcp::seg;
@@ -379,11 +381,14 @@ impl App {
         match settingscmd::change(c.api.as_ref(), &slug, &ops, approve, None) {
             Ok(Outcome::Same) => self.tell("the same: nothing changed"),
             Ok(Outcome::NeedsApproval { lines, needs }) => {
-                let mut said: Vec<String> = lines.iter().map(|l| format!("• {l}")).collect();
-                said.push("It asks you to approve:".into());
-                said.extend(needs.iter().map(|n| format!("• {}", holon_author::agent::describe_sending(n, &Default::default()))));
-                said.push("It holds from its next run, on the version it runs.".into());
-                self.modal = Some(Modal::Confirm { title: format!("Approve and change {slug}'s settings?"), lines: said, then: Then::SettingsOps { slug, ops } });
+                let mut review = Review::default();
+                review.top.extend(lines.iter().map(|l| (Tone::Plain, format!("• {l}"))));
+                let k = needs.len();
+                review.top.push((Tone::Warn, format!("It needs {k} permission{} today's grant doesn't cover, marked +: approving grants {}, as you.", if k == 1 { "" } else { "s" }, if k == 1 { "it" } else { "them" })));
+                review.top.extend(needs.iter().map(|n| (Tone::Warn, format!("+ {}", holon_author::agent::describe_sending(n, &Default::default())))));
+                review.foot.push((Tone::Dim, "It holds from its next run, on the version it runs.".into()));
+                review.asks = needs.clone();
+                self.modal = Some(Modal::Settings { slug, ops, review, needs });
             }
             Ok(outcome @ (Outcome::Changed { .. } | Outcome::Proposed { .. })) => {
                 let said = settingscmd::said(&slug, &server, &outcome);
@@ -395,6 +400,27 @@ impl App {
                 self.say(line);
             }
             Err(e) => self.fail(e),
+        }
+    }
+
+    /// A key on a settings change's review: enter approves it once its new permissions are marked
+    /// read (`Review::unread`, the one rule a deploy's and a restore's approval go by).
+    pub(crate) fn settings_key(&mut self, k: KeyEvent) {
+        let Some(Modal::Settings { review, needs, .. }) = self.modal.as_mut() else { return };
+        match k.code {
+            _ if review.key(k) => {}
+            KeyCode::Esc | KeyCode::Char('x') | KeyCode::Char('n') => {
+                self.modal = None;
+                self.tell("nothing changed");
+            }
+            KeyCode::Enter | KeyCode::Char('y') => match review.unread(needs) {
+                Some(why) => self.fail(why),
+                None => {
+                    let Some(Modal::Settings { slug, ops, .. }) = self.modal.take() else { return };
+                    self.settings_ops(slug, ops, true);
+                }
+            },
+            _ => {}
         }
     }
 

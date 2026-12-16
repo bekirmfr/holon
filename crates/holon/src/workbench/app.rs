@@ -333,6 +333,9 @@ pub(crate) enum Modal {
     Restore { slug: String, point: Point, sel: usize },
     /// What a restore would do, as its dry run answers: confirming it restores.
     DryRun { slug: String, point: Point, code: bool, state: bool, review: Review, needs: Vec<String>, refused: bool },
+    /// A settings change that grants new permissions, as its preview says it: approving it, once
+    /// they are marked read (t, as a deploy's and a restore's), changes them.
+    Settings { slug: String, ops: Vec<crate::settingscmd::Op>, review: Review, needs: Vec<String> },
     /// Sending a deployment a request, running an action, firing a clock.
     Call(CallForm),
     /// A line typed in: a secret's value (shown as dots), a session's number; `at` is where
@@ -362,7 +365,6 @@ pub(crate) enum Then {
     /// A flow's settings changed (`…/settings`, or `…/grant` for keep running), and what to say.
     Settings { slug: String, grant: bool, body: Value, said: String },
     /// A deployment's settings changed by these, what they ask approved (settingscmd.rs).
-    SettingsOps { slug: String, ops: Vec<crate::settingscmd::Op> },
     /// A secret rolled back to a version, its dry run read.
     Rollback { slug: String, name: String, version: u64 },
 }
@@ -2349,6 +2351,7 @@ impl App {
             Modal::Restore { .. } => self.restore_key(k),
             Modal::SecretSource(_) => self.secret_source_key(k),
             Modal::DryRun { .. } => self.dry_run_key(k),
+            Modal::Settings { .. } => self.settings_key(k),
             Modal::Call(_) => self.call_key(k),
             Modal::Input { value, at, then, .. } => match k.code {
                 // A deploy's note not typed: back to the deploy, as it was.
@@ -2391,7 +2394,6 @@ impl App {
             }
             Then::ApprovePicked => self.approve_picked_now(),
             Then::Settings { slug, grant, body, said } => self.change_settings(slug, grant, body, said),
-            Then::SettingsOps { slug, ops } => self.settings_ops(slug, ops, true),
             Then::Rollback { slug, name, version } => self.rollback(slug, name, version),
         }
     }
@@ -2509,7 +2511,7 @@ impl App {
             Click::Scroll(_) => {}
             // Dialogs that ask something keep it until answered; the others close.
             Click::Outside => {
-                if !matches!(self.modal, Some(Modal::Approve { .. } | Modal::DryRun { .. } | Modal::Input { .. } | Modal::Confirm { .. } | Modal::Call(_))) {
+                if !matches!(self.modal, Some(Modal::Approve { .. } | Modal::DryRun { .. } | Modal::Settings { .. } | Modal::Input { .. } | Modal::Confirm { .. } | Modal::Call(_))) {
                     self.modal = None;
                 }
             }
@@ -2592,7 +2594,7 @@ impl App {
             List::Graph | List::GraphPane => self.tab_graph_pick(list, i, again),
             List::Admin | List::AdminPane => self.admin_pick(list, i, again),
             List::Review => {
-                if let Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. }) = self.modal.as_mut() {
+                if let Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. } | Modal::Settings { review, .. }) = self.modal.as_mut() {
                     review.click(i);
                 } else if let Some(Approval { what: Pending::Deploy(s), keys, .. }) = self.approval.as_mut() {
                     *keys = true;
@@ -2637,7 +2639,7 @@ impl App {
             List::Graph | List::GraphPane => self.tab_graph_scroll(list, by),
             List::Admin | List::AdminPane => self.admin_scroll(list, by),
             _ => {
-                if let Some(Modal::Lines { scroll, .. } | Modal::Help { scroll } | Modal::Approve { review: Review { scroll, .. }, .. } | Modal::DryRun { review: Review { scroll, .. }, .. }) = self.modal.as_mut() {
+                if let Some(Modal::Lines { scroll, .. } | Modal::Help { scroll } | Modal::Approve { review: Review { scroll, .. }, .. } | Modal::DryRun { review: Review { scroll, .. }, .. } | Modal::Settings { review: Review { scroll, .. }, .. }) = self.modal.as_mut() {
                     *scroll = (*scroll as isize + by).max(0) as usize;
                 } else if let (None, Some(Approval { what: Pending::Deploy(s), .. })) = (&self.modal, self.approval.as_mut()) {
                     s.review.scroll = (s.review.scroll as isize + by).max(0) as usize;

@@ -2560,7 +2560,7 @@ export const close = action(async (books) => {
 
 /// R121: approving new permissions takes a mark first (t), one rule over every way the editor
 /// approves, as the web's tick: a deploy from a tab, a proposal picked on the Approvals page, a
-/// restore's dry run. Each says why it waits while unmarked, and goes through once marked. The mark
+/// restore's dry run, a change of a deployment's settings. Each says why it waits while unmarked, and goes through once marked. The mark
 /// approves only the list it was made for: read afresh (the dialog opened again, another proposal
 /// picked and back) it is gone, and a list grown under it is refused, so a mark made for three
 /// permissions never approves four. Asking nothing new, each goes at once, no mark asked. Each
@@ -2645,12 +2645,30 @@ fn approving_new_permissions_takes_a_mark_first_however_it_is_approved() {
     }, restored);
     go_back_to_the_first_run(&mut app);
     goes_at_once("a restore", &mut app, KeyCode::Char('y'), restored);
+
+    // A settings change: letting agents run bump asks for it; read afresh (esc, asked again), the
+    // mark is gone. A change asking nothing new is changed at once, with no dialog (the Settings
+    // test's lowered limit).
+    let let_agents = |app: &mut App| {
+        app.refresh();
+        app.open_flow("bump");
+        app.flow_section(Section::Settings);
+        pick_setting(app, |s| matches!(s, super::settings::Setting::AgentRuns { action, on: false } if action == "bump"));
+        press(app, KeyCode::Enter);
+        assert!(matches!(app.modal, Some(Modal::Settings { .. })), "{}", note(app));
+    };
+    let changed = |app: &App| app.note.as_ref().is_some_and(|n| !n.error && n.text.starts_with("changed bump's settings"));
+    let_agents(&mut app);
+    takes_a_mark("a settings change", &mut app, KeyCode::Enter, |app| {
+        press(app, KeyCode::Esc);
+        let_agents(app);
+    }, changed);
 }
 
 /// The review of what `app` approves now: a dialog's, else the Approvals page's pick's.
 fn review_of(app: &App) -> Option<&super::review::Review> {
     match (&app.modal, &app.approval) {
-        (Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. }), _) => Some(review),
+        (Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. } | Modal::Settings { review, .. }), _) => Some(review),
         (None, Some(super::app::Approval { what: super::app::Pending::Deploy(s), .. })) => Some(&s.review),
         _ => None,
     }
@@ -2660,7 +2678,7 @@ fn review_of(app: &App) -> Option<&super::review::Review> {
 fn approving(app: &mut App) -> Option<&mut Vec<String>> {
     match (&mut app.modal, &mut app.approval) {
         (Some(Modal::Approve { staged, .. }), _) => Some(&mut staged.needs),
-        (Some(Modal::DryRun { needs, .. }), _) => Some(needs),
+        (Some(Modal::DryRun { needs, .. } | Modal::Settings { needs, .. }), _) => Some(needs),
         (None, Some(super::app::Approval { what: super::app::Pending::Deploy(s), .. })) => Some(&mut s.staged.needs),
         _ => None,
     }
@@ -2869,10 +2887,11 @@ fn pick_setting(app: &mut App, pick: impl Fn(&super::settings::Setting) -> bool)
     app.flow_load();
 }
 
-/// A settings change asked (settingscmd.rs): approved where it asks for approval, then said.
+/// A settings change asked (settingscmd.rs): approved where it asks for approval, its new
+/// permissions marked read first (t), then said.
 fn approve_settings(app: &mut App) {
-    if let Some(Modal::Confirm { title, .. }) = &app.modal {
-        assert!(title.starts_with("Approve and change"), "{title}");
+    if matches!(app.modal, Some(Modal::Settings { .. })) {
+        press(app, KeyCode::Char('t'));
         press(app, KeyCode::Enter);
     }
     assert!(note(app).starts_with("changed bump's settings"), "{}", note(app));

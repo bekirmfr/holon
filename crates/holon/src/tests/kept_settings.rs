@@ -109,6 +109,57 @@ fn a_deployments_settings_stay_when_a_deploy_doesnt_say_them() {
     }
 }
 
+/// F20: an agent's version, proposed saying nothing and approved by a person, keeps every setting
+/// too. Each row set by a person's deploy; then an agent deploys a new version, kept as a proposal
+/// (nothing changes while it waits); then ada deploys that version, as approving the proposal does,
+/// saying nothing; and each setting is still asked and granted, the proposal approved. Before step
+/// 1, a version an agent proposed listed what agents may run as taken away, and approving it took
+/// it (the headquarters app's owner ticked them again each time).
+#[test]
+fn a_deployments_settings_stay_when_an_agents_version_is_approved() {
+    use super::access_table::ask;
+    use crate::accounts::{Accounts, Kind};
+    for (what, set, holds) in rows() {
+        let mut state = test_state();
+        *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]
+allow_plain_http = true
+allow_private_addresses = true
+").unwrap());
+        // Staged and set before accounts, which a stage and a deploy then need a sign-in for.
+        let (one, two) = (staged(&state, 1), staged(&state, 2));
+        deployed(&state, one, set);
+        let book = Arc::new(Accounts::memory());
+        let (ada, _) = book.setup(&book.setup_code().unwrap(), "ada", "correct horse battery").unwrap();
+        book.add("scout", Kind::Agent, "agent", "ada", "ada").unwrap();
+        let scout = book.create_token("scout", "scout", "ada").unwrap().0;
+        state.access = crate::access::Access::new(Arc::clone(&book), vec![], vec![]);
+        let check = |when: &str| {
+            let (asked, items, browsers) = held(&state);
+            assert!(holds(&asked, &items, &browsers), "{what}, {when}: asked {asked:?}, granted {items:?}, browsers {browsers:?}");
+        };
+        let document = holon_author::agent::plan(&flow(2)).unwrap().document;
+        let send = |token: &str, path: &str, body: Value| {
+            let (code, said) = ask(&state, Some(token), "POST", path, serde_json::to_vec(&body).unwrap());
+            (code, serde_json::from_str::<Value>(&said).unwrap_or(Value::Null))
+        };
+        // A proposal keeps its text for the person who reviews it.
+        let version = json!({ "slug": "kept-settings", "unit": to_hex(&two), "document": document, "text": flow(2) });
+        let (code, proposed) = send(&scout, "/deploy", version.clone());
+        assert_eq!(code, 202, "{what}: the agent's version is a proposal: {proposed}");
+        let id = proposed["proposal"]["id"].as_u64().unwrap_or_else(|| panic!("{what}: {proposed}"));
+        check("while the agent's version waits");
+        let (code, preview) = send(&ada, "/deploy/preview", version.clone());
+        assert_eq!(code, 200, "{what}: {preview}");
+        let mut approve = version;
+        approve["acknowledge"] = preview["needs_approval"].clone();
+        let (code, said) = send(&ada, "/deploy", approve);
+        assert_eq!(code, 200, "{what}: ada approves it: {said}");
+        check("after the agent's version is approved");
+        let (_, listed) = ask(&state, Some(&ada), "GET", &format!("/proposals/{id}"), vec![]);
+        assert!(listed.contains("\"approved\""), "{what}: the proposal approved: {listed}");
+    }
+}
+
 /// `POST /deployments/kept-settings/settings` with `body`: its status and answer.
 fn change(state: &AppState, body: Value) -> (u16, Value) {
     let r = route(state, &req("POST", "/deployments/kept-settings/settings", serde_json::to_vec(&body).unwrap()));
