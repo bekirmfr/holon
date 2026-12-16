@@ -1,6 +1,7 @@
 //! The flow line's `deployment` block (docs/L4s/one-deploy-plan.md §3.2): what a flow (the class)
 //! says of its deployments (its instances). Each value is a default, a first deploy's starting
-//! value, with an optional floor (`min`, on a limit or the runs kept) and the author's reason.
+//! value, with an optional floor (`min`, on a limit or the runs kept) and the author's reason. The
+//! port is the exception: the unit's `port` param, taken from the text at every deploy.
 //!
 //! A limit is written in the text under a name that ends in its unit (`request_timeout_seconds:
 //! 45`); the server, `holon.toml`, grants and floors keep their own names and units
