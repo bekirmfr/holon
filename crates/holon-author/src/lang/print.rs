@@ -2151,6 +2151,18 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
     }
     let mut added: Vec<String> = unmatched(&read, &canvas).into_iter().map(|(_, n, ..)| n).collect();
     added.dedup();
+    // Its steps as the canvas has them: what differs is its settings, named.
+    if added.is_empty() {
+        let (a, b) = (serde_json::to_value(&doc.server).unwrap_or_default(), serde_json::to_value(&back.server).unwrap_or_default());
+        let keys: std::collections::BTreeSet<&String> = a.as_object().into_iter().chain(b.as_object()).flat_map(|o| o.keys()).collect();
+        let differ: Vec<&str> = keys.into_iter().filter(|k| a.get(k.as_str()) != b.get(k.as_str())).map(String::as_str).collect();
+        if !differ.is_empty() {
+            return format!(
+                "the text written for this canvas would read back with other settings than the flow's ({}): set them again in the flow's settings, or in its text",
+                differ.join(", ")
+            );
+        }
+    }
     format!(
         "the text written for this canvas would read back with steps it doesn't have ({}), and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it",
         added.join(", ")
@@ -6769,6 +6781,21 @@ mod tests {
     use crate::flow::flow_unit;
     use crate::lang::compile;
     use crate::{samples, to_hex};
+
+    /// A text that reads back with the canvas's steps but other settings is refused naming the
+    /// settings, not a rewire. If this fails, a setting that can't be written back is reported as
+    /// steps the canvas doesn't have.
+    #[test]
+    fn a_text_that_differs_only_in_settings_is_refused_naming_them() {
+        let l = compile("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080, taint: [\"pin\"] })\n\nroute.get(\"/\", () => \"ok\")\n").unwrap();
+        let mut back = l.doc.clone();
+        let s = back.server.as_mut().unwrap();
+        s.port = "8081".into();
+        s.taint = vec![];
+        let said = another_flow(&l.doc, &back, &BTreeMap::new());
+        assert!(said.contains("other settings than the flow's (port, taint)"), "{said}");
+        assert!(!said.contains("rewire"), "{said}");
+    }
 
     /// A host's import is named for its name, never its scheme or port: `http://localhost:8080`
     /// is `localhost`, as `meter.local:8080` is `meter`; an address is `host`.
