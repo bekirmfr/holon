@@ -2026,7 +2026,7 @@ mod tests {
         };
         deploy_with(json!([])).unwrap();
         let refused = tool_as(&agent, "run", json!({ "slug": "ticker", "action": "reset", "input": { "to": 3 } })).unwrap_err();
-        assert!(refused.contains("refused") && refused.contains("agents may not run"), "{refused}");
+        assert!(refused.contains("refused") && refused.contains("agents may not run") && refused.contains("holon settings ticker --agent reset"), "the refusal names the command that lets them: {refused}");
         let ran = tool_as(&person, "run", json!({ "slug": "ticker", "action": "reset", "input": { "to": 3 } })).unwrap();
         assert!(ran.starts_with("action reset → {\"set\":3,"), "a person runs it: {ran}");
 
@@ -2073,7 +2073,7 @@ mod tests {
         let read = tool_as(&person, "logs", json!({ "slug": "traced-payout" })).unwrap();
         assert!(read.contains("payout asked p-1 250") && read.contains("WARN") && read.contains("over the usual limit p-2"), "a person reads them: {read}");
         let refused = tool_as(&agent, "logs", json!({ "slug": "traced-payout" })).unwrap_err();
-        assert!(refused.contains("agents may not read") && refused.contains("agents may read its logs"), "{refused}");
+        assert!(refused.contains("agents may not read") && refused.contains("holon settings traced-payout --agent-logs on"), "the refusal names the command that lets them: {refused}");
 
         // Asked for, the preview has a person approve it; granted, the agent reads them, filtered as asked.
         let preview = deploy_with(true).unwrap();

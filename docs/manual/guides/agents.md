@@ -160,14 +160,16 @@ any role an admin binds it on one flow or through a group it is in
 own making included. `whoami` lists each, where it holds and what it allows, so the agent
 knows before it tries what it must ask you for.
 
-An agent runs a flow's [action](actions.md) only once you let it: in the deploy settings (the editor's **Settings**),
-**agents may run** lists the flow's actions, and each one you tick asks for `AgentRuns("name")`,
-which you approve at the next deploy. Until then, `run` answers that agents may not run it, and
+An agent runs a flow's [action](actions.md) only once you let it: in the deployment's settings (the editor's **Settings**),
+**agents may run** lists the flow's actions, and each one you tick, or `holon settings <slug> --agent name`, asks for
+`AgentRuns("name")`, which you approve as a change of its settings; every later deploy keeps it. Until then, `run`
+answers that agents may not run it, naming that command, and
 revoking it on the deployed page refuses them again. The agent's runs are logged as anyone's,
 "by *ada-agent*".
 
 An agent reads a flow's log lines, what its flow wrote with `console.log`, only once you let it too: **agents may read
-its logs** in the deploy settings asks for `AgentReadsLogs`, which you approve at the next deploy. Then the `logs` tool
+its logs** in its settings (or `holon settings <slug> --agent-logs on`) asks for `AgentReadsLogs`, which you approve as a change
+of its settings. Then the `logs` tool
 answers, oldest first, a line each (when, level, the run, the text), at a level or louder, or a run's lines; until then it
 answers that agents may not read them, and so it does once you revoke it.
 
