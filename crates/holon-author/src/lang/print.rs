@@ -2069,6 +2069,11 @@ pub(crate) fn unit_of(doc: &FlowDocument, known: &Names) -> Result<String, Strin
     crate::flow::flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| crate::to_hex(&h))
 }
 
+/// What every refusal of [`same_flow`] says, whatever it names (a rewire, a step's own value, the
+/// settings, a flow that doesn't build): a test that counts those refusals looks for this, not
+/// for the rest of their words.
+pub const READS_AS_ANOTHER_FLOW: &str = "the text written for this canvas";
+
 /// `back`, the text written for `doc` read again, the same flow unit as `doc`; else refused, naming
 /// the step the text wires otherwise (its line in the text, from `lines`) and what to rewire. A
 /// `doc` whose flow doesn't build is refused where it is checked whole, in its own words; here
@@ -2079,7 +2084,7 @@ fn same_flow(doc: &FlowDocument, known: &Names, back: &FlowDocument, lines: &BTr
     match unit_of(doc, known) {
         Ok(was) if is.as_ref() == Ok(&was) => Ok(()),
         Ok(_) => Err(another_flow(doc, back, lines)),
-        Err(why) if is.is_ok() => Err(format!("{why}; the text written for this canvas wouldn't be so, and would run another flow than the canvas shows, so fix the canvas first")),
+        Err(why) if is.is_ok() => Err(format!("{why}; {READS_AS_ANOTHER_FLOW} wouldn't be so, and would run another flow than the canvas shows, so fix the canvas first")),
         Err(_) => Ok(()),
     }
 }
@@ -2133,7 +2138,7 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
     if let Some((id, step, input, _)) = moved.first() {
         let line = lines.get(id).map_or_else(String::new, |l| format!(" (line {l})"));
         return format!(
-            "the text written for this canvas would read back with {step}'s {input}{line} wired otherwise than the canvas has it, and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it"
+            "{READS_AS_ANOTHER_FLOW} would read back with {step}'s {input}{line} wired otherwise than the canvas has it, and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it"
         );
     }
     let mut added: Vec<String> = unmatched(&read, &canvas).into_iter().map(|(_, n, ..)| n).collect();
@@ -2145,14 +2150,14 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
         let differ = doc.server.as_ref().unwrap_or(&none).differing_words(back.server.as_ref().unwrap_or(&none));
         if !differ.is_empty() {
             return format!(
-                "the text written for this canvas would read back with other settings than the flow's ({}): set them again in the flow's settings, or in its text",
+                "{READS_AS_ANOTHER_FLOW} would read back with other settings than the flow's ({}): set them again in the flow's settings, or in its text",
                 differ.join(", ")
             );
         }
-        return "the text written for this canvas would read back as another flow than the canvas shows, though its steps, its wiring and its settings are the same: a step's own value reads back otherwise, so undo the last change to a step".into();
+        return format!("{READS_AS_ANOTHER_FLOW} would read back as another flow than the canvas shows, though its steps, its wiring and its settings are the same: a step's own value reads back otherwise, so undo the last change to a step");
     }
     format!(
-        "the text written for this canvas would read back with steps it doesn't have ({}), and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it",
+        "{READS_AS_ANOTHER_FLOW} would read back with steps it doesn't have ({}), and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it",
         added.join(", ")
     )
 }

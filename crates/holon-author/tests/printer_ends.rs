@@ -220,7 +220,7 @@ fn the_printer_ends_on_every_rewired_canvas() {
                 Err(e) if what == "nothing" => as_written.push(format!("{name}: {e}")),
                 Err(e) => {
                     refused += 1;
-                    if e.contains("run another flow than the canvas shows") {
+                    if e.contains(print::READS_AS_ANOTHER_FLOW) {
                         read_back.push(format!("{name}, {what}"));
                     }
                 }
