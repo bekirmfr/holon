@@ -8705,8 +8705,9 @@ route.post("/n", (req) => order(req.json))
     /// stand for. A spread and a computed key from a value are not refused: the last one wins
     /// when the flow runs (`merge`, `insert`), as in JavaScript.
     /// **Why:** two `limits` on the flow line were both taken, though JavaScript keeps the last;
-    /// TypeScript refuses the text (its error 1117). Each reader had its own check or none (a websocket's blocks and a document
-    /// call's record had one, the flow line, options and records none).
+    /// TypeScript refuses the text (its error 1117). Each reader had its own check or none (a
+    /// websocket's blocks and a document call's record had one, the flow line, options and
+    /// records none).
     /// **If it fails:** it names the sample, the object's line and the spelling, and what the
     /// reader said instead of the sentence, or where it said it.
     #[test]
@@ -8772,8 +8773,10 @@ route.post("/n", (req) => order(req.json))
         assert!(objects > 300, "the samples write {objects} objects: the walk missed them");
         println!("{objects} objects, {tried} texts refused");
 
-        // Each spelling of one key; what is known only when the flow runs is left to it.
-        let route = |top: &str, body: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"k\", {{ port: 8000 }})\n{top}\nroute.get(\"/k/:id\", (req) => {body})\n");
+        // Each spelling of one key; what is known only when the flow runs is left to it. An action
+        // alone, so the flow line holds no settings and the table reads the same whatever form
+        // those take.
+        let action = |top: &str, body: &str| format!("import {{ action, flow }} from \"holon\"\n\nflow(\"k\")\n{top}\nexport const t = action((x) => {body})\n");
         for (top, body, said) in [
             ("", "({ a: 1, a: 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
             ("", "({ a: 1, \"a\": 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
@@ -8783,11 +8786,11 @@ route.post("/n", (req) => order(req.json))
             ("const K = \"a\"", "({ [K]: 1, a: 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
             ("", "({\n  \"content-type\": \"a\",\n  status: 1,\n  \"content-type\": \"b\",\n})", Some("key \"content-type\" is written twice on lines 6 and 8: keep the one you mean")),
             ("", "({ a: { b: 1 }, c: { b: 2 } })", None),
-            ("", "({ ...req.params, id: 2 })", None),
-            ("", "({ [req.params.id]: 1, a: 2 })", None),
+            ("", "({ ...x, id: 2 })", None),
+            ("", "({ [x.id]: 1, a: 2 })", None),
             ("const K = \"a\"", "{\n  const k = K\n  return { [k]: 1, a: 2 }\n}", None),
         ] {
-            let text = route(top, body);
+            let text = action(top, body);
             match (compile(&text), said) {
                 (Err(e), Some(said)) => assert_eq!(e.message, said, "{body}"),
                 (Ok(_), None) => {}
