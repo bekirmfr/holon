@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A key written twice is refused.** When one object in a flow's code writes the same key twice
+  (`{ status: "ok", status: "done" }`), the flow is now refused with `key "status" is written
+  twice on lines 3 and 5: keep the one you mean`, marked at the second. This holds wherever the
+  code writes an object: the flow's settings, a handler's or a call's options, a websocket's
+  blocks, a record the code builds, and the code inside `js()`. Before, it depended on where: in
+  a record the code builds the last one won, as in JavaScript, but on the flow line both were
+  taken (two `limits` blocks both applied), so a flow could do something other than what its code
+  says as JavaScript. TypeScript refuses such code too. A spread and a computed key from a value still work as in
+  JavaScript: `{ ...order, status: "paid" }` is the order with its status replaced. Who notices:
+  anyone whose flow's code writes a key twice in one object; no sample flow does.
+
 - **Three messages say "storage folder".** The message for a file the server can't read or
   write, the admin's detail when a flow's text can't be kept, and the storage report's warning
   that sweeping is off all said "its store". They now say "storage folder", as the rest of the

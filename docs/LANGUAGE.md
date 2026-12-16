@@ -189,6 +189,7 @@ derived from the leaves, never from the words.
 | Globals: `fetch`, `Date`, `setTimeout`, `process` | A flow uses only what it imports, so the top of the file is the whole of what it touches. `JSON`, `Object`'s record functions, `Math`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `String`, the URI functions, `btoa`, `atob`, `structuredClone`, and `Date` in UTC (`new Date(t)` read by its methods, `Date.UTC`, `Date.parse`) are there, as the leaves that do them (§5.3, §5.6). `new Date()` and `Date.now()` are the time now, which is the clock's: `now * 1000`, `now` imported from `"holon:clock"`. `NaN` and `Infinity` aren't values: a leaf gives nothing where JavaScript gives one |
 | `\|\|` and `&&` on anything but booleans | `a \|\| "none"` is JavaScript's fallback, and Holon's logic is on booleans: the fallback is `??` |
 | Common-subexpression elimination | The text's structure is the graph's. Sharing is explicit (a binding), so the canvas shows what was written |
+| A key written twice in one object, `{ status: "ok", status: "done" }` | JavaScript keeps the last without a word, so the first reads as if it counted; TypeScript refuses it (its error 1117). Refused wherever an object is written, at the second: `key "status" is written twice on lines 3 and 5: keep the one you mean` (§5.5) |
 | `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
 | Reading a collection or folder after writing it | A run reads its starting state and writes once, at its end, and the syntax looks like JavaScript's, where a write is seen at once. So a read after a write in the same handler is refused, per collection or folder, as it would mislead |
 
@@ -2315,6 +2316,14 @@ depend on type annotations elsewhere in the file.
 
 Record keys are names or texts; a key that is not a plain word must be quoted (`"content-type"`),
 and a computed key, `{ [k]: v }`, is `insert`, its key a text.
+A key is written once in each object, wherever an object is written: a record, a flow's settings, a
+handler's or a call's options, a websocket's blocks, a `js()` function's body. A key written twice
+is refused at the second, as TypeScript refuses it, in any of its spellings: `status` and
+`"status"`, `1`, `"1"` and `0x1`, and a computed key that is a text, `["status"]`, or a top-level
+const that holds one, `[KEY]`. A computed key from a value, and the fields a spread brings, are
+known only when the flow runs: there the last one wins, as in JavaScript (`{ ...order, status:
+"paid" }` is the order with its status replaced). Two cases TypeScript refuses run so too: a
+local const as a computed key, and a field written before a spread that always has it.
 Record and list literals always lower structurally, never to a `const` of type `Json`, so the
 lowering is one-to-one and the canvas shows the fields. A single-node JSON constant is the right
 side of `??` (§5.6).

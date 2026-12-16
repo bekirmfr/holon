@@ -604,6 +604,7 @@ impl<'s, 't> Reader<'s, 't> {
     // ── the file ─────────────────────────────────────────────────────────────────────────────
 
     fn program(mut self, p: &'t js::Program<'t>) -> R<(File, Vec<Site>)> {
+        self.no_key_twice(p)?;
         struct Words(BTreeSet<String>);
         impl<'a> Visit<'a> for Words {
             fn visit_binding_identifier(&mut self, id: &js::BindingIdentifier<'a>) {
@@ -644,6 +645,121 @@ impl<'s, 't> Reader<'s, 't> {
         let at = headers.first().map(|h| h.span).unwrap_or_default();
         headers.extend(self.state_keys.iter().map(|k| Header { kind: HeaderKind::State(k.clone()), span: at }));
         Ok((File { headers, items, tries: self.tries, finallies: self.finallies }, self.sites))
+    }
+
+    /// A key written twice in one object, wherever an object is written (a flow's settings, a
+    /// handler's options, a call's named inputs, a record the code builds, a document call's
+    /// record, a websocket's blocks, a `js()` function's body), refused at the second, before
+    /// anything else is read, as TypeScript refuses it (its error 1117).
+    ///
+    /// **Why:** JavaScript keeps the last silently, and a reader that took both ran what no line
+    /// says: two `limits` on the flow line were both taken. One check over the whole text, not
+    /// one per reader, so no reader can miss it.
+    ///
+    /// A key is known while reading when it is written: a name, a text, a number in any spelling
+    /// (`1`, `"1"` and `0x1` are one key, as JavaScript's), or a computed key that is a literal or
+    /// a top-level const's literal (`[K]`, `K` bound nowhere else). A getter and a setter of one
+    /// key are a pair, as TypeScript takes them. A computed key from a value and what a spread
+    /// brings are known only when the flow runs: the last wins there, as in JavaScript (`insert`,
+    /// `merge`). Two cases TypeScript refuses are left to run as JavaScript: a local const as a
+    /// computed key, and a field written before a spread that always has it (`{ a: 0, ...o }`),
+    /// which needs the spread's type.
+    fn no_key_twice(&self, p: &js::Program) -> R<()> {
+        /// How a key is written: known, or a const's name to look up once the text is read.
+        enum Key {
+            Known(String),
+            Const(String),
+        }
+        #[derive(Default)]
+        struct Objects {
+            /// Each object's keys, as written: the key, its kind, the property's span.
+            objects: Vec<Vec<(Key, js::PropertyKind, oxc_span::Span)>>,
+            /// How many times each name is bound in the text.
+            bound: HashMap<String, usize>,
+        }
+        fn known(e: &js::Expression) -> Option<Key> {
+            match e {
+                js::Expression::ParenthesizedExpression(p) => known(&p.expression),
+                js::Expression::StringLiteral(s) => Some(Key::Known(s.value.to_string())),
+                js::Expression::NumericLiteral(n) => Some(Key::Known(number_text(n))),
+                js::Expression::TemplateLiteral(t) if t.expressions.is_empty() => t.quasis.first().and_then(|q| q.value.cooked.as_ref()).map(|c| Key::Known(c.to_string())),
+                js::Expression::Identifier(i) => Some(Key::Const(i.name.to_string())),
+                _ => None,
+            }
+        }
+        impl<'a> Visit<'a> for Objects {
+            fn visit_binding_identifier(&mut self, id: &js::BindingIdentifier<'a>) {
+                *self.bound.entry(id.name.to_string()).or_default() += 1;
+            }
+            fn visit_object_expression(&mut self, o: &js::ObjectExpression<'a>) {
+                let mut keys = Vec::new();
+                for p in &o.properties {
+                    let js::ObjectPropertyKind::ObjectProperty(p) = p else { continue };
+                    let key = match &p.key {
+                        _ if p.computed => p.key.as_expression().and_then(known),
+                        js::PropertyKey::StaticIdentifier(i) => Some(Key::Known(i.name.to_string())),
+                        js::PropertyKey::StringLiteral(s) => Some(Key::Known(s.value.to_string())),
+                        js::PropertyKey::NumericLiteral(n) => Some(Key::Known(number_text(n))),
+                        _ => None,
+                    };
+                    if let Some(key) = key {
+                        keys.push((key, p.kind, p.span));
+                    }
+                }
+                self.objects.push(keys);
+                oxc_ast_visit::walk::walk_object_expression(self, o);
+            }
+        }
+        // The top level's consts that are a text or a number, by name.
+        let mut consts: HashMap<String, String> = HashMap::new();
+        for s in &p.body {
+            let v = match s {
+                js::Statement::VariableDeclaration(v) => v,
+                js::Statement::ExportDeclaration(e) => match &e.declaration {
+                    js::Declaration::VariableDeclaration(v) => v,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if v.kind != js::VariableDeclarationKind::Const {
+                continue;
+            }
+            for d in &v.declarations {
+                if let (js::BindingPattern::BindingIdentifier(id), Some(Key::Known(k))) = (&d.id, d.init.as_ref().and_then(known)) {
+                    consts.insert(id.name.to_string(), k);
+                }
+            }
+        }
+        let mut found = Objects::default();
+        found.visit_program(p);
+        // The second of each key written twice, the first in the text of them all.
+        let mut twice: Option<(oxc_span::Span, oxc_span::Span, String)> = None;
+        for keys in &found.objects {
+            let mut seen: HashMap<&str, Vec<(js::PropertyKind, oxc_span::Span)>> = HashMap::new();
+            for (key, kind, span) in keys {
+                let key = match key {
+                    Key::Known(k) => k.as_str(),
+                    Key::Const(name) if found.bound.get(name) == Some(&1) => match consts.get(name) {
+                        Some(k) => k.as_str(),
+                        None => continue,
+                    },
+                    Key::Const(_) => continue,
+                };
+                let before = seen.entry(key).or_default();
+                // A getter and a setter of one key are one property's two halves.
+                let pair = |a: &js::PropertyKind, b: &js::PropertyKind| matches!((a, b), (js::PropertyKind::Get, js::PropertyKind::Set) | (js::PropertyKind::Set, js::PropertyKind::Get));
+                if let Some((_, first)) = before.iter().find(|(k, _)| !pair(k, kind)) {
+                    if twice.as_ref().is_none_or(|(at, _, _)| span.start < at.start) {
+                        twice = Some((*span, *first, key.to_string()));
+                    }
+                    break;
+                }
+                before.push((*kind, *span));
+            }
+        }
+        let Some((at, first, key)) = twice else { return Ok(()) };
+        let (here, there) = (self.span(at), self.span(first));
+        fail(here, key_twice(&key, there.start.line, here.start.line))
     }
 
     fn import(&mut self, i: &js::ImportDeclaration) -> R<()> {
@@ -1185,9 +1301,8 @@ impl<'s, 't> Reader<'s, 't> {
                 "close" => (Block::Close, "c"),
                 _ => return fail(self.span(key_at), format!("a websocket's blocks are open, message and close, not \"{on}\"")),
             };
-            if blocks.iter().any(|b| b.on.text == on) {
-                return fail(self.span(key_at), format!("{on} is written twice: one block of each per websocket"));
-            }
+            // A block written twice is a key written twice, refused before this is read
+            // (`no_key_twice`).
             if p.kind != js::PropertyKind::Init || !matches!(self.unwrap(&p.value), js::Expression::ArrowFunctionExpression(_) | js::Expression::FunctionExpression(_)) {
                 return fail(self.span(p.span), format!("a websocket's {on} is a function: {on}: ({fallback}) => …"));
             }
@@ -6474,6 +6589,13 @@ fn number_text(n: &js::NumericLiteral) -> String {
     holon_core::number_text(n.value)
 }
 
+/// What a key written twice in one object is said as ([`Reader::no_key_twice`]): the key in
+/// quotes, and the lines of the first and the second (one line when they share it).
+fn key_twice(key: &str, first: u32, second: u32) -> String {
+    let lines = if first == second { format!("line {first}") } else { format!("lines {first} and {second}") };
+    format!("key {key:?} is written twice on {lines}: keep the one you mean")
+}
+
 /// A number as written, `2.5` or `1e3`: digits, a decimal part, an exponent.
 fn decimal(text: &str) -> Option<f64> {
     let ok = !text.is_empty() && text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
@@ -8574,5 +8696,107 @@ route.post("/n", (req) => order(req.json))
         }
         let expected: Vec<(&str, bool)> = rows.iter().map(|(b, _, boa)| (*b, *boa)).collect();
         assert_eq!(engine, expected, "what the engine refuses on its own");
+    }
+
+    /// **Guards:** a key written twice in one object is refused at the second, in one sentence,
+    /// wherever a text writes an object: in every sample, each object's first key written again
+    /// right after it, as written, quoted and as a computed text, is refused there and nowhere
+    /// else; a number in any spelling and a top-level const as a computed key are the key they
+    /// stand for. A spread and a computed key from a value are not refused: the last one wins
+    /// when the flow runs (`merge`, `insert`), as in JavaScript.
+    /// **Why:** two `limits` on the flow line were both taken, though JavaScript keeps the last;
+    /// TypeScript refuses the text (its error 1117). Each reader had its own check or none (a
+    /// websocket's blocks and a document call's record had one, the flow line, options and
+    /// records none).
+    /// **If it fails:** it names the sample, the object's line and the spelling, and what the
+    /// reader said instead of the sentence, or where it said it.
+    #[test]
+    fn a_key_written_twice_is_refused_wherever_an_object_is_written() {
+        /// Where a piece of the text starts and ends.
+        type Range = (u32, u32);
+        /// The first property of each object in `src` whose key is written: where it starts and
+        /// ends, its key, and where its value is when it is a plain `key: value` (`None`
+        /// otherwise: a method, a getter, a shorthand).
+        #[derive(Default)]
+        struct Firsts(Vec<(u32, u32, String, Option<Range>)>);
+        impl<'a> Visit<'a> for Firsts {
+            fn visit_object_expression(&mut self, o: &js::ObjectExpression<'a>) {
+                let first = o.properties.iter().find_map(|p| match p {
+                    js::ObjectPropertyKind::ObjectProperty(p) if !p.computed => {
+                        let key = match &p.key {
+                            js::PropertyKey::StaticIdentifier(i) => i.name.to_string(),
+                            js::PropertyKey::StringLiteral(s) => s.value.to_string(),
+                            js::PropertyKey::NumericLiteral(n) => number_text(n),
+                            _ => return None,
+                        };
+                        let plain = p.kind == js::PropertyKind::Init && !p.method && !p.shorthand;
+                        Some((p.span.start, p.span.end, key, plain.then_some((p.value.span().start, p.value.span().end))))
+                    }
+                    _ => None,
+                });
+                self.0.extend(first);
+                oxc_ast_visit::walk::walk_object_expression(self, o);
+            }
+        }
+        let (mut objects, mut tried) = (0, 0);
+        for sample in crate::samples::samples() {
+            let src = sample.text;
+            let allocator = Allocator::default();
+            let parsed = Parser::new(&allocator, src, SourceType::ts()).parse();
+            let mut firsts = Firsts::default();
+            firsts.visit_program(&parsed.program);
+            for (start, end, key, value) in firsts.0 {
+                objects += 1;
+                let written = &src[start as usize..end as usize];
+                let mut spellings = vec![("as written", written.to_string())];
+                if let Some((vs, ve)) = value {
+                    let value = &src[vs as usize..ve as usize];
+                    spellings.push(("quoted", format!("{key:?}: {value}")));
+                    spellings.push(("computed", format!("[{key:?}]: {value}")));
+                }
+                for (how, copy) in spellings {
+                    tried += 1;
+                    let text = format!("{}, {copy}{}", &src[..end as usize], &src[end as usize..]);
+                    let at = Lines::new(&text).pos(end + 2);
+                    let line = Lines::new(src).pos(start).line;
+                    let what = format!("{}, the object on line {line}, its key {key:?} written again {how}", sample.name);
+                    match parse(&text) {
+                        Ok(_) => panic!("{what}: taken"),
+                        Err(e) => {
+                            assert_eq!(e.message, key_twice(&key, line, at.line), "{what}");
+                            assert_eq!(e.span.start, at, "{what}: said elsewhere");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(objects > 300, "the samples write {objects} objects: the walk missed them");
+        println!("{objects} objects, {tried} texts refused");
+
+        // Each spelling of one key; what is known only when the flow runs is left to it. An action
+        // alone, so the flow line holds no settings and the table reads the same whatever form
+        // those take.
+        let action = |top: &str, body: &str| format!("import {{ action, flow }} from \"holon\"\n\nflow(\"k\")\n{top}\nexport const t = action((x) => {body})\n");
+        for (top, body, said) in [
+            ("", "({ a: 1, a: 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
+            ("", "({ a: 1, \"a\": 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
+            ("", "({ 1: \"x\", \"1\": \"y\" })", Some("key \"1\" is written twice on line 5: keep the one you mean")),
+            ("", "({ 0x10: \"x\", 16: \"y\" })", Some("key \"16\" is written twice on line 5: keep the one you mean")),
+            ("", "({ [`a`]: 1, a: 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
+            ("const K = \"a\"", "({ [K]: 1, a: 2 })", Some("key \"a\" is written twice on line 5: keep the one you mean")),
+            ("", "({\n  \"content-type\": \"a\",\n  status: 1,\n  \"content-type\": \"b\",\n})", Some("key \"content-type\" is written twice on lines 6 and 8: keep the one you mean")),
+            ("", "({ a: { b: 1 }, c: { b: 2 } })", None),
+            ("", "({ ...x, id: 2 })", None),
+            ("", "({ [x.id]: 1, a: 2 })", None),
+            ("const K = \"a\"", "{\n  const k = K\n  return { [k]: 1, a: 2 }\n}", None),
+        ] {
+            let text = action(top, body);
+            match (compile(&text), said) {
+                (Err(e), Some(said)) => assert_eq!(e.message, said, "{body}"),
+                (Ok(_), None) => {}
+                (Ok(_), Some(said)) => panic!("{body}: taken, not refused with {said:?}"),
+                (Err(e), None) => panic!("{body}: refused: {e}"),
+            }
+        }
     }
 }
