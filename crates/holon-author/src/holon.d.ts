@@ -38,8 +38,12 @@ declare module "holon" {
 
   /** A value of a flow's deployment block: a default, a first deploy's starting value; or the
    *  default with a floor every deployment of the flow is held to (`min`, on a limit or `keep`)
-   *  and the author's reason, one line shown to the person approving. */
-  export type Setting = number | { default?: number; min?: number; reason?: string }
+   *  and the author's reason, one line shown to the person approving; a default or a floor, or
+   *  both. */
+  export type Setting =
+    | number
+    | { default: number; min?: number; reason?: string }
+    | { default?: number; min: number; reason?: string }
   /** What a flow says of its deployments: each value a default (a first deploy starts from it), a
    *  limit or `keep` with a floor too (`min`: a deployment below it is refused). */
   export interface Deployment {
