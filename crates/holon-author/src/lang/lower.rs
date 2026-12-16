@@ -3818,16 +3818,9 @@ impl<'a> Lowerer<'a> {
                 ExprKind::Paren(inner) => walk(inner, values, constant)?,
                 ExprKind::List(items) => Tpl::List(items.iter().map(|i| walk(i, values, constant)).collect::<R<_>>()?),
                 ExprKind::Record { spread: Some(s), .. } => return err(s.span, "a document call's record is written whole: a spread would let the data choose its fields"),
-                ExprKind::Record { spread: None, fields } => {
-                    let mut out: Vec<(String, Tpl)> = Vec::new();
-                    for (k, v) in fields {
-                        if out.iter().any(|(o, _)| *o == k.text) {
-                            return err(k.span, format!("\"{}\" is given twice", k.text));
-                        }
-                        out.push((k.text.clone(), walk(v, values, constant)?));
-                    }
-                    Tpl::Object(out)
-                }
+                // Its keys once each: a key written twice is refused as the text is read
+                // (ts.rs's `no_key_twice`), wherever an object is written.
+                ExprKind::Record { spread: None, fields } => Tpl::Object(fields.iter().map(|(k, v)| Ok((k.text.clone(), walk(v, values, constant)?))).collect::<R<_>>()?),
                 _ if constant => return err(e.span, "a sort is the flow's: each field is 1 or -1, as written"),
                 _ => {
                     values.push(e);
@@ -6207,7 +6200,7 @@ route.websocket("/room/:name", {
         for (body, said) in [
             ("route.websocket(\"/w\", {})\n", "a websocket has one block at least: open, message or close"),
             ("route.websocket(\"/w\", { ping: (m) => m.text })\n", "a websocket's blocks are open, message and close, not \"ping\""),
-            ("route.websocket(\"/w\", { message: (m) => m.text, message: (n) => n.text })\n", "message is written twice: one block of each per websocket"),
+            ("route.websocket(\"/w\", { message: (m) => m.text, message: (n) => n.text })\n", "key \"message\" is written twice on line 6: keep the one you mean"),
             ("route.websocket(\"/w\", { message: state.handler })\n", "a websocket's message is a function: message: (m) => …"),
             ("route.websocket(\"/w\", (m) => m.text)\n", "a websocket's blocks are an object"),
             ("route.websocket(\"/w\", { message: (m) => m.text })\nroute.websocket(\"/w\", { close: (c) => { state.c = c.code } })\n", "WebSocket /w is written twice: its blocks go in one route.websocket"),
