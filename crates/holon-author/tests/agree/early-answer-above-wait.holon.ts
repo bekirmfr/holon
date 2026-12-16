@@ -5,7 +5,7 @@
 import { action, event, flow, route } from "holon"
 import updates from "channel:updates"
 
-flow("case-07-early-answer-above-wait", { port: 9647 })
+flow("case-07-early-answer-above-wait", { deployment: { port: 9647 } })
 
 export const pay = action(async (input) => {
   if (input.stop) return "stopped"

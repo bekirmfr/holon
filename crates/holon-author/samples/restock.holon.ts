@@ -12,7 +12,7 @@ import { flow, route } from "holon"
 import stock from "collection:stock"
 import httpbin from "host:httpbin.org"
 
-flow("restock", { port: 8204 })
+flow("restock", { deployment: { port: 8204 } })
 
 // Asks the supplier for one line, and keeps it with what the supplier answered.
 async function reorder(line) {

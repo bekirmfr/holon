@@ -160,7 +160,7 @@ test("what a principal's page says it may do is what the server's can answers th
   const n = Date.now().toString(36);
   const tag = `e2e-${n}`;
   const [tagged, plain] = [`gives-t-${n}`, `gives-p-${n}`];
-  deploy(adminToken, tagged, `import { flow, route } from "holon"\n\nflow("${tagged}", { port: ${OWN_PORTS.tagged + SAMPLE_SHIFT}, tags: ["${tag}"] })\n\nroute.get("/hi", () => "hi")\n`);
+  deploy(adminToken, tagged, `import { flow, route } from "holon"\n\nflow("${tagged}", { deployment: { port: ${OWN_PORTS.tagged + SAMPLE_SHIFT} }, tags: ["${tag}"] })\n\nroute.get("/hi", () => "hi")\n`);
   deploy(adminToken, plain, `import { action, flow } from "holon"\n\nflow("${plain}")\n\nexport const shout = action((input) => input.toUpperCase())\n`);
   try {
     const [approver, operator, group] = [`e2e-approver-${n}`, `e2e-operator-${n}`, `e2e-g-${n}`];

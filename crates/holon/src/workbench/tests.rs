@@ -2033,9 +2033,9 @@ fn the_editor_shows_what_the_server_keeps_only_to_its_grants() {
     send("POST", "/people", serde_json::json!({ "name": "scout", "kind": "agent", "role": "agent" }));
     let scout = send("POST", "/people/scout/tokens", serde_json::json!({ "label": "its editor" }))["token"].as_str().unwrap().to_string();
     let flows = [
-        ("steps", "import { action, approval, flow, route } from \"holon\"\n\nflow(\"steps\", { port: 18291 })\n\nroute.post(\"/check\", (req) => {\n  const key = req.json.key\n  return key.startsWith(\"live_\") ? \"a live key\" : \"a test key\"\n})\n\nexport const pay = action(async (order) => {\n  const decision = await approval(\"payout\", { expires: \"1h\" })\n  return decision.approved\n})\n"),
-        ("kept", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { port: 18292 })\n\nroute.post(\"/note\", (req) => {\n  state.note = req.json.note\n  return \"kept\"\n})\n"),
-        ("logged", "import { flow, route } from \"holon\"\n\nflow(\"logged\", { port: 18293 })\n\nroute.post(\"/say\", (req) => {\n  console.log(\"said\", req.json.word)\n  return \"said\"\n})\n"),
+        ("steps", "import { action, approval, flow, route } from \"holon\"\n\nflow(\"steps\", { deployment: { port: 18291 } })\n\nroute.post(\"/check\", (req) => {\n  const key = req.json.key\n  return key.startsWith(\"live_\") ? \"a live key\" : \"a test key\"\n})\n\nexport const pay = action(async (order) => {\n  const decision = await approval(\"payout\", { expires: \"1h\" })\n  return decision.approved\n})\n"),
+        ("kept", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { port: 18292 } })\n\nroute.post(\"/note\", (req) => {\n  state.note = req.json.note\n  return \"kept\"\n})\n"),
+        ("logged", "import { flow, route } from \"holon\"\n\nflow(\"logged\", { deployment: { port: 18293 } })\n\nroute.post(\"/say\", (req) => {\n  console.log(\"said\", req.json.word)\n  return \"said\"\n})\n"),
     ];
     for (slug, text) in flows {
         let plan = holon_author::agent::plan(text).unwrap();
@@ -3771,7 +3771,7 @@ fn a_run_that_sent_a_secret_names_the_host_and_never_the_value() {
     let bind = serde_json::json!({ "value": "srv_live_shared_77", "to": [host] });
     assert_eq!(route(&state, &req("POST", "/admin/secrets/api_key", serde_json::to_vec(&bind).unwrap())).status_code, 200);
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ port: 18193 }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ deployment: {{ port: 18193 }} }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
     );
     let slug = crate::tests::deploy_text_to(&state, &text, &[&host]);
     let (status, ..) = crate::tests::data_call(&state, &slug, "GET", "/go", "");
@@ -3948,7 +3948,7 @@ fn live_record() {
     let (host, _) = crate::tests::counting_server();
     ok(as_ada.post("/admin/secrets/api_key", serde_json::json!({ "value": "srv_live_shared_77", "to": [host] })), "the secret");
     let sends = format!(
-        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ port: 18194 }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ deployment: {{ port: 18194 }} }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
     );
     deploy(&mut app, &sends);
     keep("sends: deployed", &mut app);

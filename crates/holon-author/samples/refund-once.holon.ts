@@ -17,7 +17,7 @@ import { flow, route, status } from "holon"
 import shop from "database:shop"
 import httpbin from "host:httpbin.org"
 
-flow("refund-once", { port: 8151 })
+flow("refund-once", { deployment: { port: 8151 } })
 
 // Reads the unrefunded order, pays the refund, then marks it refunded and records the payment.
 // An order that is missing or already refunded answers 409.

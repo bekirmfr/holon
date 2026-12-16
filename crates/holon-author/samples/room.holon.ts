@@ -13,7 +13,7 @@ import { flow, respond, route } from "holon"
 import people from "collection:people"
 import room from "channel:room"
 
-flow("room", { port: 8132 })
+flow("room", { deployment: { port: 8132 } })
 
 // The room's page: a name to join under, a line to say something, and what is said.
 const page = `<!doctype html>

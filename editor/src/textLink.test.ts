@@ -16,7 +16,7 @@ import { dimmed, pickAt } from "./textLink";
 
 initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
 
-const SIGN = 'import { base64, flow, route } from "holon"\n\nflow("f", { port: 8199 })\n\nroute.post("/x", (req) => ({ said: "😀 hi", body_base64: base64(req.body.toUpperCase()) }))\n';
+const SIGN = 'import { base64, flow, route } from "holon"\n\nflow("f", { deployment: { port: 8199 } })\n\nroute.post("/x", (req) => ({ said: "😀 hi", body_base64: base64(req.body.toUpperCase()) }))\n';
 
 /** What each picked node is, by its primitive's name. */
 const named = (doc: { nodes: unknown[] }, ids: string[]) => ids.map((id) => (doc.nodes as PrimitiveNodeType[]).find((n) => n.id === id)?.data.name);

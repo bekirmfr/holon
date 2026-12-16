@@ -70,14 +70,14 @@ describe("holon.d.ts, read by TypeScript", () => {
   });
 
   // Each mistake: a flow that is right but for its first line.
-  const head = `import { every, flow, route, status } from "holon"\nimport api from "host:api.example.com"\nflow("mistake", { port: 8300 })\n`;
+  const head = `import { every, flow, route, status } from "holon"\nimport api from "host:api.example.com"\nflow("mistake", { deployment: { port: 8300 } })\n`;
   const mistakes: Record<string, string> = {
     "a method a route hasn't": `route.pots("/x", () => "ok")`,
     "a path without its /": `route.get("x", () => "ok")`,
     "a duration without its unit": `every("10", () => {})`,
     "a log level that isn't one": `route.get("/x", () => "ok", { log: "lazzy" })`,
     "a setting a flow hasn't": `flow("again", { prot: 8301 })`,
-    "a limit a flow can't set": `flow("again", { limits: { run_budget: 5 } })`,
+    "a limit a flow can't set": `flow("again", { deployment: { limits: { run_budget: 5 } } })`,
     "a method a host hasn't": `route.get("/x", async () => (await api.fetch("/y")).body)`,
     "a request read before it answers": `route.get("/x", () => api.get("/y").body)`,
     "a global a flow hasn't": `route.get("/x", () => fetch("/y"))`,

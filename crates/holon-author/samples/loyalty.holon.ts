@@ -17,7 +17,7 @@
 import { flow, route } from "holon"
 import members from "collection:members"
 
-flow("loyalty", { port: 8203 })
+flow("loyalty", { deployment: { port: 8203 } })
 
 // A tenth of the amount, rounded down. An amount that isn't more than 0 is refused.
 function earned(amount) {

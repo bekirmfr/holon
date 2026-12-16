@@ -1819,7 +1819,7 @@ mod tests {
     fn a_flow_that_answers_browsers_deploys_with_them_as_a_list() {
         let mut state = test_state();
         let p = with_people(&mut state);
-        let text = "import { flow, route } from \"holon\"\n\nflow(\"page-api\", { port: 8199, browsers: [\"https://app.example\", \"*\"] })\n\nroute.get(\"/hi\", (req) => {\n  const name = req.query.name ?? \"you\"\n  return `hi ${name}`\n})\n";
+        let text = "import { flow, route } from \"holon\"\n\nflow(\"page-api\", { deployment: { port: 8199, allowed_origins: [\"https://app.example\", \"*\"] } })\n\nroute.get(\"/hi\", (req) => {\n  const name = req.query.name ?? \"you\"\n  return `hi ${name}`\n})\n";
         let first = tool(&state, &p.claude, "deploy", json!({ "text": text })).unwrap();
         assert!(first.starts_with("Not deployed yet"), "{first}");
         let plan = agent::plan(text).unwrap();
@@ -1842,9 +1842,9 @@ mod tests {
     fn refusals_and_mistakes_come_back_as_failed_tools_in_sentences() {
         let mut state = test_state();
         let p = with_people(&mut state);
-        let e = tool(&state, &p.claude, "check", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n" })).unwrap_err();
+        let e = tool(&state, &p.claude, "check", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n" })).unwrap_err();
         assert!(e.contains("text:5:23: unknown name \"nope\"") && e.contains('^'), "{e}");
-        assert!(tool(&state, &p.claude, "deploy", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n" })).is_err());
+        assert!(tool(&state, &p.claude, "deploy", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n" })).is_err());
         assert!(tool(&state, &p.ada, "explain", json!({ "slug": "nobody" })).unwrap_err().contains("404"));
         let e = tool(&state, &p.claude, "explain", json!({ "slug": "nobody" })).unwrap_err();
         assert!(e.contains("run.steps") && e.contains("holon bind viewer --to claude --flow nobody"), "{e}");
@@ -2130,7 +2130,7 @@ mod tests {
         let mut state = test_state();
         let p = with_people(&mut state);
         let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
-        let (text, slug) = ("import { flow, route } from \"holon\"\n\nflow(\"quiet-api\", { port: 18261 })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/hi\", () => \"hi\")\n", Some("quiet-api"));
+        let (text, slug) = ("import { flow, route } from \"holon\"\n\nflow(\"quiet-api\", { deployment: { port: 18261 } })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/hi\", () => \"hi\")\n", Some("quiet-api"));
         assert!(deploy(&agent, text, slug).unwrap().starts_with("Not deployed yet"));
         let plan = agent::plan(text).unwrap();
         let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "quiet-api", "unit": plan.unit })))).unwrap();
@@ -2171,7 +2171,7 @@ mod tests {
         let mut state = test_state();
         let p = with_people(&mut state);
         let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
-        let text = "import { flow, route, status } from \"holon\"\n\nflow(\"price\", { port: 18262 })\n\nroute.post(\"/price\", (req) => {\n  const total = req.json.total ?? 0\n  if (!(total > 0)) {\n    return status(422, \"an order has a total\")\n  }\n  return { total, price: (req.json.member ?? false) ? total * 0.9 : total }\n})\n";
+        let text = "import { flow, route, status } from \"holon\"\n\nflow(\"price\", { deployment: { port: 18262 } })\n\nroute.post(\"/price\", (req) => {\n  const total = req.json.total ?? 0\n  if (!(total > 0)) {\n    return status(422, \"an order has a total\")\n  }\n  return { total, price: (req.json.member ?? false) ? total * 0.9 : total }\n})\n";
         let replay = |text: &str, runs: Option<u64>| tool_as(&agent, "replay", json!({ "text": text, "runs": runs }));
         let refused = replay(text, None).unwrap_err();
         assert!(refused.contains("run.steps") && refused.contains("holon bind viewer --to claude --flow price"), "{refused}");
@@ -2344,7 +2344,9 @@ mod tests {
         // Each row's flow on a port of its own: a stopped deployment keeps its port.
         let text = |slug: &str, settings: &str, says: &str| {
             let port = if slug == "sites" { 8232 } else { 8233 };
-            format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{slug}\", {{ port: {port}{settings} }})\n\nroute.get(\"/hi\", () => \"{says}\")\n")
+            // The sites a deployment answers pages from are in its block; the others beside it.
+            let (origins, settings) = if settings.contains("allowed_origins") { (settings, "") } else { ("", settings) };
+            format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{slug}\", {{ deployment: {{ port: {port}{origins} }}{settings} }})\n\nroute.get(\"/hi\", () => \"{says}\")\n")
         };
         // A person's deploy of `text`, approving what it needs; its preview.
         let deployed_by_person = |text: &str, slug: &str| {
@@ -2404,7 +2406,7 @@ mod tests {
         // an agent's version whose text names others, more or fewer, deploys and changes none of
         // them; a person's deploy that sends them sets them, and the review says how.
         let slug = "sites";
-        let (base, wider) = (r#", browsers: "https://app.example""#, r#", browsers: ["https://app.example", "https://other.example"]"#);
+        let (base, wider) = (r#", allowed_origins: ["https://app.example"]"#, r#", allowed_origins: ["https://app.example", "https://other.example"]"#);
         let browsers = |state: &AppState| state.deployments.lock().unwrap()[slug].browsers.clone();
         deployed_by_person(&text(slug, base, "hi"), slug);
         let_at_once(&person, slug);
@@ -2425,7 +2427,7 @@ mod tests {
         let mut state = test_state();
         let p = with_people(&mut state);
         let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
-        let v1 = "import { flow, route, sha256, status } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"peek\", { port: 8231 })\n\nroute.get(\"/k\", () => {\n  return { k: sha256(api_key) } ?? status(400)\n})\n";
+        let v1 = "import { flow, route, sha256, status } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"peek\", { deployment: { port: 8231 } })\n\nroute.get(\"/k\", () => {\n  return { k: sha256(api_key) } ?? status(400)\n})\n";
         let v2 = v1.replace("sha256", "base64");
         // A person deploys the version that hashes the key, and sets the key.
         let plan = agent::plan(v1).unwrap();
@@ -2705,7 +2707,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reference","arguments":{"topic":"concat"}}}"#,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"check","arguments":{"text":"import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"check","arguments":{"text":"import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n"}}}"#,
             r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nope"}}"#,
             r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"check","arguments":{"text":5}}}"#,
             r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"call","arguments":{"slug":"s","method":"GET","path":"/","headers":"x"}}}"#,

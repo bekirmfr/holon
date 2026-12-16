@@ -16,7 +16,7 @@ import { flow, route, status } from "holon"
 import orders from "collection:orders"
 import { charge, refund } from "flow:billing"
 
-flow("shop", { port: 8159 })
+flow("shop", { deployment: { port: 8159 } })
 
 // Charges through billing, keeps the order with its total, and answers what billing answered.
 route.post("/orders", async (req) => {

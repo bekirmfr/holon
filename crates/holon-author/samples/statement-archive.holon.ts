@@ -39,7 +39,7 @@ import deliveries from "collection:deliveries"
 import archive from "folder:archive"
 import inbox from "folder:inbox"
 
-flow("statement-archive", { port: 8197 })
+flow("statement-archive", { deployment: { port: 8197 } })
 
 // A camt.053 statement's account, the date and amount of its closing balance (CLBD, negative when
 // a debit), and its SHA-256.

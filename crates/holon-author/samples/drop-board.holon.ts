@@ -14,7 +14,7 @@ import state from "state"
 import drops from "channel:drops"
 import board from "folder:board"
 
-flow("drop-board", { port: 8157 })
+flow("drop-board", { deployment: { port: 8157 } })
 
 // The page: the count so far, and a list the channel fills as files come and go.
 const page = js(function html(count) {

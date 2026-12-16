@@ -27,7 +27,7 @@ import state from "state"
 import visits from "collection:visits"
 import { now } from "holon:clock"
 
-flow("counter", { port: 8155 })
+flow("counter", { deployment: { port: 8155 } })
 
 route.get("/hit", () => {
   const hits = (state.hits ?? 0) + 1

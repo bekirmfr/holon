@@ -64,7 +64,7 @@ import { flow, on, route } from "holon"
 import payouts from "collection:payouts"
 import payout_events from "queue:payout_events"
 
-flow("payout-events", { port: 8194 })
+flow("payout-events", { deployment: { port: 8194 } })
 
 // Each event, {"type": "payout.paid", "payout": {id, amount, currency, account}}: kept by its id.
 on.queue(payout_events, (m) => {
@@ -117,7 +117,7 @@ route.get("/payouts", () => payouts.list())
 import { flow, route } from "holon"
 import payout_retries from "queue:payout_retries"
 
-flow("retry-later", { port: 8195 })
+flow("retry-later", { deployment: { port: 8195 } })
 
 // A payout to try again, {"id", "amount", "currency", "account"}: sent once the run is over.
 route.post("/retries", (req) => {

@@ -16,7 +16,7 @@ import { bytes_to_text, flow, on, route, sha256 } from "holon"
 import sums from "collection:sums"
 import drop from "folder:drop"
 
-flow("file-checksums", { port: 8179 })
+flow("file-checksums", { deployment: { port: 8179 } })
 
 // Each file new or changed: its bytes, hashed, and its first four bytes, in hex, read as a kind.
 on.file.created(drop, (f) => {

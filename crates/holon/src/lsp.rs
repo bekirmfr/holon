@@ -270,8 +270,8 @@ mod tests {
     #[test]
     fn an_editor_opens_changes_hovers_formats_and_shuts_down() {
         let uri = "file:///slugs.holon.ts";
-        let bad = "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => ({ a: \"😀\", b: nope }))\n";
-        let messy = "import { flow, route } from \"holon\"\nflow(\"f\", { port: 8200 })\nroute.get(\"/a\",   ()   =>   \"ok\")";
+        let bad = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => ({ a: \"😀\", b: nope }))\n";
+        let messy = "import { flow, route } from \"holon\"\nflow(\"f\", { deployment: { port: 8200 } })\nroute.get(\"/a\",   ()   =>   \"ok\")";
         // Where `needle` is written in the sample's code (0-based line and character), not in its
         // comments.
         let at = |needle: &str| SLUGS.lines().enumerate().find(|(_, l)| !l.trim_start().starts_with("//") && l.contains(needle)).map(|(n, l)| (n, l.find(needle).unwrap())).unwrap();
@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(d["message"], "unknown name \"nope\"");
         assert_eq!(d["range"], json!({ "start": { "line": 4, "character": 37 }, "end": { "line": 4, "character": 41 } }));
         assert_eq!(sent[4]["result"], json!([]), "a text with a mistake isn't formatted");
-        let tidy = "import { flow, route } from \"holon\"\nflow(\"f\", { port: 8200 })\nroute.get(\"/a\", () => \"ok\")\n";
+        let tidy = "import { flow, route } from \"holon\"\nflow(\"f\", { deployment: { port: 8200 } })\nroute.get(\"/a\", () => \"ok\")\n";
         assert_eq!(sent[6]["result"], json!([{ "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 2, "character": 33 } }, "newText": tidy }]));
         assert_eq!(sent[7]["error"]["code"], -32601);
         assert_eq!(sent[8]["params"]["diagnostics"], json!([]), "closed: its diagnostics cleared");

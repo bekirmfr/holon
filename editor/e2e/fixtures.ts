@@ -20,14 +20,14 @@ export const HOLON = join(process.env.CARGO_TARGET_DIR ?? join(ROOT, "target"), 
 export const SAMPLES = join(ROOT, "crates", "holon-author", "samples");
 export const SAMPLES_RS = join(ROOT, "crates", "holon-author", "src", "samples.rs");
 
-/** The sample `file` as a command-line deploy takes it: a copy with its port (in its `flow(…)`
+/** The sample `file` as a command-line deploy takes it: a copy with its port (its `deployment` block's)
  *  line) moved by SAMPLE_SHIFT, as the editor's tests move it in Settings, and that port; null for
  *  a sample without one. Deployed as it is, a sample listens on its own port, where a developer's
  *  server or another session's may hold it: the deploy still succeeds (the deployment just can't
  *  listen), and a test sent there talks to the other server's flow, with its other data. */
 export function movedSample(file: string): { path: string; port: number | null } {
   const text = readFileSync(join(SAMPLES, file), "utf8");
-  const line = /^(flow\(.*\bport: )(\d+)\b/m;
+  const line = /(\bdeployment: \{ port: )(\d+)\b/;
   const own = line.exec(text)?.[2];
   const port = own === undefined ? null : Number(own) + SAMPLE_SHIFT;
   const path = join(mkdtempSync(join(tmpdir(), "holon-e2e-sample-")), file);

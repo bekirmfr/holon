@@ -206,7 +206,7 @@ fn flow_text(case: &Case, w: usize, host: &str) -> String {
     if case.starter == "a clock" {
         text.push_str("import { now } from \"holon:clock\"\n");
     }
-    let port = if uses("route.") { format!(", {{ port: {} }}", 26000 + w) } else { String::new() };
+    let port = if uses("route.") { format!(", {{ deployment: {{ port: {} }} }}", 26000 + w) } else { String::new() };
     text.push_str(&format!("\nflow(\"waits-{w}\"{port})\n{body}"));
     text
 }

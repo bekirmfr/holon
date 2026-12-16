@@ -32,7 +32,7 @@ fn a_writer_that_fails_is_a_warning_and_health_says_not_ok_until_it_writes_again
     let warned = |state: &AppState| -> Vec<(String, String)> {
         crate::storage::warnings(state).into_iter().filter(|w| w.key.starts_with("write:")).map(|w| (w.key, w.says)).collect()
     };
-    let slug = deploy_plain_text(&state, "import { flow, route } from \"holon\"\n\nflow(\"writers\", { port: 18391 })\n\nroute.get(\"/hi\", () => \"hi\", { log: \"lazy\" })\n");
+    let slug = deploy_plain_text(&state, "import { flow, route } from \"holon\"\n\nflow(\"writers\", { deployment: { port: 18391 } })\n\nroute.get(\"/hi\", () => \"hi\", { log: \"lazy\" })\n");
     assert_eq!(health(&state), (200, "ok".into()), "every writer writes");
     assert_eq!(warned(&state), []);
 
@@ -165,11 +165,11 @@ fn a_file_that_fails_tells_whoever_asked_neither_where_nor_why() {
     let port = free_port();
     let kept = deploy_plain_text(
         &state,
-        &format!("import {{ action, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", {{ port: {port} }})\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.websocket(\"/w\", {{ open: () => \"hi\" }})\n\nexport const bump = action(() => {{\n  state.n = (state.n ?? 0) + 1\n}})\n"),
+        &format!("import {{ action, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.websocket(\"/w\", {{ open: () => \"hi\" }})\n\nexport const bump = action(() => {{\n  state.n = (state.n ?? 0) + 1\n}})\n"),
     );
     let calling = deploy_plain_text(
         &state,
-        &format!("import {{ flow, route }} from \"holon\"\nimport {{ bump }} from \"flow:kept\"\n\nflow(\"calling\", {{ port: {} }})\n\nroute.post(\"/go\", async () => {{\n  const r = await bump({{}})\n  return r\n}})\n", free_port()),
+        &format!("import {{ flow, route }} from \"holon\"\nimport {{ bump }} from \"flow:kept\"\n\nflow(\"calling\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/go\", async () => {{\n  const r = await bump({{}})\n  return r\n}})\n", free_port()),
     );
     sync_listeners(&state);
     state.deployments.lock().unwrap()[&kept].log.with(|l| l.fail_syncs = true);
@@ -332,7 +332,7 @@ fn a_run_whose_file_fails_names_it_only_as_the_flow_does() {
     }
     let slug = deploy_plain_text(
         &state,
-        "import { action, flow, route } from \"holon\"\nimport state from \"state\"\nimport inbox from \"folder:inbox\"\nimport reports from \"folder:reports\"\n\nflow(\"leaky\", { port: 8372 })\n\nroute.get(\"/read\", () => inbox[\"big.txt\"])\n\nroute.get(\"/list\", () => reports.list())\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n",
+        "import { action, flow, route } from \"holon\"\nimport state from \"state\"\nimport inbox from \"folder:inbox\"\nimport reports from \"folder:reports\"\n\nflow(\"leaky\", { deployment: { port: 8372 } })\n\nroute.get(\"/read\", () => inbox[\"big.txt\"])\n\nroute.get(\"/list\", () => reports.list())\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n",
     );
     // Where neither may be: the bound folders' place.
     let nowhere = |what: &str, text: &str| {
@@ -742,7 +742,7 @@ import shop from "database:shop"
 import notes from "folder:notes"
 import items from "collection:items"
 
-flow("kinds", { port: 8391 })
+flow("kinds", { deployment: { port: 8391 } })
 
 route.post("/file", (req) => {
   notes["n.txt"] = req.body

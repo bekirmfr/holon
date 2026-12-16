@@ -114,7 +114,7 @@ fn what_a_test_of_a_secret_only_steers_is_kept_and_what_uses_it_as_a_value_is_no
     rows.push(Row { path: "/yes".into(), body: "return k.includes(\"alpha\") ? \"yes\" : \"no\"".into(), steering: true, whole: true, expect: Box::new(|s| (None, if s.contains("alpha") { "yes" } else { "no" }.into())) });
 
     let routes: String = rows.iter().map(|r| format!("route.get(\"{}\", (req) => {{\n  {}\n}})\n\n", r.path, r.body)).collect();
-    let text = format!("import {{ base64, flow, route, text_length }} from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\n\nflow(\"steering\", {{ port: {} }})\n\nfunction steer(s) {{\n  return s.includes(\"alpha\")\n}}\n\n{routes}", free_port());
+    let text = format!("import {{ base64, flow, route, text_length }} from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\n\nflow(\"steering\", {{ deployment: {{ port: {} }} }})\n\nfunction steer(s) {{\n  return s.includes(\"alpha\")\n}}\n\n{routes}", free_port());
 
     // What check says: each steered write stated, each value write refused, and the answer's
     // approval still asked.

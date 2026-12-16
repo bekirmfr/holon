@@ -81,7 +81,7 @@ import latest from "collection:latest"
 import prices from "feed:prices"
 import { now } from "holon:clock"
 
-flow("price-feed", { port: 8187 })
+flow("price-feed", { deployment: { port: 8187 } })
 
 // Each event, {"symbol": "ACME", "price": 10.5}: kept by its symbol.
 on.feed(prices, (e) => {

@@ -21,7 +21,7 @@ import chats from "collection:chats"
 import generativelanguage from "host:generativelanguage.googleapis.com"
 import { now } from "holon:clock"
 
-flow("gemini-chat", { port: 8128 })
+flow("gemini-chat", { deployment: { port: 8128 } })
 
 // The page: a form whose answer streams in, and the last ten exchanges.
 const page = js(function html(past) {

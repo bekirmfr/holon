@@ -16,7 +16,7 @@ import publish_key from "secret:publish_key"
 import listings from "collection:listings"
 import { now } from "holon:clock"
 
-flow("marketplace", { port: 8120, browsers: "*" })
+flow("marketplace", { deployment: { port: 8120, allowed_origins: ["*"] } })
 
 // Lists the listings, up to 200 at a time, from after a given id.
 route.get("/listings", (req) => listings.list({ after: req.query.after ?? "", limit: 200 }))

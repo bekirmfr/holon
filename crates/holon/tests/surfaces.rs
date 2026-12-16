@@ -318,20 +318,20 @@ fn flows() -> Vec<(&'static str, String)> {
         (
             "steps",
             format!(
-                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"steps\", {{ port: {} }})\n\nroute.post(\"/check\", (req) => {{\n  const key = req.json.key\n  return key.startsWith(\"live_\") ? \"a live key\" : \"a test key\"\n}})\n\nexport const pay = action(async (order) => {{\n  const decision = await approval(\"payout\", {{ expires: \"1h\" }})\n  return decision.approved\n}})\n",
+                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"steps\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/check\", (req) => {{\n  const key = req.json.key\n  return key.startsWith(\"live_\") ? \"a live key\" : \"a test key\"\n}})\n\nexport const pay = action(async (order) => {{\n  const decision = await approval(\"payout\", {{ expires: \"1h\" }})\n  return decision.approved\n}})\n",
                 free_port()
             ),
         ),
         (
             "kept",
             format!(
-                "import {{ every, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", {{ port: {} }})\n\nroute.post(\"/note\", (req) => {{\n  state.note = req.json.note\n  return \"kept\"\n}})\n\nevery(\"1h\", () => {{\n  state.seen = state.note\n}})\n",
+                "import {{ every, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/note\", (req) => {{\n  state.note = req.json.note\n  return \"kept\"\n}})\n\nevery(\"1h\", () => {{\n  state.seen = state.note\n}})\n",
                 free_port()
             ),
         ),
         (
             "logged",
-            format!("import {{ flow, route }} from \"holon\"\n\nflow(\"logged\", {{ port: {} }})\n\nroute.post(\"/say\", (req) => {{\n  console.log(\"said\", req.json.word)\n  return \"said\"\n}})\n", free_port()),
+            format!("import {{ flow, route }} from \"holon\"\n\nflow(\"logged\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/say\", (req) => {{\n  console.log(\"said\", req.json.word)\n  return \"said\"\n}})\n", free_port()),
         ),
     ]
 }

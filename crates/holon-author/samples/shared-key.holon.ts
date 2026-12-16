@@ -18,7 +18,7 @@ import { flow, route } from "holon"
 import ops_api_key from "secret:ops_api_key"
 import httpbin from "host:httpbin.dev"
 
-flow("shared-key", { port: 8167 })
+flow("shared-key", { deployment: { port: 8167 } })
 
 // Calls the API with the server's key.
 route.get("/whoami", async () => {

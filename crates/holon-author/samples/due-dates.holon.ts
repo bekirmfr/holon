@@ -27,7 +27,7 @@ import {
 } from "holon"
 import { now } from "holon:clock"
 
-flow("due-dates", { port: 8181 })
+flow("due-dates", { deployment: { port: 8181 } })
 
 // TARGET2's closing days in 2026.
 function closed() {

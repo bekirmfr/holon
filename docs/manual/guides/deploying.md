@@ -90,7 +90,7 @@ Only a person can approve. Each version an agent deploys with its own token is s
 for you to read and deploy ([Working with agents](agents.md)); an agent whose shell runs as you on
 the server's machine signs in as you, though ([An agent with a
 shell](agents.md#an-agent-with-a-shell)). What you read is what deploys: the server refuses
-a proposal whose text builds another version than the one proposed, or whose `browsers` line
+a proposal whose text builds another version than the one proposed, or whose `allowed_origins`
 isn't the sites it sends.
 
 ## Deploy settings
@@ -99,8 +99,8 @@ isn't the sites it sends.
 
 | Setting | |
 |---|---|
-| port | the port a server flow answers on (the text's `port` line) |
-| web pages from | origins whose web pages may call the routes from a browser (CORS): `*`, or `https://site`; the text's `browsers` line |
+| port | the port a server flow answers on (its text's `deployment: { port }`, on a first deploy) |
+| web pages from | origins whose web pages may call the routes from a browser (CORS): `*`, or `https://site`; its text's `allowed_origins`, on a first deploy |
 | clocks | its `every` handlers' periods, `every 2s`, as the text says them (shown, not set here) |
 | needs | limits for this deployment, each blank for the host's default: timeouts, run budgets, requests per run, sizes, redirects, the longest `await`, runs waiting at once |
 | plain HTTP to | hosts it may call over plain `http://` (only if the policy allows plain HTTP at all) |
@@ -325,7 +325,7 @@ import { flow, route } from "holon"
 import slack_webhook_path from "secret:slack_webhook_path" with { optional: "true" }
 import hooks from "host:hooks.slack.com"
 
-flow("digest", { port: 8130 })
+flow("digest", { deployment: { port: 8130 } })
 
 route.post("/digest", async (req) => {
   const sent = await hooks.post(slack_webhook_path, { body: JSON.stringify({ text: req.body }) })

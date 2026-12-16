@@ -18,7 +18,7 @@ initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"
 
 const HELLO = `import { concat, flow, route } from "holon"
 
-flow("hello-api", { port: 8101 })
+flow("hello-api", { deployment: { port: 8101 } })
 
 route.get("/hello/:name", (req) => concat("Hello, ", req.params.name))
 `;
@@ -44,7 +44,7 @@ describe("flows as text", () => {
     const ev = new Evaluator();
     const early = `import { action, event, flow, route } from "holon"
 
-flow("early", { port: 8997 })
+flow("early", { deployment: { port: 8997 } })
 
 route.post("/start", (req) => job(req.json).waiting)
 
@@ -96,7 +96,7 @@ route.get("/", () => "ok")
     const board = `import { flow, route } from "holon"
 import notes from "collection:notes"
 
-flow("board", { port: 8170 })
+flow("board", { deployment: { port: 8170 } })
 
 route.get("/health", () => "ok", { log: "unrecorded" })
 
@@ -150,7 +150,7 @@ route.post("/notes", (req) => {
     const ev = new Evaluator();
     const text = `import { concat, flow, route } from "holon"
 
-flow("joined", { port: 8000 })
+flow("joined", { deployment: { port: 8000 } })
 
 function shout(words) {
   const said = words.toUpperCase()
@@ -178,7 +178,7 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
         return e instanceof Error ? e.message : String(e);
       }
     };
-    const flow = (body: string) => `import { flow, route } from "holon"\n\nflow("f", { port: 8200 })\n\n${body}\n`;
+    const flow = (body: string) => `import { flow, route } from "holon"\n\nflow("f", { deployment: { port: 8200 } })\n\n${body}\n`;
     expect(fails(flow('route.get("/a", () => nope)'))).toBe('line 5, column 23: unknown name "nope"');
     // Into a template literal too.
     expect(fails(flow('route.get("/a", () => `${nope} likes`)'))).toBe('line 5, column 26: unknown name "nope"');
@@ -189,7 +189,7 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
 
   it("writes a canvas as text, keeps a text's names through it, and knows each node's line", () => {
     const ev = new Evaluator();
-    const src = 'import { flow, route } from "holon"\n\nflow("f", { port: 8200 })\n\nroute.get("/x", (req) => {\n  const n = req.params.id\n  return `${n} likes`\n})\n';
+    const src = 'import { flow, route } from "holon"\n\nflow("f", { deployment: { port: 8200 } })\n\nroute.get("/x", (req) => {\n  const n = req.params.id\n  return `${n} likes`\n})\n';
     const { name, doc, names } = compileHolon(src, ev);
     expect(printHolon(name, doc, ev, names)).toBe(src);
     const { text, lines } = printHolonLines(name, doc, ev, names);
@@ -205,7 +205,7 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
     const { doc } = compileHolon(HELLO, ev);
     // Its settings changed: the text is printed from the canvas again, the tab still unnamed.
     const again = printHolon(printedName(null, HELLO, ev), { ...doc, server: { ...doc.server!, port: "8102" } }, ev);
-    expect(again).toContain('flow("hello-api", { port: 8102 })');
+    expect(again).toContain('flow("hello-api", { deployment: { port: 8102 } })');
     // A named tab's name is its own; a text that doesn't compile says none.
     expect(printedName("other", HELLO, ev)).toBe("other");
     expect(printedName(null, "flow(", ev)).toBeNull();

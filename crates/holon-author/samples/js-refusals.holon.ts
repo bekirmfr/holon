@@ -15,7 +15,7 @@
 //      500 {"error":"the js call failed (fuel): out of fuel (1000000 instructions)"}
 import { flow, js, route, status } from "holon"
 
-flow("js-refusals", { port: 8206 })
+flow("js-refusals", { deployment: { port: 8206 } })
 
 // A letter for a score from 0 to 100; a RangeError for any other.
 const grade = js(function letter(score) {

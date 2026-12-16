@@ -55,7 +55,7 @@ fn sent(body: &str) -> String {
 /// A flow of one route per effect and origin, `/r<effect>_<origin>`.
 fn flow_of(port: u16, host: &str) -> String {
     let mut text = format!(
-        "import {{ action, flow, route }} from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport api from \"host:{host}\"\n\nflow(\"skips\", {{ port: {port} }})\n\nfunction checked(n) {{\n  if (n <= 0) throw new Error(\"not more than 0\")\n  return n\n}}\n\nfunction both(first, second) {{\n  return [first, second]\n}}\n\nexport const ping = action((x) => ++state.pinged)\n"
+        "import {{ action, flow, route }} from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport api from \"host:{host}\"\n\nflow(\"skips\", {{ deployment: {{ port: {port} }} }})\n\nfunction checked(n) {{\n  if (n <= 0) throw new Error(\"not more than 0\")\n  return n\n}}\n\nfunction both(first, second) {{\n  return [first, second]\n}}\n\nexport const ping = action((x) => ++state.pinged)\n"
     );
     for (e, (_, statement, _)) in EFFECTS.iter().enumerate() {
         for (o, (_, body, value, _, _)) in ORIGINS.iter().enumerate() {
@@ -187,7 +187,7 @@ fn places_flow(far: &str) -> String {
         })
         .collect();
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\n\nflow(\"either\", {{ port: {} }})\n\nfunction pick(x) {{\n  const s = k.startsWith(\"live_\") ? \"s\" : undefined\n  return {{ s, v: x + \"!\" }}\n}}\n\n{routes}",
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\n\nflow(\"either\", {{ deployment: {{ port: {} }} }})\n\nfunction pick(x) {{\n  const s = k.startsWith(\"live_\") ? \"s\" : undefined\n  return {{ s, v: x + \"!\" }}\n}}\n\n{routes}",
         free_port()
     )
 }
@@ -306,7 +306,7 @@ fn a_call_with_its_credential_still_names_the_read_it_waited_on() {
     let state = claims_state("");
     let (host, _hits) = counting_server();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport notes from \"collection:notes\"\nimport k from \"secret:k\"\nimport api from \"host:{host}\"\n\nflow(\"payout\", {{ port: {} }})\n\nroute.post(\"/as-is\", async (req) => {{\n  const sent = await api.post(\"/pay\", {{ headers: {{ authorization: k }}, body: notes[\"none\"] }})\n  return \"end\"\n}})\n\nroute.post(\"/basic\", async (req) => {{\n  const sent = await api.post(\"/pay\", {{ headers: {{ authorization: `Basic ${{btoa(`user:${{k}}`)}}` }}, body: notes[\"none\"] }})\n  return \"end\"\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport notes from \"collection:notes\"\nimport k from \"secret:k\"\nimport api from \"host:{host}\"\n\nflow(\"payout\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/as-is\", async (req) => {{\n  const sent = await api.post(\"/pay\", {{ headers: {{ authorization: k }}, body: notes[\"none\"] }})\n  return \"end\"\n}})\n\nroute.post(\"/basic\", async (req) => {{\n  const sent = await api.post(\"/pay\", {{ headers: {{ authorization: `Basic ${{btoa(`user:${{k}}`)}}` }}, body: notes[\"none\"] }})\n  return \"end\"\n}})\n",
         free_port()
     );
     let slug = deploy_text(&state, &text, &host);
@@ -339,7 +339,7 @@ fn a_refused_effect_and_a_secrets_absence_are_said_without_their_value() {
     let state = claims_state("");
     let port = free_port();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport k from \"secret:k\"\n\nflow(\"refuses\", {{ port: {port}, never_keep: [\"cvc\"] }})\n\nroute.post(\"/keep\", (req) => {{\n  state.last = req.json\n  return \"ok\"\n}})\n\nroute.post(\"/keyed\", (req) => {{\n  state.found = notes[k]\n  return \"ok\"\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport k from \"secret:k\"\n\nflow(\"refuses\", {{ deployment: {{ port: {port} }}, never_keep: [\"cvc\"] }})\n\nroute.post(\"/keep\", (req) => {{\n  state.last = req.json\n  return \"ok\"\n}})\n\nroute.post(\"/keyed\", (req) => {{\n  state.found = notes[k]\n  return \"ok\"\n}})\n"
     );
     let slug = deploy_plain_text(&state, &text);
     let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": "s3cr3t-value-for-test" })).unwrap());
@@ -473,7 +473,7 @@ fn verify_works_out_what_each_run_didnt_make_again() {
     // secret too short to be a mark, a write of what a reply that sent the secret back gave (a
     // piece of it, and the secret whole, which the server refuses by that rule first).
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\n\nflow(\"refuses\", {{ port: {}, never_keep: [\"cvc\"] }})\n\nroute.post(\"/keep\", (req) => {{\n  state.last = req.json\n  return \"ok\"\n}})\n\nroute.post(\"/said\", (req) => {{\n  console.log(req.json)\n  return \"ok\"\n}})\n\nroute.post(\"/short\", (req) => {{\n  state.n = k.length\n  return \"ok\"\n}})\n\nroute.post(\"/echoed\", async (req) => {{\n  const got = await far.post(\"/e\", {{ body: k }})\n  state.p = got.body.slice(8, 20)\n  return \"ok\"\n}})\n\nroute.post(\"/echoed-whole\", async (req) => {{\n  const got = await far.post(\"/e\", {{ body: k }})\n  state.e = got.body\n  return \"ok\"\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\n\nflow(\"refuses\", {{ deployment: {{ port: {} }}, never_keep: [\"cvc\"] }})\n\nroute.post(\"/keep\", (req) => {{\n  state.last = req.json\n  return \"ok\"\n}})\n\nroute.post(\"/said\", (req) => {{\n  console.log(req.json)\n  return \"ok\"\n}})\n\nroute.post(\"/short\", (req) => {{\n  state.n = k.length\n  return \"ok\"\n}})\n\nroute.post(\"/echoed\", async (req) => {{\n  const got = await far.post(\"/e\", {{ body: k }})\n  state.p = got.body.slice(8, 20)\n  return \"ok\"\n}})\n\nroute.post(\"/echoed-whole\", async (req) => {{\n  const got = await far.post(\"/e\", {{ body: k }})\n  state.e = got.body\n  return \"ok\"\n}})\n",
         free_port()
     );
     let refuses = deploy_text(&state, &text, &far);
@@ -643,7 +643,7 @@ fn explain_says_why_by_the_records_note() {
 fn explain_shows_a_resumed_runs_steps_and_notes() {
     let state = claims_state("");
     let text = format!(
-        "import {{ action, event, flow, route }} from \"holon\"\nimport tasks from \"collection:tasks\"\n\nflow(\"cards\", {{ port: {} }})\n\nroute.post(\"/propose\", (req) => {{\n  const started = card({{ id: req.json.id }})\n  return `/go/${{started.waiting.go}}`\n}})\n\nexport const card = action(async (asked) => {{\n  const go = await event(\"go\", {{ expires: \"1h\" }})\n  const found = tasks[\"never\"]\n  tasks[asked.id] = {{ ...found, state: \"done\", via: go.method }}\n  return \"end\"\n}})\n\nroute.get(\"/go/:token\", () => \"thanks\", {{ resumes: \"go\" }})\n",
+        "import {{ action, event, flow, route }} from \"holon\"\nimport tasks from \"collection:tasks\"\n\nflow(\"cards\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/propose\", (req) => {{\n  const started = card({{ id: req.json.id }})\n  return `/go/${{started.waiting.go}}`\n}})\n\nexport const card = action(async (asked) => {{\n  const go = await event(\"go\", {{ expires: \"1h\" }})\n  const found = tasks[\"never\"]\n  tasks[asked.id] = {{ ...found, state: \"done\", via: go.method }}\n  return \"end\"\n}})\n\nroute.get(\"/go/:token\", () => \"thanks\", {{ resumes: \"go\" }})\n",
         free_port()
     );
     let slug = deploy_plain_text(&state, &text);

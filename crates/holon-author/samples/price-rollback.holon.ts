@@ -22,7 +22,7 @@
 import { flow, route } from "holon"
 import prices from "collection:prices"
 
-flow("price-rollback", { port: 8160 })
+flow("price-rollback", { deployment: { port: 8160 } })
 
 // Sets an item's price.
 route.put("/prices/:item", (req) => {

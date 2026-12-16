@@ -6,7 +6,7 @@ import { flow, route } from "holon"
 import notes from "collection:notes"
 import updates from "channel:updates"
 
-flow("case-10-read-after-return", { port: 9650 })
+flow("case-10-read-after-return", { deployment: { port: 9650 } })
 
 route.post("/go", (req) => {
   if (req.json.stop) return "stopped"

@@ -11,7 +11,7 @@
 import { flow, route, status } from "holon"
 import likes from "collection:likes"
 
-flow("likes", { port: 8108 })
+flow("likes", { deployment: { port: 8108 } })
 
 // Adds one to the post's likes and answers the new count.
 route.post("/posts/:id/like", (req) => {

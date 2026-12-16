@@ -18,7 +18,7 @@ import httpbin from "host:httpbin.org"
 import { now } from "holon:clock"
 import { random } from "holon:random"
 
-flow("idempotent", { port: 8121 })
+flow("idempotent", { deployment: { port: 8121 } })
 
 // Charges once per key: answers a prior charge again, refuses a different body (409), or charges.
 route.post("/charges", async (req) => {

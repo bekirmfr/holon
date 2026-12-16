@@ -31,7 +31,7 @@ import download from "folder:download"
 import payments from "folder:payments"
 import upload from "folder:upload"
 
-flow("pgp-outbox", { port: 8149 })
+flow("pgp-outbox", { deployment: { port: 8149 } })
 
 // The bank's public key, trusted by a person, kept with its fingerprint; nothing kept for what
 // isn't one. It answers the fingerprint, its user IDs, when it expires and whether it is revoked.

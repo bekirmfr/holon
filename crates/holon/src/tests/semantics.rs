@@ -513,7 +513,7 @@ fn flow_text(name: &str, port: u16, host: &str, handlers: &[(usize, &Case)], blo
     if uses("api.") || uses("ask(") || uses("ask2(") || uses("askif(") {
         text.push_str(&format!("import api from \"host:{host}\"\n"));
     }
-    text.push_str(&format!("\nflow(\"{name}\", {{ port: {port} }})\n"));
+    text.push_str(&format!("\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n"));
     if uses("rec(") || uses("rec2(") || uses("rec3(") {
         text.push_str("\nfunction rec(x) {\n  ++state.f\n  return `did ${x}`\n}\n");
     }

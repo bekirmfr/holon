@@ -15,14 +15,14 @@ const SCHEMA: &str = "create table prices (id integer primary key, price integer
 /// A flow that reads the database `shop`, calls `/slow` once or for each item, and writes a sale.
 fn reader(host: &str, body: &str) -> String {
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"reader\", {{ port: {} }})\n\nroute.post(\"/sell\", async () => {{\n{body}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"reader\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/sell\", async () => {{\n{body}\n}})\n",
         free_port()
     )
 }
 
 /// A flow that changes the database `shop` once, by `exec`.
 fn writer(exec: &str) -> String {
-    format!("import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"writer\", {{ port: {} }})\n\nroute.post(\"/change\", () => {{\n  {exec}\n  return \"set\"\n}})\n", free_port())
+    format!("import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"writer\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/change\", () => {{\n  {exec}\n  return \"set\"\n}})\n", free_port())
 }
 
 /// The price read, sent in the call's header.
@@ -111,11 +111,11 @@ fn a_run_tried_again_sends_no_call_twice() {
 /// whose route reads that row and starts `touch` with `input` (a record's fields, `row.v` read).
 fn starter_and_worker(input: &str) -> (String, String) {
     let worker = format!(
-        "import {{ action, flow }} from \"holon\"\nimport shared from \"database:shared\"\n\nflow(\"worker\", {{ port: {} }})\n\nexport const touch = action((asked) => {{\n  shared.exec(\"update notes set v = v || '+' where k = $1\", asked.k)\n  return \"touched\"\n}})\n",
+        "import {{ action, flow }} from \"holon\"\nimport shared from \"database:shared\"\n\nflow(\"worker\", {{ deployment: {{ port: {} }} }})\n\nexport const touch = action((asked) => {{\n  shared.exec(\"update notes set v = v || '+' where k = $1\", asked.k)\n  return \"touched\"\n}})\n",
         free_port()
     );
     let starter = format!(
-        "import {{ flow, route }} from \"holon\"\nimport shared from \"database:shared\"\nimport {{ touch }} from \"flow:worker\"\n\nflow(\"starter\", {{ port: {} }})\n\nroute.post(\"/go/:k\", (req) => {{\n  const row = shared.one(\"select v from notes where k = $1\", req.params.k)\n  const started = touch({{ {input} }})\n  return {{ saw: row.v ?? \"none\", started: started.run }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport shared from \"database:shared\"\nimport {{ touch }} from \"flow:worker\"\n\nflow(\"starter\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/go/:k\", (req) => {{\n  const row = shared.one(\"select v from notes where k = $1\", req.params.k)\n  const started = touch({{ {input} }})\n  return {{ saw: row.v ?? \"none\", started: started.run }}\n}})\n",
         free_port()
     );
     (worker, starter)
@@ -194,7 +194,7 @@ fn waiter(host: &str, needs_before: bool, ends: Ends) -> String {
 import shop from "database:shop"
 import host from "host:{host}"
 
-flow("waiter", {{ port: {} }})
+flow("waiter", {{ deployment: {{ port: {} }} }})
 
 route.post("/sell", () => {{
   sell()

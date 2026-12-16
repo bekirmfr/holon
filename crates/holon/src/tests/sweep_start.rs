@@ -16,7 +16,7 @@ use crate::recorder::{Log, LogCell};
 /// of the log, and by one that puts an item.
 fn flow(name: &str, port: u16) -> String {
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport visits from \"collection:visits\"\n\nflow(\"{name}\", {{ port: {port} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n\nroute.get(\"/quiet\", () => `hit ${{++state.hits}}`, {{ log: \"unrecorded\" }})\n\nroute.post(\"/visits/:id\", (req) => {{\n  const id = req.params.id\n  const saved = visits.put(id, id)\n  if (saved !== undefined) state.last = id\n  return `visited ${{id}}`\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport visits from \"collection:visits\"\n\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n\nroute.get(\"/quiet\", () => `hit ${{++state.hits}}`, {{ log: \"unrecorded\" }})\n\nroute.post(\"/visits/:id\", (req) => {{\n  const id = req.params.id\n  const saved = visits.put(id, id)\n  if (saved !== undefined) state.last = id\n  return `visited ${{id}}`\n}})\n"
     )
 }
 
@@ -179,7 +179,7 @@ fn a_state_head_left_after_a_removal_is_never_the_next_deployments_state() {
     // with the deployment it would replace whole, its versions and its timeline still its own.
     let plain = "import { flow, route } from \"holon\"
 
-flow(\"plain\", { port: 8231 })
+flow(\"plain\", { deployment: { port: 8231 } })
 
 route.get(\"/hi\", () => \"hi\")
 ";

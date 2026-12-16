@@ -150,31 +150,31 @@ fn rows() -> Vec<Row> {
     vec![
         Row {
             name: "a function that starts something, called under an if that doesn't hold",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-01\", { port: 19601 })\n\n@PING@\nfunction ask(x) {\n  if (x) {\n    ping(x)\n  }\n  return 1\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const asked = ask(req.json.a)\n  }\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-01\", { deployment: { port: 19601 } })\n\n@PING@\nfunction ask(x) {\n  if (x) {\n    ping(x)\n  }\n  return 1\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const asked = ask(req.json.a)\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":false,"a":"x"}"#,
             answer: true,
             javascript: "answers \"end\"",
             today: Today::AsJavascript,
             long: Some((
-                "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-01-long\", { port: 19621 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    if (req.json.a) {\n      ping(req.json.a)\n    }\n  }\n  return \"end\"\n})\n",
+                "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-01-long\", { deployment: { port: 19621 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    if (req.json.a) {\n      ping(req.json.a)\n    }\n  }\n  return \"end\"\n})\n",
                 "answers \"end\"",
             )),
         },
         Row {
             name: "a function that writes, in a try that then fails",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-02\", { port: 19602 })\n\nfunction bump(x) {\n  ++state.n\n  return x + \"!\"\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    const n = bump(req.json.a)\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-02\", { deployment: { port: 19602 } })\n\nfunction bump(x) {\n  ++state.n\n  return x + \"!\"\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    const n = bump(req.json.a)\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
             request: r#"{"a":"x","text":"{bad"}"#,
             answer: true,
             javascript: "answers \"bad\"; writes n = 1",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-02-long\", { port: 19622 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    ++state.n\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-02-long\", { deployment: { port: 19622 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    ++state.n\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
                 "answers \"bad\"; writes n = 1",
             )),
         },
         Row {
             name: "a function that writes, given to a list's map",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-03\", { port: 19603 })\n\nfunction keep(x) {\n  ++state.n\n  return x + \"!\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a].map((x) => keep(x))\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-03\", { deployment: { port: 19603 } })\n\nfunction keep(x) {\n  ++state.n\n  return x + \"!\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a].map((x) => keep(x))\n  return \"end\"\n})\n",
             request: r#"{"a":"x"}"#,
             answer: true,
             javascript: "answers \"end\"; writes n = 1",
@@ -183,7 +183,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a list's function that starts something, below a return that answered",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-04\", { port: 19604 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"early\"\n  const got = [req.json.a].map((x) => ping(x))\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-04\", { deployment: { port: 19604 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"early\"\n  const got = [req.json.a].map((x) => ping(x))\n  return \"end\"\n})\n",
             request: r#"{"stop":true,"a":"x"}"#,
             answer: true,
             javascript: "answers \"early\"",
@@ -192,31 +192,31 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function whose start is in a choice, called under an if that doesn't hold",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-05\", { port: 19605 })\n\n@PING@\nfunction maybe(x) {\n  return x ? ping(x) : 0\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const made = maybe(req.json.a)\n  }\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-05\", { deployment: { port: 19605 } })\n\n@PING@\nfunction maybe(x) {\n  return x ? ping(x) : 0\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const made = maybe(req.json.a)\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":false,"a":"x"}"#,
             answer: true,
             javascript: "answers \"end\"",
             today: Today::AsJavascript,
             long: Some((
-                "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-05-long\", { port: 19625 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const made = req.json.a ? ping(req.json.a) : 0\n  }\n  return \"end\"\n})\n",
+                "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-05-long\", { deployment: { port: 19625 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const made = req.json.a ? ping(req.json.a) : 0\n  }\n  return \"end\"\n})\n",
                 "answers \"end\"",
             )),
         },
         Row {
             name: "a write in a finally, below a return that answered",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-06\", { port: 19606 })\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  try {\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  } finally {\n    ++state.fin\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-06\", { deployment: { port: 19606 } })\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  try {\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  } finally {\n    ++state.fin\n  }\n  return \"end\"\n})\n",
             request: r#"{"stop":true,"text":"{}"}"#,
             answer: true,
             javascript: "answers \"stopped\"",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-06-long\", { port: 19626 })\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  if (!req.json.stop) {\n    try {\n      const parsed = JSON.parse(req.json.text)\n    } catch {\n      return \"bad\"\n    } finally {\n      ++state.fin\n    }\n  }\n  return \"end\"\n})\n",
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-06-long\", { deployment: { port: 19626 } })\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  if (!req.json.stop) {\n    try {\n      const parsed = JSON.parse(req.json.text)\n    } catch {\n      return \"bad\"\n    } finally {\n      ++state.fin\n    }\n  }\n  return \"end\"\n})\n",
                 "answers \"stopped\"",
             )),
         },
         Row {
             name: "an action that answers above its wait",
-            text: "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-07\", { port: 19607 })\n\nexport const pay = action(async (input) => {\n  if (input.stop) return \"stopped\"\n  const ok = await event(\"approved\", { expires: \"1h\" })\n  updates.send({ status: \"paid\", by: ok.by })\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return started\n})\n",
+            text: "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-07\", { deployment: { port: 19607 } })\n\nexport const pay = action(async (input) => {\n  if (input.stop) return \"stopped\"\n  const ok = await event(\"approved\", { expires: \"1h\" })\n  updates.send({ status: \"paid\", by: ok.by })\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return started\n})\n",
             request: r#"{"stop":true}"#,
             // What a start answers is the starter's: `{answer, run}` for a run that answered,
             // Holon's own (§5.4), where JavaScript's is a promise; the waits grid holds it. So only
@@ -225,13 +225,13 @@ fn rows() -> Vec<Row> {
             javascript: "starts pay",
             today: Today::AsJavascript,
             long: Some((
-                "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-07-long\", { port: 19627 })\n\nexport const pay = action(async (input) => {\n  const ok = await event(\"approved\", { expires: \"1h\" })\n  updates.send({ status: \"paid\", by: ok.by })\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  const started = pay(req.json)\n  return started\n})\n",
+                "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-07-long\", { deployment: { port: 19627 } })\n\nexport const pay = action(async (input) => {\n  const ok = await event(\"approved\", { expires: \"1h\" })\n  updates.send({ status: \"paid\", by: ok.by })\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  const started = pay(req.json)\n  return started\n})\n",
                 "answers \"stopped\"",
             )),
         },
         Row {
             name: "an action whose test above its wait has no value",
-            text: "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-20\", { port: 19620 })\n\nexport const pay = action(async (input) => {\n  if (input.stop) return \"stopped\"\n  const ok = await event(\"approved\", { expires: \"1h\" })\n  updates.send({ status: \"paid\", by: ok.by })\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return started\n})\n",
+            text: "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-20\", { deployment: { port: 19620 } })\n\nexport const pay = action(async (input) => {\n  if (input.stop) return \"stopped\"\n  const ok = await event(\"approved\", { expires: \"1h\" })\n  updates.send({ status: \"paid\", by: ok.by })\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return started\n})\n",
             request: r#"{}"#,
             // Holon's promise, not JavaScript's (§5.4): the test with no value ends the run, where
             // JavaScript reads it as false and waits. What a start answers for a run that answered
@@ -243,7 +243,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a choice whose test reads a collection, below a return that answered",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"reached-08\", { port: 19608 })\n\nfunction rec(x) {\n  ++state.f\n  return x + \"!\"\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  const got = notes[req.json.k] === \"v\" ? rec(req.json.k) : 0\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"reached-08\", { deployment: { port: 19608 } })\n\nfunction rec(x) {\n  ++state.f\n  return x + \"!\"\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  const got = notes[req.json.k] === \"v\" ? rec(req.json.k) : 0\n  return \"end\"\n})\n",
             request: r#"{"stop":true,"k":"a"}"#,
             answer: true,
             javascript: "answers \"stopped\"",
@@ -252,19 +252,19 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a start in a choice that is taken, its value read only in a branch that isn't",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-09\", { port: 19609 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  const got = req.json.c ? ping(req.json) : 0\n  return req.json.d ? got : \"no\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-09\", { deployment: { port: 19609 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  const got = req.json.c ? ping(req.json) : 0\n  return req.json.d ? got : \"no\"\n})\n",
             request: r#"{"c":true,"d":false}"#,
             answer: true,
             javascript: "answers \"no\"; starts ping; writes pinged = 1",
             today: Today::AsJavascript,
             long: Some((
-                "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-09-long\", { port: 19629 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.c) {\n    ping(req.json)\n  }\n  return req.json.d ? \"yes\" : \"no\"\n})\n",
+                "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-09-long\", { deployment: { port: 19629 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  if (req.json.c) {\n    ping(req.json)\n  }\n  return req.json.d ? \"yes\" : \"no\"\n})\n",
                 "answers \"no\"; starts ping; writes pinged = 1",
             )),
         },
         Row {
             name: "a send whose content reads a collection, below a return that answered",
-            text: "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-10\", { port: 19610 })\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  updates.send({ text: notes[\"k\"] })\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-10\", { deployment: { port: 19610 } })\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  updates.send({ text: notes[\"k\"] })\n  return \"end\"\n})\n",
             request: r#"{"stop":true}"#,
             answer: true,
             javascript: "answers \"stopped\"",
@@ -273,7 +273,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a write on the line after one that fails, with no try",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11\", { port: 19611 })\n\nroute.post(\"/go\", (req) => {\n  const parsed = JSON.parse(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11\", { deployment: { port: 19611 } })\n\nroute.post(\"/go\", (req) => {\n  const parsed = JSON.parse(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
             // JavaScript throws here, and nothing below runs. Since S2 (2a, 2026-11-25) the route
             // does the same, and answers the failure's 500; only what it does is compared.
@@ -281,13 +281,13 @@ fn rows() -> Vec<Row> {
             javascript: "does nothing",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11-long\", { port: 19631 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-11-long\", { deployment: { port: 19631 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
                 "answers \"failed\"",
             )),
         },
         Row {
             name: "a function that fails, its own line below and its caller's",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24\", { port: 19645 })\n\nfunction read(t) {\n  const parsed = JSON.parse(t)\n  ++state.inner\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24\", { deployment: { port: 19645 } })\n\nfunction read(t) {\n  const parsed = JSON.parse(t)\n  ++state.inner\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  ++state.n\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
             // JavaScript throws in the function, and nothing below runs in it or in its caller.
             // Since S2 (2b, 2026-11-26) the function's failure ends its caller as a throw does,
@@ -296,13 +296,13 @@ fn rows() -> Vec<Row> {
             javascript: "does nothing",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24-long\", { port: 19646 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.inner\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-24-long\", { deployment: { port: 19646 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.inner\n    ++state.n\n  } catch {\n    return \"failed\"\n  }\n  return \"end\"\n})\n",
                 "answers \"failed\"",
             )),
         },
         Row {
             name: "a function whose step that can fail is under an if that doesn't hold",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-27\", { port: 19649 })\n\nfunction maybe(go, t) {\n  if (go) {\n    const p = JSON.parse(t)\n    state.p = p\n  }\n  state.fn = \"ran\"\n  return 1\n}\n\nroute.post(\"/go\", (req) => {\n  const got = maybe(req.json.go, req.json.text)\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-27\", { deployment: { port: 19649 } })\n\nfunction maybe(go, t) {\n  if (go) {\n    const p = JSON.parse(t)\n    state.p = p\n  }\n  state.fn = \"ran\"\n  return 1\n}\n\nroute.post(\"/go\", (req) => {\n  const got = maybe(req.json.go, req.json.text)\n  return \"end\"\n})\n",
             request: r#"{"go":false,"text":"{bad"}"#,
             // Not reached, the parse doesn't run, so it doesn't fail (S2 2b: a function's, as a
             // route's since 2a).
@@ -313,7 +313,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "an action whose step fails, with a line below it",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-25\", { port: 19647 })\n\nexport const pay = action((input) => {\n  const parsed = JSON.parse(input.text)\n  ++state.n\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-25\", { deployment: { port: 19647 } })\n\nexport const pay = action((input) => {\n  const parsed = JSON.parse(input.text)\n  ++state.n\n  return \"done\"\n})\n\nroute.post(\"/go\", (req) => {\n  const started = pay(req.json)\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
             // JavaScript throws in pay, and its line below doesn't run (S2 2b). What a starter
             // sees of a run that failed is Holon's own (§8.4), so only what it does is compared.
@@ -324,7 +324,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a try with a finally and no catch, its step failing",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-26\", { port: 19648 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-26\", { deployment: { port: 19648 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
             // JavaScript doesn't catch the failure: the finally's line runs, then the route ends,
             // the line below the try not run. The route answers the failure's 500 (S2 2b); only
@@ -336,7 +336,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a list's function that starts something, the list read only in a branch not taken",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-13\", { port: 19613 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a].map((x) => ping(x))\n  return req.json.c ? got : \"no\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-13\", { deployment: { port: 19613 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a].map((x) => ping(x))\n  return req.json.c ? got : \"no\"\n})\n",
             request: r#"{"a":"x","c":false}"#,
             answer: true,
             javascript: "answers \"no\"; starts ping; writes pinged = 1",
@@ -345,7 +345,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function whose start is in a choice, its value read only in a branch not taken",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-14\", { port: 19614 })\n\n@PING@\nfunction maybe(x) {\n  return x ? ping(x) : 0\n}\n\nroute.post(\"/go\", (req) => {\n  const got = maybe(req.json.a)\n  return req.json.c ? got : \"no\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-14\", { deployment: { port: 19614 } })\n\n@PING@\nfunction maybe(x) {\n  return x ? ping(x) : 0\n}\n\nroute.post(\"/go\", (req) => {\n  const got = maybe(req.json.a)\n  return req.json.c ? got : \"no\"\n})\n",
             request: r#"{"a":"x","c":false}"#,
             answer: true,
             javascript: "answers \"no\"; starts ping; writes pinged = 1",
@@ -354,7 +354,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a collection read bound to a name, read only in a branch not taken",
-            text: "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"reached-15\", { port: 19615 })\n\nroute.post(\"/go\", (req) => {\n  const got = notes[\"k\"]\n  return req.json.c ? got : \"no\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"reached-15\", { deployment: { port: 19615 } })\n\nroute.post(\"/go\", (req) => {\n  const got = notes[\"k\"]\n  return req.json.c ? got : \"no\"\n})\n",
             request: r#"{"c":false}"#,
             answer: true,
             javascript: "answers \"no\"; reads notes",
@@ -363,7 +363,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a list's function that starts something and then fails, on the first item",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-16\", { port: 19616 })\n\n@PING@\nfunction go(x) {\n  ping(x)\n  const parsed = JSON.parse(x === \"a\" ? \"{\" : \"1\")\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].map((x) => go(x))\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-16\", { deployment: { port: 19616 } })\n\n@PING@\nfunction go(x) {\n  ping(x)\n  const parsed = JSON.parse(x === \"a\" ? \"{\" : \"1\")\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].map((x) => go(x))\n  return \"end\"\n})\n",
             request: r#"{"a":"a","b":"b"}"#,
             // JavaScript throws at the first item; what the route answers is the owner's open
             // question (B), so only what it does is compared.
@@ -374,7 +374,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a findLast whose function starts something",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-17\", { port: 19617 })\n\nexport const ping = action((x) => {\n  state.seen = (state.seen ?? \"\") + x\n  return x\n})\n\nfunction go(x) {\n  ping(x)\n  return false\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].findLast((x) => go(x))\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-17\", { deployment: { port: 19617 } })\n\nexport const ping = action((x) => {\n  state.seen = (state.seen ?? \"\") + x\n  return x\n})\n\nfunction go(x) {\n  ping(x)\n  return false\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].findLast((x) => go(x))\n  return \"end\"\n})\n",
             request: r#"{"a":"a","b":"b"}"#,
             answer: true,
             javascript: "answers \"end\"; starts ping, ping; writes seen = \"b\", seen = \"ba\"",
@@ -383,7 +383,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a reviver that fails on an item, in a try",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-18\", { port: 19618 })\n\nfunction check(x) {\n  const parsed = JSON.parse(x === \"a\" ? \"{\" : \"1\")\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    const got = JSON.parse(req.json.text, (k, x) => Array.isArray(x) || k === \"\" ? x : check(x))\n    return got\n  } catch {\n    return \"bad\"\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-18\", { deployment: { port: 19618 } })\n\nfunction check(x) {\n  const parsed = JSON.parse(x === \"a\" ? \"{\" : \"1\")\n  return parsed\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    const got = JSON.parse(req.json.text, (k, x) => Array.isArray(x) || k === \"\" ? x : check(x))\n    return got\n  } catch {\n    return \"bad\"\n  }\n})\n",
             request: r#"{"text":"[\"a\",\"b\"]"}"#,
             answer: true,
             javascript: "answers \"bad\"",
@@ -392,7 +392,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a reduce that adds a start's handle to a text",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-19\", { port: 19619 })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].reduce((acc, x) => acc + ping(x), \"\")\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-19\", { deployment: { port: 19619 } })\n\n@PING@\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].reduce((acc, x) => acc + ping(x), \"\")\n  return \"end\"\n})\n",
             request: r#"{"a":"a","b":"b"}"#,
             answer: true,
             javascript: "answers \"end\"; starts ping, ping; writes pinged = 1, pinged = 2",
@@ -401,7 +401,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a list's function that starts something, an item's answer missing",
-            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-21\", { port: 19632 })\n\n@PING@\nfunction go(x) {\n  ping(x)\n  return x.maybe\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].map((x) => go(x))\n  return \"end\"\n})\n",
+            text: "import { action, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-21\", { deployment: { port: 19632 } })\n\n@PING@\nfunction go(x) {\n  ping(x)\n  return x.maybe\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].map((x) => go(x))\n  return \"end\"\n})\n",
             request: r#"{"a":{"n":1},"b":{"maybe":2}}"#,
             answer: true,
             javascript: "answers \"end\"; starts ping, ping; writes pinged = 1, pinged = 2",
@@ -410,7 +410,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a list holding a field that's missing, written as JSON",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-22\", { port: 19633 })\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b]\n  return JSON.stringify(got)\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-22\", { deployment: { port: 19633 } })\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b]\n  return JSON.stringify(got)\n})\n",
             request: r#"{"b":2}"#,
             answer: true,
             javascript: "answers \"[null,2]\"",
@@ -419,7 +419,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a key written, then written again in an if on a field that's missing",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-12\", { port: 19612 })\n\nroute.post(\"/go\", (req) => {\n  state.k = \"two\"\n  if (req.json.missing) {\n    state.k = \"one\"\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-12\", { deployment: { port: 19612 } })\n\nroute.post(\"/go\", (req) => {\n  state.k = \"two\"\n  if (req.json.missing) {\n    state.k = \"one\"\n  }\n  return \"end\"\n})\n",
             request: r#"{}"#,
             answer: true,
             javascript: "answers \"end\"; writes k = \"two\"",
@@ -428,7 +428,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a request on its own line, in a try, to a host that refuses it",
-            text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { port: 19634 })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json.a })\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { deployment: { port: 19634 } })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json.a })\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
             request: r#"{"a":"x","text":"{}"}"#,
             answer: true,
             javascript: "answers \"bad\"",
@@ -437,7 +437,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a finally that writes what its try failed to make",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-28\", { port: 19650 })\n\nroute.post(\"/go\", (req) => {\n  let p\n  try {\n    p = JSON.parse(req.json.text)\n  } finally {\n    state.got = p\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-28\", { deployment: { port: 19650 } })\n\nroute.post(\"/go\", (req) => {\n  let p\n  try {\n    p = JSON.parse(req.json.text)\n  } finally {\n    state.got = p\n  }\n  return \"end\"\n})\n",
             request: r#"{"text":"{bad"}"#,
             answer: true,
             javascript: "answers 500; writes got = undefined",
@@ -446,19 +446,19 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function's try with a finally and no catch, its parse under an if failing",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31\", { port: 19653 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json)\n  return got\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31\", { deployment: { port: 19653 } })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json)\n  return got\n})\n",
             request: r#"{"go":true,"text":"{bad"}"#,
             answer: true,
             javascript: "answers 500; writes f = 1",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31-long\", { port: 19654 })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read({ go: false, text: req.json.text })\n  return got\n})\n",
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-31-long\", { deployment: { port: 19654 } })\n\nfunction read(x) {\n  try {\n    if (x.go) {\n      const p = JSON.parse(x.text)\n      return p\n    }\n  } finally {\n    ++state.f\n  }\n  return \"skipped\"\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read({ go: false, text: req.json.text })\n  return got\n})\n",
                 "answers \"skipped\"; writes f = 1",
             )),
         },
         Row {
             name: "a field read of what a function returned, the function returning one name",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-29\", { port: 19651 })\n\nfunction read(t) {\n  const p = JSON.parse(t)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  return got.p\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-29\", { deployment: { port: 19651 } })\n\nfunction read(t) {\n  const p = JSON.parse(t)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  const got = read(req.json.text)\n  return got.p\n})\n",
             request: r#"{"text":"{\"p\":5}"}"#,
             answer: true,
             javascript: "answers \"5\"",
@@ -467,7 +467,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function returning a record of one field",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-30\", { port: 19652 })\n\nfunction plain(t) {\n  const n = t + \"!\"\n  return { p: n }\n}\n\nroute.post(\"/go\", (req) => {\n  const got = plain(req.json.text)\n  return got\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-30\", { deployment: { port: 19652 } })\n\nfunction plain(t) {\n  const n = t + \"!\"\n  return { p: n }\n}\n\nroute.post(\"/go\", (req) => {\n  const got = plain(req.json.text)\n  return got\n})\n",
             request: r#"{"text":"a"}"#,
             answer: true,
             javascript: "answers \"{\\\"p\\\":\\\"a!\\\"}\"",
@@ -478,7 +478,7 @@ fn rows() -> Vec<Row> {
         // whether or not what the try returns says so.
         Row {
             name: "catch (e) answering the name of what failed",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-32\", { port: 19655 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = JSON.parse(req.json.text)\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-32\", { deployment: { port: 19655 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = JSON.parse(req.json.text)\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
             request: r#"{"text":"{bad"}"#,
             answer: true,
             javascript: "answers \"SyntaxError\"",
@@ -487,7 +487,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "typeof of a parse that fails, in a try",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-33\", { port: 19656 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-33\", { deployment: { port: 19656 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n",
             request: r#"{"text":"{bad"}"#,
             answer: true,
             javascript: "answers \"caught\"",
@@ -496,19 +496,19 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "catch (e) of a parse in a branch of a choice",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-34\", { port: 19657 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-34\", { deployment: { port: 19657 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
             request: r#"{"raw":true,"text":"{bad"}"#,
             answer: true,
             javascript: "answers \"SyntaxError\"",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\n\nflow(\"reached-34-long\", { port: 19658 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = !req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
+                "import { flow, route } from \"holon\"\n\nflow(\"reached-34-long\", { deployment: { port: 19658 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const p = !req.json.raw ? JSON.parse(req.json.text) : req.json.text\n    return p\n  } catch (e) {\n    return e.name\n  }\n})\n",
                 "answers \"{bad\"",
             )),
         },
         Row {
             name: "the second of two parses failing, the catch writing the name of what failed",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-35\", { port: 19659 })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const a = JSON.parse(req.json.a)\n    state.a = a\n    const b = JSON.parse(req.json.b)\n    return \"both\"\n  } catch (e) {\n    state.err = e.name\n    return \"bad\"\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-35\", { deployment: { port: 19659 } })\n\nroute.post(\"/go\", (req) => {\n  try {\n    const a = JSON.parse(req.json.a)\n    state.a = a\n    const b = JSON.parse(req.json.b)\n    return \"both\"\n  } catch (e) {\n    state.err = e.name\n    return \"bad\"\n  }\n})\n",
             request: r#"{"a":"1","b":"{bad"}"#,
             answer: true,
             javascript: "answers \"bad\"; writes a = 1, err = \"SyntaxError\"",
@@ -518,19 +518,19 @@ fn rows() -> Vec<Row> {
         // S2 2e: a throw is a step that fails where it is reached.
         Row {
             name: "a throw nothing catches, in a route",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36\", { port: 19660 })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36\", { deployment: { port: 19660 } })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
             request: r#"{"bad":true}"#,
             answer: true,
             javascript: "answers 500; writes before = 1",
             today: Today::AsJavascript,
             long: Some((
-                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36-long\", { port: 19661 })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (!req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
+                "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-36-long\", { deployment: { port: 19661 } })\n\nroute.post(\"/go\", (req) => {\n  ++state.before\n  if (!req.json.bad) throw new Error(\"too much\")\n  ++state.after\n  return \"fine\"\n})\n",
                 "answers \"fine\"; writes after = 1, before = 1",
             )),
         },
         Row {
             name: "a function's throw, caught by its caller with catch (e)",
-            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-37\", { port: 19662 })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    return check(req.json.n)\n  } catch (e) {\n    return e.name + \": \" + e.message\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\n\nflow(\"reached-37\", { deployment: { port: 19662 } })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  try {\n    return check(req.json.n)\n  } catch (e) {\n    return e.name + \": \" + e.message\n  }\n})\n",
             request: r#"{"n":5}"#,
             answer: true,
             javascript: "answers \"Error: over 5\"",
@@ -539,7 +539,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function's throw nothing catches, a write below its call",
-            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-38\", { port: 19663 })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  const n = check(req.json.n)\n  ++state.c\n  return n\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-38\", { deployment: { port: 19663 } })\n\nfunction check(n) {\n  if (n > 3) throw new Error(\"over \" + n)\n  return n\n}\n\nroute.post(\"/go\", (req) => {\n  const n = check(req.json.n)\n  ++state.c\n  return n\n})\n",
             request: r#"{"n":5}"#,
             answer: true,
             javascript: "answers 500",
@@ -551,7 +551,7 @@ fn rows() -> Vec<Row> {
         // reaches does, so the rows before it can tell).
         Row {
             name: "a function with a try of its own that sends, called under an if that doesn't hold",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-39\", { port: 19680 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-39\", { deployment: { port: 19680 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":false,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -560,7 +560,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function whose catch sends, called under an if that doesn't hold",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-40\", { port: 19681 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-40\", { deployment: { port: 19681 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":false,"id":"a","note":"{bad"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -569,7 +569,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called after a return that answered",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-41\", { port: 19682 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"end\"\n  const paid = pay(req.json)\n  return \"paid\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-41\", { deployment: { port: 19682 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.stop) return \"end\"\n  const paid = pay(req.json)\n  return \"paid\"\n})\n",
             request: r#"{"stop":true,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -578,7 +578,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called on the side of a ternary not taken",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-42\", { port: 19683 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go ? pay(req.json) : \"none\"\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-42\", { deployment: { port: 19683 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go ? pay(req.json) : \"none\"\n  return \"end\"\n})\n",
             request: r#"{"go":false,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -587,7 +587,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called after an and that decided",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-43\", { port: 19684 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go && pay(req.json)\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-43\", { deployment: { port: 19684 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go && pay(req.json)\n  return \"end\"\n})\n",
             request: r#"{"go":false,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -596,7 +596,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called in a switch case not taken",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-44\", { port: 19685 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  switch (req.json.kind) {\n    case \"pay\":\n      const paid = pay(req.json)\n      return \"paid\"\n    default:\n      return \"end\"\n  }\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-44\", { deployment: { port: 19685 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  switch (req.json.kind) {\n    case \"pay\":\n      const paid = pay(req.json)\n      return \"paid\"\n    default:\n      return \"end\"\n  }\n})\n",
             request: r#"{"kind":"hold","id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -605,7 +605,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called under an if that holds",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-45\", { port: 19686 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-45\", { deployment: { port: 19686 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = pay(req.json)\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":true,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"; sends updates",
@@ -614,7 +614,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called after an or that decided",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-46\", { port: 19687 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go || pay(req.json)\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-46\", { deployment: { port: 19687 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go || pay(req.json)\n  return \"end\"\n})\n",
             request: r#"{"go":true,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -623,7 +623,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called after a ?? whose left side is there",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-47\", { port: 19688 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.paid ?? pay(req.json)\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-47\", { deployment: { port: 19688 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.paid ?? pay(req.json)\n  return \"end\"\n})\n",
             request: r#"{"paid":"x","id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -632,7 +632,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called through another function under an if that doesn't hold",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-48\", { port: 19689 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nfunction settle(o) {\n  const p = pay(o)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const s = settle(req.json)\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-48\", { deployment: { port: 19689 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nfunction settle(o) {\n  const p = pay(o)\n  return p\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const s = settle(req.json)\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":false,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -641,7 +641,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called as a statement under an if that doesn't hold",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-49\", { port: 19690 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) pay(req.json)\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-49\", { deployment: { port: 19690 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) pay(req.json)\n  return \"end\"\n})\n",
             request: r#"{"go":false,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -650,7 +650,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called in a list's function under an if that doesn't hold",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-50\", { port: 19691 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = req.json.items.map((i) => pay(i))\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-50\", { deployment: { port: 19691 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.go) {\n    const paid = req.json.items.map((i) => pay(i))\n  }\n  return \"end\"\n})\n",
             request: r#"{"go":false,"items":[{"id":"a","note":"{}"}]}"#,
             answer: true,
             javascript: "answers \"end\"",
@@ -659,7 +659,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, called after a throw nothing catches",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-51\", { port: 19692 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.bad) throw new Error(\"too much\")\n  const paid = pay(req.json)\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-51\", { deployment: { port: 19692 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  if (req.json.bad) throw new Error(\"too much\")\n  const paid = pay(req.json)\n  return \"end\"\n})\n",
             request: r#"{"bad":true,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers 500",
@@ -668,7 +668,7 @@ fn rows() -> Vec<Row> {
         },
         Row {
             name: "a function with a try of its own that sends, on a ternary's side not taken, its value returned",
-            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-52\", { port: 19693 })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go ? pay(req.json) : \"none\"\n  return paid\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"reached-52\", { deployment: { port: 19693 } })\n\nfunction pay(o) {\n  try {\n    const note = JSON.parse(o.note)\n    updates.send({ paid: o.id })\n  } catch {\n    updates.send({ failed: o.id })\n  }\n  return o.id\n}\n\nroute.post(\"/go\", (req) => {\n  const paid = req.json.go ? pay(req.json) : \"none\"\n  return paid\n})\n",
             request: r#"{"go":false,"id":"a","note":"{}"}"#,
             answer: true,
             javascript: "answers \"none\"",
@@ -872,7 +872,7 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
 fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
     use super::semantics::{CONDITIONS, REQUESTS};
     let state = claims_state("");
-    let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"one-key\", { port: 19640 })\n\nfunction check(x) {\n  return x === \"a\"\n}\n".to_string();
+    let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"one-key\", { deployment: { port: 19640 } })\n\nfunction check(x) {\n  return x === \"a\"\n}\n".to_string();
     for (i, (condition, _, _)) in CONDITIONS.iter().enumerate() {
         text.push_str(&format!("\nroute.post(\"/k{i}\", (req) => {{\n  state.k = \"two\"\n  if ({condition}) {{\n    state.k = \"one\"\n  }}\n  return \"end\"\n}})\n"));
     }
@@ -1010,7 +1010,7 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
     let handlers = join_handlers();
     let javascript = join_in_javascript(&handlers);
     let state = claims_state("");
-    let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport gone from \"collection:gone\"\n\nflow(\"try-join\", { port: 19643 })\n".to_string();
+    let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\nimport gone from \"collection:gone\"\n\nflow(\"try-join\", { deployment: { port: 19643 } })\n".to_string();
     for (i, (_, body)) in handlers.iter().enumerate() {
         text.push_str(&format!("\nroute.post(\"/j{i}\", (req) => {{\n  {body}\n}})\n"));
     }
@@ -1105,7 +1105,7 @@ fn rewired(text: &str, moves: &[Rewire]) -> (holon_author::lang::Lowered, holon_
 #[test]
 fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
     use holon_author::lang::print;
-    let head = "import { action, flow, route } from \"holon\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { port: 19644 })\n\n";
+    let head = "import { action, flow, route } from \"holon\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\n\nflow(\"pieces\", { deployment: { port: 19644 } })\n\n";
     let refused: [(&str, String, &[Rewire]); 3] = [
         (
             "two independent pieces",
@@ -1267,7 +1267,7 @@ fn a_step_placed_in_a_branch_is_taken_and_runs_as_javascript() {
     let mut refused = Vec::new();
     for (name, body) in &handlers {
         for (kind, leaf, handler) in [("a route", "route", format!("route.post(\"/go\", (req) => {{\n  {body}\n}})\n")), ("an action", "action", format!("export const go = action((req) => {{\n  {body}\n}})\n"))] {
-            let one = format!("{}flow(\"branch-one\", {{ port: 19670 }})\n\n{BRANCH_JS}\n{handler}", head(leaf));
+            let one = format!("{}flow(\"branch-one\", {{ deployment: {{ port: 19670 }} }})\n\n{BRANCH_JS}\n{handler}", head(leaf));
             if let Err(e) = holon_author::lang::compile(&one) {
                 refused.push(format!("{name}, in {kind}: {e}\n{one}"));
             }
@@ -1275,7 +1275,7 @@ fn a_step_placed_in_a_branch_is_taken_and_runs_as_javascript() {
     }
     assert!(refused.is_empty(), "{} of {} refused:\n{}", refused.len(), handlers.len() * 2, refused.join("\n"));
     // Run, as a route and as an action: the action is sent the request's JSON as its input.
-    let mut routes = format!("{}flow(\"branches\", {{ port: 19671 }})\n\n{BRANCH_JS}", head("route"));
+    let mut routes = format!("{}flow(\"branches\", {{ deployment: {{ port: 19671 }} }})\n\n{BRANCH_JS}", head("route"));
     let mut actions = format!("{}flow(\"branch-actions\")\n\n{BRANCH_JS}", head("action"));
     for (i, (_, body)) in handlers.iter().enumerate() {
         routes.push_str(&format!("\nroute.post(\"/b{i}\", (req) => {{\n  {body}\n}})\n"));
@@ -1333,7 +1333,7 @@ fn a_step_placed_in_a_branch_is_taken_and_runs_as_javascript() {
 #[test]
 fn a_loop_is_refused_in_plain_words() {
     for body in ["for (const x of [1, 2]) {\n    ++state.n\n  }", "let i = 0\n  while (i < 2) {\n    i = i + 1\n  }"] {
-        let text = format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"looping\", {{ port: 19641 }})\n\nroute.post(\"/go\", (req) => {{\n  {body}\n  return \"end\"\n}})\n");
+        let text = format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"looping\", {{ deployment: {{ port: 19641 }} }})\n\nroute.post(\"/go\", (req) => {{\n  {body}\n  return \"end\"\n}})\n");
         let refused = holon_author::lang::ts::compile(&text).map(|_| ()).expect_err("a loop is refused").to_string();
         println!("{refused}");
         assert!(refused.contains("loop") || refused.contains("map"), "{refused}");

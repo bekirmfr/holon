@@ -17,7 +17,7 @@ import { action, event, flow, route } from "holon"
 import state from "state"
 import orders from "channel:orders"
 
-flow("approval", { port: 8105 })
+flow("approval", { deployment: { port: 8105 } })
 
 // Starts the order's run and answers its pay link: the token that resumes it where it waits.
 route.post("/orders", (req) => {

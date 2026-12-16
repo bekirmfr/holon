@@ -19,7 +19,7 @@ import client_secret from "secret:client_secret"
 import demo from "host:demo.duendesoftware.com"
 import httpbin from "host:httpbin.dev"
 
-flow("client-credentials", { port: 8166 })
+flow("client-credentials", { deployment: { port: 8166 } })
 
 // Gets a token with the client secret, then calls the API with the token.
 route.get("/token", async () => {

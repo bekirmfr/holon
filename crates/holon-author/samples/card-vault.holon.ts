@@ -20,7 +20,7 @@ import { flow, hmac_sha256, route, secure_equals, status } from "holon"
 import cards from "collection:cards"
 import merchant_key from "secret:merchant_key"
 
-flow("card-vault", { port: 8200, taint: ["x-merchant-key", "number"] })
+flow("card-vault", { deployment: { port: 8200 }, taint: ["x-merchant-key", "number"] })
 
 // Keeps a card under a token, with the merchant's key (401 without it).
 route.post("/cards", (req) => {

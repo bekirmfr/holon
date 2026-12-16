@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(format(&out).unwrap(), out, "fmt is not idempotent on its own output");
     }
 
-    const HEAD: &str = "import { flow, js, respond, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8000 })\n";
+    const HEAD: &str = "import { flow, js, respond, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n";
 
     /// **Guards:** a statement that begins with `(`, `[`, a backtick, `+`, `-` or `/`, first in a
     /// block or after another statement, in a `js()` body and in a handler: fmt lays it out, fmt

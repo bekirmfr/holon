@@ -67,14 +67,6 @@ declare module "holon" {
   export interface Settings {
     /** What it says of its deployments: defaults, floors and reasons. */
     deployment?: Deployment
-    /** The port its server answers on, for a flow with routes. */
-    port?: number
-    /** How many runs the deployment's log keeps, and for how many days. */
-    keep?: { runs?: number; days?: number }
-    /** Any other limit of the deploy settings; more than the host's default asks for approval. */
-    limits?: Limits
-    /** The web origins allowed to call the flow from a browser (CORS), or `"*"`. */
-    browsers?: string | string[]
     /** Keys whose values the host never keeps of any run, wherever the run has them: a request,
      *  a message, an input, a call's request or answer, its own answer, what it read or wrote.
      *  `authorization`, `proxy-authorization`, `cookie` and `set-cookie` always are. Each once;
@@ -538,46 +530,6 @@ declare module "holon:random" {
 declare module "flow:*"
 
 declare module "holon" {
-  /** The deploy settings' limits a flow may set: a whole number in its unit, a `_ms` or `_seconds` one a duration too. */
-  export interface Limits {
-    connect_timeout_ms?: number | Duration
-    request_timeout_ms?: number | Duration
-    claim_wait_ms?: number | Duration
-    commit_wait_ms?: number | Duration
-    run_budget_ms?: number | Duration
-    clock_run_budget_ms?: number | Duration
-    max_requests?: number
-    per_host_concurrency?: number
-    max_request_bytes?: number
-    max_response_bytes?: number
-    max_header_bytes?: number
-    max_redirects?: number
-    max_steps?: number
-    max_fuel?: number
-    max_memory?: number
-    max_await_seconds?: number | Duration
-    max_waiting_runs?: number
-    max_waiting_bytes?: number
-    max_concurrent_runs?: number
-    max_call_depth?: number
-    inline_file_bytes?: number
-    max_file_read_bytes?: number
-    max_file_write_bytes?: number
-    max_files_per_run?: number
-    max_served_bytes?: number
-    max_db_rows?: number
-    max_db_read_bytes?: number
-    db_statement_ms?: number | Duration
-    max_db_statements?: number
-    max_pack_bytes?: number
-    max_packs_per_run?: number
-    channel_keep?: number
-    channel_buffer?: number
-    max_subscribers?: number
-    max_websockets?: number
-    max_message_bytes?: number
-    messages_per_second?: number
-  }
   /** The limits a flow's deployment block sets, each under a name that ends in its unit (`request_timeout_seconds`), a whole number in it. */
   export interface DeploymentLimits {
     connect_timeout_ms?: Setting

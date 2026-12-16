@@ -16,7 +16,7 @@ vi.mock("./server", async (original) => ({ ...(await original<typeof import("./s
 const TEXT = `import { flow, route } from "holon"
 import api from "host:api.stripe.com"
 
-flow("refunds", { port: 8301 })
+flow("refunds", { deployment: { port: 8301 } })
 
 route.post("/refund", async (req) => {
   return api.post("/v1/refunds", req.json)

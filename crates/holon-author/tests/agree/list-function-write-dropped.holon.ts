@@ -6,7 +6,7 @@
 import { flow, route } from "holon"
 import state from "state"
 
-flow("case-03-list-function-write-dropped", { port: 9643 })
+flow("case-03-list-function-write-dropped", { deployment: { port: 9643 } })
 
 function keep(x) {
   ++state.n

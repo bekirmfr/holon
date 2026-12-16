@@ -12,7 +12,7 @@
 //   curl "http://127.0.0.1:8173/payment?amount=lots&rate=6.5&months=360"    400
 import { flow, route, status } from "holon"
 
-flow("loan", { port: 8173 })
+flow("loan", { deployment: { port: 8173 } })
 
 // The payment, the total paid, the interest in it and the term; 400 when a part isn't a number.
 route.get("/payment", (req) => {

@@ -63,7 +63,7 @@ test("an agent proposes a flow through holon mcp, a person approves it in the ed
     // sample takes, in this slot's range (ports.mjs), so it meets no other run's.
     const name = `agent-${Date.now().toString(36)}`;
     const port = OWN_PORTS.greeting + SAMPLE_SHIFT;
-    const text = (greeting: string) => `import { flow, route } from "holon"\n\nflow("${name}", { port: ${port} })\n\nroute.get("/hi/:name", (req) => \`${greeting}, \${req.params.name}\`)\n`;
+    const text = (greeting: string) => `import { flow, route } from "holon"\n\nflow("${name}", { deployment: { port: ${port} } })\n\nroute.get("/hi/:name", (req) => \`${greeting}, \${req.params.name}\`)\n`;
 
     expect((await agent.tool("check", { text: text("Hi") })).text).toContain("GET /hi/:name");
     // The first deploy waits for a person.
@@ -142,7 +142,7 @@ test("an agent asks through holon mcp to put a run's state back, and a person re
     await agent.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "e2e", version: "1" } });
     const name = `tally-${Date.now().toString(36)}`;
     const port = OWN_PORTS.total + SAMPLE_SHIFT;
-    const text = `import { flow, route } from "holon"\nimport state from "state"\n\nflow("${name}", { port: ${port} })\n\nroute.post("/add", (req) => {\n  const total = (state.total ?? 0) + req.json.n\n  state.total = total\n  return total\n})\n\nroute.get("/total", () => state.total)\n`;
+    const text = `import { flow, route } from "holon"\nimport state from "state"\n\nflow("${name}", { deployment: { port: ${port} } })\n\nroute.post("/add", (req) => {\n  const total = (state.total ?? 0) + req.json.n\n  state.total = total\n  return total\n})\n\nroute.get("/total", () => state.total)\n`;
     expect((await agent.tool("deploy", { text })).text).toContain("Not deployed yet");
     // A person deploys it, approving what it may do.
     await page.goto("/");

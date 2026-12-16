@@ -34,7 +34,7 @@ import balances from "collection:balances"
 import ledger from "database:ledger"
 import entries from "feed:entries"
 
-flow("ledger-watch", { port: 8195 })
+flow("ledger-watch", { deployment: { port: 8195 } })
 
 // Each entry, {id, account, seq, amount, memo}, added to its account's balance, with the entries
 // before it that weren't heard, read from the ledger.

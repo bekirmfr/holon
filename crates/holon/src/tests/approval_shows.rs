@@ -212,7 +212,7 @@ fn whoever_decides_an_approval_sees_what_it_shows_and_nothing_else_of_the_flows_
         &ada,
         r#"import { action, approval, event, flow, route } from "holon"
 
-flow("pay", { port: 18093 })
+flow("pay", { deployment: { port: 18093 } })
 
 export const pay = action(async (order) => {
   const decision = await approval("payout", { expires: "1h", shows: { amount: order.amount } })

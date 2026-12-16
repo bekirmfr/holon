@@ -15,7 +15,7 @@ import { every, flow } from "holon"
 import state from "state"
 import { now } from "holon:clock"
 
-flow("rolling-log", { keep: { runs: 5, days: 1 } })
+flow("rolling-log", { deployment: { keep: { runs: 5, days: 1 } } })
 
 // Each beat counts itself and notes its time.
 every("1s", () => {

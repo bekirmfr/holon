@@ -2286,7 +2286,7 @@ mod native_tests {
     /// argument's range is inside its call's; every range is inside the text.
     #[test]
     fn node_spans_are_utf16_ranges_that_nest() {
-        let text = "import { base64, flow, route } from \"holon\"\n\nflow(\"f\", { port: 8199 })\n\nroute.post(\"/x\", (req) => ({ said: \"😀 hi\", body_base64: base64(req.body.toUpperCase()) }))\n";
+        let text = "import { base64, flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8199 } })\n\nroute.post(\"/x\", (req) => ({ said: \"😀 hi\", body_base64: base64(req.body.toUpperCase()) }))\n";
         let compiled = lang::compile(text).unwrap();
         let spans = spans_of(text, &compiled.spans);
         let units: Vec<u16> = text.encode_utf16().collect();
@@ -2356,7 +2356,7 @@ mod wasm_tests {
     /// that write it and a sample's lines; a word that isn't a name has nothing.
     #[wasm_bindgen_test]
     fn usage_says_forms_and_an_example() {
-        let text = "import { flow, route, uppercase } from \"holon\"\n\nflow(\"u\", { port: 8101 })\n\nroute.get(\"/a/:n\", (req) => uppercase(req.params.n))\n";
+        let text = "import { flow, route, uppercase } from \"holon\"\n\nflow(\"u\", { deployment: { port: 8101 } })\n\nroute.get(\"/a/:n\", (req) => uppercase(req.params.n))\n";
         let at = text.find("route.get").unwrap() + 2;
         let said = usage_json(text, at).expect("route has a usage");
         assert!(!said["forms"].as_array().unwrap().is_empty(), "{said}");
@@ -2744,7 +2744,7 @@ mod compiled_once_tests {
     /// wasm module's own stack: compiler.test.ts holds the same there.
     #[test]
     fn a_deeply_nested_text_is_answered_the_same_by_each() {
-        let nested = |n: usize| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ port: 8999 }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n  return {}a{}\n}})\n", "f(".repeat(n), ")".repeat(n));
+        let nested = |n: usize| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ deployment: {{ port: 8999 }} }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n  return {}a{}\n}})\n", "f(".repeat(n), ")".repeat(n));
         let bound = lang::nesting::MAX_NESTING;
         for n in [8, bound - 16, bound - 8, bound, bound + 1, 4 * bound] {
             let text = nested(n);

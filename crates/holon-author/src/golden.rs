@@ -21,7 +21,7 @@ use holon_core::MapResolver;
 /// A compute-heavy flow besides the samples: statistics over a list, and a record per item.
 const CRUNCH: &str = r#"import { flow, route } from "holon"
 
-flow("crunch", { port: 8311 })
+flow("crunch", { deployment: { port: 8311 } })
 
 route.post("/stats", (req) => {
   const xs = req.json.xs

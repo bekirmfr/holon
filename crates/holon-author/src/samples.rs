@@ -1303,7 +1303,7 @@ mod tests {
 
     #[test]
     fn a_mistake_in_a_sample_names_it_and_the_line() {
-        let broken = Sample { text: "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { port: 8101 })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.nmae.x}${nope}`)\n", ..sample("hello-api").unwrap().clone() };
+        let broken = Sample { text: "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { deployment: { port: 8101 } })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.nmae.x}${nope}`)\n", ..sample("hello-api").unwrap().clone() };
         assert_eq!(build(&broken).unwrap_err(), r#"sample "hello-api": 5:66: unknown name "nope""#);
     }
 

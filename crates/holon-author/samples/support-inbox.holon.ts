@@ -26,7 +26,7 @@ import state from "state"
 import tickets from "collection:tickets"
 import support from "mail:support"
 
-flow("support-inbox", { port: 8189 })
+flow("support-inbox", { deployment: { port: 8189 } })
 
 // A request: a ticket, and an answer with its number, when its sender is authenticated.
 on.mail(support, (m) => {

@@ -18,7 +18,7 @@ import { flow, route, status } from "holon"
 import accounts from "collection:accounts"
 import state from "state"
 
-flow("signup", { port: 8209 })
+flow("signup", { deployment: { port: 8209 } })
 
 route.post("/signup", (req) => {
   let step = "counted"

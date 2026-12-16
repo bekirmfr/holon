@@ -21,7 +21,7 @@
 //                                                  500 {"error":"a quantity is from 1 to 100"}
 import { flow, route, status } from "holon"
 
-flow("error-reasons", { port: 8205 })
+flow("error-reasons", { deployment: { port: 8205 } })
 
 // A quantity from 1 to 100, or a throw saying what is wrong with it.
 function quantity(n) {

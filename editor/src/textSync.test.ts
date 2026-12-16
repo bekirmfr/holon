@@ -20,7 +20,7 @@ const compiled = (text: string, ev: Evaluator) => {
 const TEXT = `import { flow, route, status } from "holon"
 import notes from "collection:notes"
 
-flow("notes", { port: 8200 })
+flow("notes", { deployment: { port: 8200 } })
 
 route.put("/notes/:id", (req) => {
   const body = req.body.toLowerCase()
@@ -105,7 +105,7 @@ describe("the text and the canvas, one flow", () => {
 
   it("matches nodes alike only by their wiring", () => {
     const ev = new Evaluator();
-    const c = compiled('import { concat, flow, lowercase, route } from "holon"\n\nflow("f", { port: 8200 })\n\nroute.get("/a", () => concat(lowercase("A"), lowercase("B")))\n', ev);
+    const c = compiled('import { concat, flow, lowercase, route } from "holon"\n\nflow("f", { deployment: { port: 8200 } })\n\nroute.get("/a", () => concat(lowercase("A"), lowercase("B")))\n', ev);
     const reversed = { nodes: [...c.graph.nodes].reverse(), edges: [...c.graph.edges].reverse() };
     const m = sameGraph(c.graph, reversed);
     for (const [a, b] of m) expect(a).toBe(b);

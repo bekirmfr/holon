@@ -331,7 +331,7 @@ fn every_agent_version_waits_for_a_person_unless_one_lets_the_flow_take_it() {
 
 const SHOWN: &str = r#"import { flow, route } from "holon"
 
-flow("shown", { port: 18447, browsers: ["https://a.example"], taint: ["card"], never_keep: ["cvc"], tags: ["t1"] })
+flow("shown", { deployment: { port: 18447, allowed_origins: ["https://a.example"] }, tags: ["t1"], taint: ["card"], never_keep: ["cvc"] })
 
 route.get("/a", () => "a")
 
@@ -368,7 +368,7 @@ fn a_review_shows_all_a_version_changes_and_what_it_shows_deploys() {
         &state,
         &ada,
         &SHOWN
-            .replace(r#"port: 18447, browsers: ["https://a.example"], taint: ["card"], never_keep: ["cvc"], tags: ["t1"]"#, r#"port: 18448, browsers: ["https://a.example", "https://b.example"], tags: ["t2"]"#)
+            .replace(r#"deployment: { port: 18447, allowed_origins: ["https://a.example"] }, tags: ["t1"], taint: ["card"], never_keep: ["cvc"]"#, r#"deployment: { port: 18448, allowed_origins: ["https://a.example", "https://b.example"] }, tags: ["t2"]"#)
             .replace(r#"() => "a")"#, r#"() => "A")"#)
             .replace(r#"route.get("/b", () => "b")"#, r#"route.get("/c", () => "c")"#)
             .replace(r#"route.get("/hi", () => "hi")"#, r#"route.get("/hi", () => "hi", { log: "lazy" })"#),
@@ -469,9 +469,9 @@ fn a_review_shows_all_a_version_changes_and_what_it_shows_deploys() {
 fn a_versions_text_is_the_code_it_runs() {
     let (state, book, ada) = server();
     let scout = agent(&book, "scout");
-    let text = |says: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"canvas\", {{ port: 18471 }})\n\nroute.get(\"/\", () => \"{says}\")\n");
+    let text = |says: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"canvas\", {{ deployment: {{ port: 18471 }} }})\n\nroute.get(\"/\", () => \"{says}\")\n");
     let (a, b) = (stage(&state, &ada, &text("a")), stage(&state, &ada, &text("b")));
-    let other = stage(&state, &ada, "import { flow, route } from \"holon\"\n\nflow(\"other\", { port: 18472 })\n\nroute.get(\"/\", () => \"other\")\n");
+    let other = stage(&state, &ada, "import { flow, route } from \"holon\"\n\nflow(\"other\", { deployment: { port: 18472 } })\n\nroute.get(\"/\", () => \"other\")\n");
     let ours = env!("CARGO_PKG_VERSION");
     // A deploy of `unit` (none: the text's alone), with `text` and `layout` (none when null).
     let deploy = |token: &str, unit: Option<&str>, text: &Value, layout: &Value| {
@@ -637,7 +637,7 @@ import state from "state"
 import crm from "host:crm.example.com"
 import notes from "folder:notes"
 
-flow("sync", { port: 18431 })
+flow("sync", { deployment: { port: 18431 } })
 
 every("1h", () => {
   state.summary = 3

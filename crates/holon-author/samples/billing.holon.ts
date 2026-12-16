@@ -13,7 +13,7 @@
 import { action, flow, route } from "holon"
 import charges from "collection:charges"
 
-flow("billing", { port: 8158 })
+flow("billing", { deployment: { port: 8158 } })
 
 // Records a charge and answers its total.
 export const charge = action((input) => {

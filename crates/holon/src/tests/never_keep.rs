@@ -46,7 +46,7 @@ import notes from "collection:notes"
 import far from "host:{far}"
 import {{ keep }} from "flow:keeper"
 
-flow("till", {{ port: {port}, never_keep: ["cvc"] }})
+flow("till", {{ deployment: {{ port: {port} }}, never_keep: ["cvc"] }})
 
 route.post("/state", (req) => {{
   state.last = req.json
@@ -150,7 +150,7 @@ fn dropping_a_key_never_kept_asks_a_person() {
         .iter()
         .map(|s| (*s, to_hex(&stage_text(&state, &format!("import {{ flow, route }} from \"holon\"
 
-flow(\"till\", {{ port: 8299{s} }})
+flow(\"till\", {{ deployment: {{ port: 8299 }}{s} }})
 
 route.get(\"/x\", () => 1)
 ")))))
@@ -203,7 +203,7 @@ route.get(\"/x\", () => 1)
 #[test]
 fn a_unit_that_never_keeps_a_key_and_waits_isnt_deployed() {
     let state = claims_state("");
-    let text = "import { action, event, flow, route } from \"holon\"\n\nflow(\"till\", { port: 8298 })\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {\n  const d = await event(\"paid\")\n  return d\n})\n";
+    let text = "import { action, event, flow, route } from \"holon\"\n\nflow(\"till\", { deployment: { port: 8298 } })\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {\n  const d = await event(\"paid\")\n  return d\n})\n";
     let unit = stage_text(&state, text);
     let resolver = closure(&state.store, unit).unwrap();
     let server = resolver.resolve(&unit).unwrap().clone();

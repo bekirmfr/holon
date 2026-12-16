@@ -25,7 +25,7 @@ fn flow(name: &str) -> String {
 }
 
 fn flow_on(name: &str, port: u16) -> String {
-    format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"{name}\", {{ port: {port} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n")
+    format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n")
 }
 
 /// The store at `dir`, opened anew as a server starting opens it: nothing read before is held.

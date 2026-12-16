@@ -6,7 +6,7 @@
 import { action, flow, route } from "holon"
 import state from "state"
 
-flow("case-09-call-read-only-in-untaken-branch", { port: 9649 })
+flow("case-09-call-read-only-in-untaken-branch", { deployment: { port: 9649 } })
 
 export const ping = action((x) => ++state.pinged)
 

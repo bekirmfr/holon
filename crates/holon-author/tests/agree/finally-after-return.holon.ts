@@ -6,7 +6,7 @@
 import { flow, route } from "holon"
 import state from "state"
 
-flow("case-06-finally-after-return", { port: 9646 })
+flow("case-06-finally-after-return", { deployment: { port: 9646 } })
 
 route.post("/go", (req) => {
   if (req.json.stop) return "stopped"

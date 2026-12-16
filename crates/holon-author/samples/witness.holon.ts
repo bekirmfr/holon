@@ -18,7 +18,7 @@ import witness_key from "secret:witness_key"
 import batches from "collection:batches"
 import { now } from "holon:clock"
 
-flow("witness", { port: 8130 })
+flow("witness", { deployment: { port: 8130 } })
 
 // Keeps a batch of heads with when it arrived, and answers a receipt, only with the witness key.
 route.post("/heads", (req) => {

@@ -155,10 +155,10 @@ function probeOf(useTextPane: typeof UseTextPane) {
 
 const HELLO = samples().find((s) => s.name === "hello-api")!;
 /** The sample with one call more: a canvas with one node more. */
-const LOUDER = 'import { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n';
+const LOUDER = 'import { flow, route, uppercase } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n';
 /** A text that lowers and that the write-back check refuses (holon-author's on_par.rs, OWED). */
 const REFUSED = 'import { action, flow } from "holon"\nimport { go } from "flow:me"\n\nflow("me")\n\nexport const go = action(async (input) => {\n  const r = await go(input)\n  return r\n})\n';
-const MISTAKE = 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n';
+const MISTAKE = 'import { flow, route } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => nope)\n';
 
 let root: Root | null = null;
 let below: Root | null = null;

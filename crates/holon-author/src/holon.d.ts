@@ -62,14 +62,6 @@ declare module "holon" {
   export interface Settings {
     /** What it says of its deployments: defaults, floors and reasons. */
     deployment?: Deployment
-    /** The port its server answers on, for a flow with routes. */
-    port?: number
-    /** How many runs the deployment's log keeps, and for how many days. */
-    keep?: { runs?: number; days?: number }
-    /** Any other limit of the deploy settings; more than the host's default asks for approval. */
-    limits?: Limits
-    /** The web origins allowed to call the flow from a browser (CORS), or `"*"`. */
-    browsers?: string | string[]
     /** Keys whose values the host never keeps of any run, wherever the run has them: a request,
      *  a message, an input, a call's request or answer, its own answer, what it read or wrote.
      *  `authorization`, `proxy-authorization`, `cookie` and `set-cookie` always are. Each once;

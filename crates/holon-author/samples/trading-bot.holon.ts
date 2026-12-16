@@ -55,7 +55,7 @@ import exchange_key from "secret:exchange_key"
 import exchange_passphrase from "secret:exchange_passphrase"
 import exchange_secret from "secret:exchange_secret"
 
-flow("trading-bot", { port: 8190 })
+flow("trading-bot", { deployment: { port: 8190 } })
 
 // A client order id: a UUID, from 32 random hex digits.
 function uuid(hex) {

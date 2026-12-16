@@ -2,13 +2,14 @@
 //! worked out by the server alone, and every way of deploying or of showing a deployment's
 //! settings says each line of it as the server wrote it.
 //!
-//! One class test, a row a setting a text can give a default (every limit its `deployment` block
-//! takes, keep's runs and days, the web pages it answers): deployed from its text, the deployment
-//! then set otherwise, and every path read again with nothing said. Each path says exactly the
-//! server's lines: the preview, `holon deploy`'s, `holon settings` and a change of them, the
-//! terminal's Settings, and the agents' deploy tool. A path that misses one, or words one its own
-//! way, fails it. The browser shows the same lines from the preview and the deployment's entry
-//! (editor/src/deploymentSettings.test.ts holds that it words none itself).
+//! One class test, a row a setting a text can give a default, written plainly as a person would
+//! (every limit its `deployment` block takes, keep's runs and days, the web pages it answers):
+//! deployed from its text, the deployment then set otherwise, and every path read again with
+//! nothing said. Each path says exactly the server's lines: the preview, `holon deploy`'s, `holon
+//! settings` and a change of them, the terminal's Settings, and the agents' deploy tool. A path
+//! that misses one, or words one its own way, fails it. The browser shows the same lines from the
+//! preview and the deployment's entry (editor/src/deploymentSettings.test.ts holds that it words
+//! none itself).
 //!
 //! If it fails: someone deploying from one place reads that the deployment differs from its text,
 //! and someone deploying from another reads nothing, or something else.
@@ -40,7 +41,13 @@ fn rows(policy: &Policy) -> Vec<Row> {
         let block = match limit {
             "keep_runs" => format!("keep: {{ runs: {d} }}"),
             "keep_run_days" => format!("keep: {{ days: {d} }}"),
-            _ => format!("limits: {{ {}: {d} }}", holon_author::deployment::written_name(limit, None)),
+            // As a person writes it: in the largest unit it is whole in (60000 ms is
+            // `run_budget_minutes: 1`), a count as it is.
+            _ => {
+                let unit = holon_author::deployment::fitting_unit(limit, d);
+                let n = holon_author::deployment::from_server(limit, unit, d).unwrap_or(d);
+                format!("limits: {{ {}: {n} }}", holon_author::deployment::written_name(limit, unit))
+            }
         };
         out.push(Row { name: limit.to_string(), block, op: Op::Limit(limit.to_string(), Some(other)) });
     }

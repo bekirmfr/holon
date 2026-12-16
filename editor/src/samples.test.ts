@@ -41,6 +41,21 @@ let catalog: Map<string, WUnit>;
 // The sample list comes from the wasm module, and tests are made from it: loaded before they are.
 initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
 
+/** holon-author's LIMIT_NAMES, as its source lists them. */
+const LIMIT_NAMES = [...(/pub const LIMIT_NAMES: \[&str; \d+\] = \[([\s\S]*?)\];/.exec(readFileSync(join(process.cwd(), "..", "crates", "holon-author", "src", "lib.rs"), "utf8"))![1].matchAll(/"([a-z_]+)"/g))].map((m) => m[1]);
+/** Each unit a deployment block writes a limit in, as a number of the family's smallest. */
+const UNITS: Record<string, number> = { ms: 1, seconds: 1000, minutes: 60000, bytes: 1, kib: 1 << 10, mib: 1 << 20, gib: 1 << 30 };
+/** A limit's name as a deployment block writes it (`run_budget_minutes`): the server's name
+ *  (`run_budget_ms`) and what a value written so is multiplied by in the server's unit. */
+function serverLimit(written: string): [string, number] {
+  if (LIMIT_NAMES.includes(written)) return [written, 1];
+  const unit = Object.keys(UNITS).find((u) => written.endsWith(`_${u}`))!;
+  const base = written.slice(0, -unit.length - 1);
+  const name = LIMIT_NAMES.find((n) => n === base || Object.keys(UNITS).some((u) => n === `${base}_${u}`))!;
+  const own = name === base ? "bytes" : name.slice(base.length + 1);
+  return [name, UNITS[unit] / UNITS[own]];
+}
+
 beforeAll(() => {
   catalog = new Map();
   for (const u of primitive_catalog() as WUnit[]) if (u.body.kind === "Primitive") catalog.set(u.body.name, u);
@@ -108,13 +123,14 @@ describe("sample flows", () => {
         expect(caps).toContain(item);
         expect(item).not.toBe(manifestTrigger(caps));
       }
-      // Its flow(…)'s `keep` and `limits` open as the limits the deploy asks for.
-      const said = /^flow\(.*$/m.exec(s.text)?.[0] ?? "";
+      // Its deployment block's `keep` and `limits` open as the limits the deploy asks for, each
+      // limit by the server's name and in its unit.
+      const said = /^flow\([\s\S]*?\)$/m.exec(s.text)?.[0] ?? "";
       const keep = /keep: \{ (?:runs: (\d+))?(?:, )?(?:days: (\d+))? \}/.exec(said);
       const limits: Record<string, number> = keep ? { ...(keep[1] ? { keep_runs: Number(keep[1]) } : {}), ...(keep[2] ? { keep_run_days: Number(keep[2]) } : {}) } : {};
-      const SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
-      for (const [, name, n, unit] of (/limits: \{ ([^}]*) \}/.exec(said)?.[1] ?? "").matchAll(/(\w+): "?(\d+)([smhd])?"?/g)) {
-        limits[name] = unit ? Number(n) * SECONDS[unit] * (name.endsWith("_ms") ? 1000 : 1) : Number(n);
+      for (const [, written, n] of (/limits: \{ ([^}]*) \}/.exec(said)?.[1] ?? "").matchAll(/(\w+): (\d+)/g)) {
+        const [name, factor] = serverLimit(written);
+        limits[name] = Number(n) * factor;
       }
       expect(settingsOf(doc.server).requirements?.limits ?? {}).toEqual(limits);
       // Its `tags` and `taint` open as the settings' own, as written.

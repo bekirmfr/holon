@@ -31,7 +31,7 @@ pub struct Report {
 pub const STARTER: &str = r#"// A flow: a route, and what it answers. Run `holon check` on it as you go.
 import { flow, route } from "holon"
 
-flow("my-flow", { port: 8200 })
+flow("my-flow", { deployment: { port: 8200 } })
 
 route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
 "#;
@@ -405,7 +405,7 @@ pub fn fmt(file: &str, source: &str) -> Result<String, Report> {
 mod tests {
     use super::*;
 
-    const HELLO: &str = "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { port: 8101 })\n\nroute.get(\"/hello/:name\", (req) => {\n  const name = req.params.name\n  const hi = \"Hello, \"\n  const greet = `${hi}${name}`\n  return greet\n})\n";
+    const HELLO: &str = "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { deployment: { port: 8101 } })\n\nroute.get(\"/hello/:name\", (req) => {\n  const name = req.params.name\n  const hi = \"Hello, \"\n  const greet = `${hi}${name}`\n  return greet\n})\n";
 
     /// Each js body is compiled once by the engine: a mistake TypeScript's syntax lets through and
     /// the compile doesn't read (a regular expression that isn't one, `/(/`) is a mistake at its
@@ -415,7 +415,7 @@ mod tests {
     /// place (lang/ts.rs `js_early_error`).
     #[test]
     fn check_compiles_each_js_body_and_says_a_mistake_at_its_line() {
-        let src = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8202 })\n\nconst bad = js(function out(a) {\n  const x = a\n  return /(/.test(x)\n})\n\nroute.get(\"/x\", () => bad(1))\n";
+        let src = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8202 } })\n\nconst bad = js(function out(a) {\n  const x = a\n  return /(/.test(x)\n})\n\nroute.get(\"/x\", () => bad(1))\n";
         let r = check("f.holon.ts", src);
         assert_eq!(r.code, 1);
         assert!(r.err[0].starts_with("f.holon.ts:7:"), "{:?}", r.err);
@@ -425,7 +425,7 @@ mod tests {
         let fine = check("f.holon.ts", &src.replace("/(/.test(x)", "x"));
         assert_eq!((fine.code, fine.err), (0, vec![]));
         // On the function's own line, the column is the file's.
-        let one_line = check("f.holon.ts", "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8202 })\n\nconst bad = js(function out(a) { return /(/ })\n\nroute.get(\"/x\", () => bad(1))\n");
+        let one_line = check("f.holon.ts", "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8202 } })\n\nconst bad = js(function out(a) { return /(/ })\n\nroute.get(\"/x\", () => bad(1))\n");
         assert!(one_line.err[0].starts_with("f.holon.ts:5:"), "{:?}", one_line.err);
         // What JavaScript refuses before it runs, the compile says, once, with its line and caret.
         let early = check("f.holon.ts", &src.replace("/(/.test(x)", "import.meta.url"));
@@ -447,7 +447,7 @@ mod tests {
     /// **If it fails:** a flow checks clean that no deploy will take, or check says the wrong thing.
     #[test]
     fn check_says_why_a_database_step_cant_be_granted() {
-        let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"f\", { port: 8203 })\n\nroute.get(\"/x/:id\", (req) => shop.one(\"select n from stock where id = $1\", req.params.id))\n";
+        let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"f\", { deployment: { port: 8203 } })\n\nroute.get(\"/x/:id\", (req) => shop.one(\"select n from stock where id = $1\", req.params.id))\n";
         assert_eq!(check("f.holon.ts", text).code, 0);
         // Written in the text: the language refuses it at the statement, for the reason core gives.
         for (sql, says) in [("select * from holon_commits where run = $1", "a table Holon keeps for itself"), ("select datetime($1) from stock", "pass the time in as a parameter (now)")] {
@@ -472,7 +472,7 @@ mod tests {
     /// says it listens on no port; `show` lists them too.
     #[test]
     fn check_and_show_list_its_clocks() {
-        let r = check("t.holon.ts", "import { every, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"t\", { port: 8080 })\n\nevery(\"2s\", () => {\n  state.n = 1\n})\n\nroute.get(\"/\", () => status(1))\n");
+        let r = check("t.holon.ts", "import { every, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"t\", { deployment: { port: 8080 } })\n\nevery(\"2s\", () => {\n  state.n = 1\n})\n\nroute.get(\"/\", () => status(1))\n");
         assert_eq!(r.code, 0, "{r:?}");
         assert_eq!(r.out[1..5], ["a server on :8080", "  GET /", "and its clocks", "  every 2s"]);
         let r = check("b.holon.ts", "import { every, flow } from \"holon\"\nimport state from \"state\"\nimport { now } from \"holon:clock\"\n\nflow(\"b\")\n\nevery(\"1h\", () => {\n  state.n = now\n})\n");
@@ -494,7 +494,7 @@ mod tests {
     /// signs with a secret doesn't answer with it, and its read says where the signature goes.
     #[test]
     fn check_says_a_route_answers_with_a_secret() {
-        let text = "import { base64, flow, hmac_sha256, route, status } from \"holon\"\nimport key from \"secret:key\"\nimport token from \"secret:token\"\n\nflow(\"leaky\", { port: 8102 })\n\nroute.get(\"/plain\", () => base64(token))\n\nroute.post(\"/sign\", (req) => hmac_sha256(key, req.body) ?? status(400))\n";
+        let text = "import { base64, flow, hmac_sha256, route, status } from \"holon\"\nimport key from \"secret:key\"\nimport token from \"secret:token\"\n\nflow(\"leaky\", { deployment: { port: 8102 } })\n\nroute.get(\"/plain\", () => base64(token))\n\nroute.post(\"/sign\", (req) => hmac_sha256(key, req.body) ?? status(400))\n";
         let r = check("leaky.holon.ts", text);
         assert_eq!(r.code, 0, "{r:?}");
         let may = r.out.iter().position(|l| l == "it may:").unwrap_or_else(|| panic!("{:?}", r.out));
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn check_says_a_route_answers_with_a_secret_it_hashes_or_compares_a_part_of() {
         let may = |imports: &str, route: &str| {
-            let text = format!("import {{ flow, route, {imports} }} from \"holon\"\nimport k from \"secret:k\"\n\nflow(\"part\", {{ port: 8103 }})\n\n{route}\n");
+            let text = format!("import {{ flow, route, {imports} }} from \"holon\"\nimport k from \"secret:k\"\n\nflow(\"part\", {{ deployment: {{ port: 8103 }} }})\n\n{route}\n");
             let r = check("part.holon.ts", &text);
             assert_eq!(r.code, 0, "{r:?}");
             let at = r.out.iter().position(|l| l == "it may:").unwrap_or_else(|| panic!("{:?}", r.out));
@@ -589,7 +589,7 @@ mod tests {
         for sample in crate::samples::samples() {
             same(&format!("{}.holon.ts", sample.name), sample.text);
         }
-        let text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport example from \"host:api.example.com\"\nimport { charge } from \"flow:billing\"\n\nflow(\"marks\", { port: 8199 })\n\nroute.get(\"/x\", async () => {\n  const sent = await example.get(\"/v1\", { headers: { authorization: `Bearer ${k}` } })\n  state.kept = k\n  const paid = await charge({ key: k })\n  return { key: k, status: sent.status, paid: paid.error }\n})\n";
+        let text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport example from \"host:api.example.com\"\nimport { charge } from \"flow:billing\"\n\nflow(\"marks\", { deployment: { port: 8199 } })\n\nroute.get(\"/x\", async () => {\n  const sent = await example.get(\"/v1\", { headers: { authorization: `Bearer ${k}` } })\n  state.kept = k\n  const paid = await charge({ key: k })\n  return { key: k, status: sent.status, paid: paid.error }\n})\n";
         let said = same("marks.holon.ts", text);
         for (place, line) in [
             ("GET /x, line 10: ", "sends the secret \"k\" to https://api.example.com"),
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn check_says_where_what_a_flow_makes_with_a_secret_goes() {
         let flow = |imports: &str, hosts: &str, route: &str| {
-            format!("import {{ flow, route{imports} }} from \"holon\"\nimport k from \"secret:k\"\n{hosts}\nflow(\"made\", {{ port: 8198 }})\n\nroute.get(\"/x\", {route})\n")
+            format!("import {{ flow, route{imports} }} from \"holon\"\nimport k from \"secret:k\"\n{hosts}\nflow(\"made\", {{ deployment: {{ port: 8198 }} }})\n\nroute.get(\"/x\", {route})\n")
         };
         let far = "import far from \"host:auth.example.com\"\nimport api from \"host:api.example.com\"\n";
         // What check says of the secret under "it may", and each line under "with its secrets:".
@@ -722,7 +722,7 @@ mod tests {
     /// verify, an hmac inside) isn't marked.
     #[test]
     fn the_canvas_marks_each_sink_a_secret_reaches() {
-        let text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport example from \"host:api.example.com\"\n\nflow(\"marks\", { port: 8199 })\n\nroute.get(\"/x\", async () => {\n  const sent = await example.get(\"/v1\", { headers: { authorization: `Bearer ${k}` } })\n  state.kept = k\n  return { key: k, status: sent.status }\n})\n";
+        let text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport example from \"host:api.example.com\"\n\nflow(\"marks\", { deployment: { port: 8199 } })\n\nroute.get(\"/x\", async () => {\n  const sent = await example.get(\"/v1\", { headers: { authorization: `Bearer ${k}` } })\n  state.kept = k\n  return { key: k, status: sent.status }\n})\n";
         let marks_of = |text: &str| {
             let mut store = MapResolver::new();
             let c = compile("t.holon.ts", text, &mut store).unwrap_or_else(|r| panic!("{r:?}"));
@@ -831,7 +831,7 @@ mod tests {
         }
     }
 
-    const BOARD: &str = "import { action, flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"status-board\", { port: 8170 })\n\n// Answers the load balancer.\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nexport const report = action(() => notes.list({ limit: 50 }), { log: \"unrecorded\" })\n";
+    const BOARD: &str = "import { action, flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"status-board\", { deployment: { port: 8170 } })\n\n// Answers the load balancer.\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nexport const report = action(() => notes.list({ limit: 50 }), { log: \"unrecorded\" })\n";
 
     /// `lazy` and `unrecorded` after a handler's head (docs/L4s/request-path-L4.md, C5): fmt
     /// writes them back where they were, they are names everywhere else, and any handler may have
@@ -851,7 +851,7 @@ mod tests {
         assert_eq!(check("n.holon.ts", names).code, 0);
         // The word changes the handler's unit: each level is its own.
         let unit = |text: &str| check("u.holon.ts", text).out.into_iter().find(|l| l.starts_with("unit ")).unwrap();
-        let strict = "import { flow, route, status } from \"holon\"\n\nflow(\"u\", { port: 8172 })\n\nroute.get(\"/x\", () => status(1))\n";
+        let strict = "import { flow, route, status } from \"holon\"\n\nflow(\"u\", { deployment: { port: 8172 } })\n\nroute.get(\"/x\", () => status(1))\n";
         let lazy = strict.replace("status(1))", "status(1), { log: \"lazy\" })");
         assert_ne!(unit(strict), unit(&lazy));
         assert_ne!(unit(&lazy), unit(&strict.replace("status(1))", "status(1), { log: \"unrecorded\" })")));
@@ -874,11 +874,11 @@ mod tests {
 
     #[test]
     fn a_mistake_names_its_file_and_line() {
-        let r = check("bad.holon.ts", "import { concat, flow, route } from \"holon\"\n\nflow(\"bad\", { port: 8101 })\n\nroute.get(\"/a\", (req) => concat(req.body, nope))\n");
+        let r = check("bad.holon.ts", "import { concat, flow, route } from \"holon\"\n\nflow(\"bad\", { deployment: { port: 8101 } })\n\nroute.get(\"/a\", (req) => concat(req.body, nope))\n");
         assert_eq!(r.code, 1);
         assert_eq!(r.err, [r#"bad.holon.ts:5:43: unknown name "nope""#, r#"  route.get("/a", (req) => concat(req.body, nope))"#, "                                            ^^^^"]);
         // A flow that compiles but can't be a server: its route says why.
-        let r = check("half.holon.ts", "import { flow, route } from \"holon\"\n\nflow(\"half\", { port: 8101 })\n\nroute.get(\"/x/:a\", () => 1)\n\nroute.get(\"/x/:b\", () => 2)\n");
+        let r = check("half.holon.ts", "import { flow, route } from \"holon\"\n\nflow(\"half\", { deployment: { port: 8101 } })\n\nroute.get(\"/x/:a\", () => 1)\n\nroute.get(\"/x/:b\", () => 2)\n");
         assert_eq!(r.code, 1);
         assert_eq!(r.err, ["half.holon.ts: GET /x/:b clashes with GET /x/:a"]);
     }
@@ -889,14 +889,14 @@ mod tests {
     fn a_route_of_many_interpolations_compiles_and_unused_twins_are_said() {
         let parts: Vec<String> = (0..12).map(|i| format!("{{req.json.f{i}}}")).collect();
         let text = format!(
-            "import {{ flow, route }} from \"holon\"\n\nflow(\"links\", {{ port: 8106 }})\n\nroute.post(\"/links\", () => {{\n  const a = \"{}\"\n  const b = \"{}/{}\"\n  return {{ a, b }}\n}})\n",
+            "import {{ flow, route }} from \"holon\"\n\nflow(\"links\", {{ deployment: {{ port: 8106 }} }})\n\nroute.post(\"/links\", () => {{\n  const a = \"{}\"\n  const b = \"{}/{}\"\n  return {{ a, b }}\n}})\n",
             parts.join("/"),
             parts[..6].join("/"),
             parts[6..].join("-")
         );
         let r = check("links.holon.ts", &text);
         assert_eq!(r.code, 0, "{r:?}");
-        let r = check("twins.holon.ts", "import { flow, route } from \"holon\"\n\nflow(\"t\", { port: 8107 })\n\nroute.post(\"/t\", (req) => {\n  const x = req.json.a.toLowerCase()\n  const y = req.json.a.toLowerCase()\n  return \"ok\"\n})\n");
+        let r = check("twins.holon.ts", "import { flow, route } from \"holon\"\n\nflow(\"t\", { deployment: { port: 8107 } })\n\nroute.post(\"/t\", (req) => {\n  const x = req.json.a.toLowerCase()\n  const y = req.json.a.toLowerCase()\n  return \"ok\"\n})\n");
         assert_eq!(r.code, 1);
         assert_eq!(r.err, ["twins.holon.ts: POST /t: the same value is computed twice and never used, so nothing tells the two apart: remove one, or use it"]);
     }
@@ -912,21 +912,21 @@ mod tests {
 
     #[test]
     fn fmt_writes_folders_back_as_written() {
-        let text = "import { flow, route } from \"holon\"\nimport inbox from \"folder:inbox\"\nimport out from \"folder:out\"\n\nflow(\"files\", { port: 8200 })\n\nroute.post(\"/move\", (req) => {\n  const t = inbox[req.json.name]\n  out[`${req.json.name}.md`] = `# ${t}`\n  delete out[`${req.json.name}.old`]\n  return inbox.list({ prefix: \"2026/\", limit: 5 })\n})\n";
+        let text = "import { flow, route } from \"holon\"\nimport inbox from \"folder:inbox\"\nimport out from \"folder:out\"\n\nflow(\"files\", { deployment: { port: 8200 } })\n\nroute.post(\"/move\", (req) => {\n  const t = inbox[req.json.name]\n  out[`${req.json.name}.md`] = `# ${t}`\n  delete out[`${req.json.name}.old`]\n  return inbox.list({ prefix: \"2026/\", limit: 5 })\n})\n";
         assert_eq!(check("files.holon.ts", text).code, 0);
         assert_eq!(fmt("files.holon.ts", text).unwrap(), text);
     }
 
     #[test]
     fn fmt_writes_channels_back_as_written() {
-        let text = "import { flow, respond, route, status } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"board\", { port: 8200 })\n\nroute.post(\"/t\", (req) => {\n  updates.send({ new: req.json.title })\n  return status(201, { ok: true })\n})\n\nroute.get(\"/live\", () => updates.subscribe())\n\nroute.get(\"/all\", () =>\n  respond(updates.subscribe({ from: \"kept\" }), { headers: { \"cache-control\": \"no-store\" } }),\n)\n";
+        let text = "import { flow, respond, route, status } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"board\", { deployment: { port: 8200 } })\n\nroute.post(\"/t\", (req) => {\n  updates.send({ new: req.json.title })\n  return status(201, { ok: true })\n})\n\nroute.get(\"/live\", () => updates.subscribe())\n\nroute.get(\"/all\", () =>\n  respond(updates.subscribe({ from: \"kept\" }), { headers: { \"cache-control\": \"no-store\" } }),\n)\n";
         assert_eq!(check("board.holon.ts", text).code, 0, "{:?}", check("board.holon.ts", text).err);
         assert_eq!(fmt("board.holon.ts", text).unwrap(), text);
     }
 
     #[test]
     fn a_mail_is_written_back_as_written_its_recipients_in_its_grant() {
-        let text = "import { flow, route, status } from \"holon\"\nimport ops from \"mail:ops\"\n\nflow(\"payouts\", { port: 8200 })\n\nroute.post(\"/ask\", (req) => {\n  ops.send({\n    to: \"approvals@acme.com\",\n    cc: [\"audit@acme.com\", \"Approvals@acme.com\"],\n    subject: `Payout ${req.json.id}`,\n    text: \"Approve it\",\n    attachments: { \"payout.csv\": req.text },\n  })\n  return status(202, { ok: true })\n})\n\nroute.post(\"/tell\", (req) => {\n  ops.send({ to: req.json.who, subject: \"Approved\", text: \"It went out\" })\n  return status(202, { ok: true })\n})\n";
+        let text = "import { flow, route, status } from \"holon\"\nimport ops from \"mail:ops\"\n\nflow(\"payouts\", { deployment: { port: 8200 } })\n\nroute.post(\"/ask\", (req) => {\n  ops.send({\n    to: \"approvals@acme.com\",\n    cc: [\"audit@acme.com\", \"Approvals@acme.com\"],\n    subject: `Payout ${req.json.id}`,\n    text: \"Approve it\",\n    attachments: { \"payout.csv\": req.text },\n  })\n  return status(202, { ok: true })\n})\n\nroute.post(\"/tell\", (req) => {\n  ops.send({ to: req.json.who, subject: \"Approved\", text: \"It went out\" })\n  return status(202, { ok: true })\n})\n";
         let checked = check("payouts.holon.ts", text);
         assert_eq!(checked.code, 0, "{:?}", checked.err);
         assert_eq!(fmt("payouts.holon.ts", text).unwrap(), text);
@@ -940,7 +940,7 @@ mod tests {
                 "  send mail through \"ops\" to audit@acme.com",
             ]
         );
-        let flow = |body: &str| format!("import {{ flow, route, status }} from \"holon\"\nimport ops from \"mail:ops\"\n\nflow(\"payouts\", {{ port: 8200 }})\n\nroute.post(\"/ask\", (req) => {{\n{body}\n  return status(202, {{ ok: true }})\n}})\n");
+        let flow = |body: &str| format!("import {{ flow, route, status }} from \"holon\"\nimport ops from \"mail:ops\"\n\nflow(\"payouts\", {{ deployment: {{ port: 8200 }} }})\n\nroute.post(\"/ask\", (req) => {{\n{body}\n  return status(202, {{ ok: true }})\n}})\n");
         let fails = |body: &str| check("payouts.holon.ts", &flow(body)).err.join("\n");
         assert!(fails("  ops.send({ to: \"approvals\", subject: \"s\", text: \"t\" })").contains("\"approvals\" isn't an address a mail goes to"));
         assert!(fails("  ops.send({ to: \"a@acme.com\", bcc: \"b@acme.com\", subject: \"s\", text: \"t\" })").contains("a mail has no \"bcc\""));
@@ -948,23 +948,23 @@ mod tests {
         assert!(fails("  ops.send({ to: [], subject: \"s\", text: \"t\" })").contains("one recipient at least"));
         assert!(fails("  ops.send(req.json, req.json)").contains("ops.send takes one message"));
         assert!(fails("  ops.post(req.json)").contains("a mail has no \"post\""));
-        assert!(check("payouts.holon.ts", "import { flow, route } from \"holon\"\nimport billing from \"mail:ops\"\n\nflow(\"p\", { port: 8200 })\n\nroute.get(\"/\", () => 1)\n").err.join("\n").contains("a mail is imported under its own name"));
+        assert!(check("payouts.holon.ts", "import { flow, route } from \"holon\"\nimport billing from \"mail:ops\"\n\nflow(\"p\", { deployment: { port: 8200 } })\n\nroute.get(\"/\", () => 1)\n").err.join("\n").contains("a mail is imported under its own name"));
     }
 
     #[test]
     fn fmt_writes_a_streamed_reply_back_as_written() {
-        let text = "import { as_text, flow, respond, route } from \"holon\"\nimport said from \"collection:said\"\nimport example from \"host:api.example.com\"\nimport { now } from \"holon:clock\"\n\nflow(\"chat\", { port: 8200 })\n\nroute.post(\"/ask\", async (req) => {\n  const sent = await example.post(\"/v1/chat\", { body: req.json, stream: true })\n  said[as_text(now)] = sent.body\n  return respond(sent.body, { stream: true })\n})\n";
+        let text = "import { as_text, flow, respond, route } from \"holon\"\nimport said from \"collection:said\"\nimport example from \"host:api.example.com\"\nimport { now } from \"holon:clock\"\n\nflow(\"chat\", { deployment: { port: 8200 } })\n\nroute.post(\"/ask\", async (req) => {\n  const sent = await example.post(\"/v1/chat\", { body: req.json, stream: true })\n  said[as_text(now)] = sent.body\n  return respond(sent.body, { stream: true })\n})\n";
         assert_eq!(check("chat.holon.ts", text).code, 0, "{:?}", check("chat.holon.ts", text).err);
         assert_eq!(fmt("chat.holon.ts", text).unwrap(), text);
         // A computed status, written as it was.
-        let computed = "import { flow, route, status } from \"holon\"\n\nflow(\"codes\", { port: 8200 })\n\nroute.post(\"/a\", (req) => status(req.json.code, { ok: false }) ?? status(400))\n";
+        let computed = "import { flow, route, status } from \"holon\"\n\nflow(\"codes\", { deployment: { port: 8200 } })\n\nroute.post(\"/a\", (req) => status(req.json.code, { ok: false }) ?? status(400))\n";
         assert_eq!(check("codes.holon.ts", computed).code, 0, "{:?}", check("codes.holon.ts", computed).err);
         assert_eq!(fmt("codes.holon.ts", computed).unwrap(), computed);
     }
 
     #[test]
     fn a_streamed_call_is_forwarded_where_its_route_answers() {
-        let flow = |body: &str| format!("import {{ flow, respond, route }} from \"holon\"\nimport a from \"host:a.com\"\n\nflow(\"chat\", {{ port: 8200 }})\n\nroute.post(\"/ask\", async (req) => {{\n{body}\n}})\n");
+        let flow = |body: &str| format!("import {{ flow, respond, route }} from \"holon\"\nimport a from \"host:a.com\"\n\nflow(\"chat\", {{ deployment: {{ port: 8200 }} }})\n\nroute.post(\"/ask\", async (req) => {{\n{body}\n}})\n");
         let fails = |body: &str| check("chat.holon.ts", &flow(body)).err.join("\n");
         assert!(fails("  const sent = await a.post(\"/x\", { stream: true })\n  return sent.status").contains("answer with it"));
         assert!(fails("  const sent = await a.post(\"/x\")\n  return respond(sent.body, { stream: true })").contains("only a streamed call's body can be streamed"));
@@ -979,13 +979,13 @@ mod tests {
 
     #[test]
     fn a_piped_call_goes_to_its_channel_as_it_arrives() {
-        let text = "import { as_text, flow, route, status } from \"holon\"\nimport said from \"collection:said\"\nimport room from \"channel:room\"\nimport example from \"host:api.example.com\"\nimport { now } from \"holon:clock\"\n\nflow(\"room\", { port: 8200 })\n\nroute.post(\"/ask\", (req) => {\n  const sent = room.pipe(example.post(\"/v1/chat\", { body: req.json }))\n  said[as_text(now)] = sent.body\n  return status(202, { ok: true })\n})\n";
+        let text = "import { as_text, flow, route, status } from \"holon\"\nimport said from \"collection:said\"\nimport room from \"channel:room\"\nimport example from \"host:api.example.com\"\nimport { now } from \"holon:clock\"\n\nflow(\"room\", { deployment: { port: 8200 } })\n\nroute.post(\"/ask\", (req) => {\n  const sent = room.pipe(example.post(\"/v1/chat\", { body: req.json }))\n  said[as_text(now)] = sent.body\n  return status(202, { ok: true })\n})\n";
         let checked = check("room.holon.ts", text);
         assert_eq!(checked.code, 0, "{:?}", checked.err);
         assert_eq!(fmt("room.holon.ts", text).unwrap(), text);
         // Not a route's: a clock flow may pipe too.
         assert_eq!(check("room.holon.ts", "import { every, flow } from \"holon\"\nimport state from \"state\"\nimport room from \"channel:room\"\nimport a from \"host:a.com\"\n\nflow(\"room\")\n\nevery(\"10s\", () => {\n  state.x = room.pipe(a.get(\"/x\")).body\n})\n").code, 0);
-        let room = |body: &str| format!("import {{ flow, respond, route, status }} from \"holon\"\nimport room from \"channel:room\"\nimport a from \"host:a.com\"\n\nflow(\"room\", {{ port: 8200 }})\n\nroute.post(\"/ask\", (req) => {{\n{body}\n}})\n");
+        let room = |body: &str| format!("import {{ flow, respond, route, status }} from \"holon\"\nimport room from \"channel:room\"\nimport a from \"host:a.com\"\n\nflow(\"room\", {{ deployment: {{ port: 8200 }} }})\n\nroute.post(\"/ask\", (req) => {{\n{body}\n}})\n");
         let fails = |line: &str| check("room.holon.ts", &room(&format!("{line}\n  return status(202, {{ ok: true }})"))).err.join("\n");
         assert!(fails("  const s = room.pipe(a.post(\"/x\", { stream: true }))").contains("without stream"));
         assert!(fails("  const s = room.pipe(1)").contains("only a call's answer can be piped"));
@@ -997,14 +997,14 @@ mod tests {
 
     #[test]
     fn a_subscription_is_only_a_routes_answer() {
-        let flow = |body: &str| format!("import {{ flow, route, status }} from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"board\", {{ port: 8200 }})\n\nroute.get(\"/live\", (req) => {{\n{body}\n}})\n");
+        let flow = |body: &str| format!("import {{ flow, route, status }} from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"board\", {{ deployment: {{ port: 8200 }} }})\n\nroute.get(\"/live\", (req) => {{\n{body}\n}})\n");
         let fails = |body: &str| check("board.holon.ts", &flow(body)).err.join("\n");
         assert!(fails("  const s = updates.subscribe()\n  return s").contains("a subscription is a route's answer"));
         assert!(fails("  return status(201, updates.subscribe())").contains("takes no status"));
         assert!(fails("  return updates.subscribe({ from: \"old\" })").contains("from: is \"new\""));
         assert!(fails("  return updates").contains("\"updates\" is a channel"));
         assert!(fails("  return updates.watch()").contains("a channel has no \"watch\""));
-        assert!(check("board.holon.ts", "import { flow, route } from \"holon\"\n\nflow(\"board\", { port: 8200 })\n\nroute.get(\"/live\", () => updates.subscribe())\n").code != 0);
+        assert!(check("board.holon.ts", "import { flow, route } from \"holon\"\n\nflow(\"board\", { deployment: { port: 8200 } })\n\nroute.get(\"/live\", () => updates.subscribe())\n").code != 0);
     }
 
     #[test]

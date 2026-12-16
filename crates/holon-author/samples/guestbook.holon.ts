@@ -15,7 +15,7 @@ import entries from "collection:entries"
 import { now } from "holon:clock"
 import { random } from "holon:random"
 
-flow("guestbook", { port: 8122 })
+flow("guestbook", { deployment: { port: 8122 } })
 
 // Renders the page: the form to sign, then each entry with how long ago it was signed.
 const page = js(function html(book, clock) {

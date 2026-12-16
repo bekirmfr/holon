@@ -307,6 +307,18 @@ Part 1:
    needs its test password). Tests: deployment.rs's own, print.rs's round
    trip in every unit and its table of refusals, `holonText.test.ts`, `tests/floors.rs` (paths by
    values).
+   *As built (the samples):* every sample and every other text that wrote a flow line (tests, the
+   manual, LANGUAGE.md, the editor's tests, the README) is written with `deployment`, by one
+   script (re-run after a rebase, not merged by hand); `port`, `keep`, `limits` and `browsers` are
+   refused, the fix named at the key (`port is said in deployment: deployment: { port: 8080 }`).
+   The block is a `deployment` param of the unit whenever it says more than the port, a plain
+   default as much as a floor, so the server can say where a deployment differs from it
+   (`floors::differences`): a version that changes a default is another unit. A block of the port
+   alone is kept as the port, as a canvas keeps it, until the port moves to the deployment, when
+   the exception goes. The samples whose block says more than the port (chess, marketplace,
+   rolling-log) have new units. `Settings::block` reads the kept block, or makes one from a
+   canvas's defaults (`Deployment::of_defaults`), and the printer writes it. The import attribute
+   `optional` is still there (its own step, with the three samples it touches).
 6. One acknowledge rule.
 7. The browser: the panel on the deployment's values, filled from the recommendations; wasm rebuilt
    (`wasm-pack build`, then `wasm-pack test --node crates/holon-wasm`); the same-deploy class test.

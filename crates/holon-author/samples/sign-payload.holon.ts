@@ -18,7 +18,7 @@
 import { base64, flow, hmac_sha256, route, status } from "holon"
 import signing_key from "secret:signing_key"
 
-flow("sign-payload", { port: 8107 })
+flow("sign-payload", { deployment: { port: 8107 } })
 
 // Signs the raw body with the key, and answers the signature and the body in base64.
 route.post("/sign", (req) => {

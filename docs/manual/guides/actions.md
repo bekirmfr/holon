@@ -11,7 +11,7 @@ editor, a script or an agent, as someone signed in, and its run is logged like a
 import { action, flow, route } from "holon"
 import state from "state"
 
-flow("counter", { port: 8170 })
+flow("counter", { deployment: { port: 8170 } })
 
 route.post("/hit", () => {
   const n = (state.hits ?? 0) + 1
@@ -108,7 +108,7 @@ import { flow, route, status } from "holon"
 import orders from "collection:orders"
 import { charge } from "flow:billing"
 
-flow("shop", { port: 8159 })
+flow("shop", { deployment: { port: 8159 } })
 
 route.post("/orders", async (req) => {
   const paid = await charge({ id: req.json.id, amount: req.json.amount })

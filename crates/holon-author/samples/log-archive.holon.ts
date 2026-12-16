@@ -24,7 +24,7 @@ import { flow, respond, route } from "holon"
 import archive from "folder:archive"
 import logs from "folder:logs"
 
-flow("log-archive", { port: 8124 })
+flow("log-archive", { deployment: { port: 8124 } })
 
 // A log's last 20 lines.
 route.get("/logs/:name/tail", (req) => logs.lines(req.params.name, { from: -20, limit: 20 }))

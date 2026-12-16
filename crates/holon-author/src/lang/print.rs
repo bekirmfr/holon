@@ -289,19 +289,6 @@ fn literal(ty: &str, value: &str) -> Option<(String, u8)> {
     }
 }
 
-/// A limit's value as `flow(…)` takes it: a duration in quotes for one counted in milliseconds or
-/// seconds, when it is a whole number of seconds, else the number.
-fn limit_value(name: &str, value: u64) -> String {
-    let seconds = if name.ends_with("_ms") && value.is_multiple_of(1000) && value > 0 {
-        value / 1000
-    } else if name.ends_with("_seconds") && value > 0 {
-        value
-    } else {
-        return value.to_string();
-    };
-    quote(&duration(seconds))
-}
-
 /// A number of seconds as a duration: `90` is `90s`, `3600` is `1h`.
 fn duration(seconds: u64) -> String {
     [(86400, 'd'), (3600, 'h'), (60, 'm')].iter().find(|(unit, _)| seconds.is_multiple_of(*unit)).map(|(unit, c)| format!("{}{c}", seconds / unit)).unwrap_or_else(|| format!("{seconds}s"))
@@ -2782,40 +2769,18 @@ impl<'s> Printer<'s> {
         out
     }
 
-    /// `flow("name", { deployment, tags, taint, never_keep })`, from the document's settings; one
-    /// without a deployment block says `port`, `keep`, `limits` and `browsers` as it did.
+    /// `flow("name", { deployment, tags, taint, never_keep })`, from the document's settings: the
+    /// block as the text wrote it, or, for a document that keeps its defaults alone (a canvas's),
+    /// the block of those (`Deployment::of_defaults`).
     fn settings(&self, doc: &FlowDocument) -> Result<String, String> {
         let name = self.own.clone().unwrap_or_default();
         let mut fields = Vec::new();
-        if let Some(d) = doc.server.as_ref().and_then(|s| s.deployment.as_ref()) {
-            fields.push(format!("deployment: {}", d.text()));
-        }
-        if let Some(s) = doc.server.as_ref().filter(|s| s.deployment.is_none()) {
-            if !s.port.is_empty() {
-                if !s.port.bytes().all(|b| b.is_ascii_digit()) || !is_number(&s.port) {
-                    return Err(format!("the port \"{}\" has no TypeScript form: a port is a number, port: 8080", s.port));
-                }
-                fields.push(format!("port: {}", s.port));
+        if let Some(s) = &doc.server {
+            if !s.port.is_empty() && s.port.parse::<u16>().is_err() {
+                return Err(format!("the port \"{}\" has no TypeScript form: a port is a number from 1 to 65535, deployment: {{ port: 8080 }}", s.port));
             }
-            // How long the log keeps runs, then each other limit it asks for, a duration where its
-            // unit is one.
-            let limits = s.requirements.as_ref().and_then(|r| r.extra.get("limits"));
-            let limit = |name: &str| limits.and_then(|l| l.get(name)).and_then(serde_json::Value::as_u64).filter(|n| *n >= 1);
-            let keep: Vec<String> = [limit("keep_runs").map(|n| format!("runs: {n}")), limit("keep_run_days").map(|n| format!("days: {n}"))].into_iter().flatten().collect();
-            if !keep.is_empty() {
-                fields.push(format!("keep: {{ {} }}", keep.join(", ")));
-            }
-            let mut set = Vec::new();
-            for name in crate::LIMIT_NAMES.iter().filter(|n| !n.starts_with("keep_") && !n.starts_with("module_")) {
-                let Some(n) = limits.and_then(|l| l.get(*name)).and_then(serde_json::Value::as_u64) else { continue };
-                set.push(format!("{name}: {}", limit_value(name, n)));
-            }
-            if !set.is_empty() {
-                fields.push(format!("limits: {{ {} }}", set.join(", ")));
-            }
-            if let Some(b) = s.browsers.as_ref().filter(|b| !b.is_empty()) {
-                let origins: Vec<String> = b.split(|c: char| c.is_whitespace() || c == ',').filter(|o| !o.is_empty()).map(quote).collect();
-                fields.push(format!("browsers: {}", if origins.len() == 1 { origins[0].clone() } else { format!("[{}]", origins.join(", ")) }));
+            if let Some(d) = s.block() {
+                fields.push(format!("deployment: {}", d.text()));
             }
         }
         if let Some(s) = &doc.server {
@@ -6787,7 +6752,7 @@ mod tests {
     /// steps the canvas doesn't have.
     #[test]
     fn a_text_that_differs_only_in_settings_is_refused_naming_them() {
-        let l = compile("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080, taint: [\"pin\"] })\n\nroute.get(\"/\", () => \"ok\")\n").unwrap();
+        let l = compile("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 }, taint: [\"pin\"] })\n\nroute.get(\"/\", () => \"ok\")\n").unwrap();
         let mut back = l.doc.clone();
         let s = back.server.as_mut().unwrap();
         s.port = "8081".into();
@@ -6850,7 +6815,7 @@ mod tests {
     #[test]
     fn a_print_looks_at_each_wire_a_few_times() {
         let flow = |n: usize| {
-            let mut s = String::from("import { flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"many\", { port: 18940 })\n");
+            let mut s = String::from("import { flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"many\", { deployment: { port: 18940 } })\n");
             for i in 0..n {
                 s.push_str(&format!("\nroute.put(\"/n{i}/:id\", (req) => {{\n  notes[req.params.id] = req.json\n  return req.json ?? status(400)\n}})\n"));
             }
@@ -6904,7 +6869,7 @@ export const t = action((x) => {
     fn a_log_line_prints_as_written() {
         prints_back("import { flow, route } from \"holon\"
 
-flow(\"f\", { port: 8300 })
+flow(\"f\", { deployment: { port: 8300 } })
 
 route.get(\"/hi/:name\", (req) => {
   console.log(`hello ${req.params.name}`)
@@ -6994,7 +6959,7 @@ export const t = action((x) => {
     fn a_function_placing_a_template_prints_it_back() {
         for opts in ["", ", { tolerance: 60 }"] {
             let src = format!(
-                "import {{ flow, route, status, stripe }} from \"holon\"\nimport key from \"secret:key\"\nimport {{ now }} from \"holon:clock\"\n\nflow(\"v\", {{ port: 8000 }})\n\nfunction check(req) {{\n  const verified = stripe.verify(req, key, now{opts})\n  return verified.event\n}}\n\nroute.post(\"/v\", (req) => check(req) ?? status(400))\n"
+                "import {{ flow, route, status, stripe }} from \"holon\"\nimport key from \"secret:key\"\nimport {{ now }} from \"holon:clock\"\n\nflow(\"v\", {{ deployment: {{ port: 8000 }} }})\n\nfunction check(req) {{\n  const verified = stripe.verify(req, key, now{opts})\n  return verified.event\n}}\n\nroute.post(\"/v\", (req) => check(req) ?? status(400))\n"
             );
             let text = reprinted(&src);
             assert!(text.contains("stripe.verify(") && text.contains(opts), "{text}");
@@ -7007,7 +6972,7 @@ export const t = action((x) => {
         let hello = samples::build(samples::sample("hello-api").unwrap()).unwrap();
         assert_eq!(
             printed(Some("hello-api"), &hello, &BTreeMap::new()),
-            "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { port: 8101 })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.name}`)\n"
+            "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { deployment: { port: 8101 } })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.name}`)\n"
         );
         let heartbeat = samples::build(samples::sample("heartbeat").unwrap()).unwrap();
         assert_eq!(
@@ -7043,7 +7008,7 @@ export const t = action((x) => {
     /// A file served prints back as the folder's `serve`, its handle its own.
     #[test]
     fn a_served_file_prints_back_as_serve() {
-        let src = "import { flow, respond, route, status } from \"holon\"\nimport site from \"folder:site\"\n\nflow(\"f\", { port: 8080 })\n\nroute.get(\"/assets/*file\", (req) => site.serve(`assets/${req.params.file}`))\n\nroute.get(\"/gone\", () => status(410, site.serve(\"410.html\")))\n\nroute.get(\"/down\", () =>\n  respond(site.serve(\"a.zip\"), { headers: { \"content-disposition\": \"attachment\" } }),\n)\n\nroute.get(\"/*path\", (req) => site.serve(req.params.path) ?? site.serve(\"index.html\"))\n";
+        let src = "import { flow, respond, route, status } from \"holon\"\nimport site from \"folder:site\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/assets/*file\", (req) => site.serve(`assets/${req.params.file}`))\n\nroute.get(\"/gone\", () => status(410, site.serve(\"410.html\")))\n\nroute.get(\"/down\", () =>\n  respond(site.serve(\"a.zip\"), { headers: { \"content-disposition\": \"attachment\" } }),\n)\n\nroute.get(\"/*path\", (req) => site.serve(req.params.path) ?? site.serve(\"index.html\"))\n";
         prints_back(src);
     }
 
@@ -7265,22 +7230,38 @@ export const t = action((input) => {
     /// are listed, whole seconds as a duration.
     #[test]
     fn keep_and_limits_print_in_the_flow_s_settings() {
-        let clock = |settings: &str| format!("import {{ every, flow }} from \"holon\"\nimport state from \"state\"\n\nflow(\"f\"{settings})\n\nevery(\"1s\", () => {{\n  state.n = 1\n}})\n");
-        for keep in [", { keep: { runs: 5, days: 1 } }", ", { keep: { runs: 500 } }", ", { keep: { days: 30 } }", ""] {
+        let clock = |settings: &str| format!("import {{ every, flow }} from \"holon\"
+import state from \"state\"
+
+flow(\"f\"{settings})
+
+every(\"1s\", () => {{
+  state.n = 1
+}})
+");
+        for keep in [", { deployment: { keep: { runs: 5, days: 1 } } }", ", { deployment: { keep: { runs: 500 } } }", ", { deployment: { keep: { days: 30 } } }", ""] {
             prints_back(&clock(keep));
         }
-        let mut doc = compile(&clock(", { keep: { days: 2 } }")).unwrap().doc;
-        let requirements = doc.server.as_mut().unwrap().requirements.as_mut().unwrap();
+        // A canvas's limits, kept as numbers in the server's units, print each in the largest unit
+        // it is whole in, and compile back to the same.
+        let mut doc = compile(&clock(", { deployment: { keep: { days: 2 } } }")).unwrap().doc;
+        let server = doc.server.as_mut().unwrap();
+        let requirements = server.requirements.as_mut().unwrap();
         requirements.extra["limits"]["max_requests"] = 80.into();
         requirements.extra["limits"]["run_budget_ms"] = 60000.into();
         requirements.extra["limits"]["claim_wait_ms"] = 1500.into();
         requirements.extra["limits"]["max_await_seconds"] = 7200.into();
+        // The canvas keeps the block its defaults make (Deployment::of_defaults), as the editor
+        // keeps a block beside its limits.
+        let limits = requirements.extra["limits"].as_object().unwrap().clone();
+        server.deployment = crate::deployment::Deployment::of_defaults(None, &limits, None);
         let text = printed(Some("f"), &doc, &BTreeMap::new());
-        assert!(text.contains("  keep: { days: 2 },\n"), "{text}");
-        for limit in ["max_requests: 80", "run_budget_ms: \"1m\"", "claim_wait_ms: 1500", "max_await_seconds: \"2h\""] {
+        assert!(text.contains("keep: { days: 2 }"), "{text}");
+        for limit in ["max_requests: 80", "run_budget_minutes: 1", "claim_wait_ms: 1500", "max_await_minutes: 120"] {
             assert!(text.contains(limit), "{limit}: {text}");
         }
-        let back = compile(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let back = compile(&text).unwrap_or_else(|e| panic!("{e}
+{text}"));
         assert_eq!(back.doc.server.and_then(|s| s.requirements).map(|r| r.extra["limits"].clone()), doc.server.and_then(|s| s.requirements).map(|r| r.extra["limits"].clone()));
     }
 
@@ -7297,7 +7278,13 @@ export const t = action((input) => {
             let text = round_trips("f", &l.doc, &l.names);
             let again = compile(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
             assert_eq!(again.doc.server, l.doc.server, "{text}");
-            l.doc.server.unwrap().deployment.unwrap()
+            // The text and the canvas it makes are one unit, the block in it: a plain default as
+            // much as a floor, so the server can say where a deployment differs from it.
+            let unit = |s: &crate::builder::Settings| crate::routes::server_unit(vec![], Some(8080), s.unit());
+            let (canvas, written) = (l.doc.server.clone().unwrap(), again.doc.server.clone().unwrap());
+            assert_eq!(unit(&written), unit(&canvas), "{text}");
+            assert!(unit(&canvas).params.iter().any(|p| matches!(p, holon_core::Param::Frozen { name, .. } if name == "deployment")), "the block in the unit: {text}");
+            l.doc.server.unwrap().block().unwrap()
         };
         for (written, limit, unit) in dep::written_names() {
             // A value that is a whole number of the server's unit in every unit of its kind.
@@ -7351,7 +7338,7 @@ route.get("/", () => "ok")
         let route = |settings: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ {settings} }})\n\nroute.get(\"/\", () => \"ok\")\n");
         for (settings, said) in [
             (r#"port: 8080, deployment: { keep: { runs: 5 } }"#, "port is said in deployment, once"),
-            (r#"deployment: { port: 8080 }, browsers: "*""#, "browsers is said in deployment, once: deployment: { allowed_origins: … }"),
+            (r#"deployment: { port: 8080 }, browsers: "*""#, "browsers is said in deployment, once: deployment: { allowed_origins: ["),
             (r#"deployment: { port: 8080, browsers: "*" }"#, "allowed_origins"),
             (r#"deployment: { port: { default: 8080, min: 80 } }"#, "port takes no floor"),
             (r#"deployment: { port: 70000 }"#, "a port is from 1 to 65535"),
@@ -7382,7 +7369,7 @@ route.get("/", () => "ok")
     /// text lowers to the same units; and the node runs, through the engine, as the body says.
     #[test]
     fn a_js_node_prints_back_verbatim_lowers_to_the_same_units_and_runs() {
-        let src = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8201 })\n\nconst score = js(\n  function score(estimates, tags) {\n  // a } in a comment, \"}\" in a string, `}` in a template: none ends the body\n  const total = estimates.reduce((a, b) => a + b, 0);\n  const label = `${tags.length}:${total > 10 ? \"heavy\" : \"light\"}`;\n  return { total, weight: label };\n},\n  { fuel: 50000000, outputs: [\"total\", \"weight\"] },\n)\n\nconst shout = js(function said(s) {\n  return s.toUpperCase() + \"!\";\n})\n\nroute.post(\"/x\", (req) => {\n  const s = score(req.json.estimates, req.json.tags)\n  return { total: s.total, weight: s.weight, said: shout(req.json.title) }\n})\n";
+        let src = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8201 } })\n\nconst score = js(\n  function score(estimates, tags) {\n  // a } in a comment, \"}\" in a string, `}` in a template: none ends the body\n  const total = estimates.reduce((a, b) => a + b, 0);\n  const label = `${tags.length}:${total > 10 ? \"heavy\" : \"light\"}`;\n  return { total, weight: label };\n},\n  { fuel: 50000000, outputs: [\"total\", \"weight\"] },\n)\n\nconst shout = js(function said(s) {\n  return s.toUpperCase() + \"!\";\n})\n\nroute.post(\"/x\", (req) => {\n  const s = score(req.json.estimates, req.json.tags)\n  return { total: s.total, weight: s.weight, said: shout(req.json.title) }\n})\n";
         let lowered = compile(src).unwrap_or_else(|e| panic!("{e}"));
         let text = round_trips("f", &lowered.doc, &lowered.names);
         assert!(text.contains("  const total = estimates.reduce((a, b) => a + b, 0);\n"), "the body verbatim: {text}");
@@ -7424,7 +7411,7 @@ route.get("/", () => "ok")
     /// there. Two units, each printed as written.
     #[test]
     fn a_call_stays_where_it_was_written_beside_a_branch() {
-        let head = "import { flow, route } from \"holon\"\nimport a from \"host:a.example\"\n\nflow(\"f\", { port: 8080 })\n\n";
+        let head = "import { flow, route } from \"holon\"\nimport a from \"host:a.example\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\n";
         let reached = format!("{head}route.get(\"/a\", async (req) => {{\n  const page = await a.get(\"/x\")\n  return req.json.go ? page.body : undefined\n}})\n");
         let in_branch = format!("{head}route.get(\"/a\", async (req) => (req.json.go ? (await a.get(\"/x\")).body : undefined))\n");
         let mut hashes = Vec::new();
@@ -7442,7 +7429,7 @@ route.get("/", () => "ok")
     /// leaves them out of what each returns, and the lowering names them again.
     #[test]
     fn a_functions_call_leaves_by_a_port_it_doesnt_return() {
-        let head = "import { flow, route } from \"holon\"\nimport api from \"host:api.example\"\n\nflow(\"f\", { port: 8080 })\n\n";
+        let head = "import { flow, route } from \"holon\"\nimport api from \"host:api.example\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\n";
         let route = "route.post(\"/a\", async (req) => {\n  const got = await ask2(\"a\")\n  return req.json.c ? got : \"no\"\n})\n";
         let ask2 = "async function ask2(x) {\n  const got = await ask(x)\n  return got ?? 0\n}\n";
         let reached = format!("{head}async function ask(x) {{\n  const sent = await api.post(\"/in\", {{ body: x }})\n  return x === \"a\" ? sent.status : 0\n}}\n\n{ask2}\n{route}");
@@ -7505,7 +7492,7 @@ route.get("/", () => "ok")
             ("nested ifs", "  if (req.json.c) {\n    if (req.json.d) {\n      @CALL@\n    }\n  }\n"),
             ("below a return", "  if (req.json.stop) return \"stopped\"\n  if (req.json.c) {\n    @CALL@\n  }\n"),
         ];
-        let head = "import { action, flow, route } from \"holon\"\nimport state from \"state\"\nimport api from \"host:api.example.com\"\nimport updates from \"channel:updates\"\nimport ops from \"mail:ops\"\nimport jobs from \"queue:jobs\"\nimport { charge } from \"flow:billing\"\n\nflow(\"f\", { port: 8080 })\n\nexport const ping = action((x) => ++state.pinged)\n\nfunction keep(x) {\n  state.kept = x\n  return 1\n}\n";
+        let head = "import { action, flow, route } from \"holon\"\nimport state from \"state\"\nimport api from \"host:api.example.com\"\nimport updates from \"channel:updates\"\nimport ops from \"mail:ops\"\nimport jobs from \"queue:jobs\"\nimport { charge } from \"flow:billing\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nexport const ping = action((x) => ++state.pinged)\n\nfunction keep(x) {\n  state.kept = x\n  return 1\n}\n";
         let mut wrong = Vec::new();
         for call in calls {
             for (shape, body) in shapes {
@@ -7538,7 +7525,7 @@ route.get("/", () => "ok")
         let mut wrong = Vec::new();
         for write in writes {
             for above in ["  if (input.stop) return \"stopped\"\n", "  if (input.stop) return \"stopped\"\n  if (input.n > 10) return \"big\"\n"] {
-                let src = format!("import {{ action, event, flow, route }} from \"holon\"\nimport marks from \"collection:marks\"\nimport files from \"folder:files\"\n\nflow(\"f\", {{ port: 8080 }})\n\nexport const pay = action(async (input) => {{\n{above}  const ok = await event(\"ok\", {{ expires: \"1h\" }})\n  {write}\n  return \"done\"\n}})\n\nroute.post(\"/go\", (req) => pay(req.json))\n");
+                let src = format!("import {{ action, event, flow, route }} from \"holon\"\nimport marks from \"collection:marks\"\nimport files from \"folder:files\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nexport const pay = action(async (input) => {{\n{above}  const ok = await event(\"ok\", {{ expires: \"1h\" }})\n  {write}\n  return \"done\"\n}})\n\nroute.post(\"/go\", (req) => pay(req.json))\n");
                 match compile(&src) {
                     Ok(l) => {
                         round_trips("f", &l.doc, &l.names);
@@ -7555,13 +7542,13 @@ route.get("/", () => "ok")
     #[test]
     fn calls_and_starts_print_as_actions_and_round_trip() {
         prints_back(
-            "import { flow, route } from \"holon\"\nimport c from \"collection:c\"\nimport { charge, refund, reset } from \"flow:billing-v2\"\n\nflow(\"shop\", { port: 8180 })\n\nroute.post(\"/orders\", async (req) => {\n  const charged = await charge({ amount: req.json.total })\n  const found = c[req.json.id]\n  if (found !== undefined) await reset()\n  await refund(1)\n  return charged.answer\n})\n",
+            "import { flow, route } from \"holon\"\nimport c from \"collection:c\"\nimport { charge, refund, reset } from \"flow:billing-v2\"\n\nflow(\"shop\", { deployment: { port: 8180 } })\n\nroute.post(\"/orders\", async (req) => {\n  const charged = await charge({ amount: req.json.total })\n  const found = c[req.json.id]\n  if (found !== undefined) await reset()\n  await refund(1)\n  return charged.answer\n})\n",
         );
         prints_back(
-            "import { action, event, flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/a\", (req) => {\n  const started = pay(req.json)\n  return started.waiting.paid\n})\n\nexport const pay = action(async (order) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  return paid.method\n})\n",
+            "import { action, event, flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/a\", (req) => {\n  const started = pay(req.json)\n  return started.waiting.paid\n})\n\nexport const pay = action(async (order) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  return paid.method\n})\n",
         );
         prints_back(
-            "import { flow, route } from \"holon\"\nimport { charge } from \"flow:billing\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/a\", (req) => {\n  charge(req.json)\n})\n",
+            "import { flow, route } from \"holon\"\nimport { charge } from \"flow:billing\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/a\", (req) => {\n  charge(req.json)\n})\n",
         );
     }
 
@@ -7593,7 +7580,7 @@ route.get("/", () => "ok")
         let mut wrong = Vec::new();
         for (what, import, call) in calls {
             let src = format!(
-                "import {{ action, flow, route }} from \"holon\"\nimport c from \"collection:c\"\n{import}\nflow(\"f\", {{ port: 8080 }})\n\nfunction keep(v) {{\n  c.put(\"kept\", v)\n  return \"kept\"\n}}\n\nexport const ping = action((x) => x.n + 1)\n\nroute.post(\"/a\", async (req) => {{\n  const found = c[req.json.id]\n  if (found !== undefined) {{\n    {call}\n  }}\n  return \"end\"\n}})\n"
+                "import {{ action, flow, route }} from \"holon\"\nimport c from \"collection:c\"\n{import}\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nfunction keep(v) {{\n  c.put(\"kept\", v)\n  return \"kept\"\n}}\n\nexport const ping = action((x) => x.n + 1)\n\nroute.post(\"/a\", async (req) => {{\n  const found = c[req.json.id]\n  if (found !== undefined) {{\n    {call}\n  }}\n  return \"end\"\n}})\n"
             );
             let l = match compile(&src) {
                 Ok(l) => l,
@@ -7622,7 +7609,7 @@ route.get("/", () => "ok")
             let options = approval_options(&steps);
             let options = if options.is_empty() { String::new() } else { format!(", {{ {} }}", options.join(", ")) };
             let src = format!(
-                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8080 }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const payout = await approval(\"payout\"{options})\n  return payout.approved\n}})\n"
+                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const payout = await approval(\"payout\"{options})\n  return payout.approved\n}})\n"
             );
             let l = compile(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
             let node = l.doc.nodes.iter().find(|n| n.data.name == "approval").expect("an approval");
@@ -7649,7 +7636,7 @@ route.get("/", () => "ok")
             ", { steps: [[{ role: \"a\" }, {}], { role: \"c\" }] }",
         ] {
             prints_back(&format!(
-                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8080 }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const payout = await approval(\"payout\"{options})\n  return payout.approved\n}})\n"
+                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const payout = await approval(\"payout\"{options})\n  return payout.approved\n}})\n"
             ));
         }
     }
@@ -7659,7 +7646,7 @@ route.get("/", () => "ok")
     #[test]
     fn ties_print_as_the_text_wrote_them_and_round_trip() {
         let text = reprinted(
-            "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport c from \"collection:c\"\n\nflow(\"f\", { port: 8100 })\n\nfunction keep(v) {\n  const put = c.put(\"k\", v)\n  state.last = v\n  return put\n}\n\nroute.post(\"/k\", (req) => {\n  const id = req.params.id\n  const r = keep(id)\n  if (r.put !== undefined) state.seen = id\n  state.hits = (state.hits ?? 0) + 1\n  return id\n})\n",
+            "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport c from \"collection:c\"\n\nflow(\"f\", { deployment: { port: 8100 } })\n\nfunction keep(v) {\n  const put = c.put(\"k\", v)\n  state.last = v\n  return put\n}\n\nroute.post(\"/k\", (req) => {\n  const id = req.params.id\n  const r = keep(id)\n  if (r.put !== undefined) state.seen = id\n  state.hits = (state.hits ?? 0) + 1\n  return id\n})\n",
         );
         assert!(text.contains("function keep(v) {"), "its trigger isn't declared: {text}");
         assert!(text.contains("  if (r.put !== undefined) state.seen = id\n"), "{text}");
@@ -7672,7 +7659,7 @@ route.get("/", () => "ok")
     #[test]
     fn file_handlers_print_back_as_written() {
         prints_back(
-            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport done from \"folder:done\"\nimport drop from \"folder:drop\"\n\nflow(\"sort\", { port: 8080 })\n\non.file.created(\n  drop,\n  (sheet) => {\n    done[sheet.name] = sheet\n    drop[`seen/${sheet.name}`] = \"seen\"\n  },\n  { matching: \"*.csv\" },\n)\n\non.file.deleted(drop, (f) => {\n  state.last = f.name\n})\n\nroute.get(\"/last\", () => state.last)\n",
+            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport done from \"folder:done\"\nimport drop from \"folder:drop\"\n\nflow(\"sort\", { deployment: { port: 8080 } })\n\non.file.created(\n  drop,\n  (sheet) => {\n    done[sheet.name] = sheet\n    drop[`seen/${sheet.name}`] = \"seen\"\n  },\n  { matching: \"*.csv\" },\n)\n\non.file.deleted(drop, (f) => {\n  state.last = f.name\n})\n\nroute.get(\"/last\", () => state.last)\n",
         );
     }
 
@@ -7680,7 +7667,7 @@ route.get("/", () => "ok")
     #[test]
     fn mail_handlers_print_back_as_written() {
         prints_back(
-            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport remit from \"mail:remit\"\n\nflow(\"remit\", { port: 8080 })\n\non.mail(remit, (message) => {\n  state.last = message.subject\n})\n\nroute.get(\"/last\", () => state.last)\n",
+            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport remit from \"mail:remit\"\n\nflow(\"remit\", { deployment: { port: 8080 } })\n\non.mail(remit, (message) => {\n  state.last = message.subject\n})\n\nroute.get(\"/last\", () => state.last)\n",
         );
         prints_back("import { flow, on } from \"holon\"\nimport state from \"state\"\nimport remit from \"mail:remit\"\n\nflow(\"remit\")\n\non.mail(\n  remit,\n  (m) => {\n    state.from = m.from\n  },\n  { log: \"lazy\" },\n)\n");
     }
@@ -7689,7 +7676,7 @@ route.get("/", () => "ok")
     #[test]
     fn feed_handlers_print_back_as_written() {
         prints_back(
-            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport prices from \"feed:prices\"\n\nflow(\"ticks\", { port: 8080 })\n\non.feed(prices, (event) => {\n  state.last = event.data\n})\n\nroute.get(\"/last\", () => state.last)\n",
+            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport prices from \"feed:prices\"\n\nflow(\"ticks\", { deployment: { port: 8080 } })\n\non.feed(prices, (event) => {\n  state.last = event.data\n})\n\nroute.get(\"/last\", () => state.last)\n",
         );
         prints_back("import { flow, on } from \"holon\"\nimport state from \"state\"\nimport prices from \"feed:prices\"\n\nflow(\"ticks\")\n\non.feed(\n  prices,\n  (e) => {\n    state.name = e.event\n  },\n  { log: \"lazy\" },\n)\n");
     }
@@ -7698,7 +7685,7 @@ route.get("/", () => "ok")
     #[test]
     fn queue_handlers_print_back_as_written() {
         prints_back(
-            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport payouts from \"queue:payouts\"\nimport retries from \"queue:retries\"\n\nflow(\"payouts\", { port: 8080 })\n\non.queue(payouts, (message) => {\n  state.last = message.data\n  retries.send({ data: message.data, group: message.group })\n})\n\nroute.get(\"/last\", () => state.last)\n",
+            "import { flow, on, route } from \"holon\"\nimport state from \"state\"\nimport payouts from \"queue:payouts\"\nimport retries from \"queue:retries\"\n\nflow(\"payouts\", { deployment: { port: 8080 } })\n\non.queue(payouts, (message) => {\n  state.last = message.data\n  retries.send({ data: message.data, group: message.group })\n})\n\nroute.get(\"/last\", () => state.last)\n",
         );
         prints_back("import { flow, on } from \"holon\"\nimport state from \"state\"\nimport payouts from \"queue:payouts\"\n\nflow(\"payouts\")\n\non.queue(\n  payouts,\n  (m) => {\n    state.count = m.count\n  },\n  { log: \"lazy\" },\n)\n");
     }
@@ -7708,18 +7695,18 @@ route.get("/", () => "ok")
     #[test]
     fn websockets_print_back_as_written() {
         prints_back(
-            "import { flow, route } from \"holon\"\nimport people from \"collection:people\"\nimport room from \"channel:room\"\n\nflow(\"room\", { port: 8132 })\n\nroute.websocket(\"/room/:name\", {\n  open: (req) => {\n    people[req.conn] = req.params.name\n    return room.subscribe()\n  },\n  message: (m) => {\n    room.send({ from: people[m.conn], text: m.text })\n  },\n  close: (c) => {\n    delete people[c.conn]\n  },\n})\n",
+            "import { flow, route } from \"holon\"\nimport people from \"collection:people\"\nimport room from \"channel:room\"\n\nflow(\"room\", { deployment: { port: 8132 } })\n\nroute.websocket(\"/room/:name\", {\n  open: (req) => {\n    people[req.conn] = req.params.name\n    return room.subscribe()\n  },\n  message: (m) => {\n    room.send({ from: people[m.conn], text: m.text })\n  },\n  close: (c) => {\n    delete people[c.conn]\n  },\n})\n",
         );
-        prints_back("import { flow, route } from \"holon\"\n\nflow(\"echo\", { port: 8132 })\n\nroute.websocket(\"/echo\", { message: (m) => m.json.n + 1 }, { log: \"lazy\" })\n");
+        prints_back("import { flow, route } from \"holon\"\n\nflow(\"echo\", { deployment: { port: 8132 } })\n\nroute.websocket(\"/echo\", { message: (m) => m.json.n + 1 }, { log: \"lazy\" })\n");
         prints_back(
-            "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"echo\", { port: 8132 })\n\nroute.websocket(\n  \"/echo\",\n  {\n    message: (m) => m.text,\n    close: (c) => {\n      state.last = c.code\n    },\n  },\n  { log: { message: \"unrecorded\" } },\n)\n",
+            "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"echo\", { deployment: { port: 8132 } })\n\nroute.websocket(\n  \"/echo\",\n  {\n    message: (m) => m.text,\n    close: (c) => {\n      state.last = c.code\n    },\n  },\n  { log: { message: \"unrecorded\" } },\n)\n",
         );
         // A method is written as an arrow, the blocks kept in the order written; a level by block
         // that is every block's, as one.
-        let text = reprinted("import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"echo\", { port: 8132 })\n\nroute.websocket(\"/echo\", {\n  close(c) {\n    state.last = c.code\n  },\n  message(m) {\n    return m.text\n  },\n}, { log: { message: \"lazy\", close: \"lazy\" } })\n");
+        let text = reprinted("import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"echo\", { deployment: { port: 8132 } })\n\nroute.websocket(\"/echo\", {\n  close(c) {\n    state.last = c.code\n  },\n  message(m) {\n    return m.text\n  },\n}, { log: { message: \"lazy\", close: \"lazy\" } })\n");
         assert_eq!(
             text,
-            "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"echo\", { port: 8132 })\n\nroute.websocket(\n  \"/echo\",\n  {\n    close: (c) => {\n      state.last = c.code\n    },\n    message: (m) => m.text,\n  },\n  { log: \"lazy\" },\n)\n"
+            "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"echo\", { deployment: { port: 8132 } })\n\nroute.websocket(\n  \"/echo\",\n  {\n    close: (c) => {\n      state.last = c.code\n    },\n    message: (m) => m.text,\n  },\n  { log: \"lazy\" },\n)\n"
         );
     }
 
@@ -7735,7 +7722,7 @@ route.get("/", () => "ok")
     #[test]
     fn document_calls_print_their_records_with_their_values_in_place() {
         let text = reprinted(
-            "import { flow, route } from \"holon\"\nimport notes from \"database:notes\"\n\nflow(\"notes\", { port: 8160 })\n\nroute.post(\"/n/:who\", (req) => {\n  const mine = notes.find(\"notes\", { owner: req.params.who, \"state.now\": { \"$in\": [\"open\", req.json.also] } }, { sort: { at: -1 }, limit: 20 })\n  const everything = notes.find_one(\"notes\")\n  notes.insert(\"notes\", { owner: req.params.who, text: `${req.json.text}!`, tags: [\"new\"], pinned: false })\n  notes.update(\"notes\", { _id: { \"$oid\": req.json.id } }, { \"$set\": { text: req.json.text } }, { expect: 1 })\n  notes.delete(\"notes\", { owner: req.params.who, done: true })\n  return { mine, everything }\n})\n",
+            "import { flow, route } from \"holon\"\nimport notes from \"database:notes\"\n\nflow(\"notes\", { deployment: { port: 8160 } })\n\nroute.post(\"/n/:who\", (req) => {\n  const mine = notes.find(\"notes\", { owner: req.params.who, \"state.now\": { \"$in\": [\"open\", req.json.also] } }, { sort: { at: -1 }, limit: 20 })\n  const everything = notes.find_one(\"notes\")\n  notes.insert(\"notes\", { owner: req.params.who, text: `${req.json.text}!`, tags: [\"new\"], pinned: false })\n  notes.update(\"notes\", { _id: { \"$oid\": req.json.id } }, { \"$set\": { text: req.json.text } }, { expect: 1 })\n  notes.delete(\"notes\", { owner: req.params.who, done: true })\n  return { mine, everything }\n})\n",
         );
         for written in [
             "{ owner: req.params.who, \"state.now\": { \"$in\": [\"open\", req.json.also] } },",
@@ -7754,7 +7741,7 @@ route.get("/", () => "ok")
     /// once is written where it is used, a template inside a template too.
     #[test]
     fn a_template_inside_a_part_round_trips() {
-        let src = "import { flow, route, sha256, slice } from \"holon\"\nimport { now } from \"holon:clock\"\nimport { random } from \"holon:random\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/x/:id\", (req) => {\n  const seed = sha256(`${random}:${now}:${req.params.id}`)\n  const by = req.query.by ?? \"someone\"\n  return `${req.params.id}-${slice(seed, 0, 6)} via ${by}`\n})\n";
+        let src = "import { flow, route, sha256, slice } from \"holon\"\nimport { now } from \"holon:clock\"\nimport { random } from \"holon:random\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/x/:id\", (req) => {\n  const seed = sha256(`${random}:${now}:${req.params.id}`)\n  const by = req.query.by ?? \"someone\"\n  return `${req.params.id}-${slice(seed, 0, 6)} via ${by}`\n})\n";
         let first = compile(src).unwrap_or_else(|e| panic!("{e}"));
         let text = round_trips("f", &first.doc, &BTreeMap::new());
         assert!(text.contains("`${req.params.id}-${slice(sha256(`${random}:${now}:${req.params.id}`), 0, 6)} via ${req.query.by ?? \"someone\"}`"), "{text}");
@@ -7765,7 +7752,7 @@ route.get("/", () => "ok")
     #[test]
     fn functions_written_in_place_print_back_in_place() {
         let text = reprinted(
-            "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nfunction priced(items, rate) {\n  return items.map((p) => p * rate)\n}\n\nroute.post(\"/x\", (req) => {\n  const rate = req.query.rate ?? 2\n  const total = req.json.prices.reduce((acc, p) => acc + p * rate, 0)\n  const r = req.json\n  const values = Object.keys(r).map((k) => r[k])\n  return { total, values, held: priced([1, 2], 3), doubled: [1].map((x) => x * 2) }\n})\n",
+            "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nfunction priced(items, rate) {\n  return items.map((p) => p * rate)\n}\n\nroute.post(\"/x\", (req) => {\n  const rate = req.query.rate ?? 2\n  const total = req.json.prices.reduce((acc, p) => acc + p * rate, 0)\n  const r = req.json\n  const values = Object.keys(r).map((k) => r[k])\n  return { total, values, held: priced([1, 2], 3), doubled: [1].map((x) => x * 2) }\n})\n",
         );
         for line in [
             "  return items.map((p) => p * rate)\n",
@@ -7783,7 +7770,7 @@ route.get("/", () => "ok")
     #[test]
     fn the_natural_spellings_print_as_written() {
         let text = reprinted(
-            "import { action, event, flow, route, status } from \"holon\"\nimport state from \"state\"\nimport tok from \"secret:tok\"\nimport notes from \"collection:notes\"\nimport h from \"host:h.example\"\n\nflow(\"f\", { port: 8200 })\n\nfunction twice(n) {\n  return n + n\n}\n\nroute.post(\"/x\", async (req) => {\n  const item = notes[req.params.id] ?? { k: [1, \"a\"] }\n  const ok = req.headers.authorization === `Bearer ${tok}` && !item.done\n  const sent = await h.post(\"/p\", { body: JSON.stringify({ ...item, n: twice(item.n) }) })\n  notes[req.params.id] = ok ? item : {}\n  return status(201, ok ? { status: sent.status } : undefined) ?? status(401)\n})\n\nexport const pay = action(async (input) => {\n  const paid = await event(\"paid\", { expires: \"2h\" })\n  state.last = { ...input, paid_via: paid.method }\n})\n",
+            "import { action, event, flow, route, status } from \"holon\"\nimport state from \"state\"\nimport tok from \"secret:tok\"\nimport notes from \"collection:notes\"\nimport h from \"host:h.example\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nfunction twice(n) {\n  return n + n\n}\n\nroute.post(\"/x\", async (req) => {\n  const item = notes[req.params.id] ?? { k: [1, \"a\"] }\n  const ok = req.headers.authorization === `Bearer ${tok}` && !item.done\n  const sent = await h.post(\"/p\", { body: JSON.stringify({ ...item, n: twice(item.n) }) })\n  notes[req.params.id] = ok ? item : {}\n  return status(201, ok ? { status: sent.status } : undefined) ?? status(401)\n})\n\nexport const pay = action(async (input) => {\n  const paid = await event(\"paid\", { expires: \"2h\" })\n  state.last = { ...input, paid_via: paid.method }\n})\n",
         );
         for line in [
             "function twice(n) {\n  return n + n\n}",
@@ -7864,7 +7851,7 @@ route.get("/", () => "ok")
 
     #[test]
     fn each_node_knows_its_line() {
-        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/x\", (req) => {\n  const n = req.params.id\n  return `${n} likes`\n})\n";
+        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/x\", (req) => {\n  const n = req.params.id\n  return `${n} likes`\n})\n";
         let first = compile(src).unwrap();
         let (text, lines) = print_lines(Some("f"), &first.doc, &mut MapResolver::new(), &Names::new(), &first.names).unwrap();
         assert_eq!(text, src);
@@ -7875,7 +7862,7 @@ route.get("/", () => "ok")
         assert_eq!(line_of("respond"), [7]);
         assert_eq!(line_of("concat"), [7]);
         // A route that only answers: every node on its line.
-        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/x\", (req) => `${req.params.id} likes`)\n";
+        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/x\", (req) => `${req.params.id} likes`)\n";
         let first = compile(src).unwrap();
         let (_, lines) = print_lines(Some("f"), &first.doc, &mut MapResolver::new(), &Names::new(), &first.names).unwrap();
         assert!(first.doc.nodes.iter().all(|n| lines[&n.id] == 5), "{lines:?}");
@@ -7941,7 +7928,7 @@ route.get("/", () => "ok")
         let text = |body: &str| {
             let state = if body.contains("state.") { "import state from \"state\"\n" } else { "" };
             let updates = if body.contains("updates.") { "import updates from \"channel:updates\"\n" } else { "" };
-            format!("import {{ action, event, flow, route }} from \"holon\"\n{state}{updates}\nflow(\"f\", {{ port: 8200 }})\n\nroute.post(\"/start\", (req) => job(req.json).waiting)\n\nroute.post(\"/go/:token\", () => \"ok\", {{ resumes: \"go\" }})\n\nroute.post(\"/again/:token\", () => \"ok\", {{ resumes: \"again\" }})\n\nexport const job = action(async (order) => {{\n{body}}})\n")
+            format!("import {{ action, event, flow, route }} from \"holon\"\n{state}{updates}\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nroute.post(\"/start\", (req) => job(req.json).waiting)\n\nroute.post(\"/go/:token\", () => \"ok\", {{ resumes: \"go\" }})\n\nroute.post(\"/again/:token\", () => \"ok\", {{ resumes: \"again\" }})\n\nexport const job = action(async (order) => {{\n{body}}})\n")
         };
         let wait = "  const go = await event(\"go\", { expires: \"1d\" })\n";
         let rows = [
@@ -8077,9 +8064,6 @@ route.get("/", () => "ok")
         assert_eq!(duration(86400), "1d");
         assert_eq!(duration(300), "5m");
         assert_eq!(duration(45), "45s");
-        assert_eq!(limit_value("run_budget_ms", 60000), "\"1m\"");
-        assert_eq!(limit_value("run_budget_ms", 1500), "1500");
-        assert_eq!(limit_value("max_requests", 60), "60");
         // Keys sorted, as the lowering writes a literal: that is the text that writes back the same.
         assert_eq!(json_literal("{\"done\":false,\"k\":[1,\"x\"]}"), Some("{ done: false, k: [1, \"x\"] }".into()));
         assert_eq!(json_literal("{\"k\": 1}"), None, "a text that doesn't write back the same stays a const");
@@ -8121,18 +8105,18 @@ route.get("/", () => "ok")
     fn a_match_prints_back_as_a_switch() {
         let route = "\n\nroute.post(\"/x\", (req) => pick(req.json.op, req.json.v))\n";
         prints_back(&format!(
-            "import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8200 }})\n\nfunction pick(op, v) {{\n  let r\n  switch (op) {{\n    case \"inv\":\n      r = 1 / v\n      break\n    case \"neg\":\n    case \"minus\":\n      r = 0 - v\n      break\n    default:\n      r = v\n  }}\n  return r\n}}{route}"
+            "import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nfunction pick(op, v) {{\n  let r\n  switch (op) {{\n    case \"inv\":\n      r = 1 / v\n      break\n    case \"neg\":\n    case \"minus\":\n      r = 0 - v\n      break\n    default:\n      r = v\n  }}\n  return r\n}}{route}"
         ));
         let text = reprinted(&format!(
-            "import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8200 }})\n\nfunction pick(op, v) {{\n  return (op === \"inv\" ? 1 / v : undefined) ?? (op === \"neg\" ? 0 - v : undefined)\n}}{route}"
+            "import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nfunction pick(op, v) {{\n  return (op === \"inv\" ? 1 / v : undefined) ?? (op === \"neg\" ? 0 - v : undefined)\n}}{route}"
         ));
         assert!(text.contains("  switch (op) {\n    case \"inv\":\n      picked = 1 / v\n      break\n    case \"neg\":\n      picked = 0 - v\n  }\n  return { out: picked }\n"), "{text}");
         prints_back(
-            "import { flow, route, status } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.post(\"/x\", (req) => {\n  switch (req.json.op) {\n    case \"a\":\n      return 1 ?? status(400)\n    default:\n      return 2 ?? status(400)\n  }\n})\n",
+            "import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.post(\"/x\", (req) => {\n  switch (req.json.op) {\n    case \"a\":\n      return 1 ?? status(400)\n    default:\n      return 2 ?? status(400)\n  }\n})\n",
         );
         // A subject the comparisons alone use folds in; one used elsewhere keeps its name.
         prints_back(
-            "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.post(\"/x\", (req) => {\n  const op = req.json.op\n  let n\n  switch (op) {\n    case \"a\":\n      n = 1\n      break\n    case \"b\":\n      n = 2\n  }\n  return { op, n }\n})\n",
+            "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.post(\"/x\", (req) => {\n  const op = req.json.op\n  let n\n  switch (op) {\n    case \"a\":\n      n = 1\n      break\n    case \"b\":\n      n = 2\n  }\n  return { op, n }\n})\n",
         );
     }
 
@@ -8155,7 +8139,7 @@ route.get("/", () => "ok")
             // Ternaries chained.
             ("op === \"a\" ? 1 : op === \"b\" ? v : 3", "op === \"a\" ? 1 : op === \"b\" ? v : 3"),
         ] {
-            let src = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8200 }})\n\nfunction pick(op, v) {{\n  return {body}\n}}\n\nroute.post(\"/x\", (req) => pick(req.json.op, req.json.v))\n");
+            let src = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nfunction pick(op, v) {{\n  return {body}\n}}\n\nroute.post(\"/x\", (req) => pick(req.json.op, req.json.v))\n");
             let text = reprinted(&src);
             assert!(text.contains(&format!("  return {want}\n}}")), "{body}:\n{text}");
         }

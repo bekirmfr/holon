@@ -123,6 +123,28 @@ impl Deployment {
         self.settings().find(|(k, _)| k == limit).and_then(|(_, s)| s.min)
     }
 
+    /// A block of defaults alone, from a document's settings as a canvas or an older text keeps
+    /// them (a port, the limits by the server's names, the origins): each limit in the largest
+    /// unit it is a whole number of (`run_budget_ms` 60000 is `run_budget_minutes: 1`); a
+    /// module's limit, which a `js()` function says, left out. `None` when it says nothing.
+    pub fn of_defaults(port: Option<u64>, limits: &serde_json::Map<String, serde_json::Value>, origins: Option<&str>) -> Option<Deployment> {
+        let bare = |n: u64, unit: Option<&str>| Setting { default: Some(n), unit: unit.map(str::to_string), ..Setting::default() };
+        let limit = |name: &str| limits.get(name).and_then(serde_json::Value::as_u64);
+        let keep = Keep { runs: limit("keep_runs").map(|n| bare(n, None)), days: limit("keep_run_days").map(|n| bare(n, None)) };
+        let d = Deployment {
+            port: port.map(|p| bare(p, None)),
+            keep: Some(keep).filter(|k| k.runs.is_some() || k.days.is_some()),
+            limits: self::limits()
+                .filter_map(|name| {
+                    let n = limit(name)?;
+                    Some((name.to_string(), bare(n, fitting_unit(name, n))))
+                })
+                .collect(),
+            allowed_origins: origins.map(|o| o.split(|c: char| c.is_whitespace() || c == ',').filter(|o| !o.is_empty()).map(str::to_string).collect::<Vec<_>>()).filter(|o| !o.is_empty()).map(|default| Origins { default, reason: None }),
+        };
+        (d != Deployment::default()).then_some(d)
+    }
+
     /// The default port, if it gives one.
     pub fn port(&self) -> Option<u64> {
         self.port.as_ref().and_then(|p| p.default)
@@ -270,6 +292,17 @@ pub fn from_server(limit: &str, unit: Option<&str>, value: u64) -> Option<u64> {
     product.is_multiple_of(to).then_some(product / to)
 }
 
+/// The largest unit a server's value is a whole number of, among those the text takes for it
+/// (`None` for the server's own, or a count): 60000 ms is 1 minute, 1500 ms stays ms, 0 stays.
+pub fn fitting_unit(limit: &str, value: u64) -> Option<&'static str> {
+    let (_, units, own) = family(limit)?;
+    if value == 0 {
+        return None;
+    }
+    let least = factor(units, own);
+    units.iter().rev().filter(|(_, f)| *f >= least).find(|(u, _)| from_server(limit, Some(u), value).is_some()).map(|(u, _)| *u).filter(|u| *u != own)
+}
+
 /// A server's value said in a person's words, in the unit it was written in where it is a whole
 /// number of it: `45 s`, `5 MiB`, `500`.
 pub fn show(limit: &str, unit: Option<&str>, value: u64) -> String {
@@ -293,6 +326,17 @@ pub fn show(limit: &str, unit: Option<&str>, value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_of_defaults_writes_each_limit_in_the_largest_unit_it_is_whole_in() {
+        assert_eq!((fitting_unit("run_budget_ms", 60_000), fitting_unit("run_budget_ms", 50_000), fitting_unit("run_budget_ms", 1500)), (Some("minutes"), Some("seconds"), None));
+        assert_eq!((fitting_unit("max_request_bytes", 5 << 20), fitting_unit("max_memory", 1 << 30), fitting_unit("max_requests", 60), fitting_unit("run_budget_ms", 0)), (Some("mib"), Some("gib"), None, None));
+        let limits = serde_json::json!({ "keep_runs": 5, "request_timeout_ms": 50_000, "run_budget_ms": 60_000, "max_requests": 3, "module_fuel": 9 });
+        let d = Deployment::of_defaults(Some(8168), limits.as_object().unwrap(), Some("https://a.example https://b.example")).unwrap();
+        assert_eq!(d.text(), r#"{ port: 8168, keep: { runs: 5 }, limits: { max_requests: 3, request_timeout_seconds: 50, run_budget_minutes: 1 }, allowed_origins: ["https://a.example", "https://b.example"] }"#);
+        assert_eq!(d.starting_limits().get("run_budget_ms"), Some(&60_000));
+        assert_eq!(Deployment::of_defaults(None, &serde_json::Map::new(), Some("")), None);
+    }
 
     #[test]
     fn every_written_name_reads_back_and_every_limit_has_one_in_its_own_unit() {

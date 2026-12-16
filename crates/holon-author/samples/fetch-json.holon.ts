@@ -9,7 +9,7 @@
 import { flow, route } from "holon"
 import httpbin from "host:httpbin.org"
 
-flow("fetch-json", { port: 8106 })
+flow("fetch-json", { deployment: { port: 8106 } })
 
 // Gets httpbin's sample JSON and answers only the slideshow's title.
 route.get("/slideshow", async () => {

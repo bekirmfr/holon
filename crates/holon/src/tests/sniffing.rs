@@ -11,7 +11,7 @@ use super::*;
 const FLOW: &str = r#"import { flow, respond, route } from "holon"
 import ticks from "channel:ticks"
 
-flow("sniff", { port: PORT })
+flow("sniff", { deployment: { port: PORT } })
 
 route.get("/json", (req) => ({ echoed: req.query.q }))
 

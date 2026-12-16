@@ -103,7 +103,7 @@ fn every_file_the_server_writes_is_its_owners_alone() {
 import state from "state"
 import notes from "collection:notes"
 
-flow("kept", {{ port: {flow_port} }})
+flow("kept", {{ deployment: {{ port: {flow_port} }} }})
 
 route.post("/note", (req) => {{
   console.log("noted", req.json.text)

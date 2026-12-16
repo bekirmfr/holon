@@ -1713,7 +1713,7 @@ test("ledger-watch keeps each account's balance from its ledger's channel, and r
   const writer = join(mkdtempSync(join(tmpdir(), "holon-ledger-writer-")), "ledger-writer.holon.ts");
   writeFileSync(
     writer,
-    `import { flow, route } from "holon"\nimport ledger from "database:ledger"\n\nflow("ledger-writer", { port: ${writerPort} })\n\nroute.post("/entries", (req) => {\n  ledger.exec("insert into entries (account, seq, amount) values ($1, $2, $3)", req.json.account, req.json.seq, req.json.amount)\n  return { written: req.json.seq }\n})\n`,
+    `import { flow, route } from "holon"\nimport ledger from "database:ledger"\n\nflow("ledger-writer", { deployment: { port: ${writerPort} } })\n\nroute.post("/entries", (req) => {\n  ledger.exec("insert into entries (account, seq, amount) values ($1, $2, $3)", req.json.account, req.json.seq, req.json.amount)\n  return { written: req.json.seq }\n})\n`,
   );
   execFileSync(holon, ["deploy", writer, "--server", SERVER, "--slug", "ledger-writer", "--approve"], { encoding: "utf8", env });
   const account = `acct_${Date.now()}`;

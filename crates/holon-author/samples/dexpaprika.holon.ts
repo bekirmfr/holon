@@ -27,7 +27,7 @@ import dexpaprika_key from "secret:dexpaprika_key" with { optional: "true" }
 import dexpaprika_com from "host:api.dexpaprika.com"
 import api_pro from "host:api-pro.dexpaprika.com"
 
-flow("dexpaprika", { port: 8172 })
+flow("dexpaprika", { deployment: { port: 8172 } })
 
 // requestDefaults and the credential: a GET to the host with JSON accepted, and the key as the
 // whole authorization value when one is set. Answers the API's status and JSON (its text when it

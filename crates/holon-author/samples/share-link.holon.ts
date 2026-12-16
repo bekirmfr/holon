@@ -13,7 +13,7 @@
 //   curl "http://127.0.0.1:8177/link?id=42"    400
 import { flow, route, status } from "holon"
 
-flow("share-link", { port: 8177 })
+flow("share-link", { deployment: { port: 8177 } })
 
 // The link: the title's slug, the id in six digits, the tag escaped (news when none is given).
 route.get("/link", (req) => {

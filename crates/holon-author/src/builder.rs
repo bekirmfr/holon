@@ -64,6 +64,13 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// What its flow line's `deployment` block says: the block it keeps, or, where it keeps
+    /// none (a canvas's, a text's that says only its port), the block its port, limits and origins make.
+    pub fn block(&self) -> Option<crate::deployment::Deployment> {
+        let limits = self.requirements.as_ref().and_then(|r| r.extra.get("limits")).and_then(Value::as_object).cloned().unwrap_or_default();
+        self.deployment.clone().or_else(|| crate::deployment::Deployment::of_defaults(self.port.parse().ok(), &limits, self.browsers.as_deref()))
+    }
+
     /// What its server unit holds of them.
     pub fn unit(&self) -> UnitSettings<'_> {
         UnitSettings { tags: &self.tags, taint: &self.taint, never_keep: &self.never_keep, deployment: self.deployment.as_ref() }

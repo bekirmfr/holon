@@ -46,7 +46,7 @@ import live from "channel:live"
 import { now } from "holon:clock"
 import { random } from "holon:random"
 
-flow("tidewheel", { port: 8199 })
+flow("tidewheel", { deployment: { port: 8199 } })
 
 // The world's one number: its first sea comes from it.
 const SEED = 20261110

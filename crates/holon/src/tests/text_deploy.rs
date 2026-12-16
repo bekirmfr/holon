@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 #[ignore = "heavy: about 20 minutes, a flow of some 14,000 nodes compiled four times in a debug build"]
 fn a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text() {
     let routes = 560;
-    let mut text = String::from("import { flow, route } from \"holon\"\n\nflow(\"big\", { port: 18297 })\n");
+    let mut text = String::from("import { flow, route } from \"holon\"\n\nflow(\"big\", { deployment: { port: 18297 } })\n");
     for i in 0..routes {
         text.push_str(&format!(
             "\nroute.get(\"/r{i}/:n\", (req) => {{\n  const a = req.params.n\n  const b = `${{a}}-{i}`\n  const c = b.toUpperCase()\n  const d = c.length > 3 ? c : `${{c}}!`\n  return {{ route: {i}, a, b, c, d }}\n}})\n"

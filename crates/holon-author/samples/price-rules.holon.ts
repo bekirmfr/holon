@@ -16,7 +16,7 @@
 // the member's order answering 68 where it answered 72.
 import { flow, route, status } from "holon"
 
-flow("price-rules", { port: 8185 })
+flow("price-rules", { deployment: { port: 8185 } })
 
 // A member's order costs 10% less; one without a total is refused.
 route.post("/price", (req) => {

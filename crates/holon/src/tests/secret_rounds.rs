@@ -27,7 +27,7 @@ fn charge_text(host: &str, basic: bool) -> String {
 import api_key from "secret:api_key"
 import host from "host:{host}"
 
-flow("paid-key", {{ port: 18241 }})
+flow("paid-key", {{ deployment: {{ port: 18241 }} }})
 
 route.post("/hold", () => {{
   const started = charge()
@@ -145,7 +145,7 @@ fn a_request_asked_again_the_same_byte_for_byte_is_answered_from_the_record() {
 import api_key from "secret:api_key"
 import host from "host:{host}"
 
-flow("echo-key", {{ port: 18243 }})
+flow("echo-key", {{ deployment: {{ port: 18243 }} }})
 
 route.post("/hold", () => {{
   const started = forward()
@@ -233,7 +233,7 @@ import ledger from "folder:ledger"
 import api_key from "secret:api_key"
 import host from "host:{host}"
 
-flow("key-lines", {{ port: 18242 }})
+flow("key-lines", {{ deployment: {{ port: 18242 }} }})
 
 route.post("/add", async () => {{
   const before = ledger["lines.txt"] ?? ""

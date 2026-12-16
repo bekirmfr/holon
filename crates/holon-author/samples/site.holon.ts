@@ -23,7 +23,7 @@
 import { flow, respond, route, status } from "holon"
 import site from "folder:site"
 
-flow("site", { port: 8196 })
+flow("site", { deployment: { port: 8196 } })
 
 // The API.
 route.get("/api/hello", () => ({ hello: "world" }))

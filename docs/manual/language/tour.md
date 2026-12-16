@@ -9,13 +9,13 @@ TypeScript's, so any editor reads it. The full rules are in the [reference](refe
 ```ts
 import { flow, route } from "holon"
 
-flow("hello", { port: 8101 })
+flow("hello", { deployment: { port: 8101 } })
 
 route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
 ```
 
 - `import { flow, route } from "holon"` names the parts of the language the file uses.
-- `flow("hello", { port: 8101 })` names the flow, which deploys under that name, and the port its
+- `flow("hello", { deployment: { port: 8101 } })` names the flow, which deploys under that name, and the port its
   server answers on.
 - `route.get("/hello/:name", (req) => …)` answers `GET` requests to that path. `req` is the
   request; `req.params.name` is the `:name` part of the path.
@@ -44,7 +44,7 @@ and `req.json` (the body parsed as JSON). A missing part has no value, which isn
 import { flow, route, status } from "holon"
 import { now } from "holon:clock"
 
-flow("greet", { port: 8102 })
+flow("greet", { deployment: { port: 8102 } })
 
 route.post("/greet", (req) => {
   const name = req.json.name ?? "stranger"
@@ -68,7 +68,7 @@ A value that doesn't arrive makes everything built from it absent too. That is h
 import { flow, route, status } from "holon"
 import notes from "collection:notes"
 
-flow("notes", { port: 8103 })
+flow("notes", { deployment: { port: 8103 } })
 
 route.get("/notes/:id", (req) => notes[req.params.id] ?? status(404))
 
@@ -91,7 +91,7 @@ and only if the deployment was granted them.
 ```ts
 import { flow, route, status } from "holon"
 
-flow("calc", { port: 8104 })
+flow("calc", { deployment: { port: 8104 } })
 
 route.post("/calc", (req) => {
   const a = req.json.a
@@ -159,7 +159,7 @@ import { action, every, flow, route } from "holon"
 import state from "state"
 import { now } from "holon:clock"
 
-flow("visits", { port: 8207 })
+flow("visits", { deployment: { port: 8207 } })
 
 every("1h", () => {
   state.last_hour = now
@@ -192,7 +192,7 @@ and the [reference](reference.md#clocks-files-and-actions).
 import { flow, route } from "holon"
 import httpbin from "host:httpbin.org"
 
-flow("slideshow", { port: 8105 })
+flow("slideshow", { deployment: { port: 8105 } })
 
 route.get("/slideshow", async () => {
   const page = await httpbin.get("/json")
@@ -221,7 +221,7 @@ it may:
 import { flow, route, secure_equals, status } from "holon"
 import api_token from "secret:api_token"
 
-flow("guarded", { port: 8106 })
+flow("guarded", { deployment: { port: 8106 } })
 
 route.get("/me", (req) => {
   const ok = secure_equals(req.headers.authorization, `Bearer ${api_token}`)
@@ -248,7 +248,7 @@ import stripe_webhook_secret from "secret:stripe_webhook_secret"
 import hooks from "host:hooks.slack.com"
 import { now } from "holon:clock"
 
-flow("stripe-to-slack", { port: 8107 })
+flow("stripe-to-slack", { deployment: { port: 8107 } })
 
 route.post("/stripe", async (req) => {
   const event = stripe.verify(req, stripe_webhook_secret, now).event
@@ -271,7 +271,7 @@ There are no loops. `map` and `reduce` go over a list, and `range(n)` makes a li
 ```ts
 import { flow, route } from "holon"
 
-flow("quote", { port: 8108 })
+flow("quote", { deployment: { port: 8108 } })
 
 route.post("/quote", (req) => {
   const tax = req.json.tax ?? 0
@@ -297,7 +297,7 @@ A function is a piece of flow with named inputs and outputs, placed as one node.
 import { flow, route, status } from "holon"
 import posts from "collection:posts"
 
-flow("slugs", { port: 8109 })
+flow("slugs", { deployment: { port: 8109 } })
 
 function slugify(text) {
   const slug = text.toLowerCase().split(" ").join("-")
@@ -323,7 +323,7 @@ JavaScript, as written:
 ```ts
 import { flow, js, route, status } from "holon"
 
-flow("stats", { port: 8110 })
+flow("stats", { deployment: { port: 8110 } })
 
 const summarize = js(function summarize(numbers) {
   const total = numbers.reduce((a, b) => a + b, 0);
@@ -359,7 +359,7 @@ A run can park and finish later, when someone follows a link:
 import { action, event, flow, route } from "holon"
 import state from "state"
 
-flow("approval", { port: 8111 })
+flow("approval", { deployment: { port: 8111 } })
 
 route.post("/orders", (req) => {
   const started = payment(req.json)
@@ -392,7 +392,7 @@ When what the run waits for is people's say, not a request, it waits at an appro
 import { action, approval, flow, route, status } from "holon"
 import state from "state"
 
-flow("refunds", { port: 8116 })
+flow("refunds", { deployment: { port: 8116 } })
 
 route.post("/refunds", (req) => {
   refund(req.json)
@@ -431,7 +431,7 @@ import { flow, length, route, status } from "holon"
 import inbox from "folder:inbox"
 import reports from "folder:reports"
 
-flow("inbox-report", { port: 8112 })
+flow("inbox-report", { deployment: { port: 8112 } })
 
 route.post("/report", (req) => {
   const name = req.json.name
@@ -454,7 +454,7 @@ and its values after it:
 import { flow, route } from "holon"
 import shop from "database:shop"
 
-flow("orders-api", { port: 8150 })
+flow("orders-api", { deployment: { port: 8150 } })
 
 route.post("/order/:id/refund", (req) => {
   shop.exec("update orders set refunded = 1 where id = $1 and refunded = 0", req.params.id, {

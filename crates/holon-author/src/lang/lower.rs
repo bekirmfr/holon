@@ -775,24 +775,8 @@ impl<'a> Lowerer<'a> {
         let mut s = Settings::default();
         let mut optional = Vec::new();
         let mut limits = serde_json::Map::new();
-        let mut kept = false;
         for h in &file.headers {
             match &h.kind {
-                // The limits the deploy settings keep them as (permissions.rs).
-                HeaderKind::Keep { runs, days } => {
-                    if std::mem::replace(&mut kept, true) {
-                        return err(h.span, "one keep line says how long the log keeps runs: this is a second");
-                    }
-                    limits.extend(runs.map(|n| ("keep_runs".to_string(), n.into())));
-                    limits.extend(days.map(|d| ("keep_run_days".to_string(), d.into())));
-                }
-                HeaderKind::Limit { name, value } => {
-                    if limits.insert(name.clone(), (*value).into()).is_some() {
-                        return err(h.span, format!("one limit line says {name}: this is a second"));
-                    }
-                }
-                HeaderKind::Port(p) => s.port = p.clone(),
-                HeaderKind::Browsers(o) => s.browsers = Some(o.join(" ")).filter(|b| !b.is_empty()),
                 // Its defaults where a first deploy reads them (a floor without one starts there);
                 // the block, floors and reasons with them, in the server unit.
                 HeaderKind::Deployment(d) => {
@@ -808,6 +792,15 @@ impl<'a> Lowerer<'a> {
                 HeaderKind::Flow(_) | HeaderKind::Secret(_) | HeaderKind::State(_) | HeaderKind::Collection(_) | HeaderKind::Folder(_) | HeaderKind::Database(_) | HeaderKind::Channel(_) | HeaderKind::Mail(_) | HeaderKind::Feed(_) | HeaderKind::Queue(_) => {}
                 HeaderKind::Calls(flow) => self.check_calls(flow, h.span, file)?,
             }
+        }
+        // What the text says of its deployments is kept in its unit, so the server can say where a
+        // deployment differs from it (floors.rs `differences`), a plain default as much as a
+        // floor: a version that changes a default is another unit. A block of its port alone is
+        // kept as the port, as a canvas keeps it, until the port moves to the deployment: then the
+        // port's default goes into the unit like the rest, and this exception goes.
+        let port = s.port.parse::<u64>().ok();
+        if s.deployment.is_some() && s.deployment == crate::deployment::Deployment::of_defaults(port, &serde_json::Map::new(), None) {
+            s.deployment = None;
         }
         let mut requirements = Requirements { optional: Some(optional).filter(|o| !o.is_empty()), ..Default::default() };
         if !limits.is_empty() {
@@ -4193,7 +4186,7 @@ pub(crate) mod tests {
         let d = compiled(
             r#"import { flow, route } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   const big = req.json.n > 1
@@ -4207,7 +4200,7 @@ route.post("/n", (req) => {
         let d = compiled(
             r#"import { flow, route } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => (req.json.s ? "some" : "none"))
 "#,
@@ -4993,7 +4986,7 @@ export const t = action(() => {
         let d = compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.get("/x", (req) => {
   const a = req.params
@@ -5058,7 +5051,7 @@ route.get("/x", (req) => {
     fn a_function_returning_a_record_is_the_record_when_read_whole() {
         let src = r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 function pair(p) {
   return { a: `<${p}>`, b: 1 }
@@ -5088,7 +5081,7 @@ route.get("/picked", (req) => `${pair("k").a}!`)
     fn a_returned_key_named_like_a_binding_hides_it_from_no_other_field() {
         let src = r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 function doubled(x) {
   const total = x + 1
@@ -5200,7 +5193,7 @@ export const t = action(() => h(1, 2))
             error(
                 r#"import { flow, route } from "holon"
 
-flow("h", { port: 8000 })
+flow("h", { deployment: { port: 8000 } })
 
 route.get("/a", (req) => h([1]))
 
@@ -5250,7 +5243,7 @@ export const t = action(() => h(1, 2))
         let d = compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/v", (req) => {
   const r = req.json
@@ -5270,7 +5263,7 @@ route.post("/v", (req) => {
         let same = compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/v", (req) => {
   const r = req.json
@@ -5289,7 +5282,7 @@ route.post("/v", (req) => {
         compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 const rate = 3
 
@@ -5304,7 +5297,7 @@ route.get("/a", () => h([1, 2], 2))
         compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/v", (req) => {
   const n = req.json.n
@@ -5368,7 +5361,7 @@ export const t = action(() => keep("a", 1))
 import state from "state"
 import c from "collection:c"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 function keep(v) {
   state.seen = v
@@ -5424,7 +5417,7 @@ export const t = action(() => {
         let e = error(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.get("/a", (req) => {
   let n
@@ -5446,7 +5439,7 @@ route.get("/a", (req) => {
             r#"import { flow, route } from "holon"
 import { charge } from "flow:billing-v2"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/p", async (req) => {
   const r = await charge({ amount: req.json.total })
@@ -5467,7 +5460,7 @@ route.post("/p", async (req) => {
 import c from "collection:c"
 import { reset } from "flow:billing"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/p", async (req) => {
   const found = c[req.body]
@@ -5485,14 +5478,14 @@ route.post("/p", async (req) => {
         assert!(d.edges.iter().any(|w| w.target == call.id && w.input() == TRIGGER && w.source == found.id), "after the lookup");
         // A flow whose slug is already a name, an action used bare, sent two values.
         assert_eq!(
-            error("import { flow, route } from \"holon\"\nimport { charge } from \"flow:route\"\n\nflow(\"f\", { port: 8000 })\n\nroute.post(\"/a\", async (req) => await charge(req.json))\n"),
+            error("import { flow, route } from \"holon\"\nimport { charge } from \"flow:route\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.post(\"/a\", async (req) => await charge(req.json))\n"),
             (2, 1, "\"route\" is already a name here (a keyword, a leaf, a function or something imported): a flow called by it can't be named so".into())
         );
-        let called = |answer: &str| error(&format!("import {{ flow, route }} from \"holon\"\nimport {{ go }} from \"flow:a\"\n\nflow(\"f\", {{ port: 8000 }})\n\nroute.get(\"/a\", async () => {answer})\n"));
+        let called = |answer: &str| error(&format!("import {{ flow, route }} from \"holon\"\nimport {{ go }} from \"flow:a\"\n\nflow(\"f\", {{ deployment: {{ port: 8000 }} }})\n\nroute.get(\"/a\", async () => {answer})\n"));
         assert_eq!(called("go"), (6, 29, "an action is called: go(input) runs go".into()));
         assert_eq!(called("await go(1, 2)"), (6, 29, "an action is sent one value: go({ … }), a record for more".into()));
         // `calls` is a name like any.
-        compiled("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8000 })\n\nroute.get(\"/a\", (req) => {\n  const calls = 1\n  return calls + req.query.n\n})\n");
+        compiled("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.get(\"/a\", (req) => {\n  const calls = 1\n  return calls + req.query.n\n})\n");
     }
 
     /// A block whose only work is calls (a request, another flow's action) is a handler: a call is
@@ -5563,7 +5556,7 @@ every("1h", async () => {
             r#"import { flow, route } from "holon"
 import hooks from "host:hooks.example.com"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/hook", async (req) => {
   await hooks.post("/a", { body: req.body })
@@ -5590,7 +5583,7 @@ export const notify = action(async (input) => {
 import c from "collection:c"
 import hooks from "host:hooks.example.com"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/hook", async (req) => {
   await hooks.post("/a", { body: req.body })
@@ -5604,7 +5597,7 @@ route.post("/hook", async (req) => {
             r#"import { flow, route } from "holon"
 import hooks from "host:hooks.example.com"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/hook", async (req) => {
   const a = await hooks.post("/a", { body: req.body })
@@ -5622,7 +5615,7 @@ route.post("/hook", async (req) => {
     fn an_approval_waits_for_people_in_an_action() {
         let src = |body: &str, route: &str| {
             format!(
-                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8080 }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n{route}\nexport const pay = action(async (order) => {{\n{body}\n  return d.approved\n}})\n"
+                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n{route}\nexport const pay = action(async (order) => {{\n{body}\n  return d.approved\n}})\n"
             )
         };
         let node = |body: &str| {
@@ -5641,7 +5634,7 @@ route.post("/hook", async (req) => {
         assert!(ts::compile(&event).unwrap_err().message.contains("event's options are expires, not \"people\""));
         assert!(refused("  const d = approval(\"payout\")").starts_with("an approval is waited for"));
         // A route doesn't wait for one, and none resumes one.
-        let in_route = "import { approval, flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/a\", async (req) => {\n  const d = await approval(\"payout\")\n  return d.approved\n})\n";
+        let in_route = "import { approval, flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/a\", async (req) => {\n  const d = await approval(\"payout\")\n  return d.approved\n})\n";
         assert!(ts::compile(in_route).unwrap_err().message.starts_with("a route answers and is done"));
         let resumed = src("  const d = await approval(\"payout\")", "\nroute.get(\"/ok/:t\", () => \"ok\", { resumes: \"payout\" })\n");
         let d = compiled(&resumed).doc;
@@ -5712,7 +5705,7 @@ route.post("/hook", async (req) => {
     fn an_approval_s_options_are_its_steps_or_say_why_not() {
         let src = |options: &str| {
             format!(
-                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8080 }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const d = await approval(\"payout\", {options})\n  return d.approved\n}})\n"
+                "import {{ action, approval, flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const d = await approval(\"payout\", {options})\n  return d.approved\n}})\n"
             )
         };
         let steps = |options: &str| {
@@ -5770,7 +5763,7 @@ route.post("/hook", async (req) => {
         let refused = |body: &str| {
             let src = r#"import { event, flow, resume_token, route } from "holon"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 route.post("/a", async (req) => {
 BODY
@@ -5787,7 +5780,7 @@ route.get("/paid/:t", () => "ok", { resumes: "paid" })
         let own = compiled(
             r#"import { action, event, flow, route } from "holon"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 route.post("/a", (req) => {
   const started = pay(req.json)
@@ -5807,7 +5800,7 @@ export const pay = action(async (order) => {
             r#"import { flow, route, status } from "holon"
 import { charge } from "flow:billing"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 route.post("/a", (req) => {
   charge()
@@ -5820,9 +5813,9 @@ route.post("/a", (req) => {
         assert_eq!((start.param("flow"), start.param("action")), ("billing", "charge"));
         // What isn't an action, or a start given more than its one value, is refused.
         let error = |src: &str| ts::compile(src).unwrap_err().message;
-        assert!(error("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/a\", (req) => nope(1))\n").starts_with("unknown function \"nope\""));
+        assert!(error("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/a\", (req) => nope(1))\n").starts_with("unknown function \"nope\""));
         assert!(
-            error("import { action, flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.post(\"/a\", (req) => pay(1, { now: true }))\n\nexport const pay = action((x) => x)\n")
+            error("import { action, flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/a\", (req) => pay(1, { now: true }))\n\nexport const pay = action((x) => x)\n")
                 .starts_with("an action is sent one value")
         );
     }
@@ -5837,7 +5830,7 @@ import state from "state"
 import ticks from "channel:ticks"
 import { now } from "holon:clock"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 every("2s", () => {
   state.n = (state.n ?? 0) + 1
@@ -5898,7 +5891,7 @@ route.get("/n", () => state.n ?? 0)
         let src = r#"import { action, flow, route } from "holon"
 import state from "state"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 export const reset = action((input) => {
   state.ticks = input.to ?? 0
@@ -5965,7 +5958,7 @@ route.get("/n", () => state.ticks ?? 0)
 import state from "state"
 import remit from "mail:remit"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 on.mail(remit, (m) => {
   state.last = m.subject
@@ -6012,7 +6005,7 @@ route.get("/last", () => state.last)
 import state from "state"
 import prices from "feed:prices"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 on.feed(prices, (e) => {
   state.last = e.data.price
@@ -6058,7 +6051,7 @@ route.get("/last", () => state.last)
     /// nothing, as before.
     #[test]
     fn a_handler_whose_only_write_waits_for_a_value_does_something() {
-        let head = "import { action, every, flow, on } from \"holon\"\nimport state from \"state\"\nimport kept from \"collection:kept\"\nimport drop from \"folder:drop\"\nimport remit from \"mail:remit\"\nimport posts from \"feed:posts\"\n\nflow(\"f\", { port: 8080 })\n\n";
+        let head = "import { action, every, flow, on } from \"holon\"\nimport state from \"state\"\nimport kept from \"collection:kept\"\nimport drop from \"folder:drop\"\nimport remit from \"mail:remit\"\nimport posts from \"feed:posts\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\n";
         for (open, k, write, nothing) in [
             ("every(\"2s\", (now) => {\n", "  const k = state.on ? now : undefined\n", "  if (k !== undefined) state.last = k\n", "the handler does nothing"),
             ("on.file.created(drop, (f) => {\n", "  const k = f.size > 0 ? f.name : undefined\n", "  if (k !== undefined) state.last = k\n", "the handler does nothing"),
@@ -6097,7 +6090,7 @@ import state from "state"
 import payouts from "queue:payouts"
 import retries from "queue:retries"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 on.queue(payouts, (m) => {
   state.last = m.data
@@ -6157,7 +6150,7 @@ import people from "collection:people"
 import room from "channel:room"
 import { now } from "holon:clock"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 route.websocket("/room/:name", {
   open: (req) => {
@@ -6219,7 +6212,7 @@ route.websocket("/room/:name", {
 
         // One block of each at least, each a function; one call a path; open answers as a route,
         // message with a value alone, close nobody; none waits; the levels name its blocks.
-        let head = "import { event, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\n";
+        let head = "import { event, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\n";
         for (body, said) in [
             ("route.websocket(\"/w\", {})\n", "a websocket has one block at least: open, message or close"),
             ("route.websocket(\"/w\", { ping: (m) => m.text })\n", "a websocket's blocks are open, message and close, not \"ping\""),
@@ -6251,7 +6244,7 @@ import done from "folder:done"
 import drops from "channel:drops"
 import drop from "folder:drop"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 on.file.created(drop, (f) => {
   drops.send(f.name)
@@ -6313,7 +6306,7 @@ route.get("/n", () => state.last)
         let d = compiled(
             r#"import { flow, route, status } from "holon"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 route.get("/a", () => status(204))
 
@@ -6327,10 +6320,10 @@ route.post("/b", (r) => status(201, r.json) ?? status(400), { resumes: "paid" })
         assert_eq!(d.edges.iter().filter(|w| w.input() == "request").count(), 2, "respond is wired to its request");
         // An answer outside a route, or a second one: the reader says so.
         assert_eq!(
-            error("import { flow, respond } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nrespond(1)\n"),
+            error("import { flow, respond } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nrespond(1)\n"),
             (5, 1, "the top level holds imports, the flow(…) line, handlers, functions and consts of literals: move this into a handler".into())
         );
-        let route = |handler: &str| error(&format!("import {{ flow, respond, route, status }} from \"holon\"\n\nflow(\"f\", {{ port: 8080 }})\n\n{handler}\n"));
+        let route = |handler: &str| error(&format!("import {{ flow, respond, route, status }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\n{handler}\n"));
         assert_eq!(route("route.get(\"/a\", (req) => {\n  return 1\n  return 2\n})"), (7, 3, "nothing after a return runs: remove it".into()));
         assert_eq!(route("route.get(\"/a\", (req) => {\n  const x = 1\n})"), (5, 7, "the route answers nothing: return something (or write something, answered 204)".into()));
         assert_eq!(route("route.get(\"/a\", (req) => respond(1, 2))"), (5, 37, "respond's options are an object: { headers: { … } }".into()));
@@ -6340,24 +6333,24 @@ route.post("/b", (r) => status(201, r.json) ?? status(400), { resumes: "paid" })
         assert_eq!(route("route.get(\"/a\", (req) => {\n  1 + 1\n  return 2\n})"), (6, 3, "a value nobody uses: bind it, or remove it".into()));
         // A write that reads nothing of the request is tied to it by its trigger: a route counts
         // its hits (docs/L4s/triggers-L4.md §3).
-        let d = compiled("import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8080 })\n\nroute.get(\"/a\", (req) => {\n  state.hits = (state.hits ?? 0) + 1\n  return 2\n})\n").doc;
+        let d = compiled("import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/a\", (req) => {\n  state.hits = (state.hits ?? 0) + 1\n  return 2\n})\n").doc;
         let tie = d.edges.iter().find(|w| w.target.starts_with("store_write") && w.input() == "trigger").expect("the write is tied");
         assert!(tie.source.starts_with("request") && tie.output() == "request", "{tie:?}");
         // A value that never touches the request isn't in the route's group: said, not dropped.
         assert_eq!(
-            error("import { flow, length, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nroute.get(\"/a\", (req) => {\n  const n = length([1, 2])\n  return 2\n})\n"),
+            error("import { flow, length, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/a\", (req) => {\n  const n = length([1, 2])\n  return 2\n})\n"),
             (6, 21, "this isn't wired to the route's request, so it isn't part of the route (a route is everything wired to its request): use the request in it, or move it to a flow of its own".into())
         );
         // Shared logic at the top level: the reader keeps it to literals.
         assert_eq!(
-            error("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8080 })\n\nconst x = 1 + 1\n\nroute.get(\"/a\", () => x)\n"),
+            error("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nconst x = 1 + 1\n\nroute.get(\"/a\", () => x)\n"),
             (5, 11, "the top level binds only literals (const limit = 50): put the rest in a handler, or in a function".into())
         );
         // A literal at the top level is placed afresh in each route that uses it.
         let d = compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 const greeting = "hi"
 
@@ -6394,13 +6387,13 @@ export const t = action(() => {
         assert_eq!(got, ["file_read", "file_list", "file_write", "file_delete"]);
         let folder = |leaf: &str| d.nodes.iter().find(|n| n.data.name == leaf).unwrap().param("folder").to_string();
         assert_eq!([folder("file_read"), folder("file_list"), folder("file_write"), folder("file_delete")], ["inbox", "inbox", "out", "out"]);
-        let route = |handler: &str| error(&format!("import {{ flow, route }} from \"holon\"\nimport inbox from \"folder:inbox\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", {{ port: 8080 }})\n\n{handler}\n"));
+        let route = |handler: &str| error(&format!("import {{ flow, route }} from \"holon\"\nimport inbox from \"folder:inbox\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\n{handler}\n"));
         assert_eq!(route("route.get(\"/a\", () => inbox)"), (7, 23, "\"inbox\" is a folder: read it as inbox[name] or inbox.list(…)".into()));
         assert_eq!(route("route.get(\"/a\", () => {\n  inbox = 1\n  return 1\n})"), (8, 3, "\"inbox\" is imported, and stays what it is: give a value of its own a name of its own".into()));
         assert_eq!(route("route.get(\"/a\", () => inbox.move(\"a\"))"), (7, 29, "a folder has no \"move\": get, bytes, put, delete, list, file, serve, lines, slice, copy, create or create_copy".into()));
         assert_eq!(route("route.get(\"/a\", () => notes.file(\"a\"))"), (7, 29, "a collection has no \"file\": get, put, delete or list".into()));
         // A folder without its name.
-        let e = error("import { flow, route } from \"holon\"\nimport inbox from \"folder:\"\n\nflow(\"f\", { port: 8080 })\n\nroute.get(\"/a\", () => 1)\n");
+        let e = error("import { flow, route } from \"holon\"\nimport inbox from \"folder:\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/a\", () => 1)\n");
         assert_eq!((e.0, e.1), (2, 19));
         assert!(e.2.starts_with("\"folder:\" isn't something a flow imports"), "{}", e.2);
     }
@@ -6457,7 +6450,7 @@ export const t = action(() => {
             r#"import { flow, route } from "holon"
 import notes from "database:notes"
 
-flow("f", { port: 8080 })
+flow("f", { deployment: { port: 8080 } })
 
 route.post("/n/:who", (req) => {
   const mine = notes.find(
@@ -6646,7 +6639,7 @@ on.file.created(a, async (f) => {
     #[test]
     fn a_secret_is_read_by_its_import() {
         let signs = |import: &str| {
-            compiled(&format!("import {{ flow, hmac_sha256, route }} from \"holon\"\n{import}\n\nflow(\"f\", {{ port: 8200 }})\n\nroute.post(\"/a\", (req) => hmac_sha256(tok, req.body))\n"))
+            compiled(&format!("import {{ flow, hmac_sha256, route }} from \"holon\"\n{import}\n\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nroute.post(\"/a\", (req) => hmac_sha256(tok, req.body))\n"))
         };
         let d = signs("import tok from \"secret:tok\"").doc;
         assert_eq!(d.nodes.iter().find(|n| n.data.name == "secret").unwrap().param("name"), "tok");
@@ -6654,7 +6647,7 @@ on.file.created(a, async (f) => {
         let s = signs("import tok from \"secret:tok\" with { optional: \"true\" }").doc.server.unwrap();
         assert_eq!(s.requirements.unwrap().optional.unwrap(), ["SecretRead(\"tok\")"]);
         // A secret not imported is a name like any other unknown one.
-        assert_eq!(error("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", (req) => tok)\n"), (5, 26, "unknown name \"tok\"".into()));
+        assert_eq!(error("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", (req) => tok)\n"), (5, 26, "unknown name \"tok\"".into()));
         // A function reads with the flow's imports.
         compiled(
             r#"import { action, flow, hmac_sha256 } from "holon"
@@ -6675,7 +6668,7 @@ export const t = action(() => signed("a"))
 
     #[test]
     fn names_collections_and_state_errors() {
-        let route = |head: &str, handler: &str| error(&format!("import {{ flow, route{head} }} from \"holon\"\n\nflow(\"f\", {{ port: 8000 }})\n\n{handler}\n"));
+        let route = |head: &str, handler: &str| error(&format!("import {{ flow, route{head} }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8000 }} }})\n\n{handler}\n"));
         assert_eq!(route("", "route.get(\"/a\", () => y)"), (5, 23, "unknown name \"y\"".into()));
         assert_eq!(route(", clock", "route.get(\"/a\", () => clock)"), (5, 23, "\"clock\" is a leaf: call it, clock(…)".into()));
         // A collection not imported: unknown to read, refused to write.
@@ -6683,11 +6676,11 @@ export const t = action(() => signed("a"))
         assert_eq!(route("", "route.post(\"/a\", (req) => {\n  notes[1] = 2\n})"), (6, 3, "\"notes\" isn't a local of this handler: only state, a collection, a folder or a local is written".into()));
         assert_eq!(route("", "route.get(\"/a\", () => notes.list())"), (5, 23, "unknown name \"notes\"".into()));
         assert_eq!(
-            error("import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { port: 8000 })\n\nroute.get(\"/a\", () => notes)\n"),
+            error("import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.get(\"/a\", () => notes)\n"),
             (6, 23, "\"notes\" is a collection: read it as notes[key] or notes.list(…)".into())
         );
         assert_eq!(
-            error("import { flow, route } from \"holon\"\nimport api from \"host:h\"\n\nflow(\"f\", { port: 8000 })\n\nroute.get(\"/a\", async () => await api.fetch(\"/p\"))\n"),
+            error("import { flow, route } from \"holon\"\nimport api from \"host:h\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.get(\"/a\", async () => await api.fetch(\"/p\"))\n"),
             (6, 39, "http has no \"fetch\": get, post, put, patch, delete or head".into())
         );
         assert_eq!(route(", subtract", "route.get(\"/a\", () => subtract(1))"), (5, 23, "\"subtract\": the input \"b\" can't be left out".into()));
@@ -6711,7 +6704,7 @@ export const t = action(() => signed("a"))
 import k from "secret:k" with { optional: "true" }
 import c from "collection:c"
 
-flow("f", { port: 8200, browsers: ["https://a.example", "*"] })
+flow("f", { deployment: { port: 8200, allowed_origins: ["https://a.example", "*"] } })
 
 route.get("/x", () => {
   const x = 1
@@ -6735,7 +6728,7 @@ route.get("/x", () => {
     /// settings a canvas holds are held to the same rules.
     #[test]
     fn unit_settings_lower_into_the_settings_and_the_server_unit() {
-        let text = |field: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8200{field} }})\n\nroute.get(\"/x\", () => 1)\n");
+        let text = |field: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }}{field} }})\n\nroute.get(\"/x\", () => 1)\n");
         let unit_of = |doc: &FlowDocument| {
             let mut store = MapResolver::new();
             let server = derive_server(&doc.nodes, &doc.edges, &mut store, "8200", doc.unit_settings());
@@ -6775,24 +6768,24 @@ route.get("/x", () => {
         let (tags, taint) = ("tags are in quotes: tags: [\"payments\"]", "taint lists keys in quotes: taint: [\"x-api-key\", \"number\"]");
         let never = "never_keep lists keys in quotes: never_keep: [\"cvc\", \"pin\"]";
         for (field, col, said) in [
-            (", tags: [\"Payments\"]", 32, "\"Payments\" isn't a tag: lowercase letters, digits and -, up to 40 of them"),
-            (", tags: [\"\"]", 32, "\"\" isn't a tag: lowercase letters, digits and -, up to 40 of them"),
-            (", tags: [\"a\", \"a\"]", 37, "\"a\" is tagged once"),
-            (", tags: [name]", 32, tags),
-            (", tags: [...more]", 32, tags),
-            (", tags: \"payments\"", 31, tags),
-            (", taint: [\"a b\"]", 33, "\"a b\" isn't a key: a name of up to 128 characters, no spaces"),
-            (", taint: [\"\"]", 33, "\"\" isn't a key: a name of up to 128 characters, no spaces"),
-            (", taint: [\"number\", \"number\"]", 43, "\"number\" is tainted once"),
-            (", taint: [name]", 33, taint),
-            (", taint: \"number\"", 32, taint),
-            (", never_keep: [\"a b\"]", 38, "\"a b\" isn't a key: a name of up to 128 characters, no spaces"),
-            (", never_keep: [\"cvc\", \"cvc\"]", 45, "\"cvc\" is listed once"),
-            (", never_keep: [name]", 38, never),
-            (", never_keep: \"cvc\"", 37, never),
+            (", tags: [\"Payments\"]", 48, "\"Payments\" isn't a tag: lowercase letters, digits and -, up to 40 of them"),
+            (", tags: [\"\"]", 48, "\"\" isn't a tag: lowercase letters, digits and -, up to 40 of them"),
+            (", tags: [\"a\", \"a\"]", 53, "\"a\" is tagged once"),
+            (", tags: [name]", 48, tags),
+            (", tags: [...more]", 48, tags),
+            (", tags: \"payments\"", 47, tags),
+            (", taint: [\"a b\"]", 49, "\"a b\" isn't a key: a name of up to 128 characters, no spaces"),
+            (", taint: [\"\"]", 49, "\"\" isn't a key: a name of up to 128 characters, no spaces"),
+            (", taint: [\"number\", \"number\"]", 59, "\"number\" is tainted once"),
+            (", taint: [name]", 49, taint),
+            (", taint: \"number\"", 48, taint),
+            (", never_keep: [\"a b\"]", 54, "\"a b\" isn't a key: a name of up to 128 characters, no spaces"),
+            (", never_keep: [\"cvc\", \"cvc\"]", 61, "\"cvc\" is listed once"),
+            (", never_keep: [name]", 54, never),
+            (", never_keep: \"cvc\"", 53, never),
             // A key in both lists: said where it is tainted, the one to take out.
-            (", taint: [\"number\", \"cvc\"], never_keep: [\"cvc\"]", 43, "\"cvc\" is never kept, so it needn't be tainted too"),
-            (", never_keep: [\"cvc\"], taint: [\"cvc\"]", 54, "\"cvc\" is never kept, so it needn't be tainted too"),
+            (", taint: [\"number\", \"cvc\"], never_keep: [\"cvc\"]", 59, "\"cvc\" is never kept, so it needn't be tainted too"),
+            (", never_keep: [\"cvc\"], taint: [\"cvc\"]", 70, "\"cvc\" is never kept, so it needn't be tainted too"),
         ] {
             assert_eq!(error(&text(field)), (3, col, said.to_string()), "{field}");
         }
@@ -6827,7 +6820,7 @@ route.get("/x", () => {
     fn a_flow_that_never_keeps_a_key_cant_wait_yet() {
         let src = |never: &str, wait: &str| {
             format!(
-                "import {{ action, approval, event, flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8200{never} }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const d = await {wait}\n  return d\n}})\n"
+                "import {{ action, approval, event, flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }}{never} }})\n\nroute.post(\"/a\", (req) => pay(req.json))\n\nexport const pay = action(async (order) => {{\n  const d = await {wait}\n  return d\n}})\n"
             )
         };
         let said = crate::flow::never_keep_waits("cvc");
@@ -6846,9 +6839,10 @@ route.get("/x", () => {
     }
 
     /// What a flow's server unit holds of its settings is in its unit only when it has some: of the
-    /// samples, only the tagged one's and the tainted one's units are not what they are without.
+    /// samples, only the tagged one's, the tainted ones' and those whose deployment block says
+    /// more than the port are not what they are without.
     #[test]
-    fn only_a_tagged_or_tainted_samples_unit_moves() {
+    fn only_a_samples_unit_with_settings_moves() {
         let mut moved = vec![];
         for (name, src) in sample_texts() {
             let doc = compiled(src).doc;
@@ -6860,13 +6854,13 @@ route.get("/x", () => {
                 moved.push(name);
             }
         }
-        assert_eq!(moved, ["card-vault", "card-check", "approved-payout"]);
+        assert_eq!(moved, ["card-vault", "card-check", "rolling-log", "marketplace", "chess", "approved-payout"]);
     }
 
     #[test]
     fn the_natural_samples_derive_the_same_routes_as_the_builders() {
         // The tour's own spellings (interpolation): same routes and manifest shape.
-        let hello = compiled("import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { port: 8101 })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.name}`)\n");
+        let hello = compiled("import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { deployment: { port: 8101 } })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.name}`)\n");
         let mut store = MapResolver::new();
         let d = derive_server(&hello.doc.nodes, &hello.doc.edges, &mut store, "8101", hello.doc.unit_settings());
         assert!(d.errors.is_empty(), "{:?}", d.errors);
@@ -7072,7 +7066,7 @@ route.get("/x", () => {
         let d = compiled(
             r#"import { flow, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/t", (req) => {
   switch (req.json.x) {
@@ -7148,7 +7142,7 @@ route.post("/t", (req) => {
     #[test]
     fn a_case_is_a_literal_matched_once() {
         let switch = |cases: &str| {
-            let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8000 })\n\nroute.post(\"/t\", (req) => {\n  const x = req.json.x\n  switch (x) {\nCASES\n  }\n})\n";
+            let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.post(\"/t\", (req) => {\n  const x = req.json.x\n  switch (x) {\nCASES\n  }\n})\n";
             error(&src.replace("CASES", cases))
         };
         // What isn't a literal, the reader refuses.
@@ -7173,7 +7167,7 @@ route.post("/t", (req) => {
             r#"import { flow, respond, route } from "holon"
 import a from "host:a.com"
 
-flow("f", { port: 8200 })
+flow("f", { deployment: { port: 8200 } })
 
 route.post("/ask", async (req) => {
   const sent = await a.post("/x", { body: req.json, stream: true })
@@ -7188,11 +7182,11 @@ route.post("/ask", async (req) => {
         let call = streamed.nodes.iter().find(|n| n.data.name == "http_stream").unwrap();
         assert_eq!((field.data.name.as_str(), field.param("name")), ("field", "status"));
         assert_eq!(into(&streamed, &field.id, "record"), Some(call.id.clone()));
-        let computed = compiled("import { flow, route, status } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.post(\"/a\", (req) => status(req.json.code, { ok: false }) ?? status(400))\n").doc;
+        let computed = compiled("import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.post(\"/a\", (req) => status(req.json.code, { ok: false }) ?? status(400))\n").doc;
         let respond = computed.nodes.iter().find(|n| n.data.name == "respond").unwrap();
         assert_eq!((respond.param("status_input"), respond.param("missing")), ("true", "400"));
         assert!(into(&computed, &respond.id, "status").is_some());
-        let written = compiled("import { flow, route, status } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.post(\"/a\", () => status(201, { ok: true }))\n").doc;
+        let written = compiled("import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.post(\"/a\", () => status(201, { ok: true }))\n").doc;
         let respond = written.nodes.iter().find(|n| n.data.name == "respond").unwrap();
         assert_eq!((respond.param("status_input"), respond.param("status")), ("false", "201"));
     }

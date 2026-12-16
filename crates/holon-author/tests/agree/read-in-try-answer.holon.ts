@@ -8,7 +8,7 @@ import inbox from "folder:inbox"
 import notes from "collection:notes"
 import marks from "collection:marks"
 
-flow("case-read-in-try-answer", { port: 9651 })
+flow("case-read-in-try-answer", { deployment: { port: 9651 } })
 
 route.post("/go", (req) => {
   try {

@@ -23,7 +23,7 @@ import { flow, route } from "holon"
 import license_key from "secret:license_key"
 import vendor from "database:vendor"
 
-flow("license-check", { port: 8165 })
+flow("license-check", { deployment: { port: 8165 } })
 
 // What this deployment's licence unlocks.
 route.get("/license", () =>

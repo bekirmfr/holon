@@ -20,7 +20,7 @@ import remit from "mail:remit"
 import prices from "feed:prices"
 import events from "queue:events"
 
-flow("kinds", {{ port: {port} }})
+flow("kinds", {{ deployment: {{ port: {port} }} }})
 
 route.get("/hit", () => `hit ${{++state.hits}}`)
 
@@ -231,7 +231,7 @@ import remit from "mail:remit"
 import prices from "feed:prices"
 import events from "queue:events"
 
-flow("fates", {{ port: {port} }})
+flow("fates", {{ deployment: {{ port: {port} }} }})
 
 function fate(how) {{
   if (how.includes("throw")) {{

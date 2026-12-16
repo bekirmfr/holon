@@ -6,7 +6,7 @@
 import { flow, route } from "holon"
 import state from "state"
 
-flow("case-11-line-after-failure-no-try", { port: 9651 })
+flow("case-11-line-after-failure-no-try", { deployment: { port: 9651 } })
 
 route.post("/go", (req) => {
   const parsed = JSON.parse(req.json.text)

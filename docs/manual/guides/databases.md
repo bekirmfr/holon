@@ -107,7 +107,7 @@ holon database add notes env:HOLON_SECRET_NOTES_URL
 import { flow, route, status } from "holon"
 import shop from "database:shop"
 
-flow("orders-api", { port: 8150 })
+flow("orders-api", { deployment: { port: 8150 } })
 
 route.post("/orders", (req) => {
   shop.exec(
@@ -201,7 +201,7 @@ route.get("/orders/:customer", (req) =>
 import { flow, route } from "holon"
 import notes from "database:notes"
 
-flow("atlas-notes", { port: 8154 })
+flow("atlas-notes", { deployment: { port: 8154 } })
 
 route.get("/notes/:owner", (req) =>
   notes.find("notes", { owner: req.params.owner, done: false }, { sort: { _id: 1 }, limit: 50 }),
@@ -261,7 +261,7 @@ deployments counting in one row lose no count.
 import { flow, route } from "holon"
 import shop from "database:shop"
 
-flow("refunds", { port: 8151 })
+flow("refunds", { deployment: { port: 8151 } })
 
 route.post("/order/:id/refund", (req) => {
   shop.exec("update orders set refunded = 1 where id = $1 and refunded = 0", req.params.id, {
@@ -313,7 +313,7 @@ import { flow, route, status } from "holon"
 import shop from "database:shop"
 import httpbin from "host:httpbin.org"
 
-flow("refund-once", { port: 8151 })
+flow("refund-once", { deployment: { port: 8151 } })
 
 route.post("/refund/:id", async (req) => {
   const order = shop.one(
@@ -395,7 +395,7 @@ import { action, approval, flow, route, status } from "holon"
 import bank from "database:bank"
 import httpbin from "host:httpbin.org"
 
-flow("approved-payout", { port: 8153 })
+flow("approved-payout", { deployment: { port: 8153 } })
 
 route.post("/payout/:account", (req) => {
   const account = bank.one("select id, balance from accounts where id = $1", req.params.account)

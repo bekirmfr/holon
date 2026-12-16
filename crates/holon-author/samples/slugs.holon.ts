@@ -19,7 +19,7 @@ import receipt_key from "secret:receipt_key" with { optional: "true" }
 import posts from "collection:posts"
 import { now } from "holon:clock"
 
-flow("slugs", { port: 8110 })
+flow("slugs", { deployment: { port: 8110 } })
 
 // Turns a text into a slug: lowercase, its words joined with -.
 function slugify(text) {

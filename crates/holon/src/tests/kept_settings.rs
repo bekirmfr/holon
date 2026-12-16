@@ -18,7 +18,7 @@ pub(super) fn flow(n: u32) -> String {
 import api from "host:api.example.com"
 import state from "state"
 
-flow("kept-settings", {{ port: 8901 }})
+flow("kept-settings", {{ deployment: {{ port: 8901 }} }})
 
 export const reset = action(() => {{
   state.n = {n}

@@ -16,7 +16,7 @@ import { flow, js, route, status } from "holon"
 import state from "state"
 import { now } from "holon:clock"
 
-flow("tally", { port: 8119 })
+flow("tally", { deployment: { port: 8119 } })
 
 // Sums up each column of a CSV: its kind, then min, max and mean, or distinct values and top three.
 const summarize = js(

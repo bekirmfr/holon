@@ -13,7 +13,7 @@ const SERVER = "http://127.0.0.1:7431";
 const SETUP_CODE = "test-setup-code";
 const PASSWORD = "a long test password";
 
-const SAVED_FLOW = 'import { flow, route } from "holon"\n\nflow("hello", { port: 8200 })\n\nroute.get("/hello/:name", (req) => `Hello, ${req.params.name}`)\n';
+const SAVED_FLOW = 'import { flow, route } from "holon"\n\nflow("hello", { deployment: { port: 8200 } })\n\nroute.get("/hello/:name", (req) => `Hello, ${req.params.name}`)\n';
 
 async function waitForHealth(url) {
   for (let i = 0; i < 150; i++) {
@@ -39,7 +39,7 @@ async function main() {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "holon-vscode-"));
   fs.mkdirSync(path.join(workspace, ".vscode"));
   fs.writeFileSync(path.join(workspace, ".vscode", "settings.json"), JSON.stringify({ "holon.path": holon, "holon.consoleUrl": SERVER, "typescript.format.enable": false }));
-  fs.writeFileSync(path.join(workspace, "hello.holon.ts"), "import { flow, route } from 'holon'\n\nflow(\"hello\", { port: 8200 })\n\nroute.get(\"/hello/:name\", (req) =>    nope)\n");
+  fs.writeFileSync(path.join(workspace, "hello.holon.ts"), "import { flow, route } from 'holon'\n\nflow(\"hello\", { deployment: { port: 8200 } })\n\nroute.get(\"/hello/:name\", (req) =>    nope)\n");
 
   const log = fs.openSync(path.join(workspace, "server.log"), "w");
   const serve = spawn(holon, ["serve", "--at", "127.0.0.1:7431"], {

@@ -25,7 +25,7 @@ import payouts from "collection:payouts"
 import ops from "mail:ops"
 import { now } from "holon:clock"
 
-flow("approval-mail", { port: 8186 })
+flow("approval-mail", { deployment: { port: 8186 } })
 
 // Where the flow is reached from outside: the base of the links it mails.
 const site = "http://127.0.0.1:8186"

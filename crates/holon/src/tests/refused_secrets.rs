@@ -164,7 +164,7 @@ fn trier(host: &str) -> String {
     };
     let given = |path: &str, statement: &str| format!("route.post(\"{path}\", async (req) => {{\n  {statement}\n  return \"done\"\n}})\n");
     [
-        format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport api from \"host:{host}\"\nimport {{ touch }} from \"flow:worker\"\n\nflow(\"trier\", {{ port: {} }})\n", free_port()),
+        format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport k from \"secret:k\"\nimport api from \"host:{host}\"\nimport {{ touch }} from \"flow:worker\"\n\nflow(\"trier\", {{ deployment: {{ port: {} }} }})\n", free_port()),
         tried("/start-decided", "touch({ n: 1 })"),
         given("/start-given", "touch({ n: k.slice(0, 4) })"),
         given("/start-chosen", "const s = k.startsWith(\"1\") ? touch({ n: 3, at: req.path }) : undefined"),
@@ -192,7 +192,7 @@ fn trier(host: &str) -> String {
 fn an_effect_check_says_the_host_refuses_is_made_in_no_run_and_one_a_secret_steers_where_it_lets_it() {
     let state = claims_state("");
     let (host, hits) = counting_server();
-    let worker = format!("import {{ action, flow }} from \"holon\"\n\nflow(\"worker\", {{ port: {} }})\n\nexport const touch = action((asked) => {{\n  return \"touched\"\n}})\n", free_port());
+    let worker = format!("import {{ action, flow }} from \"holon\"\n\nflow(\"worker\", {{ deployment: {{ port: {} }} }})\n\nexport const touch = action((asked) => {{\n  return \"touched\"\n}})\n", free_port());
     let text = trier(&host);
     let checked = holon_author::commands::check("trier.holon.ts", &text);
     assert_eq!(checked.code, 0, "{checked:?}");
@@ -244,7 +244,7 @@ fn an_effect_check_says_the_host_refuses_is_made_in_no_run_and_one_a_secret_stee
 
 /// The flow `worker`, whose action `touch` answers what it was asked.
 fn worker() -> String {
-    format!("import {{ action, flow }} from \"holon\"\n\nflow(\"worker\", {{ port: {} }})\n\nexport const touch = action((asked) => {{\n  return \"touched\"\n}})\n", free_port())
+    format!("import {{ action, flow }} from \"holon\"\n\nflow(\"worker\", {{ deployment: {{ port: {} }} }})\n\nexport const touch = action((asked) => {{\n  return \"touched\"\n}})\n", free_port())
 }
 
 /// **Guards:** a signature checked with a secret (`secure_equals` against `hmac_sha256` of the
@@ -266,7 +266,7 @@ import state from "state"
 import key from "secret:signing_key"
 import {{ touch }} from "flow:worker"
 
-flow("hook", {{ port: {} }})
+flow("hook", {{ deployment: {{ port: {} }} }})
 
 route.post("/returns", async (req) => {{
   if (!secure_equals(req.headers["x-signature"], hmac_sha256(key, req.body))) return status(401)
@@ -340,7 +340,7 @@ route.post("/picked", async (req) => {{
 fn a_start_no_secret_decides_is_made_beside_one_a_secret_decides() {
     let state = claims_state("");
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport {{ touch }} from \"flow:worker\"\n\nflow(\"two\", {{ port: {} }})\n\nroute.post(\"/two\", async (req) => {{\n  touch({{ n: 6, at: req.path }})\n  try {{\n    const p = JSON.parse(k.slice(0, 4))\n    touch({{ n: 7 }})\n  }} catch {{\n    return \"caught\"\n  }}\n  return \"done\"\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport {{ touch }} from \"flow:worker\"\n\nflow(\"two\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/two\", async (req) => {{\n  touch({{ n: 6, at: req.path }})\n  try {{\n    const p = JSON.parse(k.slice(0, 4))\n    touch({{ n: 7 }})\n  }} catch {{\n    return \"caught\"\n  }}\n  return \"done\"\n}})\n",
         free_port()
     );
     let worker = deploy_text_to(&state, &worker(), &[]);

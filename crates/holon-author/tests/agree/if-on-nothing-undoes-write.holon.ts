@@ -6,7 +6,7 @@
 import { flow, route } from "holon"
 import state from "state"
 
-flow("case-12-if-on-nothing-undoes-write", { port: 9652 })
+flow("case-12-if-on-nothing-undoes-write", { deployment: { port: 9652 } })
 
 route.post("/go", (req) => {
   state.k = "two"

@@ -219,7 +219,7 @@ fn flow_text(name: &str, port: u16, host: &str, handlers: &[(usize, &ListCase)])
     if uses("api.") {
         text.push_str(&format!("import api from \"host:{host}\"\n"));
     }
-    text.push_str(&format!("\nflow(\"{name}\", {{ port: {port} }})\n{defined}"));
+    text.push_str(&format!("\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n{defined}"));
     if uses("ping(") {
         text.push_str("\nexport const ping = action(() => ++state.pinged)\n");
     }

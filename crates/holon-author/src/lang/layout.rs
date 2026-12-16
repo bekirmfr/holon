@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn a_route_reads_left_to_right_and_routes_stack() {
-        let doc = compile("import { flow, route, status } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a/:x\", (req) => `${req.params.x}!`)\n\nroute.get(\"/b\", () => status(204))\n").unwrap().doc;
+        let doc = compile("import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a/:x\", (req) => `${req.params.x}!`)\n\nroute.get(\"/b\", () => status(204))\n").unwrap().doc;
         // The first route: request, then the field, as_text, concat, respond, a column each.
         let (rx, ry) = at(&doc, "request")[0];
         let (fx, _) = at(&doc, "field")[0];

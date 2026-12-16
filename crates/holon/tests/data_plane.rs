@@ -97,7 +97,7 @@ fn nothing_a_run_computes_holds_up_the_data_plane() {
     let busy = format!(
         r#"import {{ flow, range, route }} from "holon"
 
-flow("busy", {{ port: {port} }})
+flow("busy", {{ deployment: {{ port: {port} }} }})
 
 route.post("/spin", (req) => `total ${{range(req.json.n).reduce((acc, i) => acc + range(100).reduce((a, j) => a + j, 0), 0)}}`, {{ log: "unrecorded" }})
 "#
@@ -106,7 +106,7 @@ route.post("/spin", (req) => `total ${{range(req.json.n).reduce((acc, i) => acc 
     let beside = format!(
         r#"import {{ flow, route }} from "holon"
 
-flow("beside", {{ port: {other} }})
+flow("beside", {{ deployment: {{ port: {other} }} }})
 
 route.get("/hi", () => "hi", {{ log: "unrecorded" }})
 "#
@@ -192,7 +192,7 @@ fn the_runs_together_are_held_to_the_memory_the_server_may_hold() {
     let text = format!(
         r#"import {{ flow, length, route }} from "holon"
 
-flow("hold", {{ port: {port} }})
+flow("hold", {{ deployment: {{ port: {port} }} }})
 
 route.post("/parse", (req) => `${{length(JSON.parse(req.body))}}`)
 route.get("/hi", () => "hi", {{ log: "unrecorded" }})

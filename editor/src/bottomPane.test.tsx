@@ -192,7 +192,7 @@ describe("the bottom pane's tabs", () => {
 });
 
 describe("Problems", () => {
-  const TEXT = 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n';
+  const TEXT = 'import { flow, route } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => nope)\n';
 
   it("lists the text's mistakes as holon check finds them, each with its line", () => {
     const found = problemsOf(TEXT);

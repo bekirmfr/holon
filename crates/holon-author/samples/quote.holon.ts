@@ -10,7 +10,7 @@
 // answers each line with its tax in (tea 10, cake 3.75) and the total, 13.75.
 import { flow, route } from "holon"
 
-flow("quote", { port: 8112 })
+flow("quote", { deployment: { port: 8112 } })
 
 // Prices each item with the tax (none if it isn't sent), and sums the lines.
 route.post("/quote", (req) => {

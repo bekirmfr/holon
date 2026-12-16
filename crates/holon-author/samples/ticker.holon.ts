@@ -16,7 +16,7 @@ import state from "state"
 import ticks from "channel:ticks"
 import { now } from "holon:clock"
 
-flow("ticker", { port: 8156 })
+flow("ticker", { deployment: { port: 8156 } })
 
 // The page: the count so far, and each new tick as it arrives.
 const page = js(function html(count) {

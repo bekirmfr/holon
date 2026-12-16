@@ -16,7 +16,7 @@ fn flow(written: &str) -> String {
         r#"import {{ flow, route }} from "holon"
 import meter from "host:{written}"
 
-flow("metered", {{ port: 8902 }})
+flow("metered", {{ deployment: {{ port: 8902 }} }})
 
 route.get("/read", async () => {{
   const answer = await meter.get("/reading")
