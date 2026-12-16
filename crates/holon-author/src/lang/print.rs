@@ -2777,7 +2777,9 @@ impl<'s> Printer<'s> {
         let name = self.own.clone().unwrap_or_default();
         let mut fields = Vec::new();
         if let Some(s) = &doc.server {
-            if !s.port.is_empty() && s.port.parse::<u16>().is_err() {
+            // A port is written as the number it is: one that reads as another (`08080`, `+80`) or
+            // as none (`0`) has no form the text keeps.
+            if !s.port.is_empty() && !s.port.parse::<u16>().is_ok_and(|p| p >= 1 && p.to_string() == s.port) {
                 return Err(format!("the port \"{}\" has no TypeScript form: a port is a number from 1 to 65535, deployment: {{ port: 8080 }}", s.port));
             }
             if let Some(d) = s.block() {
@@ -6785,6 +6787,26 @@ mod tests {
         // Steps, wiring and settings alike: a step's own value is what differs, said so.
         let said = another_flow(&l.doc, &l.doc, &BTreeMap::new());
         assert!(said.contains("a step's own value reads back otherwise") && !said.contains("()"), "{said}");
+    }
+
+    /// A canvas's port is written only as the number it is, 1 to 65535: one that would print as
+    /// another port, or that the reader refuses, is refused here with the reader's own fix.
+    #[test]
+    fn a_canvas_port_is_written_only_as_the_number_it_is() {
+        let l = compile("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/\", () => \"ok\")\n").unwrap();
+        for port in ["0", "+80", "08080", "65536", "-1", "80a", " 80"] {
+            let mut doc = l.doc.clone();
+            doc.server.as_mut().unwrap().port = port.into();
+            let said = refused(&doc);
+            assert!(said.contains("a port is a number from 1 to 65535"), "{port:?}: {said}");
+        }
+        for port in ["1", "8080", "65535"] {
+            let mut doc = l.doc.clone();
+            doc.server.as_mut().unwrap().port = port.into();
+            let text = printed(Some("f"), &doc, &BTreeMap::new());
+            assert!(text.contains(&format!("deployment: {{ port: {port} }}")), "{port}: {text}");
+            assert_eq!(compile(&text).unwrap().doc.server.unwrap().port, port, "{port} reads back as written");
+        }
     }
 
     /// A host's import is named for its name, never its scheme or port: `http://localhost:8080`
