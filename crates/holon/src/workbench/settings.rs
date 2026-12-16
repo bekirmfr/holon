@@ -45,6 +45,8 @@ pub(crate) enum Setting {
     AgentLogs(bool),
     /// The web pages it answers (`*`: any site).
     Browsers(Vec<String>),
+    /// Where it differs from what its flow says, as the server says it (floors.rs).
+    Differs(String),
     /// Its runs waiting for something, by how many.
     Waiting(u64),
     /// A session: its number, what it started from, when it ended (none while it runs), whether it
@@ -119,6 +121,11 @@ pub(crate) fn settings_rows(d: &Detail) -> Vec<Setting> {
     rows.push(Setting::AgentLogs(settings.requirements.get("agent_logs") == Some(&Value::Bool(true))));
     rows.push(Setting::Head("Web pages it answers"));
     rows.push(Setting::Browsers(settings.browsers));
+    let differs = crate::floors::said_in(&d.entry);
+    if !differs.is_empty() {
+        rows.push(Setting::Head("Where it differs from what its flow says"));
+        rows.extend(differs.into_iter().map(Setting::Differs));
+    }
     let waiting = d.entry["waiting"].as_u64().unwrap_or(0);
     if waiting > 0 {
         rows.push(Setting::Head("Waiting runs"));
@@ -163,6 +170,7 @@ pub(crate) fn setting_line(s: &Setting, status: &str) -> (Tone, String, String) 
         Setting::AgentRuns { action, on: b } => (Tone::Plain, format!("  agents may run {action}"), if *b { "yes".into() } else { "no".into() }),
         Setting::AgentLogs(b) => (Tone::Plain, "  agents may read its log lines".into(), if *b { "yes".into() } else { "no".into() }),
         Setting::Browsers(b) => (Tone::Plain, "  pages from".into(), pages(b)),
+        Setting::Differs(said) => (Tone::Plain, format!("  {said}"), String::new()),
         Setting::Waiting(n) => (Tone::Warn, format!("  {n} run{} waiting", if *n == 1 { "" } else { "s" }), "enter: Approvals › Runs waiting".into()),
         Setting::Session { number, from, ended, state } => {
             let when = match ended {
@@ -236,6 +244,7 @@ pub(crate) fn settings_pane(d: &Detail, s: &Setting) -> Vec<Row> {
             t(Tone::Plain, &if b.is_empty() { "No web page in a browser may call its routes; other clients still may.".to_string() } else { format!("Web pages from {} may call its routes from a browser.", pages(b)) }),
             t(Tone::Dim, "enter: change them: origins separated by spaces, * for any site, none for no page"),
         ],
+        Setting::Differs(said) => vec![t(Tone::Head, "Where it differs from what its flow says"), t(Tone::Plain, said)],
         Setting::Waiting(n) => vec![t(Tone::Head, &format!("{n} waiting")), t(Tone::Dim, "enter: Approvals › Runs waiting, where they are decided")],
         Setting::Session { number, .. } => {
             let s = d.sessions.iter().find(|s| s["number"].as_u64() == Some(*number)).cloned().unwrap_or_default();
@@ -272,7 +281,7 @@ impl App {
         let ask = |title: String, lines: Vec<String>, then: Then| Some(Modal::Confirm { title, lines, then });
         let slug_ = slug.to_string();
         self.modal = match s {
-            Setting::Head(_) => None,
+            Setting::Head(_) | Setting::Differs(_) => None,
             Setting::Limit { name, label, unit, now, .. } => Some(Modal::input(
                 format!("Change {label} of {slug}"),
                 vec![format!("It holds {} now. A lower one applies at once, from the next run; a higher one is a change of its settings, on the version it runs, which you approve or which waits for someone who does.", said(now, &unit))],

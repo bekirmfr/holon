@@ -113,6 +113,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     };
     let needs = staged.needs.clone();
+    let floors = staged.floors.clone();
 
     if manifest && as_json {
         // The text it would deploy, beside the text deployed now (null when nothing is deployed as `slug`):
@@ -135,6 +136,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             "starts": starts,
             "needs_approval": needs,
             "asks": asks,
+            "floors": staged.floors,
             "granted_now": staged.granted_now,
             "items": staged.items,
             "withheld": staged.withheld,
@@ -182,6 +184,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         for cap in &needs {
             eprintln!("  - {}", agent::describe_sending(cap, &plan.sent));
         }
+        for line in &staged.floors {
+            eprintln!("  {line}");
+        }
         for line in steered_lines(&plan) {
             eprintln!("{line}");
         }
@@ -214,6 +219,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         for cap in &needs {
             println!("    - {}", agent::describe_sending(cap, &plan.sent));
         }
+    }
+    for line in &floors {
+        println!("  {line}");
     }
     for line in steered_lines(&plan) {
         println!("  {line}");
@@ -265,6 +273,10 @@ pub(crate) struct Staged {
     body: Value,
     /// What it asks for that isn't granted yet: a person approves these by deploying it.
     pub(crate) needs: Vec<String>,
+    /// What its flow's floors and defaults make of the deployment's settings (floors.rs): a limit
+    /// raised to a floor, asked among `needs`, and each value the deployment holds other than its
+    /// flow's default, as the server says it (`differences`).
+    pub(crate) floors: Vec<String>,
     /// What it touches (its secrets not set yet among them) and the settings that change, as the
     /// preview answered them (touches.rs).
     pub(crate) touches: Value,
@@ -311,6 +323,7 @@ pub(crate) fn stage(api: &dyn Api, plan: &agent::Plan, slug: &str, text: &str) -
     };
     Ok(Staged {
         body,
+        floors: list("raised").into_iter().chain(crate::floors::said_in(&preview)).collect(),
         needs: list("needs_approval"),
         touches: preview["touches"].clone(),
         settings: preview["settings"].clone(),

@@ -319,6 +319,20 @@ pub fn always_tainted() -> Vec<String> {
     holon_core::ALWAYS_TAINTED.iter().map(|s| s.to_string()).collect()
 }
 
+/// What a flow's deployment block (`block`, in JSON, as a document's settings or a deployment's
+/// `flow_deployment` hold it) says of `limit`, a host's name: `default 45 s, at least 30 s: "…"`
+/// (holon-author's `Deployment::says`); `undefined` where it says nothing.
+#[wasm_bindgen]
+pub fn deployment_says(block: &str, limit: &str) -> Option<String> {
+    holon_author::deployment::Deployment::from_param(block)?.says(limit)
+}
+
+/// The block's floor on `limit`, in the host's unit, if it sets one.
+#[wasm_bindgen]
+pub fn deployment_floor(block: &str, limit: &str) -> Option<f64> {
+    holon_author::deployment::Deployment::from_param(block)?.floor(limit).map(|n| n as f64)
+}
+
 /// Whether `key` can be one of a flow's taint keys, or of those it never keeps (core's
 /// `is_taint_key`): the deploy settings check a key as it is added.
 #[wasm_bindgen]

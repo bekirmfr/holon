@@ -1848,7 +1848,8 @@ optional but one of the first two:
 - **`min`**, on a limit or `keep` only, is a **floor**: a deployment below it is refused, on every
   path (a first deploy, a new version, a settings change, a limit lowered, a restore), and a host
   whose ceiling falls below it refuses the deploy, or pauses the deployment when its policy is
-  reloaded so. A value below the default goes ahead, said. A floor grants nothing: a raise up to it
+  reloaded so. A value other than the default, above or below, goes ahead, said where it is
+  deployed or shown, as every path says it. A floor grants nothing: a raise up to it
   is approved by a person as any raise is. A floor without a default is where a first deploy
   starts. A default below its floor is a mistake; `max` isn't taken (floors only).
 - **`reason`** is one line of 1 to 200 characters, the author's, shown quoted beside the value.

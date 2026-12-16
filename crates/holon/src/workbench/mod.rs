@@ -16,7 +16,7 @@ mod record;
 mod palette;
 mod policy;
 mod review;
-mod settings;
+pub(crate) mod settings;
 mod shell;
 mod text;
 mod ui;

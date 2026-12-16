@@ -549,6 +549,10 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
     } else {
         format!("\nSecrets not set yet (an admin sets them in the editor, in the flow's Settings): {}. Until then, a run that reads one gets nothing.", missing.join(", "))
     };
+    // What its flow's floors raise, and where the deployment differs from its flow's defaults,
+    // as the server says them (floors.rs).
+    let floors: Vec<String> = list("raised").into_iter().chain(crate::floors::said_in(&preview)).collect();
+    let secrets_note = if floors.is_empty() { secrets_note } else { format!("\nIts flow's floors and defaults:\n{}{secrets_note}", floors.iter().map(|f| format!("  - {f}")).collect::<Vec<_>>().join("\n")) };
     if let Some(w) = asked.why {
         body["why"] = json!(w);
     }

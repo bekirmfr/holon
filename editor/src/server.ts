@@ -917,6 +917,12 @@ export type Requirements = {
 };
 
 /** `POST /deploy/preview` — what deploying would ask for, without deploying. */
+/** A value a deployment holds other than its flow's default (floors.rs `Difference`): the host's
+ *  name for it, what the flow says and what the deployment gives, why the flow says it, and `said`,
+ *  the line the server wrote, which the editor shows as it is (deploymentSettings.ts
+ *  `differencesSaid`). */
+export type Difference = { name: string; flow: string; deployment: string; reason?: string; said: string };
+
 export type DeployPreview = {
   manifest: string;
   items: string[];
@@ -934,6 +940,12 @@ export type DeployPreview = {
   granted_now?: string[] | null;
   /** Secrets an agent's deploy leaves out, for a person to grant back. */
   withheld?: string[];
+  /** Its flow's floors (floors.rs): the deployment's limits this version raises to one, asked
+   *  among `needs_approval`, said. */
+  raised?: string[];
+  /** Every value its deployment would hold other than its flow's default (floors.rs
+   *  `differences`), each with the line every path prints as it is. */
+  differences?: Difference[];
   /** Each thing it touches (a folder, a secret, a host…): new, gone or as now, and whether this
    *  server is ready for it (touches.ts). */
   touches?: Touch[];
@@ -1271,6 +1283,12 @@ export type DeploymentEntry = {
   /** The tags its version is deployed with (`flow("payout", { tags: ["payments"] })`): a binding
    *  on one of them holds on it. */
   tags?: string[];
+  /** What the flow of the version it runs says of its deployments, when it writes a deployment
+   *  block: each value's default, floor and reason (holon.ts `flowSays` reads it). */
+  flow_deployment?: unknown;
+  /** Where it differs from what that flow says of it (floors.rs `differences`), each with the
+   *  line every path prints as it is. */
+  differences?: Difference[];
   /** Its settings, the deployment's own (docs/L4s/one-deploy-plan.md): what it may do beyond its
    *  code, absent when none is set; and the web pages from other sites it answers. A redeploy keeps
    *  them; `askSettings` changes them. */

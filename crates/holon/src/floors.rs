@@ -4,8 +4,12 @@
 //! lowered below one too (grants.rs `change_grant`), and a policy reload that leaves a deployment
 //! below one pauses it (`grants::recheck`, by its attention). A floor never grants: what runs get
 //! is what the grant and the host give, as for any limit; a new version whose floor is above the
-//! deployment's value asks for the raise ([`raise`]), for a person to approve. Below a default goes
-//! ahead, said ([`below_defaults`]).
+//! deployment's value asks for the raise ([`raise`]), for a person to approve.
+//!
+//! Where the deployment's value differs from the flow's default, above or below, it goes ahead and
+//! is said ([`differences`]): one list, worked out here alone, that every way of deploying and of
+//! showing a deployment's settings prints as it is (the browser, `holon deploy`, `holon settings`,
+//! the terminal's Settings, the agents' tools). Every sentence it says is worded in [`worded`].
 
 use holon_author::deployment::{self as dep, Deployment, Floor};
 
@@ -48,18 +52,82 @@ pub(crate) fn raise(asked: &mut Requirements, server: Option<&holon_core::Server
     raised
 }
 
-/// The values runs get below the flow's defaults, each said with its reason: warned, not refused.
-pub(crate) fn below_defaults(server: Option<&holon_core::Server>, grant: &Grant, policy: &Policy) -> Vec<String> {
+/// Where a deployment differs from what its flow says of it: a value of the flow's `deployment`
+/// block with a default, beside what runs under `grant` and `policy` get (or the web pages it
+/// answers), when they aren't the same.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Difference {
+    /// The host's name for it: a limit's (`request_timeout_ms`), or `allowed_origins`.
+    pub(crate) name: String,
+    /// What the flow says, as a person reads it (`45 s`).
+    pub(crate) flow: String,
+    /// What the deployment gives.
+    pub(crate) deployment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
+    /// The line every path prints, as it is ([`worded`]).
+    pub(crate) said: String,
+}
+
+/// Each value of `server`'s flow's deployment block with a default that runs under `grant` and
+/// `policy` (or, for its web pages, `browsers`) don't get. Its port is the unit's, not the
+/// deployment's, and isn't among them; a value with a floor and no default is held by the floor.
+pub(crate) fn differences(server: Option<&holon_core::Server>, grant: &Grant, browsers: &[String], policy: &Policy) -> Vec<Difference> {
     let Some(d) = block(server) else { return Vec::new() };
     let mut out = Vec::new();
     for (limit, s) in d.settings() {
         let (Some(default), Some(n)) = (s.default, grant.held(&limit, policy)) else { continue };
-        if n < default {
+        if n != default {
             let unit = s.unit.as_deref();
-            out.push(format!("{limit} is {}, below the flow's default of {}{}", dep::show(&limit, unit, n), dep::show(&limit, unit, default), reason(&s.reason)));
+            out.push(difference(Said::Limit, limit.clone(), dep::show(&limit, unit, default), dep::show(&limit, unit, n), s.reason.clone()));
+        }
+    }
+    if let Some(o) = &d.allowed_origins {
+        let sorted = |l: &[String]| {
+            let mut l = l.to_vec();
+            l.sort();
+            l
+        };
+        let (flow, now) = (sorted(&o.default), sorted(browsers));
+        if flow != now {
+            out.push(difference(Said::Pages, "allowed_origins".into(), pages(&flow), pages(&now), o.reason.clone()));
         }
     }
     out
+}
+
+/// The lines of the `differences` a preview or a deployment's entry (`answer`) carries, as the
+/// server wrote them: what every client of the server's prints, never worked out again.
+pub(crate) fn said_in(answer: &serde_json::Value) -> Vec<String> {
+    answer["differences"].as_array().into_iter().flatten().filter_map(|d| d["said"].as_str().map(str::to_string)).collect()
+}
+
+/// What a difference is of, for its wording.
+enum Said {
+    Limit,
+    Pages,
+}
+
+fn difference(of: Said, name: String, flow: String, deployment: String, reason: Option<String>) -> Difference {
+    let said = worded(&of, &name, &flow, &deployment, &reason);
+    Difference { name, flow, deployment, reason, said }
+}
+
+/// Every sentence of the list, here alone: a rewording is one edit.
+fn worded(of: &Said, name: &str, flow: &str, deployment: &str, why: &Option<String>) -> String {
+    match of {
+        Said::Limit => format!("{name}: the flow says {flow}{}; this deployment gives {deployment}", reason(why)),
+        Said::Pages => format!("web pages: the flow says {flow}{}; this deployment answers {deployment}", reason(why)),
+    }
+}
+
+/// Web pages as a person reads them: `none`, `any site`, or the list.
+fn pages(list: &[String]) -> String {
+    match list {
+        [] => "none".into(),
+        l if l.iter().any(|p| p == "*") => "any site".into(),
+        l => l.join(", "),
+    }
 }
 
 fn reason(r: &Option<String>) -> String {

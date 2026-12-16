@@ -477,7 +477,9 @@ can narrow it:
   with what this flow sends).
 - a limit can be **lowered**, at once and asking no one; the deployment keeps running, whatever
   it was raised to before. Raising one is a change of its settings, which a person approves
-  (`holon settings`, or the flow's Limits).
+  (`holon settings`, or the flow's Limits). Below a floor its flow sets (its text's
+  `deployment` block, `min`) a lowering is refused, as a deploy or a settings change is: the
+  refusal says the floor and its reason.
 
 Each change goes on the deployment's [timeline](#the-timeline), with who made it, and each run
 records the grant it ran under.

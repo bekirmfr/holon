@@ -8,9 +8,9 @@
 // secrets. The deployment is named after the flow, so there is no separate slug.
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { alwaysTainted, manifestTrigger, neverKeepKeyProblem, taintKeyProblem } from "./holon";
+import { alwaysTainted, flowSays, manifestTrigger, neverKeepKeyProblem, taintKeyProblem } from "./holon";
 import { useDryRun, type DryRunReport } from "./DryRun";
-import { applySettings, deploymentSettings, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
+import { applySettings, deploymentSettings, differencesSaid, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { useCan } from "./can";
 import {
@@ -687,7 +687,10 @@ export function DeploySettings({
   const noPlainHttp = policy !== null && !policy.allow_plain_http;
   const noPrivate = policy !== null && !policy.allow_private_addresses;
   const hasPlainHttp = needs.plain_http.length > 0;
-  const textLimits = said.requirements?.limits ?? {};
+  // What the flow says of each limit (its deployment block): the deployed version's, else the
+  // text's, for a flow not deployed yet. Below a floor is refused on every path, and where the
+  // deployment differs from it is said as the server says it (floors.rs).
+  const block = deployment ? deployment.flow_deployment : settings.deployment;
 
   return (
     <div className="hl-settings">
@@ -741,7 +744,7 @@ export function DeploySettings({
                 <span title="web pages on other sites that may call its routes (CORS): * for any, or origins like https://example.com; the deployment's">web pages from</span>
                 <input
                   value={pagesTyped ?? (values.browsers ?? []).join(", ")}
-                  placeholder={said.browsers?.length ? `the flow says ${said.browsers.join(", ")}` : "none (* or https://site)"}
+                  placeholder="none (* or https://site)"
                   onChange={(e) => {
                     setPagesTyped(e.target.value);
                     setValues({ ...values, browsers: browsersOf({ browsers: e.target.value }) });
@@ -765,26 +768,36 @@ export function DeploySettings({
         <GroupHead label="limits" open={openGroups.has("limits")} onToggle={() => toggleGroup("limits")} />
         {openGroups.has("limits") && (
           <>
-            {LIMITS.filter(([name]) => !hideDefaults || req.limits?.[name] !== undefined).map(([name, label]) => (
-              <label key={name} style={{ display: "contents" }}>
-                <span>{label}</span>
-                <input
-                  value={req.limits?.[name] ?? ""}
-                  placeholder={policy ? String(policy.defaults[name]) : ""}
-                  title={
-                    [textLimits[name] !== undefined ? `the flow says ${textLimits[name]}` : null, policy ? `default ${policy.defaults[name]}, ceiling ${policy.ceilings[name]}` : null]
-                      .filter(Boolean)
-                      .join("; ") || undefined
-                  }
-                  onChange={(e) => setReq(withLimit(req, name, e.target.value))}
-                  disabled={readOnly}
-                  style={{ ...input, width: "100%" }}
-                />
-              </label>
-            ))}
+            {LIMITS.filter(([name]) => !hideDefaults || req.limits?.[name] !== undefined || flowSays(block, name) !== null).map(([name, label]) => {
+              const flow = flowSays(block, name);
+              return (
+                <label key={name} style={{ display: "contents" }}>
+                  <span>{label}</span>
+                  <input
+                    value={req.limits?.[name] ?? ""}
+                    placeholder={policy ? String(policy.defaults[name]) : ""}
+                    title={policy ? `default ${policy.defaults[name]}, ceiling ${policy.ceilings[name]}` : undefined}
+                    onChange={(e) => setReq(withLimit(req, name, e.target.value))}
+                    disabled={readOnly}
+                    style={{ ...input, width: "100%" }}
+                  />
+                  {flow && (
+                    <span aria-label={`what the flow says of ${name}`} style={{ gridColumn: "2", fontSize: 11, color: "var(--muted)", whiteSpace: "normal" }}>
+                      the flow: {flow.says}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
             {hideDefaults && !Object.keys(req.limits ?? {}).length && (
               <span style={{ gridColumn: "1 / -1", color: "var(--faintest)", fontStyle: "italic" }}>none set</span>
             )}
+            {/* Where the deployment differs from what its flow says, as the server wrote it (floors.rs). */}
+            {differencesSaid(deployment).map((l) => (
+              <span key={l} role="note" aria-label="where it differs from what its flow says" style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--muted)", whiteSpace: "normal" }}>
+                {l}
+              </span>
+            ))}
           </>
         )}
         <GroupHead label="network" open={openGroups.has("network")} onToggle={() => toggleGroup("network")} />

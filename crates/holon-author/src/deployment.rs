@@ -105,6 +105,23 @@ impl Deployment {
         self.settings().filter_map(|(limit, s)| s.min.map(|min| Floor { limit, min, reason: s.reason.clone(), unit: s.unit.clone() })).collect()
     }
 
+    /// What it says of `limit` (a host's name), as a person reads it beside the deployment's value:
+    /// `default 45 s, at least 30 s: "the bank answers in up to 25 s"`; `None` where it says nothing.
+    pub fn says(&self, limit: &str) -> Option<String> {
+        let (_, s) = self.settings().find(|(k, _)| k == limit)?;
+        let unit = s.unit.as_deref();
+        let mut parts = Vec::new();
+        parts.extend(s.default.map(|n| format!("default {}", show(limit, unit, n))));
+        parts.extend(s.min.map(|n| format!("at least {}", show(limit, unit, n))));
+        let reason = s.reason.as_ref().map(|r| format!(": {r:?}")).unwrap_or_default();
+        Some(format!("{}{reason}", parts.join(", ")))
+    }
+
+    /// Its floor on `limit`, if it sets one.
+    pub fn floor(&self, limit: &str) -> Option<u64> {
+        self.settings().find(|(k, _)| k == limit).and_then(|(_, s)| s.min)
+    }
+
     /// The default port, if it gives one.
     pub fn port(&self) -> Option<u64> {
         self.port.as_ref().and_then(|p| p.default)
@@ -331,5 +348,9 @@ mod tests {
         assert_eq!(a.starting_limits().into_iter().collect::<Vec<_>>(), [("keep_run_days".to_string(), 90), ("max_requests".into(), 5), ("run_budget_ms".into(), 60_000)]);
         assert_eq!(a.floors().iter().map(|f| (f.limit.as_str(), f.min)).collect::<Vec<_>>(), [("keep_run_days", 90), ("max_requests", 2)]);
         assert_eq!(a.text(), r#"{ keep: { days: { min: 90 } }, limits: { max_requests: { default: 5, min: 2, reason: "why" }, run_budget_seconds: 60 } }"#);
+        assert_eq!(a.says("max_requests").as_deref(), Some(r#"default 5, at least 2: "why""#));
+        assert_eq!(a.says("run_budget_ms").as_deref(), Some("default 60 s"));
+        assert_eq!(a.says("keep_run_days").as_deref(), Some("at least 90"));
+        assert_eq!((a.says("max_steps"), a.floor("keep_run_days"), a.floor("run_budget_ms")), (None, Some(90), None));
     }
 }

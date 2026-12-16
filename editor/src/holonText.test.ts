@@ -9,7 +9,7 @@ import type { Edge } from "@xyflow/react";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { deriveServer, flowUnitHash } from "./canvasOps";
 import { compileHolon, inspectAt, printedName, printHolon, printHolonLines, sourceLineOf } from "./holonText";
-import { manifestItems } from "./holon";
+import { flowSays, manifestItems } from "./holon";
 import { buildSample, samples } from "./samples";
 
 
@@ -83,6 +83,8 @@ route.get("/", () => "ok")
     const settings = doc.server as { port: string; requirements?: { limits?: Record<string, number> }; deployment?: unknown };
     expect(settings.requirements?.limits?.request_timeout_ms).toBe(45000);
     expect(settings.deployment).toBeDefined();
+    expect(flowSays(settings.deployment, "request_timeout_ms")).toEqual({ says: 'default 45 s, at least 30 s: "the bank answers in up to 25 s"', min: 30000 });
+    expect(flowSays(settings.deployment, "max_requests")).toBeNull();
     const unit = unitOf(doc, ev);
     expect(unitOf(compileHolon(text(20), ev).doc, ev)).not.toBe(unit);
     expect(unitOf({ ...doc, server: { ...settings, deployment: undefined } }, ev)).not.toBe(unit);

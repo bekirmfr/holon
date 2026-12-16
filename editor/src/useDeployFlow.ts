@@ -19,7 +19,7 @@ import { stageHeld } from "./canvasUnits";
 import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type DeploymentSettings, type FlowDocument } from "./server";
 import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import type { FlowSettings } from "./DeploySettings";
-import { deploymentSettings, deploySends, settingsChanges, textBeside, textSettings } from "./deploymentSettings";
+import { deploymentSettings, deploySends, differenceLines, settingsChanges, textSettings } from "./deploymentSettings";
 import { canOn } from "./can";
 import { useToast } from "./ui/Toast";
 import { askAgain, touchLines } from "./touches";
@@ -209,6 +209,9 @@ export function useDeployFlow({
       if (proposes) lines.push("", `You may not approve it (${notApproving}): it waits in Approvals for someone who may.`);
       // An agent's deploy leaves its secrets out: a person grants them back.
       if (preview.withheld?.length) lines.push("", `Left out, for a person to grant back: ${preview.withheld.join(", ")}`);
+      // What its flow's floors raise, and where the deployment would differ from what its flow
+      // says, each as the server wrote it (floors.rs).
+      lines.push(...differenceLines(preview));
       // The review (Review.tsx): its text beside the version deployed, then everything it touches
       // beside what it touches now, and whether this server is ready for each (a secret not set
       // yet, a folder not bound).
@@ -226,10 +229,6 @@ export function useDeployFlow({
       if (entry && sending) {
         const changes = settingsChanges(deploymentSettings(entry), sending);
         if (changes.length > 0) lines.push("", "Its settings change, as set in Settings:", ...changes.map((l) => `• ${l}`));
-      } else if (entry) {
-        // A deploy keeps the deployment's settings: where the text says otherwise, it says so.
-        const beside = textBeside(textSettings(settings), deploymentSettings(entry));
-        if (beside.length > 0) lines.push("", "Its settings stay as its deployment has them (change them in Settings, in the bottom pane):", ...beside.map((l) => `• ${l}`));
       }
       if (existing) lines.push("", "Its state and sessions are kept.");
       const action = proposes ? "Propose" : ask.length > 0 ? "Approve and deploy" : existing ? "Update" : "Deploy";

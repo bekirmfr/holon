@@ -420,7 +420,7 @@ pub(crate) fn handle_post_settings(state: &AppState, slug: &str, request: &Reque
             let seq = dep.log.next_seq();
             dep.events.push("settings", what.into(), by, seq, crate::events::Detail::default());
         }
-        crate::deploy::deployment_entry(slug, dep)
+        crate::deploy::deployment_entry(slug, dep, Some(&state.policy()))
     };
     if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug)) {
         return err(500, format!("{slug:?}'s settings are changed, but {e}: after a restart they are as they were before"));

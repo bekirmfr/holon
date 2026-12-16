@@ -589,6 +589,15 @@ to approve in the editor's Approvals. A limit set here is no longer held to what
 --lower` lowered it to. What its code needs (plain HTTP to a host its import writes `http://`,
 private addresses) follows from its code, and isn't set here.
 
+A flow whose text writes a `deployment` block says, beside each limit it names, what it says of it:
+`request_timeout_ms 35000 (the flow: default 45 s, at least 30 s: "the bank answers in up to
+25 s")`. A change below a floor (`min`) is refused with its reason. Where the deployment then
+holds a value other than its flow's default, above or below, it goes ahead and says so, as every
+way of deploying says it: `request_timeout_ms: the flow says 45 s ("the bank answers in up to
+25 s"); this deployment gives 35 s`. `holon settings` lists these under "where it differs from what
+its flow says". `holon deploy` says the same of a version: a limit raised to its floor, asked for
+approval, and each value the deployment holds other than its flow's default.
+
 ```
 holon settings shop --limit run_budget_ms=3000 --agent reset --approve
 holon settings shop --browsers "https://shop.example https://admin.example"

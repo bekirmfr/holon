@@ -38,6 +38,8 @@ mod slug_meanwhile;
 mod steering;
 /// A flow's floors hold on every path (docs/L4s/one-deploy-plan.md).
 mod floors;
+/// Where a deployment differs from its flow, every path says it as the server wrote it (floors.rs).
+mod differences;
 /// A deployment keeps its settings when a deploy doesn't say them (docs/L4s/one-deploy-plan.md).
 mod kept_settings;
 /// What a flow needs for the hosts it calls (plain HTTP, private addresses), from its code (docs/L4s/one-deploy-plan.md).
@@ -19779,7 +19781,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     // Started again: kept.
     let loaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     for slug in ["c", "t"] {
-        let entry = crate::deploy::deployment_entry(slug, &loaded[slug]);
+        let entry = crate::deploy::deployment_entry(slug, &loaded[slug], None);
         assert_eq!((entry.holon.as_deref(), &entry.steps), (Some(ours), &leaves_of(if slug == "c" { COUNTER } else { TICKER })), "{slug}, started again");
     }
 
@@ -19799,7 +19801,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     let held = write(&before, "before");
     let loaded = load_settled(&Place::parse(&held), &state.store, &state.policy()).unwrap();
     let _ = std::fs::remove_file(&held);
-    let entry = serde_json::to_value(crate::deploy::deployment_entry("c", &loaded["c"])).unwrap();
+    let entry = serde_json::to_value(crate::deploy::deployment_entry("c", &loaded["c"], None)).unwrap();
     assert_eq!(entry["holon"], serde_json::Value::Null, "{entry}");
     assert!(crate::opscmd::detail_lines(&entry, &[]).contains(&"  built by   a Holon from before deployments noted their release (unknown)".to_string()));
 
@@ -19824,7 +19826,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     assert_eq!(paused.life.status, Status::Paused);
     let why = paused.attention.as_deref().unwrap_or_default();
     assert!(why.starts_with(&format!("this server (Holon {ours}) doesn't run its unit, built by Holon 0.1.0-rc.1 (")) && why.contains("deploy it again"), "{why}");
-    let entry = crate::deploy::deployment_entry("c", paused);
+    let entry = crate::deploy::deployment_entry("c", paused, None);
     assert_eq!((entry.holon.as_deref(), &entry.steps), (Some("0.1.0-rc.1"), &leaves_of(COUNTER)), "paused");
     assert_eq!(listed(&state)["t"]["holon"], ours, "the other is as it was");
     let _ = std::fs::remove_file(&path);

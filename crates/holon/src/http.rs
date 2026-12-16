@@ -342,7 +342,7 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
     }
 
     if method == "GET" && url == "/deployments" {
-        return handle_get_deployments(&state.deployments, &caller);
+        return handle_get_deployments(&state.deployments, &caller, &state.policy());
     }
 
     if method == "GET" && url == "/runs/waiting" {

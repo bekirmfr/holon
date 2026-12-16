@@ -2,11 +2,11 @@
 // a deployment's settings are its own, kept by every deploy that doesn't change them. One table,
 // every case through `deploySends`, the rule the editor's deploy and its review go by.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { initSync } from "../wasm/holon_wasm.js";
-import { deploySends, settingsChanges, settingsKey, textBeside, textSettings } from "./deploymentSettings";
+import { deploySends, differenceLines, differencesSaid, settingsChanges, settingsKey, textSettings } from "./deploymentSettings";
 import type { DeploymentEntry, DeploymentSettings } from "./server";
 
 initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
@@ -37,7 +37,7 @@ describe("what a deploy sends of its deployment's settings", () => {
     expect(textSettings(undefined)).toEqual({ requirements: {}, browsers: [] });
   });
 
-  it("says what a change changes, and where the text says otherwise than the deployment", () => {
+  it("says what a change changes", () => {
     expect(settingsChanges(theirs, changed)).toEqual(["run budget, request (ms): 2000 → 3000"]);
     expect(settingsChanges(theirs, { requirements: { agent_logs: true }, browsers: ["*"] })).toEqual([
       "run budget, request (ms): 2000 → the host's default",
@@ -45,16 +45,46 @@ describe("what a deploy sends of its deployment's settings", () => {
       "agents may read its log lines",
       "web pages from any site",
     ]);
-    expect(textBeside(text, theirs)).toEqual([
-      "run budget, request (ms): the flow says 5000; this deployment gives 2000",
-      expect.stringContaining("the flow says optional; this deployment requires it"),
-      "web pages: the flow says https://shop.example; this deployment answers none",
-    ]);
-    expect(textBeside(theirs, theirs)).toEqual([]);
   });
 
   it("tells settings apart by what they set, not how they are written", () => {
     expect(settingsKey({ requirements: { agents: ["b", "a"] }, browsers: ["y", "x"] })).toBe(settingsKey({ requirements: { agents: ["a", "b"], limits: {} }, browsers: ["x", "y"] }));
     expect(settingsKey({ requirements: {} })).not.toBe(settingsKey({ requirements: { agent_logs: true } }));
+  });
+});
+
+// Where a deployment differs from what its flow says is worked out by the server alone (floors.rs
+// `differences`), and every way of deploying shows its lines as the server wrote them. If this
+// fails, the browser words a difference its own way, and a person reads in the browser what the
+// terminal, `holon deploy` and an agent don't.
+describe("where a deployment differs from its flow, the browser shows the server's lines as they are", () => {
+  // Lines no client could rebuild: whatever the server wrote is what is shown.
+  const preview = {
+    raised: ["request_timeout_ms raised from 35 s to 40 s, the flow's floor"],
+    differences: [
+      { name: "run_budget_ms", flow: "2 min", deployment: "1 min", reason: "it runs long", said: "server line one ⟨run_budget_ms⟩" },
+      { name: "allowed_origins", flow: "https://a.example", deployment: "none", said: "server line two ⟨allowed_origins⟩" },
+    ],
+  };
+
+  it("the deploy's question lists each line the server wrote, and nothing it didn't", () => {
+    const lines = differenceLines(preview);
+    const bullets = lines.filter((l) => l.startsWith("• ")).map((l) => l.slice(2));
+    expect(bullets).toEqual([...preview.raised, ...preview.differences.map((d) => d.said)]);
+    expect(differencesSaid(preview)).toEqual(preview.differences.map((d) => d.said));
+    expect(differenceLines({})).toEqual([]);
+    expect(differencesSaid(undefined)).toEqual([]);
+  });
+
+  it("no page of the editor words a difference itself", () => {
+    const dir = join(process.cwd(), "src");
+    // A sentence of the server's wording, built in a string on the page.
+    const built = /[`"'][^`"']*\bthe flow says (?!of\b)/;
+    const found = readdirSync(dir)
+      .filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$/.test(f))
+      .flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").map((line, i) => [f, i + 1, line] as const))
+      .filter(([, , line]) => built.test(line))
+      .map(([f, n]) => `${f}:${n}`);
+    expect(found).toEqual([]);
   });
 });

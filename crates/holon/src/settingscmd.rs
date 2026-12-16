@@ -199,6 +199,10 @@ pub(crate) fn change(api: &dyn Api, slug: &str, ops: &[Op], approve: bool, why: 
         return Err(format!("this server won't run {slug:?} so: {why}"));
     }
     let needs = strings(&preview["needs_approval"]);
+    // Where the deployment then differs from its flow's defaults goes ahead, said with the change
+    // as the server says it (floors.rs).
+    let mut lines = lines;
+    lines.extend(crate::floors::said_in(&preview));
     let approves = preview.get("approves").and_then(Value::as_bool).unwrap_or(true);
     if approves && !needs.is_empty() && !approve {
         return Ok(Outcome::NeedsApproval { lines, needs });
@@ -224,7 +228,13 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
         out.push("  limits: the host's defaults".into());
     } else {
         out.push("  limits:".into());
-        out.extend(limits.iter().map(|(k, v)| format!("    {k} {v}")));
+        out.extend(limits.iter().map(|(k, v)| format!("    {k} {v}{}", flow_says(entry, k))));
+    }
+    // What its flow says of a limit it leaves to the host.
+    let unset: Vec<String> = flow_limits(entry).into_iter().filter(|k| !limits.iter().any(|(l, _)| l == k)).collect();
+    if !unset.is_empty() {
+        out.push("  limits its flow says, left to the host:".into());
+        out.extend(unset.iter().map(|k| format!("    {k}{}", flow_says(entry, k))));
     }
     let agents = s.set("agents");
     out.push(format!("  agents may run: {}", if agents.is_empty() { "none of its actions".into() } else { agents.join(", ") }));
@@ -235,6 +245,12 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
         out.extend(optional.iter().map(|o| format!("    {}", holon_author::describe::describe_item(o))));
     }
     out.push(format!("  web pages it answers: {}", pages(&s.browsers)));
+    // Where it differs from what its flow says, as the server says it (floors.rs).
+    let differs = crate::floors::said_in(entry);
+    if !differs.is_empty() {
+        out.push("  where it differs from what its flow says:".into());
+        out.extend(differs.iter().map(|d| format!("    {d}")));
+    }
     let plain = s.set("plain_http");
     let private = s.requirements.get("private_addresses") == Some(&Value::Bool(true));
     if !plain.is_empty() || private {
@@ -245,6 +261,21 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
         }
     }
     out
+}
+
+/// The limits the flow of `entry`'s version says something of (floors.rs), by the host's names.
+fn flow_limits(entry: &Value) -> Vec<String> {
+    deployment_of(entry).map(|d| d.settings().map(|(k, _)| k).collect()).unwrap_or_default()
+}
+
+fn deployment_of(entry: &Value) -> Option<holon_author::deployment::Deployment> {
+    entry.get("flow_deployment").and_then(|d| serde_json::from_value(d.clone()).ok())
+}
+
+/// What the flow of `entry`'s version says of `limit`, after its value: ` (the flow: default 45 s,
+/// at least 30 s: "the bank answers in up to 25 s")`; nothing where it says nothing.
+pub(crate) fn flow_says(entry: &Value, limit: &str) -> String {
+    deployment_of(entry).and_then(|d| d.says(limit)).map(|s| format!(" (the flow: {s})")).unwrap_or_default()
 }
 
 /// What an outcome says, line by line, for `slug` on `server`.

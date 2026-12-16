@@ -827,7 +827,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 let seq = dep.log.next_seq();
                 dep.events.push("settings", said, by, seq, crate::events::Detail { note: note.clone(), ..Default::default() });
             }
-            let entry = deployment_entry(&body.slug, dep);
+            let entry = deployment_entry(&body.slug, dep, Some(policy));
             drop(deployments);
             if approves {
                 state.proposals.approved(&body.slug, &to_hex(&unit_hash), Some(&settings), by);
@@ -1179,8 +1179,9 @@ fn may_approve(who: &Caller, slug: &str, deployed: bool, then: &[String]) -> boo
 
 /// Build the wire-facing summary of one deployment — shared by `GET /deployments` and
 /// `DELETE /deployments/<slug>`'s response, so the two never drift apart on what a
-/// deployment "is" from the outside.
-pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry {
+/// deployment "is" from the outside. Under the host's `policy`, it says where it differs from what
+/// its flow says of it (floors.rs); one being removed (`None`) says nothing of it.
+pub(crate) fn deployment_entry(slug: &str, dep: &Deployment, policy: Option<&Policy>) -> DeploymentEntry {
     DeploymentEntry {
         slug: slug.to_string(),
         unit: to_hex(&dep.unit),
@@ -1217,6 +1218,8 @@ pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry 
         holon: dep.versions.last().filter(|v| v.unit == to_hex(&dep.unit)).and_then(|v| v.holon.clone()),
         steps: dep.kinds_of_steps.clone(),
         tags: dep.server.as_ref().map(|s| s.tags.clone()).unwrap_or_default(),
+        flow_deployment: crate::floors::block(dep.server.as_ref()),
+        differences: policy.map(|p| crate::floors::differences(dep.server.as_ref(), &dep.grant, &dep.browsers, p)).unwrap_or_default(),
     }
 }
 
@@ -1290,9 +1293,10 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
     let (mut asked, browsers, _) = previous.asked_by(body);
     let raised = if body.requirements.is_none() { crate::floors::raise(&mut asked, server.as_ref(), policy) } else { Vec::new() };
     let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), asked.clone().of_unit(root_unit, &resolver));
-    // What runs would get, all it asks granted: below a floor of its flow, or a default (floors.rs).
+    // What runs would get, all it asks granted: below a floor of its flow, or other than one of its
+    // defaults (floors.rs).
     let all_granted = Grant::for_manifest(&manifest, 0, "preview");
-    let (floor, below_defaults) = (crate::floors::short(server.as_ref(), &all_granted, policy), crate::floors::below_defaults(server.as_ref(), &all_granted, policy));
+    let (floor, differences) = (crate::floors::short(server.as_ref(), &all_granted, policy), crate::floors::differences(server.as_ref(), &all_granted, &browsers, policy));
     let (mut needs, withheld) = approval_needed(policy, &manifest, &previous, server.as_ref(), &body.slug, unit_hash, &resolver, proposes);
     let taint: Vec<String> = server.as_ref().map(|s| s.taint.clone()).unwrap_or_default();
     let never_keep: Vec<String> = server.as_ref().map(|s| s.never_keep.clone()).unwrap_or_default();
@@ -1381,9 +1385,10 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         // Secrets it can run without that an agent's deploy leaves out, for a person to grant back.
         "withheld": withheld,
         // Its flow's floors (floors.rs): the limits of the deployment's settings this version
-        // raises to one, for approval, and those left below a default, said.
+        // raises to one, for approval; and every value the deployment holds other than its flow's
+        // default, each with the line every path prints as it is.
         "raised": raised,
-        "below_defaults": below_defaults,
+        "differences": differences,
         "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or_else(|| floor.map(|why| format!("below what its flow needs: {why}"))).or_else(|| policy.refuses(&manifest)).or_else(|| {
             let permit = Permit::new(unit_hash, &Grant::for_manifest(&manifest, 0, "preview"), policy);
             durable::refuses_waits(root_unit, &resolver, &permit)
@@ -1883,9 +1888,9 @@ pub(crate) fn handle_get_permission_view(
 
 /// `GET /deployments` — every deployment `who` may view, its derived triggers, and its interval if
 /// clock-bound.
-pub(crate) fn handle_get_deployments(deployments: &Mutex<BTreeMap<String, Deployment>>, who: &Caller) -> Response {
+pub(crate) fn handle_get_deployments(deployments: &Mutex<BTreeMap<String, Deployment>>, who: &Caller, policy: &Policy) -> Response {
     let deployments = deployments.lock().unwrap();
-    let list = deployments.iter().filter(|(slug, _)| can(who, Action::FlowView, &Resource::Flow(slug)).is_ok()).map(|(slug, dep)| deployment_entry(slug, dep)).collect();
+    let list = deployments.iter().filter(|(slug, _)| can(who, Action::FlowView, &Resource::Flow(slug)).is_ok()).map(|(slug, dep)| deployment_entry(slug, dep, Some(policy))).collect();
     Response::json(&DeploymentsBody { deployments: list })
 }
 
@@ -2065,7 +2070,7 @@ pub(crate) fn handle_delete_deployment(
             if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug)) {
                 return err(500, format!("{slug:?} is deleted, but {e}: after a restart it is deployed again"));
             }
-            let mut answer = serde_json::to_value(deployment_entry(slug, &dep)).unwrap_or_default();
+            let mut answer = serde_json::to_value(deployment_entry(slug, &dep, None)).unwrap_or_default();
             let data_folder = deployments_path.at().and_then(HostPath::parent);
             let records = records.map(|p| match data_folder.as_deref().and_then(|d| p.strip_prefix(d).ok()).filter(|_| !sees_data) {
                 Some(within) => within.display().to_string(),
@@ -2190,7 +2195,7 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
         crate::failing::note_file(deployments_path, recorder::RUNS_UNREAD_AT_START, &log.display().to_string(), Ok(()));
     }
     drop(table);
-    let mut answer = serde_json::to_value(deployment_entry(slug, &removed)).unwrap_or_default();
+    let mut answer = serde_json::to_value(deployment_entry(slug, &removed, None)).unwrap_or_default();
     let data_folder = deployments_path.at().and_then(HostPath::parent);
     let moved = aside.filter(|p| p.exists()).map(|p| match data_folder.as_deref().and_then(|d| p.strip_prefix(d).ok()).filter(|_| !sees_data) {
         Some(within) => within.display().to_string(),
@@ -3395,7 +3400,7 @@ pub(crate) fn handle_lifecycle(state: &AppState, slug: &str, action: &str, reque
         }
         // From here on the status is the person's choice, not the grant's.
         dep.grant.paused = false;
-        deployment_entry(slug, dep)
+        deployment_entry(slug, dep, Some(&state.policy()))
     };
     // Not saved, a pause or a stop doesn't hold past a restart: the caller is told.
     if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug)) {

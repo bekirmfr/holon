@@ -28,6 +28,8 @@ import init, {
   held_step,
   always_tainted,
   is_taint_key,
+  deployment_says,
+  deployment_floor,
   family_params,
   compatible as wasm_compatible,
 } from "../wasm/holon_wasm.js";
@@ -433,4 +435,16 @@ export function permissionKind(
   const kind = permission_kind(item, optional ?? [], trigger ?? null) as "required" | "optional";
   if (kind === "optional") return { kind, why: "the flow runs without it: those calls are refused" };
   return { kind, why: item === trigger ? "it starts the flow's runs: without it the flow pauses" : "the flow needs it to work: without it the flow pauses" };
+}
+
+/** What a flow's deployment block (a document's `settings.deployment`, a deployment's
+ *  `flow_deployment`) says of `limit`, by the host's name: `default 45 s, at least 30 s: "…"`, and
+ *  its floor in the host's unit; null where it says nothing (holon-author's `Deployment::says`). */
+export function flowSays(block: unknown, limit: string): { says: string; min?: number } | null {
+  if (block === undefined || block === null) return null;
+  const text = JSON.stringify(block);
+  const says = deployment_says(text, limit);
+  if (says === undefined) return null;
+  const min = deployment_floor(text, limit);
+  return min === undefined ? { says } : { says, min };
 }

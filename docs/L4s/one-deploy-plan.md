@@ -297,8 +297,14 @@ Part 1:
    own attention, so a ceiling below a floor says the ceiling). A deploy that keeps the
    deployment's settings (no `requirements`: the terminal's, an agent's, a restore) raises a limit
    below the version's floor to it (`floors::raise`), which is then asked as any raise; a lowering
-   under a floor goes up to it. The preview says `raised` and `below_defaults`; showing them in
-   the browser and the terminal is the next step. Tests: deployment.rs's own, print.rs's round
+   under a floor goes up to it. The preview says `raised` and `below_defaults`; a deployment's
+   entry carries its version's block (`flow_deployment`), and `Deployment::says` is the one
+   wording of it (`default 45 s, at least 30 s: "…"`), through the wasm bridge for the browser.
+   `holon settings` shows it beside each limit and says a change below a default; `holon deploy`
+   and the MCP `deploy` say what was raised and what is below a default; the browser's deploy
+   question and review list them, and its Limits rows show what the flow says, marked when a
+   value is below the floor (not looked at in a browser yet: signing in to a scratch server there
+   needs its test password). Tests: deployment.rs's own, print.rs's round
    trip in every unit and its table of refusals, `holonText.test.ts`, `tests/floors.rs` (paths by
    values).
 6. One acknowledge rule.

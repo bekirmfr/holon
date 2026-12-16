@@ -537,6 +537,15 @@ pub(crate) struct DeploymentEntry {
     /// The tags it is deployed with: a binding on one covers it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tags: Vec<String>,
+    /// What the flow of the version it runs says of its deployments, when it writes a
+    /// `deployment` block (floors.rs): each value's default, floor and reason, by the host's limit
+    /// names and in its units, with the unit the text wrote. Shown beside the deployment's values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) flow_deployment: Option<holon_author::deployment::Deployment>,
+    /// Where it differs from what that flow says of it (floors.rs `differences`): each with the
+    /// line every path prints as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) differences: Vec<crate::floors::Difference>,
 }
 
 /// One clock tick's result, kept in a deployment's bounded history. `outputs` is every settled

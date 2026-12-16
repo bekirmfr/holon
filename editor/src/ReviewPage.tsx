@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Reviewable } from "./approvals";
 import { useDecline } from "./ApprovalsPage";
-import { deploySends, textSettings } from "./deploymentSettings";
+import { deploySends, differencesSaid, textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { codeHunk, touchHunks } from "./hunks";
 import { holonGraph, type FlowGraph } from "./holonText";
@@ -321,6 +321,11 @@ export function ReviewPage({
             ))}
             {data.preview.missing_secrets.length > 0 && <p className="hl-flow__note">Not set yet: {data.preview.missing_secrets.join(", ")}. Until they are, those nodes stay empty.</p>}
             {data.preview.withheld && data.preview.withheld.length > 0 && <p className="hl-flow__note">Left out, for a person to grant back: {data.preview.withheld.join(", ")}.</p>}
+            {[...(data.preview.raised ?? []), ...differencesSaid(data.preview)].map((l) => (
+              <p key={l} className="hl-flow__note" aria-label="its flow's floors and defaults">
+                {l}
+              </p>
+            ))}
             <div className="hl-review-page__group" role="group" aria-label="while it runs">
               <h3>While it runs</h3>
               <dl className="hl-flow__facts">

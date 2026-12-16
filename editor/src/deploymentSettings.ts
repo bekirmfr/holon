@@ -9,7 +9,7 @@ import { canOn } from "./can";
 import type { useDialog } from "./Dialog";
 import { describeItem, describeItemSending } from "./holon";
 import { saidAsText } from "./SecretSaid";
-import { askSettings, previewDeploy, type DeploymentEntry, type DeploymentSettings, type Requirements } from "./server";
+import { askSettings, previewDeploy, type DeploymentEntry, type DeploymentSettings, type Difference, type Requirements } from "./server";
 
 /** The limits a deployment can be given, with what a person reads for each (permissions.rs's
  *  names). */
@@ -112,20 +112,20 @@ export function settingsChanges(was: DeploymentSettings, now: DeploymentSettings
   return lines;
 }
 
-/** Where what the flow's text says differs from what the deployment is set to, a line each: a
- *  deploy keeps the deployment's, so a person deploying a new version reads that the text's
- *  changed nothing there. */
-export function textBeside(text: DeploymentSettings, deployment: DeploymentSettings): string[] {
-  const t = text.requirements ?? {};
-  const d = deployment.requirements ?? {};
+/** Where a deployment differs from what its flow says (floors.rs `differences`), as the server
+ *  wrote each line: shown as it is, never worked out here, so every way of deploying says the same
+ *  (the browser, `holon deploy`, `holon settings`, the terminal's Settings, the agents' tools). */
+export const differencesSaid = (answer: { differences?: Difference[] } | null | undefined): string[] => (answer?.differences ?? []).map((d) => d.said);
+
+/** A deploy's question, about its flow's floors and defaults: what a version's floors raise (asked
+ *  for approval), then where the deployment would differ from what its flow says, each line as the
+ *  server wrote it. Nothing when there is neither. */
+export function differenceLines(preview: { raised?: string[]; differences?: Difference[] }): string[] {
   const lines: string[] = [];
-  for (const [name, n] of Object.entries(t.limits ?? {}).sort(([x], [y]) => x.localeCompare(y))) {
-    const given = d.limits?.[name];
-    if (given !== n) lines.push(`${labelOf(name)}: the flow says ${n}; this deployment gives ${given ?? "the host's default"}`);
-  }
-  for (const item of t.optional ?? []) if (!(d.optional ?? []).includes(item)) lines.push(`${saidAsText(item, describeItem(item))}: the flow says optional; this deployment requires it`);
-  const [tp, dp] = [[...(text.browsers ?? [])].sort().join(", "), [...(deployment.browsers ?? [])].sort().join(", ")];
-  if (tp !== "" && tp !== dp) lines.push(`web pages: the flow says ${tp}; this deployment answers ${dp || "none"}`);
+  const raised = preview.raised ?? [];
+  if (raised.length > 0) lines.push("", "Its flow's floors and defaults:", ...raised.map((l) => `• ${l}`));
+  const differs = differencesSaid(preview);
+  if (differs.length > 0) lines.push("", "Where its deployment differs from what its flow says (change it in Settings, in the bottom pane):", ...differs.map((l) => `• ${l}`));
   return lines;
 }
 

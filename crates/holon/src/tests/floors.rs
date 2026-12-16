@@ -1,8 +1,8 @@
 //! A flow's floors (docs/L4s/one-deploy-plan.md §3.2, floors.rs): its flow line's `deployment`
 //! block says a limit's default and the least it can run with, and why. One class test, a table
 //! of paths by values: on every path (a first deploy, a settings change, a limit lowered, a new
-//! version, a restore, a policy reload), a value at or above the default goes ahead, one between
-//! the floor and the default goes ahead and is said, and one below the floor is refused (a reload
+//! version, a restore, a policy reload), a value at the default goes ahead, one other than the
+//! default and at or above the floor goes ahead and is said (floors.rs `differences`), and one below the floor is refused (a reload
 //! pauses). A new version or a restore whose floor is above the deployment's value asks for the
 //! raise, for a person to approve; a lowering under it goes up to it.
 //!
@@ -122,11 +122,11 @@ enum Went {
 #[test]
 fn a_floor_holds_on_every_path_and_a_default_is_said() {
     // The values, by what they are beside the default (50 s) and the floor (30 s).
-    let values = [(60_000, Went::Ahead), (40_000, Went::Said), (25_000, Went::Refused)];
+    let values = [(50_000, Went::Ahead), (60_000, Went::Said), (40_000, Went::Said), (25_000, Went::Refused)];
     for (ms, went) in values {
         // A first deploy that says it.
         let (state, code, answer, preview) = first(ms);
-        let said = preview["below_defaults"].as_array().is_some_and(|b| !b.is_empty());
+        let said = preview["differences"].as_array().is_some_and(|b| !b.is_empty());
         let got = match code {
             200 if said => Went::Said,
             200 => Went::Ahead,
@@ -140,9 +140,14 @@ fn a_floor_holds_on_every_path_and_a_default_is_said() {
             continue;
         }
         if went == Went::Said {
-            assert!(preview["below_defaults"][0].as_str().unwrap().contains("below the flow's default of 50 s"), "{preview}");
+            assert_eq!(preview["differences"][0]["said"], format!("request_timeout_ms: the flow says 50 s (\"the bank answers in up to 25 s\"); this deployment gives {} s", ms / 1000), "{preview}");
         }
         assert_eq!(held(&state).0, ms);
+        // holon settings shows what the flow says beside the value.
+        let entry = serde_json::to_value(crate::deploy::deployment_entry(SLUG, &state.deployments.lock().unwrap()[SLUG], Some(&state.policy()))).unwrap();
+        let shown = crate::settingscmd::shown(SLUG, "here", &entry).join("
+");
+        assert!(shown.contains(&format!("request_timeout_ms {ms} (the flow: default 50 s, at least 30 s: \"the bank answers in up to 25 s\")")), "{shown}");
 
         // A settings change to each value, from this one.
         for (to, to_went) in [(60_000, Went::Ahead), (40_000, Went::Said), (25_000, Went::Refused)] {
