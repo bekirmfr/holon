@@ -71,6 +71,43 @@ impl Settings {
         self.deployment.clone().or_else(|| crate::deployment::Deployment::of_defaults(self.port.parse().ok(), &limits, self.browsers.as_deref()))
     }
 
+    /// Where `self` and `other` differ, each named by the word the text writes it under (the one
+    /// table of them): `port`, `keep` and `limits` (by their limits), `allowed_origins`, `optional`,
+    /// `tags`, `taint`, `never_keep`, and `deployment` for a floor or a reason when no default
+    /// differs. What the text has no word for is named by its own key.
+    pub fn differing_words(&self, other: &Settings) -> Vec<String> {
+        fn limits(s: &Settings, keep: bool) -> Value {
+            let all = s.requirements.as_ref().and_then(|r| r.extra.get("limits")).and_then(Value::as_object);
+            Value::Object(all.into_iter().flatten().filter(|(k, _)| k.starts_with("keep_") == keep).map(|(k, v)| (k.clone(), v.clone())).collect())
+        }
+        type Of = fn(&Settings) -> Value;
+        let table: [(&str, Of); 8] = [
+            ("port", |s| Value::String(s.port.clone())),
+            ("keep", |s| limits(s, true)),
+            ("limits", |s| limits(s, false)),
+            ("allowed_origins", |s| serde_json::to_value(&s.browsers).unwrap_or_default()),
+            ("optional", |s| serde_json::to_value(s.requirements.as_ref().map(|r| &r.optional)).unwrap_or_default()),
+            ("tags", |s| serde_json::to_value(&s.tags).unwrap_or_default()),
+            ("taint", |s| serde_json::to_value(&s.taint).unwrap_or_default()),
+            ("never_keep", |s| serde_json::to_value(&s.never_keep).unwrap_or_default()),
+        ];
+        let mut out: Vec<String> = table.iter().filter(|(_, of)| of(self) != of(other)).map(|(w, _)| w.to_string()).collect();
+        if out.is_empty() && self.deployment != other.deployment {
+            out.push("deployment".into());
+        }
+        // The rest, by its own key: what a requirement or a document carries that the text names
+        // no other way.
+        let rest = |s: &Settings| -> Map<String, Value> {
+            let mut m = s.extra.clone();
+            m.extend(s.requirements.iter().flat_map(|r| r.extra.iter()).filter(|(k, _)| *k != "limits").map(|(k, v)| (k.clone(), v.clone())));
+            m
+        };
+        let (a, b) = (rest(self), rest(other));
+        let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        out.extend(keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).cloned());
+        out
+    }
+
     /// What its server unit holds of them.
     pub fn unit(&self) -> UnitSettings<'_> {
         UnitSettings { tags: &self.tags, taint: &self.taint, never_keep: &self.never_keep, deployment: self.deployment.as_ref() }

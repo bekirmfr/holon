@@ -2138,17 +2138,18 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
     }
     let mut added: Vec<String> = unmatched(&read, &canvas).into_iter().map(|(_, n, ..)| n).collect();
     added.dedup();
-    // Its steps as the canvas has them: what differs is its settings, named.
+    // Its steps as the canvas has them: what differs is its settings, each by the word the text
+    // writes it under; or, settings alike, a step's own value, which no wiring shows.
     if added.is_empty() {
-        let (a, b) = (serde_json::to_value(&doc.server).unwrap_or_default(), serde_json::to_value(&back.server).unwrap_or_default());
-        let keys: std::collections::BTreeSet<&String> = a.as_object().into_iter().chain(b.as_object()).flat_map(|o| o.keys()).collect();
-        let differ: Vec<&str> = keys.into_iter().filter(|k| a.get(k.as_str()) != b.get(k.as_str())).map(String::as_str).collect();
+        let none = crate::builder::Settings::default();
+        let differ = doc.server.as_ref().unwrap_or(&none).differing_words(back.server.as_ref().unwrap_or(&none));
         if !differ.is_empty() {
             return format!(
                 "the text written for this canvas would read back with other settings than the flow's ({}): set them again in the flow's settings, or in its text",
                 differ.join(", ")
             );
         }
+        return "the text written for this canvas would read back as another flow than the canvas shows, though its steps, its wiring and its settings are the same: a step's own value reads back otherwise, so undo the last change to a step".into();
     }
     format!(
         "the text written for this canvas would read back with steps it doesn't have ({}), and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it",
@@ -6760,6 +6761,30 @@ mod tests {
         let said = another_flow(&l.doc, &back, &BTreeMap::new());
         assert!(said.contains("other settings than the flow's (port, taint)"), "{said}");
         assert!(!said.contains("rewire"), "{said}");
+
+        // Each setting by the word the text writes it under, never the document's field.
+        let l = compile("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080, keep: { runs: 50 }, limits: { max_requests: 9 }, allowed_origins: [\"https://a.example\"] } })\n\nroute.get(\"/\", () => \"ok\")\n").unwrap();
+        fn limit(back: &mut FlowDocument, name: &str, n: u64) {
+            back.server.as_mut().unwrap().requirements.as_mut().unwrap().extra.get_mut("limits").unwrap()[name] = n.into();
+        }
+        type Change = fn(&mut FlowDocument);
+        let rows: [(&str, Change); 5] = [
+            ("limits", |b| limit(b, "max_requests", 10)),
+            ("keep", |b| limit(b, "keep_runs", 60)),
+            ("allowed_origins", |b| b.server.as_mut().unwrap().browsers = Some("https://b.example".into())),
+            ("tags", |b| b.server.as_mut().unwrap().tags = vec!["payments".into()]),
+            ("deployment", |b| b.server.as_mut().unwrap().deployment.as_mut().unwrap().limits.get_mut("max_requests").unwrap().reason = Some("why".into())),
+        ];
+        for (word, change) in rows {
+            let mut back = l.doc.clone();
+            change(&mut back);
+            let said = another_flow(&l.doc, &back, &BTreeMap::new());
+            assert!(said.contains(&format!("than the flow's ({word})")), "{word}: {said}");
+        }
+
+        // Steps, wiring and settings alike: a step's own value is what differs, said so.
+        let said = another_flow(&l.doc, &l.doc, &BTreeMap::new());
+        assert!(said.contains("a step's own value reads back otherwise") && !said.contains("()"), "{said}");
     }
 
     /// A host's import is named for its name, never its scheme or port: `http://localhost:8080`
