@@ -937,7 +937,9 @@ impl<'s, 't> Reader<'s, 't> {
         }
     }
 
-    /// `flow("chess", { port, keep, browsers, limits, taint, never_keep, tags })`: the flow's name and deploy settings.
+    /// `flow("chess", { deployment, taint, never_keep, tags })`: the flow's name and settings; `port`,
+    /// `keep`, `browsers` and `limits` are taken beside them until the samples are rewritten into
+    /// `deployment`, never with it.
     fn kind(&mut self, c: &js::CallExpression) -> R<()> {
         let at = self.span(c.span);
         if std::mem::replace(&mut self.kind_seen, true) {
@@ -958,8 +960,19 @@ impl<'s, 't> Reader<'s, 't> {
         // The keys it taints and those it never keeps, each with its place: one in both is said there.
         let mut tainted: Vec<(String, Span)> = Vec::new();
         let mut never_kept: Vec<(String, Span)> = Vec::new();
-        for (key, value, span) in self.fields(o)? {
+        let fields = self.fields(o)?;
+        if fields.iter().any(|(k, _, _)| k == "deployment")
+            && let Some((key, _, span)) = fields.iter().find(|(k, _, _)| matches!(k.as_str(), "port" | "keep" | "limits" | "browsers"))
+        {
+            let new = if key == "browsers" { "allowed_origins" } else { key.as_str() };
+            return fail(*span, format!("{key} is said in deployment, once: deployment: {{ {new}: … }}"));
+        }
+        for (key, value, span) in fields {
             match key.as_str() {
+                "deployment" => {
+                    let d = self.deployment(value)?;
+                    self.header(HeaderKind::Deployment(Box::new(d)), span);
+                }
                 "port" => match self.unwrap(value) {
                     js::Expression::NumericLiteral(n) => self.header(HeaderKind::Port(number_text(n)), span),
                     _ => return fail(self.span(value.span()), "port is a number: port: 8080"),
@@ -1054,7 +1067,7 @@ impl<'s, 't> Reader<'s, 't> {
                         self.header(limit, span);
                     }
                 }
-                other => return fail(span, format!("a flow's settings are port, keep, browsers, limits, taint, never_keep and tags, not \"{other}\"")),
+                other => return fail(span, format!("a flow's settings are deployment, taint, never_keep and tags, not \"{other}\"")),
             }
         }
         // A key it never keeps is kept out of its records already, and more strictly: said where
@@ -1088,6 +1101,166 @@ impl<'s, 't> Reader<'s, 't> {
         };
         let Some(value) = value else { return fail(at, format!("{name} takes a whole number in its unit")) };
         Ok(HeaderKind::Limit { name: name.to_string(), value })
+    }
+
+    /// `deployment: { port, keep, limits, allowed_origins }` (deployment.rs): each value a default,
+    /// or `{ default, min, reason }`, a limit under a name that ends in its unit.
+    fn deployment(&self, value: &js::Expression) -> R<crate::deployment::Deployment> {
+        use crate::deployment::{self as dep, Deployment, Keep, Origins};
+        let js::Expression::ObjectExpression(o) = self.unwrap(value) else {
+            return fail(self.span(value.span()), "deployment is an object: deployment: { port: 8080 }");
+        };
+        let mut d = Deployment::default();
+        for (key, value, span) in self.fields(o)? {
+            match key.as_str() {
+                "port" => {
+                    let s = self.setting(value, "port", false, None)?;
+                    if s.default.is_some_and(|p| !(1..=65535).contains(&p)) {
+                        return fail(self.span(value.span()), "a port is from 1 to 65535");
+                    }
+                    d.port = Some(s);
+                }
+                "keep" => {
+                    let js::Expression::ObjectExpression(k) = self.unwrap(value) else {
+                        return fail(self.span(value.span()), "keep says how many runs and for how many days: keep: { runs: 500, days: 30 }");
+                    };
+                    let mut keep = Keep::default();
+                    for (key, value, span) in self.fields(k)? {
+                        let what = format!("keep's {key}");
+                        let slot = match key.as_str() {
+                            "runs" => &mut keep.runs,
+                            "days" => &mut keep.days,
+                            other => return fail(span, format!("keep has runs and days, not \"{other}\"")),
+                        };
+                        let s = self.setting(value, &what, true, None)?;
+                        if s.default == Some(0) || s.min == Some(0) {
+                            return fail(self.span(value.span()), format!("{what} is a whole number, 1 or more"));
+                        }
+                        *slot = Some(s);
+                    }
+                    if keep == Keep::default() {
+                        return fail(self.span(value.span()), "keep says how many runs, or for how many days: keep: { runs: 500 }");
+                    }
+                    d.keep = Some(keep);
+                }
+                "limits" => {
+                    let js::Expression::ObjectExpression(l) = self.unwrap(value) else {
+                        return fail(self.span(value.span()), "limits are an object: limits: { run_budget_seconds: 60 }");
+                    };
+                    for (name, value, span) in self.fields(l)? {
+                        let Some((limit, unit)) = dep::read_name(&name) else {
+                            return fail(span, unknown_limit(&name));
+                        };
+                        if let Some(s) = d.limits.get(limit) {
+                            return fail(span, format!("{name} is said once: it is {} too", dep::written_name(limit, s.unit.as_deref())));
+                        }
+                        let s = self.setting(value, &name, true, Some((limit, unit)))?;
+                        d.limits.insert(limit.to_string(), s);
+                    }
+                }
+                "allowed_origins" => {
+                    let list = |e: &js::Expression| -> R<Vec<String>> {
+                        match self.unwrap(e) {
+                            js::Expression::StringLiteral(s) => Ok(vec![s.value.to_string()]),
+                            js::Expression::ArrayExpression(a) => a
+                                .elements
+                                .iter()
+                                .map(|item| match item.as_expression().map(|e| self.unwrap(e)) {
+                                    Some(js::Expression::StringLiteral(s)) => Ok(s.value.to_string()),
+                                    _ => fail(self.span(item.span()), "an origin is written in quotes: \"https://app.example\""),
+                                })
+                                .collect(),
+                            _ => fail(self.span(e.span()), "allowed_origins are origins in quotes: allowed_origins: [\"https://app.example\"], or \"*\""),
+                        }
+                    };
+                    let origins = match self.unwrap(value) {
+                        js::Expression::ObjectExpression(o) => {
+                            let mut origins = Origins::default();
+                            let mut given = false;
+                            for (key, value, span) in self.fields(o)? {
+                                match key.as_str() {
+                                    "default" => (origins.default, given) = (list(value)?, true),
+                                    "reason" => origins.reason = Some(self.reason(value)?),
+                                    "min" | "max" => return fail(span, "allowed_origins takes no floor: floors are on limits and keep"),
+                                    other => return fail(span, format!("allowed_origins says default and reason, not \"{other}\"")),
+                                }
+                            }
+                            if !given {
+                                return fail(self.span(value.span()), "allowed_origins gives its origins: { default: [\"https://app.example\"], reason: \"…\" }");
+                            }
+                            origins
+                        }
+                        _ => Origins { default: list(value)?, reason: None },
+                    };
+                    d.allowed_origins = Some(origins);
+                }
+                "browsers" => return fail(span, "the web pages that may call it are allowed_origins: allowed_origins: [\"https://app.example\"]"),
+                other => return fail(span, format!("a deployment says port, keep, limits and allowed_origins, not \"{other}\"")),
+            }
+        }
+        Ok(d)
+    }
+
+    /// One value of the deployment block: a number, its default, or `{ default, min, reason }`,
+    /// `min` only where `floors`. `limit` is the server's limit and the unit it is written in: the
+    /// value is kept in the server's unit.
+    fn setting(&self, value: &js::Expression, what: &str, floors: bool, limit: Option<(&str, Option<&str>)>) -> R<crate::deployment::Setting> {
+        use crate::deployment as dep;
+        let number = |e: &js::Expression| -> R<(u64, u64)> {
+            let at = self.span(e.span());
+            let n = match self.unwrap(e) {
+                js::Expression::NumericLiteral(n) if n.value >= 0.0 && n.value.fract() == 0.0 && n.value <= 9_007_199_254_740_991.0 => n.value as u64,
+                js::Expression::StringLiteral(s) => {
+                    return fail(at, format!("{what} is a number in the unit its name says, not text: {:?} could be read more than one way", s.value.as_str()));
+                }
+                _ => return fail(at, format!("{what} is a whole number")),
+            };
+            let Some((limit, unit)) = limit else { return Ok((n, n)) };
+            match dep::to_server(limit, unit, n) {
+                Some(server) => Ok((n, server)),
+                None => fail(at, format!("{what}: {n} isn't a whole number of what the server counts it in; write it as {}", dep::written_name(limit, None))),
+            }
+        };
+        let mut s = dep::Setting { unit: limit.and_then(|(_, u)| u).map(str::to_string), ..Default::default() };
+        let js::Expression::ObjectExpression(o) = self.unwrap(value) else {
+            s.default = Some(number(value)?.1);
+            return Ok(s);
+        };
+        let (mut default, mut min) = (None, None);
+        for (key, value, span) in self.fields(o)? {
+            match key.as_str() {
+                "default" => default = Some(number(value)?),
+                "min" if floors => min = Some(number(value)?),
+                "min" => return fail(span, format!("{what} takes no floor: floors are on limits and keep")),
+                "max" => return fail(span, "a flow sets floors only, with min: max isn't taken"),
+                "reason" => s.reason = Some(self.reason(value)?),
+                other => return fail(span, format!("a value says default, min and reason, not \"{other}\"")),
+            }
+        }
+        if default.is_none() && min.is_none() {
+            let shape = if floors { "{ default: 45, min: 30, reason: \"…\" }" } else { "{ default: 8080, reason: \"…\" }" };
+            return fail(self.span(value.span()), format!("{what} gives a default{}: {shape}", if floors { " or a min" } else { "" }));
+        }
+        if let (Some((d, ds)), Some((m, ms))) = (default, min)
+            && ds < ms
+        {
+            return fail(self.span(value.span()), format!("{what}'s default, {d}, is below its min, {m}"));
+        }
+        (s.default, s.min) = (default.map(|(_, n)| n), min.map(|(_, n)| n));
+        Ok(s)
+    }
+
+    /// A value's reason: one line in quotes, shown to the person approving.
+    fn reason(&self, value: &js::Expression) -> R<String> {
+        let at = self.span(value.span());
+        let js::Expression::StringLiteral(s) = self.unwrap(value) else {
+            return fail(at, "a reason is one line in quotes: reason: \"the bank answers in up to 25 s\"");
+        };
+        let text = s.value.trim();
+        if text.is_empty() || text.contains(['\n', '\r']) || text.chars().count() > crate::deployment::REASON_MAX {
+            return fail(at, format!("a reason is one line of 1 to {} characters", crate::deployment::REASON_MAX));
+        }
+        Ok(text.to_string())
     }
 
     // ── handlers ─────────────────────────────────────────────────────────────────────────────
@@ -6475,6 +6648,22 @@ fn declares_method(m: &str) -> bool {
 /// key `"1000"` in JavaScript too.
 fn number_text(n: &js::NumericLiteral) -> String {
     holon_core::number_text(n.value)
+}
+
+/// Why a name isn't a limit the deployment block takes, and what to write instead.
+fn unknown_limit(name: &str) -> String {
+    use crate::deployment as dep;
+    if name.starts_with("keep_") {
+        return format!("{name} is said by keep: keep: {{ runs: 500, days: 30 }}");
+    }
+    if name.starts_with("module_") {
+        return format!("{name} isn't a limit a flow can set: a js() function says its fuel in its own options");
+    }
+    if dep::limits().any(|l| l == name) {
+        return format!("{name} takes its unit in its name: {}", dep::written_name(name, Some("mib")));
+    }
+    let own: Vec<String> = dep::written_names().into_iter().filter(|(_, _, u)| u.is_none()).map(|(w, _, _)| w).collect();
+    format!("{name} isn't a limit a flow can set; the limits: {} (a length of time also in _seconds or _minutes, a size in _kib, _mib or _gib)", own.join(", "))
 }
 
 /// A number as written, `2.5` or `1e3`: digits, a decimal part, an exponent.

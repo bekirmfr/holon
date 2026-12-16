@@ -281,6 +281,26 @@ Part 1:
    sweep (`e2e/sweep.e2e.ts`) sets it optional on their deployment as it deploys them (a sample's
    entry in `samples.rs` names the deployment values it is tried with), and each one's "how to try
    it" says so, or the three stop deploying.
+   *As built (the block, no sample rewritten yet):* `holon-author/src/deployment.rs` is the one
+   table: the block by the server's names and units, each limit with the unit it was written in;
+   the text's names (`written_names`) are a limit's own unit and the larger ones, so
+   `max_await_ms` isn't one (a value the server can't keep). `ts.rs` parses `deployment:` beside
+   the old keys, never with them; a floor without a default is where a first deploy starts. The
+   document keeps the block in `server.deployment`, its defaults in `port`, `requirements` and
+   `browsers` too; `routes::server_unit` writes it as the frozen `deployment` param, core's
+   `Server.deployment` reads it back as text, and the editor passes it to the wasm unit builders
+   (`unitArgs`), so its Deploy builds the text's unit. `fmt` prints the block from it. The floor
+   check is `holon/src/floors.rs` `short`, under `Grant::held` (the grant's value, the host's
+   ceiling): `deploy` refuses below one on every kind (first deploy, new version, settings,
+   restore), checked on the manifest with all it asks granted, before a proposal too;
+   `change_grant` refuses a lower below one; `grants::recheck` pauses on one (after the grant's
+   own attention, so a ceiling below a floor says the ceiling). A deploy that keeps the
+   deployment's settings (no `requirements`: the terminal's, an agent's, a restore) raises a limit
+   below the version's floor to it (`floors::raise`), which is then asked as any raise; a lowering
+   under a floor goes up to it. The preview says `raised` and `below_defaults`; showing them in
+   the browser and the terminal is the next step. Tests: deployment.rs's own, print.rs's round
+   trip in every unit and its table of refusals, `holonText.test.ts`, `tests/floors.rs` (paths by
+   values).
 6. One acknowledge rule.
 7. The browser: the panel on the deployment's values, filled from the recommendations; wasm rebuilt
    (`wasm-pack build`, then `wasm-pack test --node crates/holon-wasm`); the same-deploy class test.

@@ -1127,6 +1127,12 @@ impl Grant {
         Some(self.lowered.get(name).map_or(base, |l| base.min(*l)))
     }
 
+    /// Limit `name` as runs under this grant get it: [`Grant::limit`], then no more than the
+    /// host's ceiling, as [`Permit::new`] holds them.
+    pub(crate) fn held(&self, name: &str, policy: &Policy) -> Option<u64> {
+        self.limit(name, policy).map(|n| policy.ceilings.get(name).map_or(n, |c| n.min(*c)))
+    }
+
     /// The limits it asked for that are granted.
     fn granted_limits(&self) -> BTreeMap<String, u64> {
         self.requirements

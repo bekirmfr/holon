@@ -57,6 +57,12 @@ pub fn types() -> String {
         out.push(format!("    {name}?: {ty}"));
     }
     out.push("  }".into());
+    out.push("  /** The limits a flow's deployment block sets, each under a name that ends in its unit (`request_timeout_seconds`), a whole number in it. */".into());
+    out.push("  export interface DeploymentLimits {".into());
+    for (name, _, _) in crate::deployment::written_names() {
+        out.push(format!("    {name}?: Setting"));
+    }
+    out.push("  }".into());
     // The vocabulary's own names win over a leaf's.
     let holon = vocabulary.split("declare module \"holon\" {").nth(1).and_then(|m| m.split("\n}\n").next()).unwrap_or("");
     for (name, sig, doc) in agent::leaves() {

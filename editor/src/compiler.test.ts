@@ -521,7 +521,7 @@ describe("with a worker: a graph is written as code once per state, and its fact
     /** The i-th asker: every third wants the lines too (the Inspector), the others the text. */
     const ask = (d: Doc, i: number) => (i % 3 === 2 ? printLinesLater("hello-api", d as never, ev, { by: "inspector: the node's line" }) : printLater("hello-api", d as never, ev, { by: BY[i % BY.length] }));
     const textOf = (v: unknown) => (typeof v === "string" ? v : (v as { text: string }).text);
-    const facts = () => compiler.requestFacts(() => ({}), "8101", [[], [], []], () => ({}), { by: "graph facts" });
+    const facts = () => compiler.requestFacts(() => ({}), "8101", [[], [], [], undefined], () => ({}), { by: "graph facts" });
     return { compiler, ev, doc, changed, movedTo, ask, textOf, facts };
   }
   const posted = () => FakeWorker.asked.map((a) => a.op);

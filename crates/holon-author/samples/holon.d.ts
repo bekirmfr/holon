@@ -41,8 +41,27 @@ declare module "holon" {
    *  `*name` for the rest of the path, one segment or more (`/files/*path`). */
   export type Path = `/${string}`
 
+  /** A value of a flow's deployment block: a default, a first deploy's starting value; or the
+   *  default with a floor every deployment of the flow is held to (`min`, on a limit or `keep`)
+   *  and the author's reason, one line shown to the person approving. */
+  export type Setting = number | { default?: number; min?: number; reason?: string }
+  /** What a flow says of its deployments: each value a default (a first deploy starts from it), a
+   *  limit or `keep` with a floor too (`min`: a deployment below it is refused). */
+  export interface Deployment {
+    /** The port its server answers on, for a flow with routes. */
+    port?: number | { default: number; reason?: string }
+    /** How many runs the deployment's log keeps, and for how many days. */
+    keep?: { runs?: Setting; days?: Setting }
+    /** Its limits, each under a name that ends in its unit: `request_timeout_seconds: 45`. */
+    limits?: DeploymentLimits
+    /** The web pages whose scripts may call its routes (CORS): origins, or `"*"`. */
+    allowed_origins?: string | string[] | { default: string | string[]; reason?: string }
+  }
+
   /** A flow's settings, the deploy settings. */
   export interface Settings {
+    /** What it says of its deployments: defaults, floors and reasons. */
+    deployment?: Deployment
     /** The port its server answers on, for a flow with routes. */
     port?: number
     /** How many runs the deployment's log keeps, and for how many days. */
@@ -553,6 +572,97 @@ declare module "holon" {
     max_websockets?: number
     max_message_bytes?: number
     messages_per_second?: number
+  }
+  /** The limits a flow's deployment block sets, each under a name that ends in its unit (`request_timeout_seconds`), a whole number in it. */
+  export interface DeploymentLimits {
+    connect_timeout_ms?: Setting
+    connect_timeout_seconds?: Setting
+    connect_timeout_minutes?: Setting
+    request_timeout_ms?: Setting
+    request_timeout_seconds?: Setting
+    request_timeout_minutes?: Setting
+    claim_wait_ms?: Setting
+    claim_wait_seconds?: Setting
+    claim_wait_minutes?: Setting
+    commit_wait_ms?: Setting
+    commit_wait_seconds?: Setting
+    commit_wait_minutes?: Setting
+    run_budget_ms?: Setting
+    run_budget_seconds?: Setting
+    run_budget_minutes?: Setting
+    clock_run_budget_ms?: Setting
+    clock_run_budget_seconds?: Setting
+    clock_run_budget_minutes?: Setting
+    max_requests?: Setting
+    per_host_concurrency?: Setting
+    max_request_bytes?: Setting
+    max_request_kib?: Setting
+    max_request_mib?: Setting
+    max_request_gib?: Setting
+    max_response_bytes?: Setting
+    max_response_kib?: Setting
+    max_response_mib?: Setting
+    max_response_gib?: Setting
+    max_header_bytes?: Setting
+    max_header_kib?: Setting
+    max_header_mib?: Setting
+    max_header_gib?: Setting
+    max_redirects?: Setting
+    max_steps?: Setting
+    max_fuel?: Setting
+    max_memory_bytes?: Setting
+    max_memory_kib?: Setting
+    max_memory_mib?: Setting
+    max_memory_gib?: Setting
+    max_await_seconds?: Setting
+    max_await_minutes?: Setting
+    max_waiting_runs?: Setting
+    max_waiting_bytes?: Setting
+    max_waiting_kib?: Setting
+    max_waiting_mib?: Setting
+    max_waiting_gib?: Setting
+    max_concurrent_runs?: Setting
+    max_call_depth?: Setting
+    inline_file_bytes?: Setting
+    inline_file_kib?: Setting
+    inline_file_mib?: Setting
+    inline_file_gib?: Setting
+    max_file_read_bytes?: Setting
+    max_file_read_kib?: Setting
+    max_file_read_mib?: Setting
+    max_file_read_gib?: Setting
+    max_file_write_bytes?: Setting
+    max_file_write_kib?: Setting
+    max_file_write_mib?: Setting
+    max_file_write_gib?: Setting
+    max_files_per_run?: Setting
+    max_served_bytes?: Setting
+    max_served_kib?: Setting
+    max_served_mib?: Setting
+    max_served_gib?: Setting
+    max_db_rows?: Setting
+    max_db_read_bytes?: Setting
+    max_db_read_kib?: Setting
+    max_db_read_mib?: Setting
+    max_db_read_gib?: Setting
+    db_statement_ms?: Setting
+    db_statement_seconds?: Setting
+    db_statement_minutes?: Setting
+    max_db_statements?: Setting
+    max_pack_bytes?: Setting
+    max_pack_kib?: Setting
+    max_pack_mib?: Setting
+    max_pack_gib?: Setting
+    max_packs_per_run?: Setting
+    channel_keep?: Setting
+    channel_buffer?: Setting
+    max_subscribers?: Setting
+    max_websockets?: Setting
+    max_message_bytes?: Setting
+    max_message_kib?: Setting
+    max_message_mib?: Setting
+    max_message_gib?: Setting
+    messages_per_second?: Setting
   }
 
   /**

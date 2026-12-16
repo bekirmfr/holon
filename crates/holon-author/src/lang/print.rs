@@ -2770,11 +2770,15 @@ impl<'s> Printer<'s> {
         out
     }
 
-    /// `flow("name", { port, keep, limits, browsers, tags, taint, never_keep })`, from the document's settings.
+    /// `flow("name", { deployment, tags, taint, never_keep })`, from the document's settings; one
+    /// without a deployment block says `port`, `keep`, `limits` and `browsers` as it did.
     fn settings(&self, doc: &FlowDocument) -> Result<String, String> {
         let name = self.own.clone().unwrap_or_default();
         let mut fields = Vec::new();
-        if let Some(s) = &doc.server {
+        if let Some(d) = doc.server.as_ref().and_then(|s| s.deployment.as_ref()) {
+            fields.push(format!("deployment: {}", d.text()));
+        }
+        if let Some(s) = doc.server.as_ref().filter(|s| s.deployment.is_none()) {
             if !s.port.is_empty() {
                 if !s.port.bytes().all(|b| b.is_ascii_digit()) || !is_number(&s.port) {
                     return Err(format!("the port \"{}\" has no TypeScript form: a port is a number, port: 8080", s.port));
@@ -2801,6 +2805,8 @@ impl<'s> Printer<'s> {
                 let origins: Vec<String> = b.split(|c: char| c.is_whitespace() || c == ',').filter(|o| !o.is_empty()).map(quote).collect();
                 fields.push(format!("browsers: {}", if origins.len() == 1 { origins[0].clone() } else { format!("[{}]", origins.join(", ")) }));
             }
+        }
+        if let Some(s) = &doc.server {
             if !s.tags.is_empty() {
                 fields.push(format!("tags: [{}]", s.tags.iter().map(|t| quote(t)).collect::<Vec<_>>().join(", ")));
             }
@@ -7238,6 +7244,99 @@ export const t = action((input) => {
         }
         let back = compile(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         assert_eq!(back.doc.server.and_then(|s| s.requirements).map(|r| r.extra["limits"].clone()), doc.server.and_then(|s| s.requirements).map(|r| r.extra["limits"].clone()));
+    }
+
+    /// The deployment block (deployment.rs): written in the text, compiled and printed back, it is
+    /// the same: every limit under every name it takes (each unit), with a default, a floor and a
+    /// reason, keep's and the port's, the origins with theirs; its defaults are what a first deploy
+    /// starts from, and the block is the server unit's.
+    #[test]
+    fn the_deployment_block_round_trips_in_every_unit() {
+        use crate::deployment::{self as dep, Deployment};
+        let route = |block: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {block} }})\n\nroute.get(\"/\", () => {{\n  return \"ok\"\n}})\n");
+        let back = |block: &str| -> Deployment {
+            let l = compile(&route(block)).unwrap_or_else(|e| panic!("{e}\n{block}"));
+            let text = round_trips("f", &l.doc, &l.names);
+            let again = compile(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            assert_eq!(again.doc.server, l.doc.server, "{text}");
+            l.doc.server.unwrap().deployment.unwrap()
+        };
+        for (written, limit, unit) in dep::written_names() {
+            // A value that is a whole number of the server's unit in every unit of its kind.
+            let (d, m) = (6, 4);
+            let block = format!("{{ port: 8080, limits: {{ {written}: {{ default: {d}, min: {m}, reason: \"why {written}\" }} }} }}");
+            let got = back(&block);
+            let s = &got.limits[limit];
+            assert_eq!((s.default, s.min, s.unit.as_deref(), s.reason.as_deref()), (dep::to_server(limit, unit, d), dep::to_server(limit, unit, m), unit, Some(format!("why {written}").as_str())), "{written}");
+            assert_eq!(got.starting_limits()[limit], dep::to_server(limit, unit, d).unwrap());
+            let bare = back(&format!("{{ port: 8080, limits: {{ {written}: 6 }} }}"));
+            assert_eq!(bare.limits[limit], dep::Setting { default: dep::to_server(limit, unit, 6), unit: unit.map(str::to_string), ..Default::default() });
+        }
+        let all = back(r#"{ port: { default: 8080, reason: "the proxy sends here" }, keep: { runs: 500, days: { min: 90, reason: "disputes take three months" } }, limits: { request_timeout_seconds: { default: 45, min: 30, reason: "the bank answers in up to 25 s" }, max_request_mib: 5 }, allowed_origins: { default: ["https://app.example"], reason: "the shop's pages" } }"#);
+        assert_eq!(all.port(), Some(8080));
+        assert_eq!(all.floors().iter().map(|f| (f.limit.as_str(), f.min)).collect::<Vec<_>>(), [("keep_run_days", 90), ("request_timeout_ms", 30_000)]);
+        let l = compile(&route(r#"{ port: 8080, keep: { days: { min: 90 } }, limits: { run_budget_seconds: 60 }, allowed_origins: "*" }"#)).unwrap();
+        let settings = l.doc.server.clone().unwrap();
+        assert_eq!(settings.port, "8080");
+        assert_eq!(settings.browsers.as_deref(), Some("*"));
+        let limits = &settings.requirements.as_ref().unwrap().extra["limits"];
+        assert_eq!((limits["keep_run_days"].as_u64(), limits["run_budget_ms"].as_u64()), (Some(90), Some(60_000)), "a floor without a default starts there");
+        let unit = crate::routes::server_unit(vec![], Some(8080), settings.unit());
+        assert!(unit.params.iter().any(|p| matches!(p, holon_core::Param::Frozen { name, value } if name == "deployment" && Deployment::from_param(value).as_ref() == settings.deployment.as_ref())));
+        let text = round_trips("f", &l.doc, &l.names);
+        assert!(text.contains("run_budget_seconds: 60"), "the unit as written: {text}");
+        assert!(!text.contains("port: 8080,\n  keep"), "said inside the block, not beside it: {text}");
+        // As fmt writes it: each part on its line, limits by the server's names.
+        prints_back(
+            r#"import { flow, route } from "holon"
+
+flow("f", {
+  deployment: {
+    port: { default: 8080, reason: "the proxy sends here" },
+    keep: { runs: 500, days: { min: 90, reason: "disputes take three months" } },
+    limits: {
+      max_request_mib: 5,
+      request_timeout_seconds: { default: 45, min: 30, reason: "the bank answers in up to 25 s" },
+    },
+    allowed_origins: { default: ["https://app.example"], reason: "the shop's pages" },
+  },
+})
+
+route.get("/", () => "ok")
+"#,
+        );
+    }
+
+    /// What the deployment block refuses, each said where it is written.
+    #[test]
+    fn the_deployment_block_says_what_it_refuses() {
+        let route = |settings: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ {settings} }})\n\nroute.get(\"/\", () => \"ok\")\n");
+        for (settings, said) in [
+            (r#"port: 8080, deployment: { keep: { runs: 5 } }"#, "port is said in deployment, once"),
+            (r#"deployment: { port: 8080 }, browsers: "*""#, "browsers is said in deployment, once: deployment: { allowed_origins: … }"),
+            (r#"deployment: { port: 8080, browsers: "*" }"#, "allowed_origins"),
+            (r#"deployment: { port: { default: 8080, min: 80 } }"#, "port takes no floor"),
+            (r#"deployment: { port: 70000 }"#, "a port is from 1 to 65535"),
+            (r#"deployment: { port: 8080, allowed_origins: { default: "*", min: 1 } }"#, "allowed_origins takes no floor"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: "1m" } }"#, "not text"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: 1.5 } }"#, "a whole number"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: { default: 30, min: 60 } } }"#, "default, 30, is below its min, 60"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: { max: 60 } } }"#, "floors only"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: { reason: "why" } } }"#, "gives a default or a min"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: { default: 30, reason: "" } } }"#, "one line of 1 to 200"),
+            (r#"deployment: { port: 8080, limits: { run_budget_seconds: 60, run_budget_ms: 1000 } }"#, "run_budget_ms is said once: it is run_budget_seconds too"),
+            (r#"deployment: { port: 8080, limits: { run_budget: 60 } }"#, "run_budget isn't a limit a flow can set"),
+            (r#"deployment: { port: 8080, limits: { max_memory: 60 } }"#, "max_memory takes its unit in its name: max_memory_mib"),
+            (r#"deployment: { port: 8080, limits: { max_await_ms: 2000 } }"#, "isn't a limit a flow can set"),
+            (r#"deployment: { port: 8080, limits: { keep_runs: 60 } }"#, "is said by keep"),
+            (r#"deployment: { port: 8080, keep: { runs: 0 } }"#, "1 or more"),
+            (r#"deployment: { port: 8080, keep: { hours: 5 } }"#, "keep has runs and days"),
+            (r#"deployment: { port: 8080, ports: 5 }"#, "a deployment says port, keep, limits and allowed_origins"),
+            (r#"deployment: 8080"#, "deployment is an object"),
+        ] {
+            let e = compile(&route(settings)).map(|_| ()).expect_err(settings);
+            assert!(e.to_string().contains(said), "{settings}: {e}");
+        }
     }
 
     /// A js node (docs/L4s/js-node-L4.md): its body prints back verbatim, a `}` in a string or a

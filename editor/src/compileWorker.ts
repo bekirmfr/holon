@@ -32,7 +32,7 @@ export type WorkerAsk =
   | { op: "graph"; text: string; every: boolean }
   | { op: "print"; name: string | null; doc: string; names: Record<string, string>; bindings: Record<string, string> | null; lines?: boolean }
   | { op: "keep"; canvas: string; input: CompileInput }
-  | { op: "facts"; doc: string; port: string; args: [string[], string[], string[]] }
+  | { op: "facts"; doc: string; port: string; args: [string[], string[], string[], string | undefined] }
   | { op: "tidy"; heights: Float64Array; widths: Float64Array; wires: Int32Array }
   | { op: "format"; text: string }
   | { op: "colours"; text: string }

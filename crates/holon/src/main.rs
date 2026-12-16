@@ -89,6 +89,7 @@ mod firing;
 #[cfg(test)]
 mod fixtures;
 mod grantcmd;
+mod floors;
 mod grants;
 mod heads;
 mod history;

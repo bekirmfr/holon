@@ -793,6 +793,14 @@ impl<'a> Lowerer<'a> {
                 }
                 HeaderKind::Port(p) => s.port = p.clone(),
                 HeaderKind::Browsers(o) => s.browsers = Some(o.join(" ")).filter(|b| !b.is_empty()),
+                // Its defaults where a first deploy reads them (a floor without one starts there);
+                // the block, floors and reasons with them, in the server unit.
+                HeaderKind::Deployment(d) => {
+                    s.port = d.port().map(|p| p.to_string()).unwrap_or_default();
+                    s.browsers = d.allowed_origins.as_ref().map(|o| o.default.join(" ")).filter(|b| !b.is_empty());
+                    limits.extend(d.starting_limits().into_iter().map(|(n, v)| (n, v.into())));
+                    s.deployment = Some((**d).clone());
+                }
                 HeaderKind::Tags(t) => s.tags = t.clone(),
                 HeaderKind::Taint(k) => s.taint = k.clone(),
                 HeaderKind::NeverKeep(k) => s.never_keep = k.clone(),
@@ -6788,7 +6796,7 @@ route.get("/x", () => {
         ] {
             assert_eq!(error(&text(field)), (3, col, said.to_string()), "{field}");
         }
-        assert_eq!(error(&text(", labels: []")).2, "a flow's settings are port, keep, browsers, limits, taint, never_keep and tags, not \"labels\"");
+        assert_eq!(error(&text(", labels: []")).2, "a flow's settings are deployment, taint, never_keep and tags, not \"labels\"");
         // Keys a canvas's settings hold (the editor's deploy panel writes them) are checked the same.
         for (list, more, said) in [
             ("taint", "a b", "\"a b\" isn't a key to taint: a name of up to 128 characters, no spaces"),

@@ -52,6 +52,9 @@ export type FlowSettings = {
   /** The keys whose values it never keeps (`never_keep: ["cvc"]`), guarded by where they stand,
    *  whatever their length, none of them tainted too: part of the unit it deploys as. */
   never_keep?: string[];
+  /** Its flow line's `deployment` block as the text compiles it (deployment.rs): its defaults,
+   *  which the fields above hold too, and its floors and reasons: part of the unit it deploys as. */
+  deployment?: unknown;
 };
 
 /** A flow's `browsers` setting as the list the server takes. */

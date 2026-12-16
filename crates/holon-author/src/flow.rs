@@ -440,7 +440,7 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
         }
     }
     // The keys the flow taints, as its settings hold them: each taints it for every run.
-    let UnitSettings { tags, taint, never_keep } = settings;
+    let UnitSettings { tags, taint, never_keep, .. } = settings;
     if let Some(bad) = taint.iter().find(|k| !holon_core::is_taint_key(k)) {
         errors.push(format!("\"{bad}\" isn't a key to taint: a name of up to 128 characters, no spaces"));
     }

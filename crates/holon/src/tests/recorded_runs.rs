@@ -202,7 +202,7 @@ fn every_samples_runs_go_to_the_editor() {
         // stored order follows the children's hashes, and would move the runs with them.
         let (mut routes, mut actions, files, clocks) = {
             let table = state.deployments.lock().unwrap();
-            let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
+            let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], deployment: None, routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
             (
                 server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(),
                 server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),

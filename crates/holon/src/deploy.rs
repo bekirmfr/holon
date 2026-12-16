@@ -589,7 +589,10 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         return err(400, why);
     }
     let previous = previous_of(deployments, &body.slug);
-    let (asked, browsers, uses) = previous.asked_by(&body);
+    let (mut asked, browsers, uses) = previous.asked_by(&body);
+    // A version whose flow's floor is above what the deployment's settings give asks for the raise
+    // (floors.rs); a deploy that says its settings is held to them.
+    let raised = if body.requirements.is_none() { crate::floors::raise(&mut asked, Some(&server), policy) } else { Vec::new() };
     let whose = whose(&body);
     let caps = holon_core::deployed_capabilities(root_unit, &resolver);
     let arrivals = Arc::new(arrivals::Watch::open(deployments_path, &body.slug, &caps, holon_core::file_triggers(root_unit, &resolver)));
@@ -657,6 +660,11 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     // would take the first's decision, never asking what a review shows it asks.
     if let Some(why) = holon_core::approval::named_apart(manifest.items().iter().map(String::as_str)) {
         return err(400, why);
+    }
+    // Below a floor of its flow, on every path (floors.rs): what runs would get, all it asks
+    // granted, under this host's ceilings.
+    if let Some(why) = crate::floors::short(Some(&server), &Grant::for_manifest(&manifest, 0, "floors"), policy) {
+        return err(400, format!("this deployment is below what its flow needs: {why}{whose}"));
     }
     let seen = Arc::new(folders::Scoped::new(Arc::clone(folders), &body.slug));
     if let Some(why) = policy
@@ -739,6 +747,19 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             .filter(|(name, _)| !set_anew(name) && !approved.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
             .map(|(name, n)| (name.clone(), *n))
             .collect();
+    }
+    // Nor below a floor of the version's flow: the grant covers the floor (it was checked above),
+    // so a lowering under it goes up to it, granting nothing.
+    for f in crate::floors::of(Some(&server)) {
+        if let Some(l) = grant.lowered.get_mut(&f.limit)
+            && *l < f.min
+        {
+            grant.changes.push(crate::permissions::GrantChange { at: grant.granted_at, change: format!("lowered {} raised to {}, its flow's floor", f.limit, f.min) });
+            *l = f.min;
+        }
+    }
+    if !raised.is_empty() {
+        grant.changes.extend(raised.iter().map(|r| crate::permissions::GrantChange { at: grant.granted_at, change: r.clone() }));
     }
     let permit = Arc::new(Permit::new(unit_hash, &grant, policy).never_keeping(Some(&server)));
     if let Some(why) = durable::refuses_waits(root_unit, &resolver, &permit) {
@@ -1265,9 +1286,13 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         return Err(err(404, "no unit stored at that hash — stage or publish it first"));
     };
     let previous = previous_of(deployments, &body.slug);
-    let (asked, browsers, _) = previous.asked_by(body);
-    let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), asked.clone().of_unit(root_unit, &resolver));
     let server = read_server(root_unit, &resolver).ok();
+    let (mut asked, browsers, _) = previous.asked_by(body);
+    let raised = if body.requirements.is_none() { crate::floors::raise(&mut asked, server.as_ref(), policy) } else { Vec::new() };
+    let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), asked.clone().of_unit(root_unit, &resolver));
+    // What runs would get, all it asks granted: below a floor of its flow, or a default (floors.rs).
+    let all_granted = Grant::for_manifest(&manifest, 0, "preview");
+    let (floor, below_defaults) = (crate::floors::short(server.as_ref(), &all_granted, policy), crate::floors::below_defaults(server.as_ref(), &all_granted, policy));
     let (mut needs, withheld) = approval_needed(policy, &manifest, &previous, server.as_ref(), &body.slug, unit_hash, &resolver, proposes);
     let taint: Vec<String> = server.as_ref().map(|s| s.taint.clone()).unwrap_or_default();
     let never_keep: Vec<String> = server.as_ref().map(|s| s.never_keep.clone()).unwrap_or_default();
@@ -1355,7 +1380,11 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         "granted_now": previous.grant.as_ref().map(|g| &g.items),
         // Secrets it can run without that an agent's deploy leaves out, for a person to grant back.
         "withheld": withheld,
-        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or_else(|| policy.refuses(&manifest)).or_else(|| {
+        // Its flow's floors (floors.rs): the limits of the deployment's settings this version
+        // raises to one, for approval, and those left below a default, said.
+        "raised": raised,
+        "below_defaults": below_defaults,
+        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or_else(|| floor.map(|why| format!("below what its flow needs: {why}"))).or_else(|| policy.refuses(&manifest)).or_else(|| {
             let permit = Permit::new(unit_hash, &Grant::for_manifest(&manifest, 0, "preview"), policy);
             durable::refuses_waits(root_unit, &resolver, &permit)
         }).or_else(|| folders::Scoped::new(Arc::clone(folders), &body.slug).refuses(&manifest))

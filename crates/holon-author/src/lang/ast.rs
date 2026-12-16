@@ -65,6 +65,9 @@ pub enum HeaderKind {
     Limit { name: String, value: u64 },
     /// `browsers: ["https://app.example"]`: the origins whose pages may call the flow.
     Browsers(Vec<String>),
+    /// `deployment: { port, keep, limits, allowed_origins }`: what the flow says of its
+    /// deployments, each value a default with an optional floor and reason (deployment.rs).
+    Deployment(Box<crate::deployment::Deployment>),
     /// `taint: ["x-api-key", "number"]`: the keys whose values the host never keeps of any of the
     /// flow's runs, wherever a run has them (a request, a message, a call, an answer).
     Taint(Vec<String>),

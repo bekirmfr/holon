@@ -86,7 +86,7 @@ unit.
 | Its syntax | TypeScript's: a flow is a valid TypeScript module, read by a TypeScript parser (oxc's). The meanings that differ from JavaScript's are Holon's; where a JavaScript reader would be misled, the compiler refuses and says what to write instead | §1, §2, §6 |
 | What it is not | General-purpose. No loops, recursion, classes, generics, imports of code, or standard library growth | §2 |
 | The outside world | Imported by name: `import key from "secret:NAME"`, `import state from "state"`, `"collection:NAME"`, `"folder:NAME"`, `"database:NAME"`, `"channel:NAME"`, `"mail:NAME"`, `"feed:NAME"`, `"queue:NAME"`, `"host:HOST"`, `{ now } from "holon:clock"`, `{ random } from "holon:random"`, `{ charge } from "flow:SLUG"`; what started a run is its handler's parameter | §5.1, §5.4 |
-| Settings | `flow("name", { port, keep, limits, browsers, taint, never_keep, tags })`, once, after the imports | §5.1 |
+| Settings | `flow("name", { deployment, taint, never_keep, tags })`, once, after the imports | §5.1 |
 | Writes | Assignment: `state.key = v`, `notes[key] = v`, `delete notes[key]`, `reports[name] = text`. Method forms (`notes.put(k, v)`) when the write is a value to name | §5.4, §5.10 |
 | Bindings | `const name = expr`; a `let` given a new value is a new name; destructuring is a `field` per name | §5.2 |
 | Calls | `leaf(inputs…, { named… })`: positional arguments are inputs; a last record whose keys the unit takes names inputs and params. A method of a text or list is the leaf that does it | §5.3 |
@@ -1749,7 +1749,7 @@ import { now } from "holon:clock"
 import { random } from "holon:random"
 import { ACTION, … } from "flow:SLUG"
 
-flow("NAME", { port, keep, limits, browsers, taint, never_keep, tags })
+flow("NAME", { deployment: { port, keep, limits, allowed_origins }, taint, never_keep, tags })
 
 const NAME = LITERAL
 function NAME(input, input: type, …) { statements; return outputs }
@@ -1802,17 +1802,62 @@ import is an unknown name, and the mistake says so. For now, a collection, folde
 channel is imported under its own name, and only a secret is optional.
 
 **Settings.** `flow(NAME, { … })` comes once, after the imports, its arguments literals. Its name is
-what the flow deploys as; its options are the deploy settings (`Settings`):
+what the flow deploys as; its options are its settings (`Settings`):
 
 | Option | Meaning |
 |---|---|
-| `port: 8102` | A flow with routes: the port its server answers on |
-| `keep: { runs: 500, days: 30 }` | How many runs the deployment's log keeps, and for how many days, the limits `keep_runs` and `keep_run_days`; either alone works |
-| `limits: { run_budget_ms: "1m", request_timeout_ms: "50s" }` | Any other limit of the deploy settings, by its name there (`docs/manual/reference/permissions.md`): a `_ms` or `_seconds` limit takes a duration as text or a whole number in its unit, the others a whole number. Below the host's default asks nobody; above it asks for approval, `Limit(run_budget_ms=60000)`, up to the host's ceiling. A `js()` function's fuel and memory are its own options, not a limit |
-| `browsers: ["https://app.example"]` | The web origins allowed to call the flow from a browser (CORS), or `"*"`; one may be written alone, `browsers: "*"` |
+| `deployment: { … }` | What the flow says of its deployments, below: each value a default, a limit's or `keep`'s with a floor too, and a reason |
+| `port`, `keep`, `limits`, `browsers` | As `deployment`'s `port`, `keep`, `limits` and `allowed_origins`, defaults only, a duration as text (`run_budget_ms: "1m"`) too; taken until the samples are written with `deployment`, never beside it (`port is said in deployment, once`) |
 | `taint: ["x-api-key", "number"]` | Keys whose values the host keeps out of what it records of the flow's runs (a value shorter than a secret may be, which can't be told from ordinary text, and a true or false, are kept), each once, as written. They are a frozen `taint` param of its server unit, written only when there is one, so a version that drops a key is a different unit; a flow without handlers has no server and so none. The editor's deploy settings list them, beside the four every flow taints; a person's review of a version that drops one says so, and an agent's waits for a person, `Untaint("number")` |
 | `never_keep: ["cvc", "pin"]` | Keys whose values the host never keeps, guarded by where they stand, under their key, whatever their length; each once, as written, and none of them in `taint` too (`"cvc" is never kept, so it needn't be tainted too`, said where it is tainted). A tainted value is found once and then removed by its text wherever the run has it, which a short one can't be: a CVC `737` is also in an amount `1737`, so a tainted value under 6 characters is left as it is. A key never kept is replaced where it stands, at any length, by `‹never_keep:cvc›`: a record's field at any depth, a header's `[name, value]` pair, a JSON text's field at any depth (a body, a call's answer, a text the flow built, spliced over the value's own bytes, the rest of the text as it was), a query's or a form's `name=value`, either inside a JSON text's string too (a host's echo of the request); a value of 6 characters or more is removed by its text everywhere too, as a tainted one is. Nothing else is touched: the amount `1737` stays. A write or a send that holds the key in one of those places is refused, as a write of a secret is: state, a collection, a file, a database, a channel, a mail, a queue, a line of the flow's log, another flow's action; a request to a host is sent (sending the CVC to the payment processor is the point), and its record is redacted as the rest. In this stage, a flow with `never_keep` can't wait (`await event`, `await approval`: a waiting run is stored whole until it goes on, the value with it), said where it waits; and a value read out of its key into a plain value (`const c = req.json.cvc`) is followed no further, so `state.c = c` or `console.log(c)` keeps it. The value is in the server's memory while the run goes on. A frozen `never_keep` param of its server unit, written only when there is one; the editor's deploy settings list them under "never keeps", `holon check` says `it never keeps: cvc`, and an agent's version that drops one (or moves it back to `taint`) waits for a person, `KeepAgain("cvc")`; one that moves a key from `taint` here asks nothing |
 | `tags: ["payments"]` | The flow's tags, each lowercase letters, digits and `-`, 1 to 40 of them; kept sorted, once each. They are a frozen `tags` param of its server unit, written only when there is one, so an untagged flow's hash is as it was, and a version that adds a tag is a different unit. Each is an item of its manifest, `Tag("payments")`, which a person approves and the policy never grants: a binding on the tag (`holon bind editor --to bob --tag payments`) covers every flow deployed with it, while it is |
+
+**The deployment block.** A flow is a class and each deployment of it an instance: the values a
+deployment runs with (its port, its limits, how long it keeps runs, the pages that may call it) are
+the deployment's, set by whoever deploys it and changed in its settings (`holon settings`, the
+editor's Settings). The flow says what they start from, what it can't run below, and why:
+
+```ts
+flow("bank-sync", {
+  deployment: {
+    port: 8080,
+    keep: { runs: 500, days: { min: 90, reason: "invoices are disputed for three months" } },
+    limits: {
+      max_request_mib: 5,
+      request_timeout_seconds: { default: 45, min: 30, reason: "the bank answers in up to 25 s" },
+    },
+    allowed_origins: ["https://app.example"],
+  },
+  taint: ["x-api-key"],
+})
+```
+
+| Key | Meaning |
+|---|---|
+| `port` | A flow with routes: the port a first deploy answers on, 1 to 65535 |
+| `keep: { runs, days }` | How many runs the deployment's log keeps, and for how many days (the limits `keep_runs` and `keep_run_days`), each 1 or more; either alone works |
+| `limits: { … }` | Any other limit (`docs/manual/reference/permissions.md`), under a name that ends in its unit, a whole number in it: lengths of time in `_ms`, `_seconds` or `_minutes`, sizes in `_bytes`, `_kib`, `_mib` or `_gib`, a count as the host names it (`max_requests`). A limit takes the host's unit and the larger ones (`max_await_seconds` or `max_await_minutes`, never `_ms`); `max_memory` takes one (`max_memory_mib`). Text such as `"1m"` is refused (a minute or a month?); `_` groups digits (`1_000_000`). One limit written twice, in two units, is a mistake. Above the host's default asks for approval, `Limit(request_timeout_ms=45000)`, up to its ceiling. A `js()` function's fuel and memory are its own options |
+| `allowed_origins` | The web pages whose scripts may call its routes (CORS): origins, or `"*"`; one may be written alone |
+
+Each value is a **default**, bare (`max_request_mib: 5`) or `{ default, min, reason }`, each part
+optional but one of the first two:
+
+- **`default`** is what a first deploy starts from, shown with its reason to the person approving
+  it, who keeps or changes it. A later version never changes a deployment's value: a changed
+  default shows in its review.
+- **`min`**, on a limit or `keep` only, is a **floor**: a deployment below it is refused, on every
+  path (a first deploy, a new version, a settings change, a limit lowered, a restore), and a host
+  whose ceiling falls below it refuses the deploy, or pauses the deployment when its policy is
+  reloaded so. A value below the default goes ahead, said. A floor grants nothing: a raise up to it
+  is approved by a person as any raise is. A floor without a default is where a first deploy
+  starts. A default below its floor is a mistake; `max` isn't taken (floors only).
+- **`reason`** is one line of 1 to 200 characters, the author's, shown quoted beside the value.
+
+The block is kept as written, in the host's names and units with the unit each limit was written
+in, as a frozen `deployment` param of its server unit, written only when there is one: so a
+version that changes a floor or a reason is another unit, and `holon fmt` gives back the unit the
+author chose. Its defaults are the document's `port`, `requirements` and `browsers` too, which a
+first deploy reads.
 
 **Handlers start runs.** A flow has one or more, each a call at the top level whose function is
 the handler and whose options come last; each is everything tied to its trigger (§5.11), and a

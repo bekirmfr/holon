@@ -289,6 +289,10 @@ pub struct Server {
     /// Its flow's tags (its `tags` param, joined by spaces), sorted, once each ([`is_tag`]): a
     /// binding on one covers the flow while it is deployed with it.
     pub tags: Vec<String>,
+    /// Its flow line's `deployment` block (its `deployment` param), as the author's crate writes
+    /// it (JSON: defaults, floors and reasons, by the host's limit names), when it has one: the
+    /// host refuses a deployment below a floor.
+    pub deployment: Option<String>,
     pub routes: Vec<Route>,
     pub clocks: Vec<Clock>,
     pub files: Vec<FileHandler>,
@@ -621,7 +625,8 @@ pub fn read_server(unit: &Unit, resolver: &impl Resolver) -> Result<Server, Decl
     if let Some((_, bad)) = tags.iter().enumerate().find(|&(i, t)| !is_tag(t) || (i > 0 && tags[i - 1] >= *t)) {
         return Err(DeclError::BadTag(bad.clone()));
     }
-    Ok(Server { port, taint, never_keep, tags, routes, clocks, files, mails, feeds, queues, websockets, actions })
+    let deployment = frozen(unit, "deployment").map(str::to_string);
+    Ok(Server { port, taint, never_keep, tags, deployment, routes, clocks, files, mails, feeds, queues, websockets, actions })
 }
 
 /// Why a unit is not a well-formed endpoint.

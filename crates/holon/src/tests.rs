@@ -36,6 +36,8 @@ mod meanwhile;
 mod slug_meanwhile;
 /// What a value computed from a secret only steers is kept; what uses it as a value isn't (S2 2i).
 mod steering;
+/// A flow's floors hold on every path (docs/L4s/one-deploy-plan.md).
+mod floors;
 /// A deployment keeps its settings when a deploy doesn't say them (docs/L4s/one-deploy-plan.md).
 mod kept_settings;
 /// What a flow needs for the hosts it calls (plain HTTP, private addresses), from its code (docs/L4s/one-deploy-plan.md).
@@ -2682,7 +2684,7 @@ fn a_run_of_every_kind_finds_the_handler_it_ran_by_its_kind_and_label() {
         let unit = stage_text(&state, sample.text);
         let resolver = closure(&state.store, unit).unwrap();
         let Ok(server) = read_server(resolver.resolve(&unit).unwrap(), &resolver) else { continue };
-        let Server { port: _, taint: _, never_keep: _, tags: _, routes, clocks, files, mails, feeds, queues, websockets, actions } = &server;
+        let Server { port: _, taint: _, never_keep: _, tags: _, deployment: _, routes, clocks, files, mails, feeds, queues, websockets, actions } = &server;
         let label = |l: &String| l.clone();
         let handlers: Vec<(&str, String, Hash, bool)> = [
             routes.iter().map(|r| ("request", format!("{} {}", r.method, r.path), r.endpoint, true)).collect::<Vec<_>>(),
@@ -21855,7 +21857,7 @@ fn the_server_records_what_its_golden_record_holds() {
         deployed.push(slug.clone());
         let (routes, actions) = {
             let table = state.deployments.lock().unwrap();
-            let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
+            let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], deployment: None, routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
             (server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(), server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>())
         };
         // Sent in a fixed order, by method and path, then by name: the unit stores its routes in

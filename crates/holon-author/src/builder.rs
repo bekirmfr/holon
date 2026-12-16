@@ -54,6 +54,11 @@ pub struct Settings {
     /// hand on, as written, once each, none of them tainted too: part of its server unit too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never_keep: Vec<String>,
+    /// The flow line's `deployment` block, when it is written so: its defaults are in `port`,
+    /// `requirements` and `browsers` too; its floors and reasons only here. Part of its server
+    /// unit (`routes::server_unit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<crate::deployment::Deployment>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -61,7 +66,7 @@ pub struct Settings {
 impl Settings {
     /// What its server unit holds of them.
     pub fn unit(&self) -> UnitSettings<'_> {
-        UnitSettings { tags: &self.tags, taint: &self.taint, never_keep: &self.never_keep }
+        UnitSettings { tags: &self.tags, taint: &self.taint, never_keep: &self.never_keep, deployment: self.deployment.as_ref() }
     }
 }
 
@@ -72,6 +77,7 @@ pub struct UnitSettings<'a> {
     pub tags: &'a [String],
     pub taint: &'a [String],
     pub never_keep: &'a [String],
+    pub deployment: Option<&'a crate::deployment::Deployment>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

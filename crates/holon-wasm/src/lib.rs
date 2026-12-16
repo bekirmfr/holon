@@ -884,24 +884,30 @@ impl Evaluator {
     /// The server a flow declares, `{endpoints, errors, serverHash, trace}`, its units stored here
     /// (holon-author's `derive_server`). `port`, `tags`, `taint` and `never_keep` are as the flow's
     /// settings hold them.
-    pub fn derive_server(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>) -> Result<JsValue, JsError> {
+    // The flow's settings as the editor holds them, each an argument the JS side passes by place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn derive_server(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>, deployment: Option<String>) -> Result<JsValue, JsError> {
         let (nodes, wires) = canvas(nodes, edges)?;
-        to_js(&flow::derive_server(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep }))
+        to_js(&flow::derive_server(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep, deployment: deployment_block(deployment)?.as_ref() }))
     }
 
     /// What each canvas node does with a secret, by node id: a line for each sink a secret reaches
     /// there (holon-author's `secret_marks`), for the canvas to mark it. `{}` for a canvas that
     /// doesn't derive.
-    pub fn secret_marks(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>) -> Result<JsValue, JsError> {
+    // The flow's settings as the editor holds them, each an argument the JS side passes by place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn secret_marks(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>, deployment: Option<String>) -> Result<JsValue, JsError> {
         let (nodes, wires) = canvas(nodes, edges)?;
-        to_js(&flow::secret_marks(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep }))
+        to_js(&flow::secret_marks(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep, deployment: deployment_block(deployment)?.as_ref() }))
     }
 
     /// The unit a flow deploys as, stored here: its server when it has routes, else the whole flow
     /// as one composite. Throws why it can't be.
-    pub fn flow_unit(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>) -> Result<String, JsError> {
+    // The flow's settings as the editor holds them, each an argument the JS side passes by place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn flow_unit(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>, deployment: Option<String>) -> Result<String, JsError> {
         let (nodes, wires) = canvas(nodes, edges)?;
-        flow::flow_unit(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep }).map(|h| to_hex(&h)).map_err(|e| JsError::new(&e))
+        flow::flow_unit(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep, deployment: deployment_block(deployment)?.as_ref() }).map(|h| to_hex(&h)).map_err(|e| JsError::new(&e))
     }
 
     /// Parse a hex hash and resolve it against this Evaluator's own resolver — the identical
@@ -2626,6 +2632,12 @@ mod wasm_tests {
         assert!(compatible(s("Number"), s("Any")).unwrap());
         assert!(!compatible(s("Number"), s("Text")).unwrap());
     }
+}
+
+/// A flow's `deployment` block as its settings hold it, in JSON (`settings.deployment`), when it
+/// has one: part of its server unit.
+fn deployment_block(text: Option<String>) -> Result<Option<holon_author::deployment::Deployment>, JsError> {
+    text.map(|t| holon_author::deployment::Deployment::from_param(&t).ok_or_else(|| JsError::new("the flow's deployment block isn't one"))).transpose()
 }
 
 #[cfg(test)]

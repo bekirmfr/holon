@@ -36,8 +36,27 @@ declare module "holon" {
    *  `*name` for the rest of the path, one segment or more (`/files/*path`). */
   export type Path = `/${string}`
 
+  /** A value of a flow's deployment block: a default, a first deploy's starting value; or the
+   *  default with a floor every deployment of the flow is held to (`min`, on a limit or `keep`)
+   *  and the author's reason, one line shown to the person approving. */
+  export type Setting = number | { default?: number; min?: number; reason?: string }
+  /** What a flow says of its deployments: each value a default (a first deploy starts from it), a
+   *  limit or `keep` with a floor too (`min`: a deployment below it is refused). */
+  export interface Deployment {
+    /** The port its server answers on, for a flow with routes. */
+    port?: number | { default: number; reason?: string }
+    /** How many runs the deployment's log keeps, and for how many days. */
+    keep?: { runs?: Setting; days?: Setting }
+    /** Its limits, each under a name that ends in its unit: `request_timeout_seconds: 45`. */
+    limits?: DeploymentLimits
+    /** The web pages whose scripts may call its routes (CORS): origins, or `"*"`. */
+    allowed_origins?: string | string[] | { default: string | string[]; reason?: string }
+  }
+
   /** A flow's settings, the deploy settings. */
   export interface Settings {
+    /** What it says of its deployments: defaults, floors and reasons. */
+    deployment?: Deployment
     /** The port its server answers on, for a flow with routes. */
     port?: number
     /** How many runs the deployment's log keeps, and for how many days. */

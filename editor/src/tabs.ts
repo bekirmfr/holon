@@ -115,7 +115,7 @@ export const savedKeyOf = (ns: PrimitiveNodeType[], es: Edge[], settings: FlowSe
 export const sourceToSave = (t: TextState, key: string): string | null => (t.typed && t.key === key && t.value !== null && t.value === t.synced ? t.value : null);
 
 /** A document's settings, as its text says them, with the defaults for what it doesn't: the
- *  flow's own (port, tags, taint, never_keep) and what a first deploy starts from (limits, what it
+ *  flow's own (port, tags, taint, never_keep, its deployment block) and what a first deploy starts from (limits, what it
  *  can run without, the pages it answers). What only a deployment says (agents, its log lines,
  *  exceptions) isn't the flow's, and isn't read from it. */
 export function settingsOf(server: FlowDocument["server"]): FlowSettings {
@@ -129,6 +129,7 @@ export function settingsOf(server: FlowDocument["server"]): FlowSettings {
     ...(server?.tags?.length ? { tags: server.tags } : {}),
     ...(server?.taint?.length ? { taint: server.taint } : {}),
     ...(server?.never_keep?.length ? { never_keep: server.never_keep } : {}),
+    ...(server?.deployment !== undefined ? { deployment: server.deployment } : {}),
   };
 }
 

@@ -945,6 +945,9 @@ pub fn server_unit(handlers: Vec<Hash>, port: Option<u16>, settings: UnitSetting
     if !settings.never_keep.is_empty() {
         params.push(frozen("never_keep", &settings.never_keep.join(" ")));
     }
+    if let Some(d) = settings.deployment {
+        params.push(frozen("deployment", &d.param()));
+    }
     if !settings.tags.is_empty() {
         params.push(frozen("tags", &settings.tags.join(" ")));
     }
