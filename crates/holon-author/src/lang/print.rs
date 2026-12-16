@@ -3289,9 +3289,9 @@ fn host_names(host: &str) -> (String, String) {
     if name.split('.').all(|l| l.bytes().all(|b| b.is_ascii_digit())) {
         return ("host".into(), "host".into());
     }
-    let labels: Vec<&str> = host.split('.').collect();
+    let labels: Vec<&str> = name.split('.').collect();
     let meaningful: Vec<&str> = labels.iter().take(labels.len().saturating_sub(1).max(1)).copied().filter(|l| !matches!(*l, "api" | "www")).collect();
-    let base = identifier(meaningful.first().copied().unwrap_or(host));
+    let base = identifier(meaningful.first().copied().unwrap_or(name));
     (base, identifier(labels.last().copied().unwrap_or("host")))
 }
 
@@ -6769,6 +6769,17 @@ mod tests {
     use crate::flow::flow_unit;
     use crate::lang::compile;
     use crate::{samples, to_hex};
+
+    /// A host's import is named for its name, never its scheme or port: `http://localhost:8080`
+    /// is `localhost`, as `meter.local:8080` is `meter`; an address is `host`.
+    #[test]
+    fn a_hosts_import_is_named_without_its_port() {
+        assert_eq!(host_names("http://localhost:8080"), ("localhost".into(), "localhost".into()));
+        assert_eq!(host_names("localhost"), ("localhost".into(), "localhost".into()));
+        assert_eq!(host_names("meter.local:8080"), ("meter".into(), "local".into()));
+        assert_eq!(host_names("http://api.example.com:8443"), ("example".into(), "com".into()));
+        assert_eq!(host_names("http://192.168.1.20:8080"), ("host".into(), "host".into()));
+    }
 
     fn hash_of(doc: &FlowDocument) -> String {
         let mut store = MapResolver::new();
