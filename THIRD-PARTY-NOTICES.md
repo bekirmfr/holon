@@ -496,7 +496,7 @@ Written by `.github/third-party-notices.mjs` from the lockfiles: run it again wh
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | the holon program and the editor's core | [13](#text-13), [281](#text-281) |
 | self-replace | 1.5.0 | Apache-2.0 | the holon program and the editor's core | [13](#text-13) |
 | semver | 1.0.28 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
-| semver | 7.8.5 | ISC | the VS Code extension | [282](#text-282) |
+| semver | 7.8.6 | ISC | the VS Code extension | [282](#text-282) |
 | seq-macro | 0.3.6 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
 | serde | 1.0.228 | MIT OR Apache-2.0 | the holon program and the editor's core | [22](#text-22), [11](#text-11) |
 | serde | 1.0.229 | MIT OR Apache-2.0 | the JavaScript engine module | [22](#text-22), [11](#text-11) |
@@ -18043,7 +18043,7 @@ Public License instead of this License.
 <a id="text-282"></a>
 ### 282
 
-Shipped by: semver 7.8.5
+Shipped by: semver 7.8.6
 
 ````text
 The ISC License
