@@ -220,7 +220,7 @@ fn the_printer_ends_on_every_rewired_canvas() {
                 Err(e) if what == "nothing" => as_written.push(format!("{name}: {e}")),
                 Err(e) => {
                     refused += 1;
-                    if e.contains(print::READS_AS_ANOTHER_FLOW) {
+                    if print::reads_as_another_flow(&e) {
                         read_back.push(format!("{name}, {what}"));
                     }
                 }

@@ -2069,10 +2069,21 @@ pub(crate) fn unit_of(doc: &FlowDocument, known: &Names) -> Result<String, Strin
     crate::flow::flow_unit(&doc.nodes, &doc.edges, &mut store, port, doc.unit_settings()).map(|h| crate::to_hex(&h))
 }
 
-/// What every refusal of [`same_flow`] says, whatever it names (a rewire, a step's own value, the
-/// settings, a flow that doesn't build): a test that counts those refusals looks for this, not
-/// for the rest of their words.
+/// How the refusals of [`same_flow`] open, whatever they name: the older members (a rewire, steps
+/// it doesn't have, a flow that doesn't build) by [`READS_AS_ANOTHER_FLOW`], the ones the owner
+/// worded short (the settings, a step's own value) by [`CANT_BE_WRITTEN`]. Each member is built
+/// from one of the two, never from copied words, and [`reads_as_another_flow`] knows the family
+/// by them alone: a test that counts these refusals asks it, not their words.
 pub const READS_AS_ANOTHER_FLOW: &str = "the text written for this canvas";
+
+/// The opening of the refusals the owner worded short (see [`READS_AS_ANOTHER_FLOW`]).
+pub const CANT_BE_WRITTEN: &str = "This change can't be written as code";
+
+/// Whether `refused` is one of [`same_flow`]'s: the canvas would be written as code that reads
+/// back as another flow.
+pub fn reads_as_another_flow(refused: &str) -> bool {
+    [READS_AS_ANOTHER_FLOW, CANT_BE_WRITTEN].iter().any(|opening| refused.contains(opening))
+}
 
 /// `back`, the text written for `doc` read again, the same flow unit as `doc`; else refused, naming
 /// the step the text wires otherwise (its line in the text, from `lines`) and what to rewire. A
@@ -2150,11 +2161,11 @@ fn another_flow(doc: &FlowDocument, back: &FlowDocument, lines: &BTreeMap<String
         let differ = doc.server.as_ref().unwrap_or(&none).differing_words(back.server.as_ref().unwrap_or(&none));
         if !differ.is_empty() {
             return format!(
-                "{READS_AS_ANOTHER_FLOW} would read back with other settings than the flow's ({}): set them again in the flow's settings, or in its text",
+                "{CANT_BE_WRITTEN}: the code would come out with other settings than the flow has ({}). Set them again in Settings, or in the code.",
                 differ.join(", ")
             );
         }
-        return format!("{READS_AS_ANOTHER_FLOW} would read back as another flow than the canvas shows, though its steps, its wiring and its settings are the same: a step's own value reads back otherwise, so undo the last change to a step");
+        return format!("{CANT_BE_WRITTEN}: one step's value would come out different. Undo your last change to a step.");
     }
     format!(
         "{READS_AS_ANOTHER_FLOW} would read back with steps it doesn't have ({}), and run another flow than the canvas shows: no line of text says this wiring, so undo the last rewire, or wire the step you moved onto the step written above it",
@@ -6766,7 +6777,8 @@ mod tests {
         s.port = "8081".into();
         s.taint = vec![];
         let said = another_flow(&l.doc, &back, &BTreeMap::new());
-        assert!(said.contains("other settings than the flow's (port, taint)"), "{said}");
+        assert_eq!(said, "This change can't be written as code: the code would come out with other settings than the flow has (port, taint). Set them again in Settings, or in the code.");
+        assert!(reads_as_another_flow(&said), "one of the family: {said}");
         assert!(!said.contains("rewire"), "{said}");
 
         // Each setting by the word the text writes it under, never the document's field.
@@ -6786,12 +6798,13 @@ mod tests {
             let mut back = l.doc.clone();
             change(&mut back);
             let said = another_flow(&l.doc, &back, &BTreeMap::new());
-            assert!(said.contains(&format!("than the flow's ({word})")), "{word}: {said}");
+            assert!(said.contains(&format!("than the flow has ({word})")) && reads_as_another_flow(&said), "{word}: {said}");
         }
 
         // Steps, wiring and settings alike: a step's own value is what differs, said so.
         let said = another_flow(&l.doc, &l.doc, &BTreeMap::new());
-        assert!(said.contains("a step's own value reads back otherwise") && !said.contains("()"), "{said}");
+        assert_eq!(said, "This change can't be written as code: one step's value would come out different. Undo your last change to a step.");
+        assert!(reads_as_another_flow(&said), "one of the family: {said}");
     }
 
     /// A canvas's port is written only as the number it is, 1 to 65535: one that would print as
