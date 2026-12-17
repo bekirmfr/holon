@@ -11,6 +11,8 @@
 //!
 //! If it fails: a deployment moves when its text's default changes, answers on a port another
 //! deployment holds, or loses its port to a version, and its callers find nothing where it was.
+//!
+//! **Marks:** docs/manual/guides/deploying.md#Deploy settings; docs/manual/reference/cli.md#`holon settings`
 
 use super::*;
 use crate::mcp::{Api, Body};
@@ -74,7 +76,7 @@ fn a_deployments_port_is_its_own_on_every_way_it_takes_or_keeps_one() {
     let people = with_people(&mut state);
     let state = &state;
     let (ada, claude) = (Signed { state, token: &people.ada }, Signed { state, token: &people.claude });
-    let (p, q, r, s) = (free_port(), free_port(), free_port(), free_port());
+    let (p, q, r, s, t) = (free_port(), free_port(), free_port(), free_port(), free_port());
 
     // A first deploy takes its flow's default, and answers on it.
     assert_eq!(deployed(&ada, &text("a", p, true)).0, 200);
@@ -166,15 +168,21 @@ fn a_deployments_port_is_its_own_on_every_way_it_takes_or_keeps_one() {
     assert!(answers(p, true) && !answers(r, false));
 
     // Two deployments on one port, as only a deployments file written so has them: a start
-    // answers on it for the first, and says why the other doesn't.
+    // answers on it for the first, and says why the other doesn't. And one with routes and no
+    // port, as a file from before a deployment kept its port has it: a start says why it answers
+    // nothing, and what to do.
+    assert_eq!(deployed(&ada, &text("e", t, true)).0, 200);
     {
         let mut table = state.deployments.lock().unwrap();
         let c = table.get_mut("c").unwrap();
         c.port = Some(p);
         c.server.as_mut().unwrap().port = Some(p);
+        let e = table.get_mut("e").unwrap();
+        e.port = None;
+        e.server.as_mut().unwrap().port = None;
     }
     persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
-    for slug in ["a", "c"] {
+    for slug in ["a", "c", "e"] {
         assert_eq!(sent(&ada, "POST", &format!("/deployments/{slug}/stop"), Value::Null).0, 200);
     }
     sync_listeners(state);
@@ -184,7 +192,7 @@ fn a_deployments_port_is_its_own_on_every_way_it_takes_or_keeps_one() {
     started.store = state.store.clone();
     started.listeners = Some(Mutex::new(BTreeMap::new()));
     *started.deployments.lock().unwrap() = load_settled(&started.deployments_path, &started.store, &started.policy()).unwrap();
-    for slug in ["a", "c"] {
+    for slug in ["a", "c", "e"] {
         started.deployments.lock().unwrap().get_mut(slug).unwrap().life.status = crate::lifecycle::Status::Running;
     }
     sync_listeners(&started);
@@ -192,8 +200,10 @@ fn a_deployments_port_is_its_own_on_every_way_it_takes_or_keeps_one() {
     assert!(answers(p, true), "the first answers on it");
     let table = started.deployments.lock().unwrap();
     assert_eq!((table["a"].listen_error.clone(), table["c"].listen_error.clone()), (None, Some(crate::deploy::port_taken(p, "a"))), "the other says why it doesn't");
+    assert_eq!((table["e"].port, table["e"].listen_error.clone()), (None, Some(crate::deploy::no_port_kept("e"))), "one from before says why it answers nothing");
     drop(table);
-    for slug in ["a", "c"] {
+    assert!(!answers(t, false), "it answers nothing");
+    for slug in ["a", "c", "e"] {
         started.deployments.lock().unwrap().get_mut(slug).unwrap().life.status = crate::lifecycle::Status::Stopped;
     }
     sync_listeners(&started);

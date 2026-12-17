@@ -446,7 +446,13 @@ pub(crate) fn sync_listeners(state: &AppState) {
         let mut holding: Vec<(&str, Option<u16>)> = table.iter().filter(|(_, d)| d.held.is_some()).map(|(s, d)| (s.as_str(), d.port)).collect();
         let mut wanted = BTreeMap::new();
         for (slug, d) in table.iter().filter(|(_, d)| d.life.status != Status::Stopped) {
-            let Some(port) = d.server.as_ref().and_then(|s| s.port) else { continue };
+            let Some(port) = d.server.as_ref().and_then(|s| s.port) else {
+                // Routes and no port: a record from before a deployment kept its port.
+                if d.server.as_ref().is_some_and(|s| !s.routes.is_empty() || !s.websockets.is_empty()) {
+                    failed.insert(slug.clone(), crate::deploy::no_port_kept(slug));
+                }
+                continue;
+            };
             if let Some(other) = crate::deploy::port_holder(holding.iter().copied(), slug, Some(port)) {
                 failed.insert(slug.clone(), crate::deploy::port_taken(port, other));
                 continue;

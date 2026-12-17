@@ -1815,10 +1815,9 @@ what the flow deploys as; its options are its settings (`Settings`):
 | `tags: ["payments"]` | The flow's tags, each lowercase letters, digits and `-`, 1 to 40 of them; kept sorted, once each. They are a frozen `tags` param of its server unit, written only when there is one, so an untagged flow's hash is as it was, and a version that adds a tag is a different unit. Each is an item of its manifest, `Tag("payments")`, which a person approves and the policy never grants: a binding on the tag (`holon bind editor --to bob --tag payments`) covers every flow deployed with it, while it is |
 
 **The deployment block.** A flow is a class and each deployment of it an instance: the values a
-deployment runs with (its limits, how long it keeps runs, the pages that may call it) are the
-deployment's, set by whoever deploys it and changed in its settings (`holon settings`, the
-editor's Settings). The port is taken from the text at every deploy. The flow says what they
-start from, what it can't run below, and why:
+deployment runs with (its port, its limits, how long it keeps runs, the pages that may call it) are
+the deployment's, set by whoever deploys it and changed in its settings (`holon settings`, the
+editor's Settings). The flow says what they start from, what it can't run below, and why:
 
 ```ts
 flow("bank-sync", {
@@ -1837,7 +1836,7 @@ flow("bank-sync", {
 
 | Key | Meaning |
 |---|---|
-| `port` | A flow with routes: the port it answers on, taken from the text at every deploy, 1 to 65535 |
+| `port` | A flow with routes: the port a first deploy answers on, 1 to 65535 |
 | `keep: { runs, days }` | How many runs the deployment's log keeps, and for how many days (the limits `keep_runs` and `keep_run_days`), each 1 or more; either alone works |
 | `limits: { … }` | Any other limit (`docs/manual/reference/permissions.md`), under a name that ends in its unit, a whole number in it: lengths of time in `_ms`, `_seconds` or `_minutes`, sizes in `_bytes`, `_kib`, `_mib` or `_gib`, a count as the host names it (`max_requests`). A limit takes the host's unit and the larger ones (`max_await_seconds` or `max_await_minutes`, never `_ms`); `max_memory` takes one (`max_memory_mib`). Text such as `"1m"` is refused (a minute or a month?); `_` groups digits (`1_000_000`). One limit written twice, in two units, is a mistake. Above the host's default asks for approval, `Limit(request_timeout_ms=45000)`, up to its ceiling. A `js()` function's fuel and memory are its own options |
 | `allowed_origins` | The web pages whose scripts may call its routes (CORS): origins, or `"*"`; one may be written alone |
@@ -1846,8 +1845,8 @@ Each value is a **default**, bare (`max_request_mib: 5`) or `{ default, min, rea
 optional but one of the first two:
 
 - **`default`** is what a first deploy starts from, shown with its reason to the person approving
-  it, who keeps or changes it. A later version never changes a deployment's value, but for its
-  port: a changed default shows in its review.
+  it, who keeps or changes it. A later version never changes a deployment's value: a changed
+  default shows in its review.
 - **`min`**, on a limit or `keep` only, is a **floor**: a deployment below it is refused, on every
   path (a first deploy, a new version, a settings change, a limit lowered, a restore), and a host
   whose ceiling falls below it refuses the deploy, or pauses the deployment when its policy is

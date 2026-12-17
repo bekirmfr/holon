@@ -52,8 +52,7 @@ declare module "holon" {
   /** What a flow says of its deployments: each value a default (a first deploy starts from it), a
    *  limit or `keep` with a floor too (`min`: a deployment below it is refused). */
   export interface Deployment {
-    /** The port its server answers on, for a flow with routes: taken from the text at every
-     *  deploy. */
+    /** The port its server answers on, for a flow with routes. */
     port?: number | { default: number; reason?: string }
     /** How many runs the deployment's log keeps, and for how many days. */
     keep?: { runs?: Setting; days?: Setting }

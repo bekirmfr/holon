@@ -50,6 +50,12 @@ pub(crate) fn port_taken(port: u16, other: &str) -> String {
     format!("port {port} is already served by deployment {other:?}")
 }
 
+/// Why `slug`, loaded with routes, answers on none: its record keeps no port (one written before
+/// a deployment kept its port). Said where a person looks (its `listen_error`), with what to do.
+pub(crate) fn no_port_kept(slug: &str) -> String {
+    format!("it has no port, so its routes answer nothing: it was deployed before a deployment kept its port. Give it one with holon settings {slug} --port N, or in its Settings, or deploy it again to take its flow's default")
+}
+
 /// Why a port can't be given: 0 is none.
 pub(crate) const PORT_ZERO: &str = "port 0 is no port: give one from 1 to 65535";
 
