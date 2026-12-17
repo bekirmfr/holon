@@ -26,12 +26,16 @@
   for a person. Who notices: anyone who changed a limit or a setting in a flow's code and
   deployed it again, expecting the change: change it in Settings instead.
 
-- **A flow can say the least it needs, and why.** In its `deployment` block, a limit can have a
-  floor and a reason: `request_timeout_seconds: { default: 45, min: 30, reason: "the bank answers
-  in up to 25 s" }`. A deploy, a settings change or a lowering that would give it less is refused,
-  saying the floor and the reason. A first deploy below the floor raises the limit to it and asks
-  for that approval. Lowering a limit still never pauses the flow: it keeps running. Who notices:
-  anyone who writes a floor, and anyone who lowers a limit its flow needs.
+- **A flow can say the least it needs, and why.** In its `deployment` block, a limit can say the
+  least the flow needs, and why: `request_timeout_seconds: { default: 45, min: 30, reason: "the
+  bank answers in up to 25 s" }`. A deploy, a settings change or a lowering that would give it
+  less is refused, with that reason. A first deploy starts from the code's default (or from the
+  least, where the code gives no default), and asks for approval where that is above this
+  server's default. A new version that needs more than its deployment gives has the limit raised
+  to the least it needs, and says so, `request timeout raised from 25 s to 30 s, the least the
+  flow needs ("the bank answers in up to 25 s")`, for a person to approve. Lowering a limit still never pauses the flow: it keeps
+  running. Who notices: anyone who writes `min` for a limit, and anyone who lowers a limit below
+  it.
 
 - **Every difference between a flow's code and its deployment is said the same way, wherever you
   look.** Where the deployment holds a value other than its code's, such as another port or a
