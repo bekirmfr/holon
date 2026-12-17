@@ -371,6 +371,10 @@ struct AppState {
     /// deployments table by `sync_listeners`. `None` turns listening off (the tests, which call
     /// `serve_data` directly instead of opening sockets).
     listeners: Option<Mutex<Listeners>>,
+    /// slug → (port, socket) for a port a deploy or a settings change opened under the deployments
+    /// lock (deploy.rs `port_tried`), until `sync_listeners` starts its listener on that very
+    /// socket: no gap between the try and the listener for another program to take the port.
+    bound: Mutex<BTreeMap<String, (u16, std::net::TcpListener)>>,
     /// What the data plane holds every connection and request to, and the address it binds
     /// (dataplane.rs).
     data_limits: dataplane::DataLimits,
@@ -1523,6 +1527,7 @@ fn serve(args: Vec<String>) {
         flows_path: flows_at,
         port,
         listeners: Some(Mutex::new(BTreeMap::new())),
+        bound: Mutex::new(BTreeMap::new()),
         data_limits,
         policy: crate::sync::RwLock::new(policy),
         policy_path: policy_at,

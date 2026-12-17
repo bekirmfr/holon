@@ -137,6 +137,7 @@ fn test_state_in(store: SharedStore, at: Place) -> AppState {
         flows_path: Place::Nowhere,
         port: TEST_PORT,
         listeners: None,
+        bound: Mutex::new(BTreeMap::new()),
         data_limits: dataplane::DataLimits::default(),
         policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
         policy_path: Place::Nowhere,
@@ -4715,6 +4716,7 @@ fn deployments_persist_across_a_simulated_restart() {
             flows_path: Place::Nowhere,
             port: TEST_PORT,
             listeners: None,
+            bound: Mutex::new(BTreeMap::new()),
             data_limits: dataplane::DataLimits::default(),
             policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
             policy_path: Place::Nowhere,
@@ -4750,6 +4752,7 @@ fn deployments_persist_across_a_simulated_restart() {
         flows_path: Place::Nowhere,
         port: TEST_PORT,
         listeners: None,
+        bound: Mutex::new(BTreeMap::new()),
         data_limits: dataplane::DataLimits::default(),
         policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
         policy_path: Place::Nowhere,
@@ -6654,29 +6657,23 @@ on.file.created(inbox, (f) => {{
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A server deployment whose port another program holds says so on its entry, rather than looking
-/// like it answers; once the port is free, deploying again listens there and clears it.
+/// A server deployment whose port another program holds is refused, saying why, and nothing of it
+/// is kept; once the port is free, deploying again listens there.
 #[test]
-fn a_server_deployment_whose_port_is_taken_says_it_is_not_answering() {
+fn a_server_deployment_whose_port_is_taken_is_refused_saying_why() {
     let mut state = test_state();
     state.listeners = Some(Mutex::new(BTreeMap::new()));
     let port = free_port();
     let holder = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     let api = todo_server(&state, &port.to_string());
-    assert_eq!(deploy_server(&state, "todo", api).status_code, 200);
-
-    let entry = |state: &AppState| {
-        let listed = body_json(route(state, &req("GET", "/deployments", vec![])));
-        listed["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == "todo").unwrap().clone()
-    };
-    let taken = entry(&state);
-    let why = taken["listen_error"].as_str().unwrap_or_else(|| panic!("no listen_error: {taken}"));
-    assert!(why.contains(&format!("port {port}")), "{why}");
+    let refused = deploy_server(&state, "todo", api);
+    assert_eq!(refused.status_code, 409);
+    assert_eq!(body_json(refused)["error"], serde_json::json!(crate::deploy::port_cant_open(port, &std::io::Error::from(std::io::ErrorKind::AddrInUse))));
+    let listed = body_json(route(&state, &req("GET", "/deployments", vec![])));
+    assert!(!listed["deployments"].as_array().unwrap().iter().any(|d| d["slug"] == "todo"), "nothing of it is kept: {listed}");
 
     drop(holder);
     assert_eq!(deploy_server(&state, "todo", api).status_code, 200);
-    let freed = entry(&state);
-    assert!(freed.get("listen_error").is_none(), "{freed}");
     let listed = raw_http(port, b"GET /todos HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     assert!(listed.starts_with("HTTP/1.1 200"), "{listed}");
     assert_eq!(route(&state, &req("POST", "/deployments/todo/stop", vec![])).status_code, 200);
@@ -7446,6 +7443,7 @@ fn state_persists_across_a_simulated_restart() {
             flows_path: Place::Nowhere,
             port: TEST_PORT,
             listeners: None,
+            bound: Mutex::new(BTreeMap::new()),
             data_limits: dataplane::DataLimits::default(),
             policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
             policy_path: Place::Nowhere,
@@ -7481,6 +7479,7 @@ fn state_persists_across_a_simulated_restart() {
         flows_path: Place::Nowhere,
         port: TEST_PORT,
         listeners: None,
+        bound: Mutex::new(BTreeMap::new()),
         data_limits: dataplane::DataLimits::default(),
         policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
         policy_path: Place::Nowhere,

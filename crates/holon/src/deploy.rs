@@ -50,6 +50,30 @@ pub(crate) fn port_taken(port: u16, other: &str) -> String {
     format!("port {port} is already served by deployment {other:?}")
 }
 
+/// Why `port` can't be opened, the cause in plain words, then what to do (the owner's sentence):
+/// the system's own words only for a cause it can't name.
+pub(crate) fn port_cant_open(port: u16, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::AddrInUse => format!("port {port} is in use by another program on this machine: choose another port, or stop that program"),
+        std::io::ErrorKind::PermissionDenied => format!("this server isn't allowed to open port {port} (the system keeps it): choose another port"),
+        _ => format!("port {port} can't be opened ({e}): choose another port"),
+    }
+}
+
+/// The port a deploy or a settings change takes, tried where this server listens (`--data-host`,
+/// as `dataplane::start_listener` binds): `None` where there is nothing to try (no port, one its
+/// listener is on already, or a server that doesn't listen: the tests'), else the socket, which
+/// the listener is then started on (`AppState::bound`), or why it can't be opened. A port that
+/// can't be used is refused, whoever holds it: another deployment (`port_holder`), or another
+/// program.
+fn port_tried(state: &AppState, slug: &str, port: Option<u16>) -> Result<Option<(u16, std::net::TcpListener)>, String> {
+    let (Some(listeners), Some(port)) = (&state.listeners, port) else { return Ok(None) };
+    if listeners.lock().unwrap().get(slug).is_some_and(|(on, _)| *on == port) {
+        return Ok(None);
+    }
+    std::net::TcpListener::bind((state.data_limits.host, port)).map(|s| Some((port, s))).map_err(|e| port_cant_open(port, &e))
+}
+
 /// Why `slug`, loaded with routes, answers on none: its record keeps no port (one written by a
 /// Holon from before a deployment kept its port). Its `listen_error`, whole: the flow, the plain
 /// cause, then what to do; every place that shows a deployment shows it as it is.
@@ -879,6 +903,15 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if let Some(other) = port_holder(deployments.iter().map(|(s, d)| (s.as_str(), d.port)), &body.slug, server.port) {
             return err(409, port_taken(server.port.unwrap_or_default(), other));
         }
+        // And one no other program holds: tried here, under the lock, the socket kept for its
+        // listener. A settings change tries the port it moves to; a deploy, a restore and an
+        // approved proposal the port it will answer on, unless it answers there already. Refused,
+        // nothing is committed, and the socket goes with this call.
+        let tried = match port_tried(state, &body.slug, if kind == Kind::Settings { body.port.and(server.port) } else { server.port }) {
+            Ok(tried) => tried,
+            Err(why) => return err(409, why),
+        };
+        let bound = &state.bound;
         // A settings change: the deployment as it was, its grant and settings as now asked, said on
         // its timeline. No new version: its code is the same.
         if kind == Kind::Settings {
@@ -892,12 +925,18 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             dep.grant = grant;
             dep.asked = asked;
             dep.browsers = browsers;
-            // Its port, where this asks one: the listener moves to it (`sync_listeners`, after).
+            // Its port, where this asks one: the listener moves to it (`sync_listeners`, after),
+            // on the socket tried above; a stopped one listens on nothing, so lets it go.
             if body.port.is_some() {
                 dep.port = server.port;
                 if let Some(s) = dep.server.as_mut() {
                     s.port = server.port;
                 }
+            }
+            if let Some((port, socket)) = tried
+                && dep.life.status != crate::lifecycle::Status::Stopped
+            {
+                state.bound.lock().unwrap().insert(body.slug.clone(), (port, socket));
             }
             // Checked again under its new grant, as a grant change is (grants.rs): why it can't
             // run, if it can't (a limit lowered and now set anew no longer says so), paused or
@@ -1094,6 +1133,10 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 start_record: None,
             },
         );
+        // Its listener starts on the socket tried above (`sync_listeners`, after).
+        if let Some((port, socket)) = tried {
+            bound.lock().unwrap().insert(body.slug.clone(), (port, socket));
+        }
     }
     let saved = persist_deployments(deployments_path, deployments, Some(body.slug.as_str()));
     // A binding on a tag covers it from now on as this version is tagged.

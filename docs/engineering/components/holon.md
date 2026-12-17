@@ -212,7 +212,7 @@ In tests.rs unless named, in-process through `route` and `serve_data` (`test_sta
   `flows_persist_across_a_simulated_restart`, `every_table_opens_only_sealed_and_only_as_itself`,
   `persist_writes_whole_files_and_leaves_no_temp_files`, `load_rechecks_each_grant_and_migrates_older_records`.
 - **The data plane over sockets**: `a_server_deployment_answers_on_its_own_port_within_limits`,
-  `a_server_deployment_whose_port_is_taken_says_it_is_not_answering`.
+  `a_server_deployment_whose_port_is_taken_is_refused_saying_why`.
 - **The caches and the closure bounds**: `the_flow_cache_lets_go_of_the_least_used_past_its_budget`,
   `the_store_keeps_the_values_it_read_within_a_budget`,
   `a_closure_too_big_to_run_is_refused_and_every_sample_is_well_inside`.

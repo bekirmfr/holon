@@ -475,7 +475,9 @@ pub(crate) fn sync_listeners(state: &AppState) {
         if running.contains_key(&slug) {
             continue;
         }
-        match dataplane::start_listener(state, &slug, port, most) {
+        // On the socket a deploy or a settings change tried for it, if one did (deploy.rs `port_tried`).
+        let tried = state.bound.lock().unwrap().remove(&slug).filter(|(on, _)| *on == port).map(|(_, socket)| socket);
+        match dataplane::start_listener(state, &slug, port, most, tried) {
             Ok(stop) => {
                 running.insert(slug, (port, stop));
             }
@@ -487,9 +489,13 @@ pub(crate) fn sync_listeners(state: &AppState) {
         }
     }
     drop(running);
-    for (slug, dep) in state.deployments.lock().unwrap().iter_mut() {
+    let mut table = state.deployments.lock().unwrap();
+    for (slug, dep) in table.iter_mut() {
         dep.listen_error = failed.remove(slug);
     }
+    // A socket tried for a port its deployment no longer wants (removed, moved again, stopped)
+    // is let go; one tried since this call read the table waits for the next call.
+    state.bound.lock().unwrap().retain(|slug, (port, _)| table.get(slug).is_some_and(|d| d.port == Some(*port) && d.life.status != Status::Stopped));
 }
 
 /// `POST /deployments/<slug>/request`'s body: one HTTP request to send to that server deployment.

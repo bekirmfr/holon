@@ -341,9 +341,22 @@ struct Listener {
 /// Start the data-plane listener for `slug` on `port`, returning its stop signal. The port is
 /// bound here, so a port in use is reported to the caller rather than lost in a task. `most` is
 /// the deployment's `max_concurrent_runs` as the caller read it from the table.
-pub(crate) fn start_listener(state: &AppState, slug: &str, port: u16, most: usize) -> Result<Stop, String> {
+/// Each listener that bound its own socket rather than one a try left it, by slug and port: a
+/// test holds that a deploy's listener is the socket its try opened.
+#[cfg(test)]
+pub(crate) static BOUND_HERE: crate::sync::Mutex<Vec<(String, u16)>> = crate::sync::Mutex::new(Vec::new());
+
+pub(crate) fn start_listener(state: &AppState, slug: &str, port: u16, most: usize, tried: Option<std::net::TcpListener>) -> Result<Stop, String> {
     let limits = state.data_limits.clone();
-    let bound = std::net::TcpListener::bind((limits.host, port)).map_err(|e| e.to_string())?;
+    // On the socket a deploy or a settings change tried (deploy.rs `port_tried`), else its own.
+    let bound = match tried {
+        Some(socket) => socket,
+        None => {
+            #[cfg(test)]
+            BOUND_HERE.lock().unwrap().push((slug.to_string(), port));
+            std::net::TcpListener::bind((limits.host, port)).map_err(|e| e.to_string())?
+        }
+    };
     bound.set_nonblocking(true).map_err(|e| e.to_string())?;
     let runtime = runtime();
     let socket = {

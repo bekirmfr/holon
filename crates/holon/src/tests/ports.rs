@@ -19,6 +19,15 @@
 //! cause of its own (a port taken, where there is no port). If it fails: someone looks at a flow
 //! that answers nothing and is told nothing, or told to free a port it doesn't have.
 //!
+//! And a third: a port that can't be opened is refused, whoever holds it (another program, here a
+//! socket the test holds), on every way a deployment takes a port: a first deploy (nothing left
+//! of it: no record, no history, no socket), a settings change on every path, an agent's proposal
+//! approved later, a stopped deployment given a port, a redeploy and a restore of one that would
+//! answer on a port it doesn't answer on now. The port is tried where its listener binds
+//! (`--data-host`), and the listener is the socket the try opened. A server's start refuses
+//! nothing: it says why one doesn't answer, as before. If it fails: a deploy or a settings change
+//! says done for a flow that can't answer.
+//!
 //! **Marks:** docs/manual/guides/deploying.md#Deploy settings; docs/manual/reference/cli.md#`holon settings`
 
 use super::*;
@@ -278,4 +287,88 @@ fn a_deployment_that_answers_nothing_says_why_on_every_place_it_is_read() {
     }
     state.deployments.lock().unwrap().get_mut("e").unwrap().life.status = crate::lifecycle::Status::Stopped;
     sync_listeners(state);
+}
+
+#[test]
+fn a_port_that_cant_be_opened_is_refused_on_every_way_a_deployment_takes_one() {
+    let mut state = test_state();
+    state.deployments_path = unique_temp_path("refused-port").into();
+    state.listeners = Some(Mutex::new(BTreeMap::new()));
+    let people = with_people(&mut state);
+    let state: &'static AppState = Box::leak(Box::new(state));
+    let (ada, claude): (&'static str, &'static str) = (Box::leak(people.ada.clone().into_boxed_str()), Box::leak(people.claude.clone().into_boxed_str()));
+    let ada = Signed { state, token: ada };
+    let (p, q, r, s) = (free_port(), free_port(), free_port(), free_port());
+    // Another program on the port, on the address this server's listeners bind.
+    let hold = |port: u16| std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let in_use = |port: u16| crate::deploy::port_cant_open(port, &std::io::Error::from(std::io::ErrorKind::AddrInUse));
+    let bound_here = |port: u16| crate::dataplane::BOUND_HERE.lock().unwrap().contains(&("a".to_string(), port));
+
+    // A first deploy: refused, and nothing left of it: no record, no history, no socket.
+    let holder = hold(p);
+    assert_eq!(deployed(&ada, &text("a", p, true)), (409, in_use(p)), "a first deploy");
+    assert!(!state.deployments.lock().unwrap().contains_key("a"), "no record");
+    assert_eq!(sent(&ada, "GET", "/deployments/a/events", Value::Null).0, 404, "no history");
+    drop(holder);
+    drop(hold(p));
+    assert!(state.bound.lock().unwrap().is_empty(), "no socket kept");
+
+    // Free, it deploys, and its listener is the socket the try opened: no second bind.
+    assert_eq!(deployed(&ada, &text("a", p, true)).0, 200);
+    assert!(answers(p, true) && !bound_here(p), "it answers on the socket tried");
+    // A redeploy on the port it answers on: nothing to try.
+    assert_eq!(deployed(&ada, &format!("{}route.get(\"/y\", () => \"y\")\n", text("a", p, true))).0, 200, "a redeploy where it answers");
+    assert!(answers(p, true));
+
+    // A settings change to a port another program holds: refused on every path, and it still
+    // answers where it was.
+    let holder = hold(q);
+    let refused = crate::settingscmd::change(&ada, "a", &[Op::Port(q)], true, None).unwrap_err();
+    assert!(refused.ends_with(&in_use(q)), "holon settings, the terminal, the agents' tool: {refused}");
+    assert_eq!(sent(&ada, "POST", "/deployments/a/settings", json!({ "port": q, "acknowledge": [] })), (409, in_use(q)), "the browser's pane");
+    assert_eq!(ports(state, "a"), (Some(p), Some(p)), "refused, it is as it was");
+    assert!(answers(p, true), "and still answers");
+    drop(holder);
+
+    // Tried where its listener binds: a socket on another loopback address doesn't hold it.
+    let elsewhere = std::net::TcpListener::bind(("127.0.0.2", q)).unwrap();
+    assert!(matches!(crate::settingscmd::change(&ada, "a", &[Op::Port(q)], true, None).unwrap(), Outcome::Changed { .. }));
+    assert!(answers(q, true) && !bound_here(q), "it moved, on the socket tried");
+    drop(elsewhere);
+
+    // An agent's proposal, approved after its port was taken: refused, and it still waits.
+    let proposed = crate::mcp::call_tool("settings", &json!({ "slug": "a", "port": r, "why": "r is ours" }), &|| Ok(Box::new(Signed { state, token: claude }) as Box<dyn Api>), &crate::mcp::Ctx::default()).unwrap();
+    assert!(proposed.contains("proposed a change"), "{proposed}");
+    let holder = hold(r);
+    let (_, listed) = sent(&ada, "GET", "/proposals", Value::Null);
+    let listed: Value = serde_json::from_str(&listed).unwrap();
+    let waiting = |listed: &Value| listed["waiting"].as_array().or(listed["proposals"].as_array()).into_iter().flatten().find(|x| x["slug"] == "a" && !x["settings"].is_null()).map(|x| x["settings"].clone());
+    let mut asked = waiting(&listed).unwrap_or_else(|| panic!("no settings proposal: {listed}"));
+    asked["acknowledge"] = json!([]);
+    assert_eq!(sent(&ada, "POST", "/deployments/a/settings", asked), (409, in_use(r)), "approved after its port was taken");
+    let (_, listed) = sent(&ada, "GET", "/proposals", Value::Null);
+    assert!(waiting(&serde_json::from_str(&listed).unwrap()).is_some(), "it still waits");
+    assert_eq!(ports(state, "a"), (Some(q), Some(q)));
+    drop(holder);
+
+    // Stopped: given a port another holds, refused; given one free, it holds none while stopped.
+    assert_eq!(sent(&ada, "POST", "/deployments/a/stop", Value::Null).0, 200);
+    assert!(!answers(q, false), "stopped, it answers nothing");
+    let holder = hold(s);
+    assert!(crate::settingscmd::change(&ada, "a", &[Op::Port(s)], true, None).unwrap_err().ends_with(&in_use(s)), "a stopped deployment given a port held");
+    drop(holder);
+    // A redeploy and a restore of it would answer on its port again: one another program holds
+    // is refused, and it stays stopped.
+    let holder = hold(q);
+    assert_eq!(deployed(&ada, &text("a", p, true)), (409, in_use(q)), "a redeploy of a stopped one");
+    assert_eq!(sent(&ada, "POST", "/deployments/a/restore", json!({ "version": 1, "code": true, "acknowledge": [] })), (409, in_use(q)), "a restore of it");
+    assert_eq!(state.deployments.lock().unwrap()["a"].life.status, crate::lifecycle::Status::Stopped, "still stopped");
+    // A server's start refuses nothing: it says why it doesn't answer.
+    state.deployments.lock().unwrap().get_mut("a").unwrap().life.status = crate::lifecycle::Status::Running;
+    sync_listeners(state);
+    let said = state.deployments.lock().unwrap()["a"].listen_error.clone().unwrap_or_default();
+    assert!(said.starts_with(&format!("could not listen on port {q}")), "a start says why: {said}");
+    state.deployments.lock().unwrap().get_mut("a").unwrap().life.status = crate::lifecycle::Status::Stopped;
+    sync_listeners(state);
+    drop(holder);
 }
