@@ -1039,6 +1039,7 @@ impl App {
             Ask::DeployNote(deploy) => return self.noted(*deploy, value),
             Ask::Lower { slug, name, now } => return self.lower_limit(slug, name, now, value),
             Ask::Browsers { slug } => return self.browsers_typed(slug, value),
+            Ask::Port { slug } => return self.port_typed(slug, value),
             Ask::Remove { slug, forget } => return self.remove_typed(slug, forget, value),
             Ask::Rollback { slug, name } => return self.rollback_typed(slug, name, value),
             Ask::ItemHistory { slug, name } => return self.item_history(&slug, &name, value.trim()),

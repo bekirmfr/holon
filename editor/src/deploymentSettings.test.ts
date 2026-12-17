@@ -16,13 +16,15 @@ const entry = (s: DeploymentSettings): DeploymentEntry =>
 
 describe("what a deploy sends of its deployment's settings", () => {
   const text = textSettings({ requirements: { limits: { run_budget_ms: 5000 }, optional: ['SecretRead("k")'] }, browsers: "https://shop.example" });
-  const theirs: DeploymentSettings = { requirements: { limits: { run_budget_ms: 2000 }, agents: ["reset"] }, browsers: [] };
-  const changed: DeploymentSettings = { requirements: { limits: { run_budget_ms: 3000 }, agents: ["reset"] }, browsers: [] };
+  const theirs: DeploymentSettings = { requirements: { limits: { run_budget_ms: 2000 }, agents: ["reset"] }, browsers: [], port: 8080 };
+  const changed: DeploymentSettings = { requirements: { limits: { run_budget_ms: 3000 }, agents: ["reset"] }, browsers: [], port: 8080 };
+  const moved: DeploymentSettings = { ...theirs, port: 8081 };
   const rows: [string, DeploymentEntry | undefined, DeploymentSettings | null, DeploymentSettings | undefined, DeploymentSettings][] = [
     ["a first deploy, untouched: what its text says", undefined, null, text, text],
     ["a first deploy, set in the pane: as set", undefined, changed, changed, changed],
     ["a redeploy, untouched: none, under the deployment's own", entry(theirs), null, undefined, theirs],
     ["a redeploy with a change made in the pane: the change", entry(theirs), changed, changed, changed],
+    ["a redeploy with its port changed in the pane: the port with it", entry(theirs), moved, moved, moved],
   ];
   for (const [what, e, ask, sending, under] of rows) {
     it(what, () => {
@@ -39,6 +41,7 @@ describe("what a deploy sends of its deployment's settings", () => {
 
   it("says what a change changes", () => {
     expect(settingsChanges(theirs, changed)).toEqual(["run budget, request (ms): 2000 → 3000"]);
+    expect(settingsChanges(theirs, moved)).toEqual(["port: 8080 → 8081"]);
     expect(settingsChanges(theirs, { requirements: { agent_logs: true }, browsers: ["*"] })).toEqual([
       "run budget, request (ms): 2000 → the host's default",
       "agents may no longer run reset",
@@ -50,6 +53,7 @@ describe("what a deploy sends of its deployment's settings", () => {
   it("tells settings apart by what they set, not how they are written", () => {
     expect(settingsKey({ requirements: { agents: ["b", "a"] }, browsers: ["y", "x"] })).toBe(settingsKey({ requirements: { agents: ["a", "b"], limits: {} }, browsers: ["x", "y"] }));
     expect(settingsKey({ requirements: {} })).not.toBe(settingsKey({ requirements: { agent_logs: true } }));
+    expect(settingsKey(theirs)).not.toBe(settingsKey(moved));
   });
 });
 

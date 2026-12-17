@@ -668,6 +668,8 @@ export function DeploySettings({
   const setReq = (r: Requirements) => setValues({ ...values, requirements: r });
   // The pages typed as typed (a comma mid-list stays), read as the list it makes.
   const [pagesTyped, setPagesTyped] = useState<string | null>(null);
+  // The port typed as typed, taken once it is one (1 to 65535).
+  const [portTyped, setPortTyped] = useState<string | null>(null);
   const can = useCan(slug);
   const dialog = useDialog();
   const [applyMsg, setApplyMsg] = useState<{ text: string; bad: boolean } | null>(null);
@@ -737,8 +739,28 @@ export function DeploySettings({
         <GroupHead label="server" open={openGroups.has("server")} onToggle={() => toggleGroup("server")} first />
         {openGroups.has("server") && (
           <>
-            <span title="the port a flow with routes (request nodes) answers on">port</span>
-            <input value={settings.port} onChange={(e) => setSettings({ ...settings, port: e.target.value })} disabled={readOnly} style={{ ...input, width: "100%" }} />
+            {deployment ? (
+              <>
+                <span title="the port its routes answer on: the deployment's, kept by every deploy">port</span>
+                <input
+                  value={portTyped ?? (values.port === undefined ? "" : String(values.port))}
+                  placeholder="none: it has no routes"
+                  onChange={(e) => {
+                    setPortTyped(e.target.value);
+                    const n = Number(e.target.value);
+                    if (Number.isInteger(n) && n >= 1 && n <= 65535) setValues({ ...values, port: n });
+                  }}
+                  onBlur={() => setPortTyped(null)}
+                  disabled={readOnly}
+                  style={{ ...input, width: "100%" }}
+                />
+              </>
+            ) : (
+              <>
+                <span title="the port a flow with routes (request nodes) answers on: its first deploy's, then its deployment's">port</span>
+                <input value={settings.port} onChange={(e) => setSettings({ ...settings, port: e.target.value })} disabled={readOnly} style={{ ...input, width: "100%" }} />
+              </>
+            )}
             {(!hideDefaults || (values.browsers ?? []).length > 0) && (
               <>
                 <span title="web pages on other sites that may call its routes (CORS): * for any, or origins like https://example.com; the deployment's">web pages from</span>

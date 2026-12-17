@@ -103,7 +103,7 @@ describe("ProposalCard", () => {
     expect(getProposal).toHaveBeenCalledWith(7);
     // A version of a deployed flow, under the deployment's settings, which approving it keeps:
     // what its text says of them (the pages it answers) changes nothing there.
-    expect(previewDeploy).toHaveBeenCalledWith("refunds", proposal.unit, undefined, undefined);
+    expect(previewDeploy).toHaveBeenCalledWith("refunds", proposal.unit, undefined, undefined, undefined);
     const rows = [...card.querySelectorAll("li")].map((li) => li.textContent);
     // Its text as typed, when the document can't be printed here.
     expect(rows).toEqual(["+host api.stripe.com: callline 2", "−host api.old.com: call"]);

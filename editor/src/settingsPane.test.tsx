@@ -3,8 +3,8 @@
 // "apply now" or carried by the next deploy. A change to the document rewrites its text from the
 // canvas, and a canvas that can't be written as text empties the text pane, so a control that
 // reaches the document from here loses the person's text. The flow's own settings, which its text
-// says and a save keeps, are the listed exceptions: its port (until the port moves to the
-// deployment), taint and never_keep. Every control the pane draws is a row, worked the way a
+// says and a save keeps, are the listed exceptions: taint and never_keep (its port is the
+// deployment's, as its limits are). Every control the pane draws is a row, worked the way a
 // person works it: one added later lands in the wrong list and fails here.
 
 import { readFileSync } from "node:fs";
@@ -50,7 +50,8 @@ const deployment = {
   trigger_count: 0,
   error_count: 0,
   deployed_at_epoch_seconds: 0,
-  port: 8080,
+  // Worked as a person types after it (a 1), it is another port: 8081.
+  port: 808,
   status: "running",
   session: 1,
   sessions: 1,
@@ -112,7 +113,7 @@ function work(el: HTMLElement) {
 }
 
 // The flow's own: what its text says and a save keeps. Every other control changes the deployment.
-const FLOWS_OWN = ["port", "add a taint key", "stop keeping x-key out", "add a key it never keeps", "stop never keeping cvc"];
+const FLOWS_OWN = ["add a taint key", "stop keeping x-key out", "add a key it never keeps", "stop never keeping cvc"];
 // Controls that change what is shown, not what is set.
 const VIEW = ["hide defaults"];
 

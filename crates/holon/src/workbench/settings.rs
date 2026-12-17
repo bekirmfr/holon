@@ -47,6 +47,8 @@ pub(crate) enum Setting {
     AgentLogs(bool),
     /// The web pages it answers (`*`: any site).
     Browsers(Vec<String>),
+    /// The port its routes answer on.
+    Port(u16),
     /// Where it differs from what its flow says, as the server says it (floors.rs).
     Differs(String),
     /// Its runs waiting for something, by how many.
@@ -123,6 +125,10 @@ pub(crate) fn settings_rows(d: &Detail) -> Vec<Setting> {
     rows.push(Setting::AgentLogs(settings.requirements.get("agent_logs") == Some(&Value::Bool(true))));
     rows.push(Setting::Head("Web pages it answers"));
     rows.push(Setting::Browsers(settings.browsers));
+    if let Some(port) = settings.port {
+        rows.push(Setting::Head("Port"));
+        rows.push(Setting::Port(port));
+    }
     let differs = crate::floors::said_in(&d.entry);
     if !differs.is_empty() {
         rows.push(Setting::Head("Where it differs from what its flow says"));
@@ -172,6 +178,7 @@ pub(crate) fn setting_line(s: &Setting, status: &str) -> (Tone, String, String) 
         Setting::AgentRuns { action, on: b } => (Tone::Plain, format!("  agents may run {action}"), if *b { "yes".into() } else { "no".into() }),
         Setting::AgentLogs(b) => (Tone::Plain, "  agents may read its log lines".into(), if *b { "yes".into() } else { "no".into() }),
         Setting::Browsers(b) => (Tone::Plain, "  pages from".into(), pages(b)),
+        Setting::Port(p) => (Tone::Plain, "  its routes answer on".into(), p.to_string()),
         Setting::Differs(said) => (Tone::Plain, format!("  {said}"), String::new()),
         Setting::Waiting(n) => (Tone::Warn, format!("  {n} run{} waiting", if *n == 1 { "" } else { "s" }), "enter: Approvals › Runs waiting".into()),
         Setting::Session { number, from, ended, state } => {
@@ -245,6 +252,11 @@ pub(crate) fn settings_pane(d: &Detail, s: &Setting) -> Vec<Row> {
             t(Tone::Head, "Web pages it answers"),
             t(Tone::Plain, &if b.is_empty() { "No web page in a browser may call its routes; other clients still may.".to_string() } else { format!("Web pages from {} may call its routes from a browser.", pages(b)) }),
             t(Tone::Dim, "enter: change them: origins separated by spaces, * for any site, none for no page"),
+        ],
+        Setting::Port(p) => vec![
+            t(Tone::Head, "Port"),
+            t(Tone::Plain, &format!("Its routes answer on port {p}. The port is its deployment's: every deploy keeps it.")),
+            t(Tone::Dim, "enter: move it to another port"),
         ],
         Setting::Differs(said) => vec![t(Tone::Head, "Where it differs from what its flow says"), t(Tone::Plain, said)],
         Setting::Waiting(n) => vec![t(Tone::Head, &format!("{n} waiting")), t(Tone::Dim, "enter: Approvals › Runs waiting, where they are decided")],
@@ -333,6 +345,7 @@ impl App {
                 false,
                 Ask::Browsers { slug: slug_ },
             )),
+            Setting::Port(p) => Some(Modal::input(format!("Port {slug} answers on"), vec!["A port from 1 to 65535.".into()], p.to_string(), false, Ask::Port { slug: slug_ })),
             Setting::Waiting(_) => return self.show_waiting_run(None),
             Setting::Session { number, ended: Some(_), state: true, .. } if status == "stopped" => ask(
                 format!("Run {slug} from session {number}?"),
@@ -370,6 +383,14 @@ impl App {
     pub(crate) fn browsers_typed(&mut self, slug: String, typed: String) {
         let pages = if typed.trim() == "none" { vec![] } else { typed.split_whitespace().map(str::to_string).collect() };
         self.settings_ops(slug, vec![Op::Browsers(pages)], false);
+    }
+
+    /// The port typed: its settings changed to it.
+    pub(crate) fn port_typed(&mut self, slug: String, typed: String) {
+        match typed.trim().parse::<u16>() {
+            Ok(p) if p >= 1 => self.settings_ops(slug, vec![Op::Port(p)], false),
+            _ => self.fail("a port from 1 to 65535"),
+        }
     }
 
     /// Change `slug`'s deployment's settings by `ops`, as `holon settings` does (settingscmd.rs):

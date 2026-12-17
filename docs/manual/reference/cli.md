@@ -575,18 +575,20 @@ same way, for up to 45 seconds a call, or up to 600 when the request asks for pr
 ```
 holon settings <slug> [--json]
 holon settings <slug> [--limit NAME=N|default]… [--agent ACTION]… [--no-agent ACTION]… [--agent-logs on|off]
-                      [--optional ITEM]… [--required ITEM]… [--browsers SITES] [--approve] [--why TEXT]
+                      [--optional ITEM]… [--required ITEM]… [--browsers SITES] [--port N] [--approve] [--why TEXT]
 ```
 
 A deployment's settings: its limits, which of its actions agents may run, whether agents may read
-its log lines, what it can run without, and the web pages it answers. They are the deployment's,
+its log lines, what it can run without, the web pages it answers, and the port its routes answer
+on. They are the deployment's,
 not the flow's: its text says what its first deploy starts from, and from then on every deploy
 keeps them, from the editor, `holon deploy` or an agent alike. The options change them on the
 version it runs, with no new version, as a deploy would ask it: what that needs approving makes
 it exit 1 and change nothing, unless `--approve` approves it, as you. Someone who doesn't approve
 its deploys (an agent, through `holon mcp`'s `settings`) proposes the change instead, for a person
 to approve in the editor's Approvals. A limit set here is no longer held to what `holon grant
---lower` lowered it to. What its code needs (plain HTTP to a host its import writes `http://`,
+--lower` lowered it to. `--port` moves it to another port at once: it stops answering on the old
+one. A port another deployment holds is refused, and so is a port for a flow with no routes. What its code needs (plain HTTP to a host its import writes `http://`,
 private addresses) follows from its code, and isn't set here.
 
 A flow whose text writes a `deployment` block says, beside each limit it names, what it says of it:
@@ -601,6 +603,7 @@ approval, and each value the deployment holds other than its flow's default.
 ```
 holon settings shop --limit run_budget_ms=3000 --agent reset --approve
 holon settings shop --browsers "https://shop.example https://admin.example"
+holon settings shop --port 8081
 ```
 
 ### `holon grant`

@@ -383,7 +383,7 @@ pub(crate) fn tool_list() -> Value {
         {
             "name": "settings",
             "title": "A deployment's settings, or propose a change to them",
-            "description": "A deployment's settings: its limits, which of its actions agents may run, whether agents may read its log lines, what it can run without, and the web pages it answers. They are the deployment's, not the flow's text's: every deploy keeps them, so a new version never changes them. With a change, it is proposed for a person, on the version it runs (no new version), with your why; the answer says what would change and where they approve it. What its code needs (plain HTTP to a host written `http://`, private addresses) follows from its code, not from here.",
+            "description": "A deployment's settings: its limits, which of its actions agents may run, whether agents may read its log lines, what it can run without, the web pages it answers, and the port its routes answer on. They are the deployment's, not the flow's text's: every deploy keeps them, so a new version never changes them. With a change, it is proposed for a person, on the version it runs (no new version), with your why; the answer says what would change and where they approve it. What its code needs (plain HTTP to a host written `http://`, private addresses) follows from its code, not from here.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -393,6 +393,7 @@ pub(crate) fn tool_list() -> Value {
                     "agent_logs": { "type": "boolean", "description": "whether agents may read its log lines" },
                     "optional": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "items it asks for, named as the grant lists them (SecretRead(\"k\")): true it can run without it, false it requires it" },
                     "browsers": { "type": "array", "items": { "type": "string" }, "description": "the web pages it answers, all of them: origins, or \"*\" for any site; [] for none" },
+                    "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "the port its routes answer on" },
                     "why": { "type": "string", "description": "what the change is for, in one line, for the person who reviews it" }
                 },
                 "required": ["slug"]

@@ -874,6 +874,7 @@ export async function deployUnit(
       ...(flow?.layout ? { layout: flow.layout } : {}),
       ...(settings?.requirements !== undefined ? { requirements: settings.requirements } : {}),
       ...(settings?.browsers !== undefined ? { browsers: settings.browsers } : {}),
+      ...(settings?.port !== undefined ? { port: settings.port } : {}),
       // What it places (holonUsage.ts): who uses a holon, from listings.
       ...(document !== undefined ? { uses: usesIn(document) } : {}),
       ...(note?.trim() ? { note: note.trim() } : {}),
@@ -897,7 +898,10 @@ export async function flowRequest(body: unknown): Promise<RequestInit> {
 
 /** A deployment's settings (its instance's, docs/L4s/one-deploy-plan.md): what it may do beyond
  *  its code, and the web pages from other sites it answers (`*`, or origins). */
-export type DeploymentSettings = { requirements?: Requirements; browsers?: string[] };
+/** A deployment's settings: what it may do beyond its code, the web pages it answers, and the
+ *  port its routes answer on (the deployment's, kept by every version; a first deploy starts from
+ *  its flow's default). Each left out is kept as the deployment has it. */
+export type DeploymentSettings = { requirements?: Requirements; browsers?: string[]; port?: number };
 
 /** What a flow declares it needs beyond its graph (permissions.rs's `Requirements`): limits set
  *  away from the host defaults, by name, and exceptions to the outbound rules. */
@@ -1121,7 +1125,7 @@ export type Proposal = {
   document?: FlowDocument;
   /** A settings change's: the deployment's settings as it asks them, under the version it runs
    *  (proposals.rs `AskedSettings`); absent for a version. Approved by setting them. */
-  settings?: { requirements: Requirements; browsers: string[] };
+  settings?: { requirements: Requirements; browsers: string[]; port?: number };
 };
 
 /** `GET /proposals`: the waiting ones, oldest first (the queue), then the decided, newest first. */
@@ -1199,11 +1203,11 @@ export async function deleteSecret(slug: string, name: string): Promise<void> {
 /** What deploying `unitHash` as `slug` would do. `browsers`: the sites whose pages it answers, as
  *  the deploy sends them (its document's line): a new one is a change a person reads, and approves
  *  for an agent. */
-export async function previewDeploy(slug: string, unitHash: string, requirements?: Requirements, browsers?: string[]): Promise<DeployPreview> {
+export async function previewDeploy(slug: string, unitHash: string, requirements?: Requirements, browsers?: string[], port?: number): Promise<DeployPreview> {
   const res = await api(`${BASE}/deploy/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ slug, unit: unitHash, ...(requirements !== undefined ? { requirements } : {}), ...(browsers !== undefined ? { browsers } : {}) }),
+    body: JSON.stringify({ slug, unit: unitHash, ...(requirements !== undefined ? { requirements } : {}), ...(browsers !== undefined ? { browsers } : {}), ...(port !== undefined ? { port } : {}) }),
   });
   return asJson<DeployPreview>(res);
 }

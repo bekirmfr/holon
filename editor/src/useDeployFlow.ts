@@ -192,7 +192,7 @@ export function useDeployFlow({
       // A large canvas's facts are worked out off the page (App.tsx), so the page's workspace
       // doesn't hold the flow's unit yet: the units that came with the facts are put in.
       await stageHeld(ev, hash);
-      const preview = await previewDeploy(name, hash, sending?.requirements, sending?.browsers);
+      const preview = await previewDeploy(name, hash, sending?.requirements, sending?.browsers, sending?.port);
       if (preview.refused) {
         setError(`this host can't grant that: ${preview.refused}`);
         return;

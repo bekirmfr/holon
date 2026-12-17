@@ -410,6 +410,8 @@ pub(crate) enum Ask {
     Lower { slug: String, name: String, now: u64 },
     /// The web pages a flow answers: which, typed.
     Browsers { slug: String },
+    /// The port its routes answer on, typed.
+    Port { slug: String },
     /// A flow removed, its name typed; its keys forgotten too, when asked.
     Remove { slug: String, forget: bool },
     /// A secret rolled back: to which version, typed.

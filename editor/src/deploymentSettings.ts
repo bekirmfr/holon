@@ -70,7 +70,11 @@ export function textSettings(server: { requirements?: Requirements; browsers?: s
 }
 
 /** A deployment's settings, as its entry says them. */
-export const deploymentSettings = (entry: DeploymentEntry): DeploymentSettings => ({ requirements: entry.requirements ?? {}, browsers: entry.browsers ?? [] });
+export const deploymentSettings = (entry: DeploymentEntry): DeploymentSettings => ({
+  requirements: entry.requirements ?? {},
+  browsers: entry.browsers ?? [],
+  ...(entry.port != null ? { port: entry.port } : {}),
+});
 
 /** What a deploy sends of its deployment's settings, and what it runs under: a first deploy
  *  sends what the Settings pane set (`ask`) or, untouched, what its text says; a redeploy sends a
@@ -86,7 +90,7 @@ export function settingsKey(s: DeploymentSettings): string {
   const r = s.requirements ?? {};
   const sorted = (xs?: string[]) => [...(xs ?? [])].sort();
   const limits = Object.fromEntries(Object.entries(r.limits ?? {}).sort(([a], [b]) => a.localeCompare(b)));
-  return JSON.stringify([limits, sorted(r.plain_http), r.private_addresses === true, sorted(r.optional), sorted(r.agents), r.agent_logs === true, sorted(s.browsers)]);
+  return JSON.stringify([limits, sorted(r.plain_http), r.private_addresses === true, sorted(r.optional), sorted(r.agents), r.agent_logs === true, sorted(s.browsers), s.port ?? null]);
 }
 
 /** What setting `now` over `was` changes, a line each, as a person reads it. */
@@ -109,6 +113,7 @@ export function settingsChanges(was: DeploymentSettings, now: DeploymentSettings
   diff(a.plain_http, b.plain_http, (x) => `plain HTTP to ${x}`, (x) => `no plain HTTP to ${x}, but where its code says http://`);
   if ((a.private_addresses === true) !== (b.private_addresses === true)) lines.push(b.private_addresses ? "private addresses" : "no private addresses, but where its code writes one");
   diff(was.browsers, now.browsers, (x) => `web pages from ${x === "*" ? "any site" : x}`, (x) => `no web pages from ${x === "*" ? "any site" : x}`);
+  if (now.port !== undefined && now.port !== was.port) lines.push(`port: ${was.port ?? "none"} → ${now.port}`);
   return lines;
 }
 
@@ -136,8 +141,8 @@ type Dialogs = Pick<ReturnType<typeof useDialog>, "confirm">;
  *  deploy asks it; whoever may not approve it proposes it. What it says of the outcome; "" when
  *  the person didn't go on. */
 export async function applySettings(slug: string, unit: string, was: DeploymentSettings, now: DeploymentSettings, dialog: Dialogs): Promise<string> {
-  const settings = { requirements: now.requirements ?? {}, browsers: now.browsers ?? [] };
-  const preview = await previewDeploy(slug, unit, settings.requirements, settings.browsers);
+  const settings = { requirements: now.requirements ?? {}, browsers: now.browsers ?? [], ...(now.port !== undefined && now.port !== was.port ? { port: now.port } : {}) };
+  const preview = await previewDeploy(slug, unit, settings.requirements, settings.browsers, settings.port);
   if (preview.refused) throw new Error(`this host can't grant that: ${preview.refused}`);
   const ask = preview.needs_approval;
   const notApproving = (await canOn(slug)).may("approve");

@@ -3,7 +3,8 @@
 //! settings says each line of it as the server wrote it.
 //!
 //! One class test, a row a setting a text can give a default, written plainly as a person would
-//! (every limit its `deployment` block takes, keep's runs and days, the web pages it answers):
+//! (every limit its `deployment` block takes, keep's runs and days, the web pages it answers, its
+//! port):
 //! deployed from its text, the deployment then set otherwise, and every path read again with
 //! nothing said. Each path says exactly the server's lines: the preview, `holon deploy`'s, `holon
 //! settings` and a change of them, the terminal's Settings, and the agents' deploy tool. A path
@@ -52,11 +53,14 @@ fn rows(policy: &Policy) -> Vec<Row> {
         out.push(Row { name: limit.to_string(), block, op: Op::Limit(limit.to_string(), Some(other)) });
     }
     out.push(Row { name: "allowed_origins".into(), block: r#"allowed_origins: ["https://shop.example"]"#.into(), op: Op::Browsers(vec!["https://other.example".into()]) });
+    // Every text gives its port (it has routes): the row moves the deployment off it.
+    out.push(Row { name: "port".into(), block: String::new(), op: Op::Port(8905) });
     out
 }
 
 fn text(block: &str) -> String {
-    format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{SLUG}\", {{\n  deployment: {{ port: 8904, {block} }},\n}})\n\nroute.get(\"/ping\", () => \"pong\")\n")
+    let block = if block.is_empty() { String::new() } else { format!(", {block}") };
+    format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{SLUG}\", {{\n  deployment: {{ port: 8904{block} }},\n}})\n\nroute.get(\"/ping\", () => \"pong\")\n")
 }
 
 /// The lines among `lines` that say a difference, as a person reads them (a list's mark taken off).

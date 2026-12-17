@@ -72,6 +72,9 @@ pub(crate) struct Proposal {
 pub(crate) struct AskedSettings {
     pub(crate) requirements: crate::permissions::Requirements,
     pub(crate) browsers: Vec<String>,
+    /// The port asked, where the change asks one: kept as it is otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) port: Option<u16>,
 }
 
 /// How many decided proposals `GET /proposals` lists, newest first.
@@ -339,6 +342,9 @@ struct SettingsBody {
     requirements: Option<crate::permissions::Requirements>,
     #[serde(default)]
     browsers: Option<Vec<String>>,
+    /// The port its routes answer on: the deployment's, moved there.
+    #[serde(default)]
+    port: Option<u16>,
     #[serde(default)]
     acknowledge: Vec<String>,
     /// A proposal's line: what the change is for.
@@ -346,7 +352,7 @@ struct SettingsBody {
     why: Option<String>,
 }
 
-/// `POST /deployments/<slug>/settings`, `{ "requirements", "browsers", "acknowledge", "why",
+/// `POST /deployments/<slug>/settings`, `{ "requirements", "browsers", "port", "acknowledge", "why",
 /// "agents_propose", "agents_deploy_at_once", "lower" }`, each optional: the settings a deployer
 /// changes in place. What it may do and the pages it answers first, as a deploy would ask them
 /// (deploy.rs `change_settings`): what that refuses, or keeps as a proposal, is the answer, and
@@ -365,9 +371,9 @@ pub(crate) fn handle_post_settings(state: &AppState, slug: &str, request: &Reque
         Ok(Err(e)) => return err(400, format!("not a valid settings JSON: {e}")),
         Err(r) => return r,
     };
-    let (asks, rest) = (body.requirements.is_some() || body.browsers.is_some(), body.agents_propose.is_some() || body.agents_deploy_at_once.is_some() || !body.lower.is_empty());
+    let (asks, rest) = (body.requirements.is_some() || body.browsers.is_some() || body.port.is_some(), body.agents_propose.is_some() || body.agents_deploy_at_once.is_some() || !body.lower.is_empty());
     if !asks && !rest {
-        return err(400, "nothing to change: send requirements, browsers, agents_propose, agents_deploy_at_once, or limits to lower");
+        return err(400, "nothing to change: send requirements, browsers, port, agents_propose, agents_deploy_at_once, or limits to lower");
     }
     if !state.deployments.lock().unwrap().contains_key(slug) {
         return err(404, format!("no deployment {slug:?}"));
@@ -378,7 +384,7 @@ pub(crate) fn handle_post_settings(state: &AppState, slug: &str, request: &Reque
         return refusal.response();
     }
     if asks {
-        let changed = crate::deploy::change_settings(state, slug, body.requirements, body.browsers, body.acknowledge, body.why, who);
+        let changed = crate::deploy::change_settings(state, slug, (body.requirements, body.browsers, body.port), body.acknowledge, body.why, who);
         if changed.status_code != 200 || !rest {
             return changed;
         }

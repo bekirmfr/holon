@@ -50,6 +50,14 @@ pub(crate) fn port_taken(port: u16, other: &str) -> String {
     format!("port {port} is already served by deployment {other:?}")
 }
 
+/// Why a port can't be given: 0 is none.
+pub(crate) const PORT_ZERO: &str = "port 0 is no port: give one from 1 to 65535";
+
+/// Why `slug` can't be given a port: its version has no routes to answer on it.
+fn no_routes(slug: &str) -> String {
+    format!("{slug:?} has no routes: it answers on no port")
+}
+
 /// The port a version `server` answers on, deployed over a deployment holding `kept`: the
 /// deployment's, never its unit's (`Deployment::port`); a first deploy, or the first version with
 /// routes, takes its flow's default (its block's `port`).
@@ -619,14 +627,20 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         return err(400, why);
     }
     let previous = previous_of(deployments, &body.slug);
-    // It answers on the deployment's port, kept from version to version; a first deploy, or the
-    // first version with routes, takes its flow's default.
+    // It answers on the deployment's port, kept from version to version, or the one this asks; a
+    // first deploy, or the first version with routes, takes its flow's default.
+    if body.port == Some(0) {
+        return err(400, PORT_ZERO);
+    }
     let server = {
-        let port = port_for(previous.port, &server);
+        let port = port_for(body.port.or(previous.port), &server);
         serve_on(server, port)
     };
     if server.port.is_none() && (!server.routes.is_empty() || !server.websockets.is_empty()) {
         return err(400, NO_PORT);
+    }
+    if body.port.is_some() && server.port.is_none() {
+        return err(400, no_routes(&body.slug));
     }
     let (mut asked, browsers, uses) = previous.asked_by(&body);
     // A version whose flow's floor is above what the deployment's settings give asks for the raise
@@ -755,7 +769,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 ),
             );
         }
-        let settings = (kind == Kind::Settings).then(|| crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone() });
+        let settings = (kind == Kind::Settings).then(|| crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone(), port: body.port });
         return crate::proposals::propose(state, &body, missing, who, settings);
     }
     if !missing.is_empty() {
@@ -846,6 +860,11 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if let Some(refused) = deployments.get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
             return refused;
         }
+        // A port is one deployment's, a deploy's or a settings change's alike; one held serves
+        // nothing now, and keeps its port for when it is fixed.
+        if let Some(other) = port_holder(deployments.iter().map(|(s, d)| (s.as_str(), d.port)), &body.slug, server.port) {
+            return err(409, port_taken(server.port.unwrap_or_default(), other));
+        }
         // A settings change: the deployment as it was, its grant and settings as now asked, said on
         // its timeline. No new version: its code is the same.
         if kind == Kind::Settings {
@@ -853,11 +872,18 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             // Whether it keeps running when what it needs isn't granted is a person's, as it was.
             grant.keep_running = dep.grant.keep_running;
             (grant.paused, grant.paused_full) = (dep.grant.paused, dep.grant.paused_full);
-            let said = settings_said(&dep.asked, &dep.browsers, &asked, &browsers);
-            let settings = crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone() };
+            let said = settings_said((&dep.asked, &dep.browsers, dep.port), (&asked, &browsers, server.port.or(dep.port)));
+            let settings = crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone(), port: body.port };
             dep.grant = grant;
             dep.asked = asked;
             dep.browsers = browsers;
+            // Its port, where this asks one: the listener moves to it (`sync_listeners`, after).
+            if body.port.is_some() {
+                dep.port = server.port;
+                if let Some(s) = dep.server.as_mut() {
+                    s.port = server.port;
+                }
+            }
             // Checked again under its new grant, as a grant change is (grants.rs): why it can't
             // run, if it can't (a limit lowered and now set anew no longer says so), paused or
             // resumed where the grant decides it, and its permit.
@@ -879,10 +905,6 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         // Two deploys at once of slugs alike but for case both passed the look above.
         if let Some((code, why)) = new_slug_refusal(deployments.keys(), &body.slug) {
             return err(code, why);
-        }
-        // One held serves nothing now, and keeps its port for when it is fixed.
-        if let Some(other) = port_holder(deployments.iter().map(|(s, d)| (s.as_str(), d.port)), &body.slug, server.port) {
-            return err(409, port_taken(server.port.unwrap_or_default(), other));
         }
         // A redeploy keeps the slug's state: shipping a fix must never wipe the data the
         // previous version wrote. The *same* `Arc` is carried over (not a copy), so a fire still
@@ -1130,16 +1152,15 @@ pub(crate) fn borrowed(deployments: &Mutex<BTreeMap<String, Deployment>>, items:
         .collect()
 }
 
-/// `slug`'s settings changed to `requirements` and `browsers`, each where sent (the rest as they
-/// are), approving `acknowledge` (`POST /deployments/{slug}/settings`): the deploy of the version it
+/// `slug`'s settings changed to `requirements`, `browsers` and `port`, each where sent (the rest as
+/// they are), approving `acknowledge` (`POST /deployments/{slug}/settings`): the deploy of the version it
 /// runs now, under those settings, as [`deploy`] works one out, policy, approvals and proposals
 /// alike, but no new version. An agent's, or one by someone who doesn't approve its deploys, that
 /// asks for more waits for a person, as a proposal of the settings.
 pub(crate) fn change_settings(
     state: &AppState,
     slug: &str,
-    requirements: Option<Requirements>,
-    browsers: Option<Vec<String>>,
+    (requirements, browsers, port): (Option<Requirements>, Option<Vec<String>>, Option<u16>),
     acknowledge: Vec<String>,
     why: Option<String>,
     who: &Caller,
@@ -1150,13 +1171,14 @@ pub(crate) fn change_settings(
     };
     let text = version.as_ref().and_then(|v| version_text(&state.store, v));
     let layout = version.as_ref().and_then(|v| version_layout(&state.store, v));
-    let body = DeployRequestBody { slug: slug.into(), unit, acknowledge, text, layout, requirements, uses: None, browsers, why, note: None };
+    let body = DeployRequestBody { slug: slug.into(), unit, acknowledge, text, layout, requirements, uses: None, browsers, port, why, note: None };
     deploy(state, body, who.name.as_deref(), who, Kind::Settings)
 }
 
 /// What a settings change changed, in words, for the deployment's timeline: none when nothing did.
-fn settings_said(was: &Requirements, was_browsers: &[String], now: &Requirements, now_browsers: &[String]) -> Option<String> {
-    let said = |r: &Requirements, browsers: &[String]| {
+/// Each side: what it asks, the pages it answers, its port.
+fn settings_said(was: (&Requirements, &[String], Option<u16>), now: (&Requirements, &[String], Option<u16>)) -> Option<String> {
+    let said = |(r, browsers, port): (&Requirements, &[String], Option<u16>)| {
         let mut s: Vec<String> = r.limits.iter().map(|(k, v)| format!("{k} at {v}")).collect();
         s.extend(r.plain_http.iter().map(|h| format!("plain HTTP to {h}")));
         s.extend(r.private_addresses.then(|| "private addresses".to_string()));
@@ -1164,9 +1186,10 @@ fn settings_said(was: &Requirements, was_browsers: &[String], now: &Requirements
         s.extend(r.agents.iter().map(|a| format!("agents may run {a}")));
         s.extend(r.agent_logs.then(|| "agents may read its logs".to_string()));
         s.extend(browsers.iter().map(|b| format!("answers pages from {b}")));
+        s.extend(port.map(|p| format!("answers on port {p}")));
         s
     };
-    let (before, after) = (said(was, was_browsers), said(now, now_browsers));
+    let (before, after) = (said(was), said(now));
     let set: Vec<&String> = after.iter().filter(|s| !before.contains(s)).collect();
     let gone: Vec<&String> = before.iter().filter(|s| !after.contains(s)).collect();
     let join = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
@@ -1327,7 +1350,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
     };
     let previous = previous_of(deployments, &body.slug);
     let server = read_server(root_unit, &resolver).ok().map(|s| {
-        let port = port_for(previous.port, &s);
+        let port = port_for(body.port.filter(|&p| p >= 1).or(previous.port), &s);
         serve_on(s, port)
     });
     let (mut asked, browsers, _) = previous.asked_by(body);
@@ -3187,6 +3210,7 @@ fn restore_plan(state: &AppState, slug: &str, point: Point, code: bool, with_sta
                 requirements: None,
                 uses: v.request.as_ref().and_then(|r| r.uses.clone()),
                 browsers: None,
+                port: None,
                 why: None,
                 note: None,
             };

@@ -147,7 +147,7 @@ export function ReviewPage({
       // A settings change is reviewed under the settings it asks; a first deploy under what its text
       // says; a version of a deployed flow under its deployment's own, which approving keeps.
       const { sending, under } = deploySends(entry, proposal?.settings ?? null, textSettings(saved.document.server));
-      const preview = await previewDeploy(slug, hash, sending?.requirements, sending?.browsers);
+      const preview = await previewDeploy(slug, hash, sending?.requirements, sending?.browsers, sending?.port);
       const written = (doc: FlowDocument) => {
         try {
           return textOf(slug, doc);

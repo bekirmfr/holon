@@ -332,6 +332,11 @@ pub(crate) struct DeployRequestBody {
     /// deployment has them, as `requirements`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) browsers: Option<Vec<String>>,
+    /// The port its routes answer on, where said (a settings change's, `holon settings --port`):
+    /// the deployment's from then on. Unsaid, the deployment keeps its own; a first deploy, or the
+    /// first version with routes, takes its flow's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) port: Option<u16>,
     /// An agent's, when it needs a person's approval and is kept as a proposal: what it changes,
     /// in a line, and more to say (proposals.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]

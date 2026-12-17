@@ -171,7 +171,7 @@ const proposed = (a: Approval): a is Reviewable & { proposal: Proposal } => (a.k
 export async function readCard(p: Proposal, textOf: (slug: string, doc: FlowDocument) => string, first = false): Promise<CardRows> {
   const { document, settings } = await getProposal(p.id);
   const sending = settings ?? (first ? textSettings(document?.server) : undefined);
-  const preview = await previewDeploy(p.slug, p.unit, sending?.requirements, sending?.browsers);
+  const preview = await previewDeploy(p.slug, p.unit, sending?.requirements, sending?.browsers, sending?.port);
   let text = document?.source ?? "";
   try {
     if (document) text = textOf(p.slug, document);

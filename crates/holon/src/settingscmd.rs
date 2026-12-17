@@ -1,5 +1,5 @@
 //! A deployment's settings (docs/L4s/one-deploy-plan.md): its limits, what agents may run and read,
-//! what it can run without, and the web pages it answers. A flow is a class, a deployment its
+//! what it can run without, the web pages it answers, and the port its routes answer on. A flow is a class, a deployment its
 //! instance: these are the deployment's, kept by every deploy, and changed here as a deploy of the
 //! version it runs would ask them (`POST /deployments/{slug}/settings`), so what needs approving is
 //! approved by a person, or waits for one as a proposal. What its code needs (plain HTTP to a host
@@ -16,11 +16,13 @@ use crate::local;
 use crate::mcp::{seg, Api, Body};
 
 /// A deployment's settings: what it may do beyond its code, as the server keeps it (permissions.rs
-/// `Requirements`, passed through whole), and the web pages it answers.
+/// `Requirements`, passed through whole), the web pages it answers, and the port its routes answer
+/// on (none while it has none).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) requirements: Map<String, Value>,
     pub(crate) browsers: Vec<String>,
+    pub(crate) port: Option<u16>,
 }
 
 /// One change to a deployment's settings.
@@ -36,6 +38,8 @@ pub(crate) enum Op {
     Optional(String, bool),
     /// The web pages it answers, all of them (`*`: any site; none: no page).
     Browsers(Vec<String>),
+    /// The port its routes answer on.
+    Port(u16),
 }
 
 fn strings(v: &Value) -> Vec<String> {
@@ -45,7 +49,11 @@ fn strings(v: &Value) -> Vec<String> {
 impl Settings {
     /// A deployment's, as `GET /deployments` lists it.
     pub(crate) fn of(entry: &Value) -> Settings {
-        Settings { requirements: entry["requirements"].as_object().cloned().unwrap_or_default(), browsers: strings(&entry["browsers"]) }
+        Settings {
+            requirements: entry["requirements"].as_object().cloned().unwrap_or_default(),
+            browsers: strings(&entry["browsers"]),
+            port: entry["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
+        }
     }
 
     fn set(&self, key: &str) -> Vec<String> {
@@ -109,6 +117,7 @@ impl Settings {
                     b.dedup();
                     now.browsers = b;
                 }
+                Op::Port(p) => now.port = Some(*p),
             }
         }
         Ok(now)
@@ -156,6 +165,10 @@ pub(crate) fn changes(was: &Settings, now: &Settings) -> Vec<String> {
     if was.browsers != now.browsers {
         out.push(format!("web pages it answers: {} → {}", pages(&was.browsers), pages(&now.browsers)));
     }
+    if was.port != now.port {
+        let port = |p: Option<u16>| p.map_or("none".to_string(), |p| p.to_string());
+        out.push(format!("port: {} → {}", port(was.port), port(now.port)));
+    }
     out
 }
 
@@ -190,10 +203,17 @@ pub(crate) fn change(api: &dyn Api, slug: &str, ops: &[Op], approve: bool, why: 
     if lines.is_empty() {
         return Ok(Outcome::Same);
     }
-    let asked = json!({ "requirements": now.requirements, "browsers": now.browsers });
+    let mut asked = json!({ "requirements": now.requirements, "browsers": now.browsers });
+    // Its port only where it moves: a change of anything else leaves it as the deployment has it.
+    if now.port != was.port {
+        asked["port"] = json!(now.port);
+    }
     let mut preview_body = json!({ "slug": slug, "unit": entry["unit"] });
     preview_body["requirements"] = asked["requirements"].clone();
     preview_body["browsers"] = asked["browsers"].clone();
+    if let Some(port) = asked.get("port") {
+        preview_body["port"] = port.clone();
+    }
     let preview = deploycmd::call(api, "POST", "/deploy/preview", Some(Body::Json(preview_body)))?;
     if let Some(why) = preview.get("refused").and_then(Value::as_str) {
         return Err(format!("this server won't run {slug:?} so: {why}"));
@@ -245,6 +265,9 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
         out.extend(optional.iter().map(|o| format!("    {}", holon_author::describe::describe_item(o))));
     }
     out.push(format!("  web pages it answers: {}", pages(&s.browsers)));
+    if let Some(port) = s.port {
+        out.push(format!("  port: {port}"));
+    }
     // Where it differs from what its flow says, as the server says it (floors.rs).
     let differs = crate::floors::said_in(entry);
     if !differs.is_empty() {
@@ -319,8 +342,8 @@ pub(crate) fn said(slug: &str, server: &str, outcome: &Outcome) -> Vec<String> {
 const USAGE: &str = "usage: holon settings <slug> [options]
 
   Prints a deployment's settings: its limits, what agents may run and read, what it can run
-  without, and the web pages it answers. They are the deployment's, not the flow's: every deploy
-  keeps them. The options change them, on the version it runs (no new version), as a deploy
+  without, the web pages it answers, and the port its routes answer on. They are the deployment's,
+  not the flow's: every deploy keeps them. The options change them, on the version it runs (no new version), as a deploy
   would ask it: what needs approving waits for --approve, or, for whoever doesn't approve its
   deploys (an agent), for a person, as a proposal. What its code needs (plain HTTP to a host
   written http://, private addresses) is read from its code, not set here.
@@ -334,6 +357,7 @@ const USAGE: &str = "usage: holon settings <slug> [options]
   --required ITEM          it requires ITEM again (repeatable)
   --browsers SITES         the web pages it answers, all of them: origins separated by spaces,
                            * for any site, none for no page
+  --port N                 the port its routes answer on, from 1 to 65535
   --approve                approve, as you, what the change asks for, and say what that was
   --why TEXT               what the change is for, kept with it (on a proposal, for its reviewer)
   --json                   print the settings, or the outcome, as JSON
@@ -344,6 +368,7 @@ examples:
   holon settings shop --limit run_budget_ms=3000 --approve
   holon settings shop --agent reset --agent-logs on --why \"so the on-call agent can reset it\"
   holon settings shop --browsers \"https://shop.example https://admin.example\"
+  holon settings shop --port 8081
 ";
 
 /// The options' changes, in order, or why one can't be read.
@@ -371,6 +396,9 @@ fn ops_of(args: &cmdline::Args) -> Result<Vec<Op>, String> {
     if let Some(b) = args.value("--browsers") {
         ops.push(Op::Browsers(if b.trim() == "none" { vec![] } else { b.split_whitespace().map(str::to_string).collect() }));
     }
+    if let Some(p) = args.value("--port") {
+        ops.push(Op::Port(p.trim().parse::<u16>().ok().filter(|&p| p >= 1).ok_or_else(|| format!("--port is a port from 1 to 65535, not {p:?}"))?));
+    }
     Ok(ops)
 }
 
@@ -378,7 +406,7 @@ fn ops_of(args: &cmdline::Args) -> Result<Vec<Op>, String> {
 pub(crate) fn run(args: &[String]) -> i32 {
     const WHO: &str = "holon settings";
     let usage = format!("{USAGE}\n{SIGN_IN}");
-    let args = match cmdline::parse(WHO, &usage, args, &["--limit", "--agent", "--no-agent", "--agent-logs", "--optional", "--required", "--browsers", "--why"], &["--approve", "--json"]) {
+    let args = match cmdline::parse(WHO, &usage, args, &["--limit", "--agent", "--no-agent", "--agent-logs", "--optional", "--required", "--browsers", "--port", "--why"], &["--approve", "--json"]) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -412,7 +440,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         };
         if args.flag("--json") {
             let s = Settings::of(&entry);
-            cmdline::print_json(&json!({ "slug": slug, "requirements": s.requirements, "browsers": s.browsers }));
+            cmdline::print_json(&json!({ "slug": slug, "requirements": s.requirements, "browsers": s.browsers, "port": s.port }));
         } else {
             shown(slug, &server, &entry).iter().for_each(|l| println!("{l}"));
         }
@@ -467,6 +495,9 @@ pub(crate) fn tool(api: &dyn Api, args: &Value) -> Result<String, String> {
     if let Some(b) = args.get("browsers") {
         ops.push(Op::Browsers(b.as_array().ok_or("browsers: a list of origins")?.iter().filter_map(Value::as_str).map(str::to_string).collect()));
     }
+    if let Some(p) = args.get("port") {
+        ops.push(Op::Port(p.as_u64().and_then(|p| u16::try_from(p).ok()).filter(|&p| p >= 1).ok_or("port: a port from 1 to 65535")?));
+    }
     let server = api.server();
     if ops.is_empty() {
         return Ok(shown(slug, &server, &entry(api, slug)?).join("\n"));
@@ -480,7 +511,7 @@ mod tests {
     use super::*;
 
     fn settings(r: Value, b: &[&str]) -> Settings {
-        Settings { requirements: r.as_object().cloned().unwrap(), browsers: b.iter().map(|s| s.to_string()).collect() }
+        Settings { requirements: r.as_object().cloned().unwrap(), browsers: b.iter().map(|s| s.to_string()).collect(), port: Some(8080) }
     }
 
     #[test]
@@ -495,6 +526,7 @@ mod tests {
             (Op::AgentLogs(true), "agents may read its log lines"),
             (Op::Optional("SecretRead(\"k\")".into(), true), "it can run without this: "),
             (Op::Browsers(vec!["*".into()]), "web pages it answers: none → any site"),
+            (Op::Port(8081), "port: 8080 → 8081"),
         ];
         for (op, line) in table {
             let now = was.with(std::slice::from_ref(&op)).unwrap();
@@ -504,7 +536,7 @@ mod tests {
             // What the code needs is never touched by a change here.
             assert_eq!(now.requirements["plain_http"], json!(["10.0.0.5"]), "{op:?}");
             // Undone, it says nothing changed.
-            let back = Settings { requirements: was.requirements.clone(), browsers: was.browsers.clone() };
+            let back = Settings { requirements: was.requirements.clone(), browsers: was.browsers.clone(), port: was.port };
             assert!(changes(&back, &was).is_empty());
         }
         assert!(was.with(&[Op::Limit("nonsense".into(), Some(1))]).unwrap_err().contains("no limit"));
