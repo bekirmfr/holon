@@ -98,6 +98,29 @@ pub(crate) fn pages_of(api: Box<dyn Api>, slug: &str) -> Vec<(&'static str, Stri
     vec![("the terminal's Flows page", flows), ("the terminal's flow page", flow), ("the terminal's Approvals", approvals)]
 }
 
+/// `slug`'s Settings in the terminal, as `api` sees them: its "tick all its actions" row (`on`) or
+/// "untick all", entered, and the change approved where it asks (its permissions marked read
+/// first). The review's lines, where it asked, and what the terminal then said.
+pub(crate) fn all_from_terminal(api: Box<dyn Api>, slug: &str, on: bool) -> (Vec<String>, String) {
+    let mut app = App::new(None);
+    app.attach(Client::new(api));
+    app.refresh();
+    app.open_flow(slug);
+    app.refresh();
+    app.flow_section(Section::Settings);
+    pick_setting(&mut app, |s| matches!(s, super::settings::Setting::AgentsAll(b) if *b == on));
+    press(&mut app, KeyCode::Enter);
+    let review = match &app.modal {
+        Some(Modal::Settings { review, .. }) => review.top.iter().map(|(_, l)| l.clone()).collect(),
+        _ => vec![],
+    };
+    if !review.is_empty() {
+        press(&mut app, KeyCode::Char('t'));
+        press(&mut app, KeyCode::Enter);
+    }
+    (review, note(&app))
+}
+
 /// A clock flow: its beat in its state, every 5 seconds.
 const BEATS: &str = "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"beats\")\n\nevery(\"5s\", () => {\n  state.beats = (state.beats ?? 0) + 1\n})\n";
 /// A flow run by hand: its action on line 6, `const n` on 7, `state.n = n` on 8, `return n` on 9.

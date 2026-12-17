@@ -886,7 +886,8 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             // Whether it keeps running when what it needs isn't granted is a person's, as it was.
             grant.keep_running = dep.grant.keep_running;
             (grant.paused, grant.paused_full) = (dep.grant.paused, dep.grant.paused_full);
-            let said = settings_said((&dep.asked, &dep.browsers, dep.port), (&asked, &browsers, server.port.or(dep.port)));
+            let actions: Vec<String> = server.actions.iter().map(|a| a.name.clone()).collect();
+            let said = settings_said((&dep.asked, &dep.browsers, dep.port), (&asked, &browsers, server.port.or(dep.port)), &actions);
             let settings = crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone(), port: body.port };
             dep.grant = grant;
             dep.asked = asked;
@@ -1190,21 +1191,22 @@ pub(crate) fn change_settings(
 }
 
 /// What a settings change changed, in words, for the deployment's timeline: none when nothing did.
-/// Each side: what it asks, the pages it answers, its port.
-fn settings_said(was: (&Requirements, &[String], Option<u16>), now: (&Requirements, &[String], Option<u16>)) -> Option<String> {
+/// Each side: what it asks, the pages it answers, its port; which of its `actions` agents may run
+/// said as every place says it (holon-author's `agents_changed`).
+fn settings_said(was: (&Requirements, &[String], Option<u16>), now: (&Requirements, &[String], Option<u16>), actions: &[String]) -> Option<String> {
     let said = |(r, browsers, port): (&Requirements, &[String], Option<u16>)| {
         let mut s: Vec<String> = r.limits.iter().map(|(k, v)| format!("{k} at {v}")).collect();
         s.extend(r.plain_http.iter().map(|h| format!("plain HTTP to {h}")));
         s.extend(r.private_addresses.then(|| "private addresses".to_string()));
         s.extend(r.optional.iter().map(|o| format!("{o} optional")));
-        s.extend(r.agents.iter().map(|a| format!("agents may run {a}")));
         s.extend(r.agent_logs.then(|| "agents may read its logs".to_string()));
         s.extend(browsers.iter().map(|b| format!("answers pages from {b}")));
         s.extend(port.map(|p| format!("answers on port {p}")));
         s
     };
     let (before, after) = (said(was), said(now));
-    let set: Vec<&String> = after.iter().filter(|s| !before.contains(s)).collect();
+    let agents = holon_author::describe::agents_changed(&was.0.agents.iter().cloned().collect::<Vec<_>>(), &now.0.agents.iter().cloned().collect::<Vec<_>>(), actions);
+    let set: Vec<&String> = after.iter().filter(|s| !before.contains(s)).chain(&agents).collect();
     let gone: Vec<&String> = before.iter().filter(|s| !after.contains(s)).collect();
     let join = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
     match (set.is_empty(), gone.is_empty()) {

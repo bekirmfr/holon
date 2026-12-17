@@ -23,6 +23,11 @@ pub(crate) struct Settings {
     pub(crate) requirements: Map<String, Value>,
     pub(crate) browsers: Vec<String>,
     pub(crate) port: Option<u16>,
+    /// The actions of the version it runs (`action reset`'s `reset`): what "all" is, and what the
+    /// agents lines are said against. Not a setting: read from the version, never sent.
+    pub(crate) actions: Vec<String>,
+    /// Its slug, for what a refusal says.
+    pub(crate) slug: String,
 }
 
 /// One change to a deployment's settings.
@@ -32,6 +37,10 @@ pub(crate) enum Op {
     Limit(String, Option<u64>),
     /// Whether agents may run its action.
     Agent(String, bool),
+    /// Whether agents may run all of its actions: those of the version it runs now, written in as
+    /// if each were named (a later version's new action stays off), or none. Made before the
+    /// single `Agent` ops, so "all, but not refund" is all of them but refund.
+    AgentsAll(bool),
     /// Whether agents may read its log lines.
     AgentLogs(bool),
     /// Whether it can run without an item (`SecretRead("k")`): optional, or required again.
@@ -53,6 +62,8 @@ impl Settings {
             requirements: entry["requirements"].as_object().cloned().unwrap_or_default(),
             browsers: strings(&entry["browsers"]),
             port: entry["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
+            actions: strings(&entry["triggers"]).iter().filter_map(|t| t.strip_prefix("action ")).map(str::to_string).collect(),
+            slug: entry["slug"].as_str().unwrap_or_default().to_string(),
         }
     }
 
@@ -71,6 +82,13 @@ impl Settings {
     /// These settings with `ops` made, or why one can't be.
     pub(crate) fn with(&self, ops: &[Op]) -> Result<Settings, String> {
         let mut now = self.clone();
+        // All, or none, first; then the actions named one by one. An action left out of all that
+        // it doesn't have is refused: a slip there would let agents run the one meant to stay off.
+        let all = ops.iter().any(|o| matches!(o, Op::AgentsAll(_)));
+        if all && let Some(Op::Agent(name, _)) = ops.iter().find(|o| matches!(o, Op::Agent(n, false) if !self.actions.contains(n))) {
+            return Err(format!("{} has no action {name:?} to leave out; `holon settings {}` lists its actions", self.slug, self.slug));
+        }
+        let ops: Vec<&Op> = ops.iter().filter(|o| matches!(o, Op::AgentsAll(_))).chain(ops.iter().filter(|o| !matches!(o, Op::AgentsAll(_)))).collect();
         let r = &mut now.requirements;
         let toggle = |r: &mut Map<String, Value>, key: &str, item: &str, on: bool| {
             let mut set: Vec<String> = strings(r.get(key).unwrap_or(&Value::Null));
@@ -87,6 +105,13 @@ impl Settings {
         };
         for op in ops {
             match op {
+                Op::AgentsAll(on) => {
+                    if *on && !self.actions.is_empty() {
+                        r.insert("agents".into(), json!(self.actions.iter().cloned().collect::<std::collections::BTreeSet<_>>()));
+                    } else {
+                        r.remove("agents");
+                    }
+                }
                 Op::Limit(name, n) => {
                     if !LIMIT_NAMES.contains(&name.as_str()) {
                         return Err(format!("there is no limit {name:?}; the limits are {}", LIMIT_NAMES.join(", ")));
@@ -152,7 +177,7 @@ pub(crate) fn changes(was: &Settings, now: &Settings) -> Vec<String> {
         out.extend(b.iter().filter(|x| !a.contains(x)).map(|x| on(x)));
         out.extend(a.iter().filter(|x| !b.contains(x)).map(|x| off(x)));
     };
-    diff("agents", &|x| format!("agents may run {x}"), &|x| format!("agents may no longer run {x}"), &mut out);
+    out.extend(holon_author::describe::agents_changed(&was.set("agents"), &now.set("agents"), &now.actions));
     if was.agent_logs() != now.agent_logs() {
         out.push(if now.agent_logs() { "agents may read its log lines" } else { "agents may no longer read its log lines" }.into());
     }
@@ -256,8 +281,7 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
         out.push("  limits its flow says, left to the host:".into());
         out.extend(unset.iter().map(|k| format!("    {k}{}", flow_says(entry, k))));
     }
-    let agents = s.set("agents");
-    out.push(format!("  agents may run: {}", if agents.is_empty() { "none of its actions".into() } else { agents.join(", ") }));
+    out.push(format!("  agents may run: {}", holon_author::describe::agents_may_run(&s.set("agents"), &s.actions)));
     out.push(format!("  agents may read its log lines: {}", if s.agent_logs() { "yes" } else { "no" }));
     let optional = s.set("optional");
     if !optional.is_empty() {
@@ -304,7 +328,7 @@ pub(crate) fn flow_says(entry: &Value, limit: &str) -> String {
 /// What an outcome says, line by line, for `slug` on `server`.
 pub(crate) fn said(slug: &str, server: &str, outcome: &Outcome) -> Vec<String> {
     let listed = |lines: &[String]| lines.iter().map(|l| format!("  - {l}")).collect::<Vec<_>>();
-    let asks = |needs: &[String]| needs.iter().map(|n| format!("    - {}", agent::describe_sending(n, &Default::default()))).collect::<Vec<_>>();
+    let asks = |needs: &[String]| holon_author::describe::asks_grouped(needs, |n| agent::describe_sending(n, &Default::default())).into_iter().map(|l| format!("    - {l}")).collect::<Vec<_>>();
     match outcome {
         Outcome::Same => vec![format!("{slug:?}'s settings are already so: nothing changed")],
         Outcome::Changed { lines, approved } => {
@@ -511,7 +535,7 @@ mod tests {
     use super::*;
 
     fn settings(r: Value, b: &[&str]) -> Settings {
-        Settings { requirements: r.as_object().cloned().unwrap(), browsers: b.iter().map(|s| s.to_string()).collect(), port: Some(8080) }
+        Settings { requirements: r.as_object().cloned().unwrap(), actions: vec![], slug: "knob".into(), browsers: b.iter().map(|s| s.to_string()).collect(), port: Some(8080) }
     }
 
     #[test]
@@ -536,7 +560,7 @@ mod tests {
             // What the code needs is never touched by a change here.
             assert_eq!(now.requirements["plain_http"], json!(["10.0.0.5"]), "{op:?}");
             // Undone, it says nothing changed.
-            let back = Settings { requirements: was.requirements.clone(), browsers: was.browsers.clone(), port: was.port };
+            let back = Settings { requirements: was.requirements.clone(), browsers: was.browsers.clone(), port: was.port, actions: was.actions.clone(), slug: was.slug.clone() };
             assert!(changes(&back, &was).is_empty());
         }
         assert!(was.with(&[Op::Limit("nonsense".into(), Some(1))]).unwrap_err().contains("no limit"));

@@ -19,7 +19,7 @@ import { stageHeld } from "./canvasUnits";
 import { deployUnit, getDeployedText, listProposals, previewDeploy, type DeploymentEntry, type DeploymentSettings, type FlowDocument } from "./server";
 import { flowToKeepLater, type KeptFlow } from "./keptFlow";
 import type { FlowSettings } from "./DeploySettings";
-import { deploymentSettings, deploySends, differenceLines, settingsChanges, textSettings } from "./deploymentSettings";
+import { actionsOf, deploymentSettings, deploySends, differenceLines, settingsChanges, textSettings } from "./deploymentSettings";
 import { canOn } from "./can";
 import { useToast } from "./ui/Toast";
 import { askAgain, touchLines } from "./touches";
@@ -227,7 +227,7 @@ export function useDeployFlow({
       const pages = under.browsers ?? [];
       if (pages.length > 0) lines.push("", `Web pages from ${pages.includes("*") ? "any site" : pages.join(", ")} may call its routes.`);
       if (entry && sending) {
-        const changes = settingsChanges(deploymentSettings(entry), sending);
+        const changes = settingsChanges(deploymentSettings(entry), sending, actionsOf(entry));
         if (changes.length > 0) lines.push("", "Its settings change, as set in Settings:", ...changes.map((l) => `• ${l}`));
       }
       if (existing) lines.push("", "Its state and sessions are kept.");

@@ -327,6 +327,20 @@ pub fn deployment_says(block: &str, limit: &str) -> Option<String> {
     holon_author::deployment::Deployment::from_param(block)?.says(limit)
 }
 
+/// What changes in which of a flow's `actions` agents may run, from `was` to `now`, line by line
+/// as every place says it (holon-author's `agents_changed`).
+#[wasm_bindgen]
+pub fn agents_changed(was: Vec<String>, now: Vec<String>, actions: Vec<String>) -> Vec<String> {
+    holon_author::describe::agents_changed(&was, &now, &actions)
+}
+
+/// What a change asks for, its `AgentRuns` items as one line when there are two or more
+/// (holon-author's `asks_grouped`): each other item as it is, for the editor to say in words.
+#[wasm_bindgen]
+pub fn asks_grouped(needs: Vec<String>) -> Vec<String> {
+    holon_author::describe::asks_grouped(&needs, str::to_string)
+}
+
 /// The block's floor on `limit`, in the host's unit, if it sets one.
 #[wasm_bindgen]
 pub fn deployment_floor(block: &str, limit: &str) -> Option<f64> {

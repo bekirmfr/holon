@@ -41,6 +41,9 @@ pub(crate) enum Setting {
     KeepRunning(bool),
     AgentsPropose(bool),
     AgentsAtOnce(bool),
+    /// Tick (`true`) or untick all of its actions at once: the actions of the version it runs now,
+    /// each as if ticked here (settingscmd's `AgentsAll`).
+    AgentsAll(bool),
     /// Whether agents may run its action.
     AgentRuns { action: String, on: bool },
     /// Whether agents may read its log lines.
@@ -121,6 +124,10 @@ pub(crate) fn settings_rows(d: &Detail) -> Vec<Setting> {
     let settings = settingscmd::Settings::of(&d.entry);
     let agents: Vec<String> = settings.requirements.get("agents").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     let triggers = super::client::strings(&d.entry, "triggers");
+    if !settings.actions.is_empty() {
+        rows.push(Setting::AgentsAll(true));
+        rows.push(Setting::AgentsAll(false));
+    }
     rows.extend(triggers.iter().filter_map(|t| t.strip_prefix("action ")).map(|a| Setting::AgentRuns { action: a.to_string(), on: agents.iter().any(|x| x == a) }));
     rows.push(Setting::AgentLogs(settings.requirements.get("agent_logs") == Some(&Value::Bool(true))));
     rows.push(Setting::Head("Web pages it answers"));
@@ -175,6 +182,7 @@ pub(crate) fn setting_line(s: &Setting, status: &str) -> (Tone, String, String) 
         Setting::KeepRunning(b) => (Tone::Plain, "  keep running".into(), if *b { "on: it keeps running, and a run that needs it fails".into() } else { "off: it pauses until a person decides".into() }),
         Setting::AgentsPropose(b) => (Tone::Plain, "  agents may propose versions".into(), on(*b).into()),
         Setting::AgentsAtOnce(b) => (if *b { Tone::Warn } else { Tone::Plain }, "  an agent's version deploys at once".into(), if *b { "on: one that asks for nothing more deploys without a person".into() } else { "off: each waits for a person".into() }),
+        Setting::AgentsAll(on) => (Tone::Plain, if *on { "  tick all its actions" } else { "  untick all its actions" }.into(), String::new()),
         Setting::AgentRuns { action, on: b } => (Tone::Plain, format!("  agents may run {action}"), if *b { "yes".into() } else { "no".into() }),
         Setting::AgentLogs(b) => (Tone::Plain, "  agents may read its log lines".into(), if *b { "yes".into() } else { "no".into() }),
         Setting::Browsers(b) => (Tone::Plain, "  pages from".into(), pages(b)),
@@ -237,6 +245,11 @@ pub(crate) fn settings_pane(d: &Detail, s: &Setting) -> Vec<Row> {
             t(Tone::Head, "An agent's version deploys at once"),
             t(Tone::Plain, if *b { "An agent's version that asks for nothing more deploys without a person; what asks for more still waits for one." } else { "Each version an agent deploys waits for a person." }),
             t(Tone::Dim, "enter: turn it the other way (on takes flow.approve-deploy, and a host that lets it)"),
+        ],
+        Setting::AgentsAll(on) => vec![
+            t(Tone::Head, if *on { "Tick all its actions" } else { "Untick all its actions" }),
+            t(Tone::Plain, if *on { "Agents may run every action of the version it runs now. An action a later version adds stays unticked." } else { "No agent runs any of its actions." }),
+            t(Tone::Dim, "enter: as a change of its settings, the same as ticking each: letting them is approved, by you or someone who may"),
         ],
         Setting::AgentRuns { action, on } => vec![
             t(Tone::Head, &format!("Agents may run {action}")),
@@ -336,6 +349,7 @@ impl App {
                 },
                 Then::Settings { slug: slug_, grant: false, body: json!({ "agents_deploy_at_once": !on }), said: format!("agents' versions {}", if on { "wait for a person again" } else { "that ask for nothing more deploy at once" }) },
             ),
+            Setting::AgentsAll(on) => return self.settings_ops(slug_, vec![Op::AgentsAll(on)], false),
             Setting::AgentRuns { action, on } => return self.settings_ops(slug_, vec![Op::Agent(action, !on)], false),
             Setting::AgentLogs(on) => return self.settings_ops(slug_, vec![Op::AgentLogs(!on)], false),
             Setting::Browsers(b) => Some(Modal::input(
@@ -406,7 +420,7 @@ impl App {
                 review.top.extend(lines.iter().map(|l| (Tone::Plain, format!("• {l}"))));
                 let k = needs.len();
                 review.top.push((Tone::Warn, format!("It needs {k} permission{} today's grant doesn't cover, marked +: approving grants {}, as you.", if k == 1 { "" } else { "s" }, if k == 1 { "it" } else { "them" })));
-                review.top.extend(needs.iter().map(|n| (Tone::Warn, format!("+ {}", holon_author::agent::describe_sending(n, &Default::default())))));
+                review.top.extend(holon_author::describe::asks_grouped(&needs, |n| holon_author::agent::describe_sending(n, &Default::default())).into_iter().map(|l| (Tone::Warn, format!("+ {l}"))));
                 review.foot.push((Tone::Dim, "It holds from its next run, on the version it runs.".into()));
                 review.asks = needs.clone();
                 self.modal = Some(Modal::Settings { slug, ops, review, needs });

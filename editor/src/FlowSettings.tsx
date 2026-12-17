@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SecretRow } from "./DeploySettings";
 import { useDialog } from "./Dialog";
-import { applySettings, deploymentSettings } from "./deploymentSettings";
+import { actionsOf, applySettings, deploymentSettings } from "./deploymentSettings";
 import { approvalSaid, isApproval, shownSaid } from "./decisions";
 import { summarizeState } from "./diagnostics";
 import { limitChange, limitRows, type LimitRow } from "./flowFacts";
@@ -303,7 +303,7 @@ function Limits({ slug, entry, title, group, rows, known, may, onChanged }: { sl
     const was = deploymentSettings(entry);
     const now = { ...was, requirements: { ...was.requirements, limits: { ...was.requirements?.limits, [r.name]: to } } };
     try {
-      const said = await applySettings(slug, entry.unit, was, now, dialog);
+      const said = await applySettings(slug, entry.unit, was, now, dialog, actionsOf(entry));
       if (!said) return;
       setTyped((t) => ({ ...t, [r.name]: "" }));
       setMsg({ text: `${r.label} to ${valueSaid(to, r.unit)}: ${said}`, bad: false });

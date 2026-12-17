@@ -286,6 +286,64 @@ fn table_of(arg: &str, verb: &str) -> String {
     }
 }
 
+/// Which of a flow's actions agents may run (`set`), said against the actions the version it
+/// runs has (`actions`), the shorter way: "none of its actions", "all 3 of its actions", "all 123
+/// of its actions except refund, void", or the names. The one wording every place that says it
+/// goes by (holon settings, the terminal, the agents' tool, the browser, a deployment's timeline),
+/// so it reads the same at three actions and at 123.
+pub fn agents_may_run(set: &[String], actions: &[String]) -> String {
+    if set.is_empty() {
+        return "none of its actions".into();
+    }
+    let n = actions.len();
+    if n >= 2 && set.iter().all(|a| actions.contains(a)) {
+        let mut left: Vec<&str> = actions.iter().filter(|a| !set.contains(a)).map(String::as_str).collect();
+        left.sort_unstable();
+        if left.is_empty() {
+            return format!("all {n} of its actions");
+        }
+        if left.len() < set.len() {
+            return format!("all {n} of its actions except {}", left.join(", "));
+        }
+    }
+    let mut names: Vec<&str> = set.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names.join(", ")
+}
+
+/// What changes in which actions agents may run, from `was` to `now`: a line by the action's name
+/// when one changes, and one line from what it was to what it is (`agents_may_run`) when more do.
+pub fn agents_changed(was: &[String], now: &[String], actions: &[String]) -> Vec<String> {
+    let on: Vec<&String> = now.iter().filter(|a| !was.contains(a)).collect();
+    let off: Vec<&String> = was.iter().filter(|a| !now.contains(a)).collect();
+    match (on.as_slice(), off.as_slice()) {
+        ([], []) => vec![],
+        ([a], []) => vec![format!("agents may run {a}")],
+        ([], [a]) => vec![format!("agents may no longer run {a}")],
+        _ => vec![format!("agents may run: {} → {}", agents_may_run(was, actions), agents_may_run(now, actions))],
+    }
+}
+
+/// What a change asks for, one line per item, with its `AgentRuns` items said as one line when
+/// there are two or more (`agents_changed` above it names them): "let agents run the 121 actions
+/// above". Each is still an item a person approves on its own; only the line is one.
+pub fn asks_grouped(needs: &[String], one: impl Fn(&str) -> String) -> Vec<String> {
+    let runs = needs.iter().filter(|n| n.starts_with("AgentRuns(")).count();
+    let mut out = vec![];
+    let mut said_runs = false;
+    for n in needs {
+        if runs >= 2 && n.starts_with("AgentRuns(") {
+            if !said_runs {
+                out.push(format!("let agents run the {runs} actions above"));
+                said_runs = true;
+            }
+        } else {
+            out.push(one(n));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::{describe_item, describe_item_sending};

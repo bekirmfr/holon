@@ -30,6 +30,8 @@ import init, {
   is_taint_key,
   deployment_says,
   deployment_floor,
+  agents_changed,
+  asks_grouped,
   family_params,
   compatible as wasm_compatible,
 } from "../wasm/holon_wasm.js";
@@ -382,6 +384,19 @@ export function describeItem(item: string): string {
 /** `item` in words, as `describeItem`, and beside a secret it reads, where the flow sends it:
  *  `sent` is the deploy preview's (secret → hosts), "read the secret "k", and send it to
  *  https://api.example.com". */
+/** What changes in which of a flow's `actions` agents may run, line by line as every place says
+ *  it (holon-author's `agents_changed`): a line by the action's name when one changes, one line
+ *  from what it was to what it is when more do ("all 123 of its actions except refund, void"). */
+export function agentsChanged(was: string[], now: string[], actions: string[]): string[] {
+  return agents_changed(was, now, actions);
+}
+
+/** What a change asks for, its `AgentRuns` items as one line when there are two or more
+ *  (holon-author's `asks_grouped`): each other item as it is. */
+export function asksGrouped(needs: string[]): string[] {
+  return asks_grouped(needs);
+}
+
 export function describeItemSending(item: string, sent: Record<string, string[]> | undefined): string {
   return describe_item_sending(item, sent ?? null);
 }

@@ -10,7 +10,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { alwaysTainted, flowSays, manifestTrigger, neverKeepKeyProblem, taintKeyProblem } from "./holon";
 import { useDryRun, type DryRunReport } from "./DryRun";
-import { applySettings, deploymentSettings, differencesSaid, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
+import { actionsOf, applySettings, deploymentSettings, differencesSaid, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { useCan } from "./can";
 import {
@@ -427,6 +427,18 @@ function AgentsMayRun({ capabilities, requirements, setRequirements, readOnly = 
       >
         agents may run
       </span>
+      {actions.length > 0 && !readOnly && (
+        // Every action the flow has now, ticked or unticked at once, as if each box were: an action
+        // a later version adds stays unticked (settingscmd.rs `AgentsAll`, the same rule).
+        <span style={{ gridColumn: "1 / -1", display: "flex", gap: 6 }}>
+          <button type="button" style={base} aria-label="tick all its actions" onClick={() => setRequirements({ ...requirements, agents: [...actions].sort() })}>
+            tick all
+          </button>
+          <button type="button" style={base} aria-label="untick all its actions" onClick={() => setRequirements({ ...requirements, agents: undefined })}>
+            untick all
+          </button>
+        </span>
+      )}
       {listed.map((name) => {
         const unused = !actions.includes(name);
         return (
@@ -677,7 +689,7 @@ export function DeploySettings({
     if (!slug || !deployment || !theirs || !ask) return;
     setApplyMsg(null);
     try {
-      const outcome = await applySettings(slug, deployment.unit, theirs, ask, dialog);
+      const outcome = await applySettings(slug, deployment.unit, theirs, ask, dialog, actionsOf(deployment));
       if (!outcome) return;
       setAsk(null);
       setApplyMsg({ text: outcome, bad: false });

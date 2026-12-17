@@ -7,7 +7,7 @@
 
 import { canOn } from "./can";
 import type { useDialog } from "./Dialog";
-import { describeItem, describeItemSending } from "./holon";
+import { agentsChanged, asksGrouped, describeItem, describeItemSending } from "./holon";
 import { saidAsText } from "./SecretSaid";
 import { askSettings, previewDeploy, type DeploymentEntry, type DeploymentSettings, type Difference, type Requirements } from "./server";
 
@@ -69,6 +69,10 @@ export function textSettings(server: { requirements?: Requirements; browsers?: s
   };
 }
 
+/** The actions of the version a deployment runs (`action reset`'s `reset`), from its triggers:
+ *  what "all" is, and what the agents lines are said against. */
+export const actionsOf = (entry: { triggers?: string[] } | undefined): string[] => (entry?.triggers ?? []).flatMap((t) => (t.startsWith("action ") ? [t.slice("action ".length)] : []));
+
 /** A deployment's settings, as its entry says them. */
 export const deploymentSettings = (entry: DeploymentEntry): DeploymentSettings => ({
   requirements: entry.requirements ?? {},
@@ -93,8 +97,9 @@ export function settingsKey(s: DeploymentSettings): string {
   return JSON.stringify([limits, sorted(r.plain_http), r.private_addresses === true, sorted(r.optional), sorted(r.agents), r.agent_logs === true, sorted(s.browsers), s.port ?? null]);
 }
 
-/** What setting `now` over `was` changes, a line each, as a person reads it. */
-export function settingsChanges(was: DeploymentSettings, now: DeploymentSettings): string[] {
+/** What setting `now` over `was` changes, a line each, as a person reads it; which of its
+ *  `actions` agents may run said as every place says it. */
+export function settingsChanges(was: DeploymentSettings, now: DeploymentSettings, actions: string[] = []): string[] {
   const a = was.requirements ?? {};
   const b = now.requirements ?? {};
   const lines: string[] = [];
@@ -108,7 +113,7 @@ export function settingsChanges(was: DeploymentSettings, now: DeploymentSettings
     for (const x of xs ?? []) if (!(ys ?? []).includes(x)) lines.push(off(x));
   };
   diff(a.optional, b.optional, (x) => `${saidAsText(x, describeItem(x))}: optional, it runs without it`, (x) => `${saidAsText(x, describeItem(x))}: required again`);
-  diff(a.agents, b.agents, (x) => `agents may run ${x}`, (x) => `agents may no longer run ${x}`);
+  lines.push(...agentsChanged(a.agents ?? [], b.agents ?? [], actions));
   if ((a.agent_logs === true) !== (b.agent_logs === true)) lines.push(b.agent_logs ? "agents may read its log lines" : "agents may no longer read its log lines");
   diff(a.plain_http, b.plain_http, (x) => `plain HTTP to ${x}`, (x) => `no plain HTTP to ${x}, but where its code says http://`);
   if ((a.private_addresses === true) !== (b.private_addresses === true)) lines.push(b.private_addresses ? "private addresses" : "no private addresses, but where its code writes one");
@@ -140,16 +145,16 @@ type Dialogs = Pick<ReturnType<typeof useDialog>, "confirm">;
  *  preview first, what changes and what needs approving shown and confirmed, then asked as a
  *  deploy asks it; whoever may not approve it proposes it. What it says of the outcome; "" when
  *  the person didn't go on. */
-export async function applySettings(slug: string, unit: string, was: DeploymentSettings, now: DeploymentSettings, dialog: Dialogs): Promise<string> {
+export async function applySettings(slug: string, unit: string, was: DeploymentSettings, now: DeploymentSettings, dialog: Dialogs, actions: string[] = []): Promise<string> {
   const settings = { requirements: now.requirements ?? {}, browsers: now.browsers ?? [], ...(now.port !== undefined && now.port !== was.port ? { port: now.port } : {}) };
   const preview = await previewDeploy(slug, unit, settings.requirements, settings.browsers, settings.port);
   if (preview.refused) throw new Error(`this host can't grant that: ${preview.refused}`);
   const ask = preview.needs_approval;
   const notApproving = (await canOn(slug)).may("approve");
   const proposes = ask.length > 0 && notApproving !== true;
-  const changes = settingsChanges(was, settings);
+  const changes = settingsChanges(was, settings, actions);
   const lines = [proposes ? `Propose these settings for "${slug}"?` : `Change "${slug}"'s settings?`, "", ...(changes.length > 0 ? changes : ["nothing it may do changes"]).map((l) => `• ${l}`)];
-  if (ask.length > 0) lines.push("", proposes ? "They need a person's approval to:" : "They need your approval to:", ...ask.map((i) => `• ${saidAsText(i, describeItemSending(i, preview.sent))}`));
+  if (ask.length > 0) lines.push("", proposes ? "They need a person's approval to:" : "They need your approval to:", ...asksGrouped(ask).map((i) => `• ${ask.includes(i) ? saidAsText(i, describeItemSending(i, preview.sent)) : i}`));
   if (proposes) lines.push("", `You may not approve them (${notApproving}): they wait in Approvals for someone who may.`);
   lines.push("", "It runs the version it runs now, under these from its next run.");
   if (!(await dialog.confirm(lines.join("\n"), proposes ? "Propose" : ask.length > 0 ? "Approve and change" : "Change"))) return "";

@@ -44,6 +44,8 @@ mod differences;
 mod kept_settings;
 /// A deployment's port is its own: kept by every version, one deployment's (deploy.rs `port_holder`).
 mod ports;
+/// Agents may run all of a flow's actions, or all but some, said alike everywhere (settingscmd.rs `AgentsAll`).
+mod agents_all;
 /// What a flow needs for the hosts it calls (plain HTTP, private addresses), from its code (docs/L4s/one-deploy-plan.md).
 mod inferred_needs;
 mod scopes;

@@ -121,7 +121,7 @@ describe("the Settings pane of a deployed flow", () => {
   it("changes the deployment from every control, and the flow's document only from the flow's own settings", () => {
     const { pane } = draw();
     // Its controls: inputs and the keys' remove buttons (the group heads and "apply now" are not settings).
-    const controls = () => [...pane.querySelectorAll<HTMLElement>("input, button[aria-label^='stop ']")].map(nameOf);
+    const controls = () => [...pane.querySelectorAll<HTMLElement>("input, button[aria-label^='stop '], button[aria-label$='all its actions']")].map(nameOf);
     const names = controls();
     expect(new Set(names).size, names.join(" | ")).toBe(names.length);
     const rows: [string, "flow" | "ask" | "view"][] = names.map((n) => [n, FLOWS_OWN.includes(n) ? "flow" : VIEW.includes(n) ? "view" : "ask"]);
@@ -132,10 +132,11 @@ describe("the Settings pane of a deployed flow", () => {
       act(() => root?.unmount());
       host?.remove();
       const fresh = draw();
-      const el = [...fresh.pane.querySelectorAll<HTMLElement>("input, button[aria-label^='stop ']")].find((e) => nameOf(e) === name)!;
+      const el = [...fresh.pane.querySelectorAll<HTMLElement>("input, button[aria-label^='stop '], button[aria-label$='all its actions']")].find((e) => nameOf(e) === name)!;
       work(el);
       const got = fresh.reached.flow > 0 ? "flow" : fresh.reached.ask > 0 ? "ask" : "view";
       expect(got, `${name}: ${goes === "flow" ? "the flow's own" : goes === "view" ? "only what is shown" : "the deployment's, never the flow's document"}`).toBe(goes);
     }
-  });
+  // A fresh pane drawn for each control: about 2 s alone, past 5 s on a loaded machine.
+  }, 20_000);
 });
