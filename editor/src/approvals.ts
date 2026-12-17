@@ -125,7 +125,7 @@ export function said(a: Approval, when: (seconds: number) => string): string {
     case "attention":
       return `to deploy it again: ${a.why}`;
     case "port":
-      return `to free its port: ${a.why}`;
+      return `to make it answer again: ${a.why}`;
     case "ask":
       return `${a.what}${a.by ? ` (${a.by})` : ""}: restore it from its history`;
   }

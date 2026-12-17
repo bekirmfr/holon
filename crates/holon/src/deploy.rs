@@ -50,10 +50,18 @@ pub(crate) fn port_taken(port: u16, other: &str) -> String {
     format!("port {port} is already served by deployment {other:?}")
 }
 
-/// Why `slug`, loaded with routes, answers on none: its record keeps no port (one written before
-/// a deployment kept its port). Said where a person looks (its `listen_error`), with what to do.
+/// Why `slug`, loaded with routes, answers on none: its record keeps no port (one written by a
+/// Holon from before a deployment kept its port). Its `listen_error`, whole: the flow, the plain
+/// cause, then what to do; every place that shows a deployment shows it as it is.
 pub(crate) fn no_port_kept(slug: &str) -> String {
-    format!("it has no port, so its routes answer nothing: it was deployed before a deployment kept its port. Give it one with holon settings {slug} --port N, or in its Settings, or deploy it again to take its flow's default")
+    format!("{slug} was deployed by an older Holon, which kept no port for it, so its routes answer nothing: give it one with holon settings {slug} --port N, or in its Settings, or deploy it again to take its flow's default")
+}
+
+/// Why `slug` answers on no port though it has one (`why`: another deployment holds it, or the
+/// system refused it), and what to do. Its `listen_error`, whole, as every place shows it: no
+/// place adds a cause of its own.
+pub(crate) fn not_listening(slug: &str, why: &str) -> String {
+    format!("{why}: give {slug} another port with holon settings {slug} --port N, or in its Settings, or free that one")
 }
 
 /// Why a port can't be given: 0 is none.

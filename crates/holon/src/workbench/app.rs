@@ -2052,8 +2052,8 @@ impl App {
                 }
                 Err(e) => Pending::Proposal(Box::new(p), e),
             }
-        } else if wait.starts_with("to free its port") {
-            Pending::Said(format!("Its port is taken: {wait}. Stop what holds it, then deploy it again."))
+        } else if let Some(why) = wait.strip_prefix("to make it answer again: ") {
+            Pending::Said(format!("Not answering: {why}"))
         } else {
             let staged = latest_text(c, slug).and_then(|(text, _)| {
                 let plan = agent::plan(&text)?;
@@ -2167,9 +2167,9 @@ impl App {
     fn resolve(&mut self, slug: &str, wait: &str) {
         if wait.starts_with("to start it") {
             self.modal = Some(Modal::Confirm { title: format!("Run {slug}?"), lines: vec![format!("\"{slug}\" is {}: run it again, as you.", self.status_of(slug))], then: Then::Lifecycle(slug.to_string(), "run", None) });
-        } else if wait.starts_with("to free its port") {
+        } else if let Some(why) = wait.strip_prefix("to make it answer again: ") {
             self.open_flow(slug);
-            self.fail(format!("{slug}: {wait} (stop what holds it, then deploy again)"));
+            self.fail(format!("Not answering: {why}"));
         } else {
             self.edit(slug);
             if self.page == Page::Editor {

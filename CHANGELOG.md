@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **A deployment keeps its own port.** The port in a flow's code is now the one its first deploy
+  answers on. After that the port belongs to the deployment, like its limits: a later deploy keeps
+  it, even when the code gives another. To move a deployed flow, change its port in its Settings,
+  with `holon settings SLUG --port N`, or through an agent, which a person approves. It answers
+  on the new port at once. Two deployments can't be given one port. After updating, a flow
+  deployed by an earlier Holon has no port kept, so its routes answer nothing until it has one:
+  give each one its port with `holon settings SLUG --port N`, or deploy it again to take the port
+  in its code. `holon deployments`, the editor, the terminal and the agents' tools name each such
+  flow and say this. A flow that answers nothing for another reason, such as its port being held
+  by another program, now says that reason in each of those places too. Who notices: anyone who
+  updates a server whose flows answer on a port.
+
 - **A key written twice is refused.** When one object in a flow's code writes the same key twice
   (`{ status: "ok", status: "done" }`), the flow is now refused with `key "status" is written
   twice on lines 3 and 5: keep the one you mean`, marked at the second. This holds wherever the

@@ -80,6 +80,24 @@ fn screen(app: &mut App, width: u16, height: u16) -> String {
     (0..height).map(|y| (0..width).map(|x| buffer[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
 }
 
+/// What the terminal shows of `slug` on `api`'s server, page by page, as wide screens of text: its
+/// row on the Flows page, its own page, and the Approvals page (for the crate's tests of what
+/// every place shows of a deployment).
+pub(crate) fn pages_of(api: Box<dyn Api>, slug: &str) -> Vec<(&'static str, String)> {
+    let mut app = App::new(None);
+    app.attach(Client::new(api));
+    app.refresh();
+    app.page = Page::Flows;
+    let flows = screen(&mut app, 320, 40);
+    app.open_flow(slug);
+    app.refresh();
+    let flow = screen(&mut app, 320, 40);
+    app.page = Page::Approvals;
+    app.approvals_part = super::approvals::Part::Deploys;
+    let approvals = screen(&mut app, 320, 40);
+    vec![("the terminal's Flows page", flows), ("the terminal's flow page", flow), ("the terminal's Approvals", approvals)]
+}
+
 /// A clock flow: its beat in its state, every 5 seconds.
 const BEATS: &str = "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"beats\")\n\nevery(\"5s\", () => {\n  state.beats = (state.beats ?? 0) + 1\n})\n";
 /// A flow run by hand: its action on line 6, `const n` on 7, `state.n = n` on 8, `return n` on 9.

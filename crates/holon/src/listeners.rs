@@ -454,7 +454,7 @@ pub(crate) fn sync_listeners(state: &AppState) {
                 continue;
             };
             if let Some(other) = crate::deploy::port_holder(holding.iter().copied(), slug, Some(port)) {
-                failed.insert(slug.clone(), crate::deploy::port_taken(port, other));
+                failed.insert(slug.clone(), crate::deploy::not_listening(slug, &crate::deploy::port_taken(port, other)));
                 continue;
             }
             holding.push((slug, Some(port)));
@@ -482,7 +482,7 @@ pub(crate) fn sync_listeners(state: &AppState) {
             Err(e) => {
                 let why = format!("could not listen on port {port}: {e}");
                 eprintln!("holon: {slug:?} {why}");
-                failed.insert(slug, why);
+                failed.insert(slug.clone(), crate::deploy::not_listening(&slug, &why));
             }
         }
     }

@@ -594,7 +594,7 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
         out.push(format!("What starts its runs: {}.", t.keys().cloned().collect::<Vec<_>>().join(", ")));
     }
     if let Some(e) = entry.get("listen_error").and_then(Value::as_str) {
-        out.push(format!("But its port can't be opened: {e}"));
+        out.push(format!("But it is not answering: {e}"));
     }
     if let Some(status) = entry.get("status").and_then(Value::as_str).filter(|s| *s != "running") {
         out.push(format!("It is {status}: a person starts it from the editor's deployed page."));
@@ -654,7 +654,7 @@ pub(crate) fn waits_for(entry: &Value, saved: Option<&Value>) -> Vec<String> {
         waits.push(format!("to start it: it is {s} (the editor's deployed page)"));
     }
     if let Some(e) = entry.get("listen_error").and_then(Value::as_str) {
-        waits.push(format!("to free its port: {e}"));
+        waits.push(format!("to make it answer again: {e}"));
     }
     let deployed_at = entry.get("deployed_at_epoch_seconds").and_then(Value::as_u64).unwrap_or(0);
     if let Some(f) = saved.filter(|f| f.get("saved_at_epoch_seconds").and_then(Value::as_u64).unwrap_or(0) > deployed_at) {

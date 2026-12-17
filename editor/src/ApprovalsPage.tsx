@@ -43,7 +43,7 @@ import { Unread } from "./ui/Unread";
 
 const when = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 
-const KIND_SAID: Record<Approval["kind"], string> = { first: "first deploy", update: "new version", attention: "can't run", port: "port", ask: "agent's ask" };
+const KIND_SAID: Record<Approval["kind"], string> = { first: "first deploy", update: "new version", attention: "can't run", port: "not answering", ask: "agent's ask" };
 
 /** Decline a proposal, asked first with why: kept on its flow's history, and read back by the
  *  agent that proposed it. `onDeclined` once it is. */

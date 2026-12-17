@@ -12,6 +12,13 @@
 //! If it fails: a deployment moves when its text's default changes, answers on a port another
 //! deployment holds, or loses its port to a version, and its callers find nothing where it was.
 //!
+//! And a second: a deployment that answers nothing says why, as it is (its `listen_error`: the
+//! flow, the plain cause, what to do), on every place a person or an agent reads a deployment: the
+//! server's list the editor reads, `holon deployments` and its one deployment, the agents'
+//! `deployments` tool, and the terminal's Flows, flow and Approvals pages; and no place adds a
+//! cause of its own (a port taken, where there is no port). If it fails: someone looks at a flow
+//! that answers nothing and is told nothing, or told to free a port it doesn't have.
+//!
 //! **Marks:** docs/manual/guides/deploying.md#Deploy settings; docs/manual/reference/cli.md#`holon settings`
 
 use super::*;
@@ -199,7 +206,7 @@ fn a_deployments_port_is_its_own_on_every_way_it_takes_or_keeps_one() {
     assert_eq!((ports(&started, "a"), ports(&started, "c")), ((Some(p), Some(p)), (Some(p), Some(p))), "a start keeps each record's port");
     assert!(answers(p, true), "the first answers on it");
     let table = started.deployments.lock().unwrap();
-    assert_eq!((table["a"].listen_error.clone(), table["c"].listen_error.clone()), (None, Some(crate::deploy::port_taken(p, "a"))), "the other says why it doesn't");
+    assert_eq!((table["a"].listen_error.clone(), table["c"].listen_error.clone()), (None, Some(crate::deploy::not_listening("c", &crate::deploy::port_taken(p, "a")))), "the other says why it doesn't");
     assert_eq!((table["e"].port, table["e"].listen_error.clone()), (None, Some(crate::deploy::no_port_kept("e"))), "one from before says why it answers nothing");
     drop(table);
     assert!(!answers(t, false), "it answers nothing");
@@ -207,4 +214,68 @@ fn a_deployments_port_is_its_own_on_every_way_it_takes_or_keeps_one() {
         started.deployments.lock().unwrap().get_mut(slug).unwrap().life.status = crate::lifecycle::Status::Stopped;
     }
     sync_listeners(&started);
+}
+
+/// What a place says of a deployment that answers nothing must not add: a cause of its own, true
+/// only of a port another holds.
+const NOT_ITS_CAUSE: [&str; 5] = ["free its port", "port in use", "Stop what holds it", "stop what holds it", "Its port is taken"];
+
+/// A terminal screen's right-hand pane, its wrapped lines joined again: each line's text after its
+/// last border, the spaces between words made one.
+fn side_pane(screen: &str) -> String {
+    let parts: Vec<&str> = screen.lines().filter_map(|l| l.trim_end().trim_end_matches(['│', '┃']).rsplit_once('│').map(|(_, r)| r.trim())).collect();
+    parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_deployment_that_answers_nothing_says_why_on_every_place_it_is_read() {
+    let mut state = test_state();
+    state.deployments_path = unique_temp_path("no-port").into();
+    state.listeners = Some(Mutex::new(BTreeMap::new()));
+    let people = with_people(&mut state);
+    let state: &'static AppState = Box::leak(Box::new(state));
+    let (ada, claude): (&'static str, &'static str) = (Box::leak(people.ada.clone().into_boxed_str()), Box::leak(people.claude.clone().into_boxed_str()));
+    let admin = Signed { state, token: ada };
+    // A deployment with routes and no port, as one deployed by a Holon from before a deployment
+    // kept its port is loaded.
+    assert_eq!(deployed(&admin, &text("e", free_port(), true)).0, 200);
+    {
+        let mut table = state.deployments.lock().unwrap();
+        let e = table.get_mut("e").unwrap();
+        e.port = None;
+        e.server.as_mut().unwrap().port = None;
+    }
+    sync_listeners(state);
+    let line = crate::deploy::no_port_kept("e");
+
+    let (_, listed) = sent(&admin, "GET", "/deployments", Value::Null);
+    let all: Vec<Value> = serde_json::from_str::<Value>(&listed).unwrap()["deployments"].as_array().unwrap().clone();
+    let entry = all.iter().find(|d| d["slug"] == "e").unwrap().clone();
+    let agent = |args: Value| crate::mcp::call_tool("deployments", &args, &|| Ok(Box::new(Signed { state, token: claude }) as Box<dyn Api>), &crate::mcp::Ctx::default()).unwrap();
+    let list = crate::opscmd::list_lines(&all).join("\n");
+    let mut places: Vec<(&str, String, bool)> = vec![
+        // (where, what it shows, whether it shows the line whole: a list marks the row instead)
+        ("the server's list, which the editor reads", entry["listen_error"].as_str().unwrap_or_default().to_string(), true),
+        ("holon deployments", list.clone(), false),
+        ("holon deployments e", crate::opscmd::detail_lines(&entry, &[]).join("\n"), true),
+        ("the agents' deployments tool", agent(json!({})), true),
+        ("the agents' deployments tool, for e", agent(json!({ "slug": "e" })), true),
+    ];
+    for (place, shown) in crate::workbench::tests::pages_of(Box::new(Signed { state, token: ada }), "e") {
+        let whole = place != "the terminal's Flows page";
+        places.push((place, shown, whole));
+    }
+    assert!(list.lines().any(|l| l.starts_with("e ") && l.contains('!')), "holon deployments marks it: {list}");
+    for (place, shown, whole) in &places {
+        if *whole {
+            assert!(shown.contains(&line) || side_pane(shown).contains(&line), "{place} says why it answers nothing, whole: {shown}");
+        } else {
+            assert!(shown.contains("e") && (shown.contains('!') || shown.contains("needs you")), "{place} marks it: {shown}");
+        }
+        for cause in NOT_ITS_CAUSE {
+            assert!(!shown.contains(cause), "{place} adds a cause of its own ({cause:?}): {shown}");
+        }
+    }
+    state.deployments.lock().unwrap().get_mut("e").unwrap().life.status = crate::lifecycle::Status::Stopped;
+    sync_listeners(state);
 }
