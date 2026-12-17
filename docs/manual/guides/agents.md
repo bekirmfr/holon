@@ -115,7 +115,7 @@ The tools `holon mcp` offers:
 | `explain` | one run as the program: each statement's value, where a missing value came from, the effects and calls. It takes a person's grant ([below](#reading-a-runs-steps)) |
 | `history` | a deployment's timeline: its runs, each with the version it ran on, and what was done to it between them, by whom (deploys, restores, grant changes, secrets, pausing); with a `cell`, the runs that changed that value, before and after |
 | `restore` | a dry run of going back to a version or a run: the code's text beside today's, the permissions, what it touches (each folder, database, secret, host, key… new, gone or as now, and whether the server is ready for it), the state's keys and items now → then, the runs since and the files they wrote; it changes nothing. With `ask`, it saves the restore for you to approve |
-| `settings` | a deployment's settings: its limits, which actions agents may run, whether they may read its log lines, what it can run without, its web pages. They are the deployment's: a new version never changes them. With a change, it is proposed for you to approve, on the version it runs, with a `why` |
+| `settings` | a deployment's settings: its limits, which actions agents may run, whether they may read its log lines, what it can run without, its web pages, its port. They are the deployment's: a new version never changes them. With a change, it is proposed for you to approve, on the version it runs, with a `why` |
 
 `check` and `reference` need no server; the rest reach the one `holon mcp` connects to.
 
