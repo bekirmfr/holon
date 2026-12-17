@@ -437,17 +437,26 @@ pub(crate) fn sync_listeners(state: &AppState) {
     let Some(listeners) = &state.listeners else { return };
     // Each with its share's size as its grant says (`max_concurrent_runs`): a listener's share
     // reads it again only when the table is free (dataplane::Share).
-    let wanted: BTreeMap<String, (u16, usize)> = state
-        .deployments
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(_, d)| d.life.status != Status::Stopped)
-        .filter_map(|(slug, d)| {
+    let mut failed = BTreeMap::new();
+    let wanted: BTreeMap<String, (u16, usize)> = {
+        let table = state.deployments.lock().unwrap();
+        // A port is one deployment's (`deploy::port_holder`): a deploy refuses one held, so two
+        // hold one only from a deployments file written so; the first, by name, answers on it,
+        // and the other says why it doesn't. A held deployment keeps its port, answering nothing.
+        let mut holding: Vec<(&str, Option<u16>)> = table.iter().filter(|(_, d)| d.held.is_some()).map(|(s, d)| (s.as_str(), d.port)).collect();
+        let mut wanted = BTreeMap::new();
+        for (slug, d) in table.iter().filter(|(_, d)| d.life.status != Status::Stopped) {
+            let Some(port) = d.server.as_ref().and_then(|s| s.port) else { continue };
+            if let Some(other) = crate::deploy::port_holder(holding.iter().copied(), slug, Some(port)) {
+                failed.insert(slug.clone(), crate::deploy::port_taken(port, other));
+                continue;
+            }
+            holding.push((slug, Some(port)));
             let most = usize::try_from(d.permit.durable.max_concurrent_runs).unwrap_or(usize::MAX);
-            d.server.as_ref().and_then(|s| s.port).map(|port| (slug.clone(), (port, most)))
-        })
-        .collect();
+            wanted.insert(slug.clone(), (port, most));
+        }
+        wanted
+    };
     let mut running = listeners.lock().unwrap();
     running.retain(|slug, (port, stop)| {
         let keep = wanted.get(slug).map(|(wanted, _)| *wanted) == Some(*port);
@@ -456,7 +465,6 @@ pub(crate) fn sync_listeners(state: &AppState) {
         }
         keep
     });
-    let mut failed = BTreeMap::new();
     for (slug, (port, most)) in wanted {
         if running.contains_key(&slug) {
             continue;

@@ -35,6 +35,21 @@ pub(crate) fn derives_state(mut caps: impl Iterator<Item = Capability>) -> bool 
 /// gives a port: one its text compiled from always gives one (a flow line's `deployment: { port }`).
 pub(crate) const NO_PORT: &str = "its routes have no port: its flow line gives them one, deployment: { port: 8080 }";
 
+/// Which of `holding` (each deployment and its port, by its name) other than `slug` holds `port`:
+/// a port is one deployment's, a held one's too. The one check of it, asked on every way a
+/// deployment takes a port, under the lock that change holds: a first deploy, a version (one that
+/// takes routes on among them), a restore, all in [`deploy`]; and a start, which answers on it once
+/// (`listeners::sync_listeners`).
+pub(crate) fn port_holder<'a>(holding: impl IntoIterator<Item = (&'a str, Option<u16>)>, slug: &str, port: Option<u16>) -> Option<&'a str> {
+    let port = port?;
+    holding.into_iter().find(|(other, held)| *other != slug && *held == Some(port)).map(|(other, _)| other)
+}
+
+/// Why `port` isn't `slug`'s to take: `other` holds it.
+pub(crate) fn port_taken(port: u16, other: &str) -> String {
+    format!("port {port} is already served by deployment {other:?}")
+}
+
 /// The port a version `server` answers on, deployed over a deployment holding `kept`: the
 /// deployment's, never its unit's (`Deployment::port`); a first deploy, or the first version with
 /// routes, takes its flow's default (its block's `port`).
@@ -865,12 +880,9 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if let Some((code, why)) = new_slug_refusal(deployments.keys(), &body.slug) {
             return err(code, why);
         }
-        if let Some((other, _)) = deployments
-            .iter()
-            // One held serves nothing now, and keeps its port for when it is fixed.
-            .find(|(other, d)| **other != body.slug && server.port.is_some() && d.port == server.port)
-        {
-            return err(409, format!("port {} is already served by deployment {other:?}", server.port.unwrap_or_default()));
+        // One held serves nothing now, and keeps its port for when it is fixed.
+        if let Some(other) = port_holder(deployments.iter().map(|(s, d)| (s.as_str(), d.port)), &body.slug, server.port) {
+            return err(409, port_taken(server.port.unwrap_or_default(), other));
         }
         // A redeploy keeps the slug's state: shipping a fix must never wipe the data the
         // previous version wrote. The *same* `Arc` is carried over (not a copy), so a fire still
