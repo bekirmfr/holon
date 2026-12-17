@@ -7,49 +7,53 @@
 
 import { canOn } from "./can";
 import type { useDialog } from "./Dialog";
-import { agentsChanged, asksGrouped, describeItem, describeItemSending, settingsHold } from "./holon";
+import { agentsChanged, asksGrouped, describeItem, describeItemSending, limitChanged, limitLabel, settingsHold } from "./holon";
 import { saidAsText } from "./SecretSaid";
 import { askSettings, previewDeploy, type DeploymentEntry, type DeploymentSettings, type Difference, type Requirements } from "./server";
 
-/** The limits a deployment can be given, with what a person reads for each (permissions.rs's
- *  names). */
+/** The limits a deployment can be given, each with the unit its field takes (permissions.rs's
+ *  names); what a person reads for each is holon-author's one table (`limitLabel`). */
 export const LIMITS: [string, string][] = [
-  ["request_timeout_ms", "request timeout (ms)"],
-  ["connect_timeout_ms", "connect timeout (ms)"],
-  ["run_budget_ms", "run budget, request (ms)"],
-  ["clock_run_budget_ms", "run budget, clock (ms)"],
-  ["max_requests", "requests per run"],
-  ["per_host_concurrency", "concurrent per host"],
-  ["max_request_bytes", "request size (bytes)"],
-  ["max_response_bytes", "response size (bytes)"],
-  ["max_header_bytes", "header size (bytes)"],
-  ["max_redirects", "redirects"],
-  ["max_steps", "steps between outbound calls"],
-  ["max_fuel", "js instructions between outbound calls"],
-  ["max_memory", "memory held between outbound calls (bytes)"],
-  ["max_await_seconds", "longest wait (s)"],
-  ["max_waiting_runs", "runs waiting at once"],
-  ["max_waiting_bytes", "waiting runs, in all (bytes)"],
-  ["max_concurrent_runs", "runs answered at once"],
-  ["max_call_depth", "flows calling flows, deep"],
-  ["inline_file_bytes", "file read whole (bytes)"],
-  ["max_file_read_bytes", "file reads per run (bytes)"],
-  ["max_file_write_bytes", "file writes per run (bytes)"],
-  ["max_files_per_run", "files per run"],
-  ["max_served_bytes", "file a route answers with (bytes)"],
-  ["max_pack_bytes", "pack size (bytes)"],
-  ["max_packs_per_run", "packs per run"],
-  ["channel_keep", "packs a channel keeps"],
-  ["channel_buffer", "packs a subscriber may fall behind"],
-  ["max_subscribers", "subscribers per channel"],
-  ["max_websockets", "WebSocket connections open"],
-  ["max_message_bytes", "WebSocket message size (bytes)"],
-  ["messages_per_second", "WebSocket messages a second, each"],
-  ["keep_runs", "runs the log keeps"],
-  ["keep_run_days", "days the log keeps runs"],
+  ["request_timeout_ms", "ms"],
+  ["connect_timeout_ms", "ms"],
+  ["run_budget_ms", "ms"],
+  ["clock_run_budget_ms", "ms"],
+  ["max_requests", ""],
+  ["per_host_concurrency", ""],
+  ["max_request_bytes", "bytes"],
+  ["max_response_bytes", "bytes"],
+  ["max_header_bytes", "bytes"],
+  ["max_redirects", ""],
+  ["max_steps", ""],
+  ["max_fuel", ""],
+  ["max_memory", "bytes"],
+  ["max_await_seconds", "s"],
+  ["max_waiting_runs", ""],
+  ["max_waiting_bytes", "bytes"],
+  ["max_concurrent_runs", ""],
+  ["max_call_depth", ""],
+  ["inline_file_bytes", "bytes"],
+  ["max_file_read_bytes", "bytes"],
+  ["max_file_write_bytes", "bytes"],
+  ["max_files_per_run", ""],
+  ["max_served_bytes", "bytes"],
+  ["max_pack_bytes", "bytes"],
+  ["max_packs_per_run", ""],
+  ["channel_keep", ""],
+  ["channel_buffer", ""],
+  ["max_subscribers", ""],
+  ["max_websockets", ""],
+  ["max_message_bytes", "bytes"],
+  ["messages_per_second", ""],
+  ["keep_runs", ""],
+  ["keep_run_days", ""],
 ];
 
-const labelOf = (name: string) => LIMITS.find(([n]) => n === name)?.[1] ?? name;
+/** A limit's field, as the pane names it: its plain label, and the unit its value is typed in. */
+export const fieldOf = (name: string): string => {
+  const unit = LIMITS.find(([n]) => n === name)?.[1];
+  return unit ? `${limitLabel(name)} (${unit})` : limitLabel(name);
+};
 
 /** A flow's `browsers` line, as the list a deployment answers. */
 const pagesOf = (browsers?: string) => (browsers ?? "").split(/[\s,]+/).filter(Boolean);
@@ -106,7 +110,7 @@ export function settingsChanges(was: DeploymentSettings, now: DeploymentSettings
   const names = [...new Set([...Object.keys(a.limits ?? {}), ...Object.keys(b.limits ?? {})])].sort();
   for (const name of names) {
     const [x, y] = [a.limits?.[name], b.limits?.[name]];
-    if (x !== y) lines.push(`${labelOf(name)}: ${x ?? "the host's default"} → ${y ?? "the host's default"}`);
+    if (x !== y) lines.push(limitChanged(name, x, y));
   }
   const diff = (xs: string[] | undefined, ys: string[] | undefined, on: (x: string) => string, off: (x: string) => string) => {
     for (const x of ys ?? []) if (!(xs ?? []).includes(x)) lines.push(on(x));
@@ -133,7 +137,7 @@ export const differencesSaid = (answer: { differences?: Difference[] } | null | 
 export function differenceLines(preview: { raised?: string[]; differences?: Difference[] }): string[] {
   const lines: string[] = [];
   const raised = preview.raised ?? [];
-  if (raised.length > 0) lines.push("", "Its flow's floors and defaults:", ...raised.map((l) => `• ${l}`));
+  if (raised.length > 0) lines.push("", "What its flow says of its settings:", ...raised.map((l) => `• ${l}`));
   const differs = differencesSaid(preview);
   if (differs.length > 0) lines.push("", "Where its deployment differs from what its flow says (change it in Settings, in the bottom pane):", ...differs.map((l) => `• ${l}`));
   return lines;

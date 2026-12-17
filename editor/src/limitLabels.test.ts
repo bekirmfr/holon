@@ -1,0 +1,28 @@
+// A limit is named one way on screen: by holon-author's one table (`LIMIT_LABELS`, through the
+// wasm's `limit_label`), as the server's sentences and the terminal name it. In the browser that is
+// the deploy pane's field, a settings change's line, and the Settings page's row. If this fails, a
+// place in the browser names a limit by its code name or by words of its own, and a person reads
+// one limit two ways.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { initSync } from "../wasm/holon_wasm.js";
+import { fieldOf, LIMITS, settingsChanges } from "./deploymentSettings";
+import { limitRows } from "./flowFacts";
+import { limitLabel } from "./holon";
+import type { Grant } from "./server";
+
+initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
+
+describe("every place in the browser names a limit by its one plain label", () => {
+  it.each(LIMITS.map(([name]) => name))("%s", (name) => {
+    const plain = limitLabel(name);
+    expect(plain, "the table has a label for it").not.toBe(name);
+    expect(fieldOf(name).startsWith(plain), "the deploy pane's field").toBe(true);
+    const changed = settingsChanges({ requirements: { limits: { [name]: 1 } }, browsers: [] }, { requirements: { limits: { [name]: 2 } }, browsers: [] });
+    expect(changed.length).toBe(1);
+    expect(changed[0].startsWith(`${plain}: `), "a settings change's line").toBe(true);
+    const grant = { requirements: { limits: { [name]: 7 } }, items: [] } as unknown as Grant;
+    expect(limitRows(grant, { [name]: 5 }, {}).map((r) => r.label), "the Settings page's row").toEqual([plain]);
+  });
+});

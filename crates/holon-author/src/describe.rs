@@ -344,6 +344,15 @@ pub fn asks_grouped(needs: &[String], one: impl Fn(&str) -> String) -> Vec<Strin
     out
 }
 
+/// A limit's change, as every place says it: its plain label (`deployment::LIMIT_LABELS`), and each
+/// value in the largest unit it is whole in, or this server's default where it sets none:
+/// `request timeout: 45 s → 1 min`.
+pub fn limit_changed(limit: &str, was: Option<u64>, now: Option<u64>) -> String {
+    use crate::deployment::{fitting_unit, label, show};
+    let value = |v: Option<u64>| v.map_or("this server's default".to_string(), |n| show(limit, fitting_unit(limit, n), n));
+    format!("{}: {} → {}", label(limit), value(was), value(now))
+}
+
 /// When a settings change holds, said once it is asked or made, as every place says it (the
 /// owner's three forms): `moved`, the port it moves to, if it does, at once; `others`, whether
 /// anything else changes with it, from its next run.

@@ -845,7 +845,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if let Some(l) = grant.lowered.get_mut(&f.limit)
             && *l < f.min
         {
-            grant.changes.push(crate::permissions::GrantChange { at: grant.granted_at, change: format!("lowered {} raised to {}, its flow's floor", f.limit, f.min) });
+            grant.changes.push(crate::permissions::GrantChange { at: grant.granted_at, change: format!("lowered {} raised to {}, the least its flow needs", holon_author::deployment::label(&f.limit), holon_author::deployment::show(&f.limit, f.unit.as_deref(), f.min)) });
             *l = f.min;
         }
     }
@@ -1511,7 +1511,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         // default, each with the line every path prints as it is.
         "raised": raised,
         "differences": differences,
-        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or_else(|| floor.map(|why| format!("below what its flow needs: {why}"))).or_else(|| policy.refuses(&manifest)).or_else(|| {
+        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or(floor).or_else(|| policy.refuses(&manifest)).or_else(|| {
             let permit = Permit::new(unit_hash, &Grant::for_manifest(&manifest, 0, "preview"), policy);
             durable::refuses_waits(root_unit, &resolver, &permit)
         }).or_else(|| folders::Scoped::new(Arc::clone(folders), &body.slug).refuses(&manifest))

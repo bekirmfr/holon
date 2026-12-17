@@ -40,10 +40,10 @@ describe("what a deploy sends of its deployment's settings", () => {
   });
 
   it("says what a change changes", () => {
-    expect(settingsChanges(theirs, changed)).toEqual(["run budget, request (ms): 2000 → 3000"]);
+    expect(settingsChanges(theirs, changed)).toEqual(["run budget: 2 s → 3 s"]);
     expect(settingsChanges(theirs, moved)).toEqual(["port: 8080 → 8081"]);
     expect(settingsChanges(theirs, { requirements: { agent_logs: true }, browsers: ["*"] })).toEqual([
-      "run budget, request (ms): 2000 → the host's default",
+      "run budget: 2 s → this server's default",
       "agents may no longer run reset",
       "agents may read its log lines",
       "web pages from any site",
@@ -64,7 +64,7 @@ describe("what a deploy sends of its deployment's settings", () => {
 describe("where a deployment differs from its flow, the browser shows the server's lines as they are", () => {
   // Lines no client could rebuild: whatever the server wrote is what is shown.
   const preview = {
-    raised: ["request_timeout_ms raised from 35 s to 40 s, the flow's floor"],
+    raised: ["request timeout raised from 35 s to 40 s, the least the flow needs"],
     differences: [
       { name: "run_budget_ms", flow: "2 min", deployment: "1 min", reason: "it runs long", said: "server line one ⟨run_budget_ms⟩" },
       { name: "allowed_origins", flow: "https://a.example", deployment: "none", said: "server line two ⟨allowed_origins⟩" },

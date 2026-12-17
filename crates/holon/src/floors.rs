@@ -46,7 +46,7 @@ pub(crate) fn raise(asked: &mut Requirements, server: Option<&holon_core::Server
         if now < f.min {
             asked.limits.insert(f.limit.clone(), f.min);
             let unit = f.unit.as_deref();
-            raised.push(format!("{} raised from {} to {}, the flow's floor{}", f.limit, dep::show(&f.limit, unit, now), dep::show(&f.limit, unit, f.min), reason(&f.reason)));
+            raised.push(format!("{} raised from {} to {}, the least the flow needs{}", dep::label(&f.limit), dep::show(&f.limit, unit, now), dep::show(&f.limit, unit, f.min), reason(&f.reason)));
         }
     }
     raised
@@ -120,10 +120,11 @@ fn difference(of: Said, name: String, flow: String, deployment: String, reason: 
     Difference { name, flow, deployment, reason, said }
 }
 
-/// Every sentence of the list, here alone: a rewording is one edit.
+/// Every sentence of the list, here alone: a rewording is one edit. A limit by its plain label
+/// (holon-author's `LIMIT_LABELS`), as everywhere one is named.
 fn worded(of: &Said, name: &str, flow: &str, deployment: &str, why: &Option<String>) -> String {
     match of {
-        Said::Limit => format!("{name}: the flow says {flow}{}; this deployment gives {deployment}", reason(why)),
+        Said::Limit => format!("{}: the flow says {flow}{}; this deployment gives {deployment}", dep::label(name), reason(why)),
         Said::Pages => format!("web pages: the flow says {flow}{}; this deployment answers {deployment}", reason(why)),
         Said::Port => format!("port: the flow says {flow}{}; this deployment answers on {deployment}", reason(why)),
     }
@@ -145,6 +146,41 @@ fn reason(r: &Option<String>) -> String {
 fn said(f: &Floor, n: u64, policy: &Policy) -> String {
     let unit = f.unit.as_deref();
     let ceiling = policy.ceilings.get(&f.limit).is_some_and(|c| *c < f.min);
-    let gives = if ceiling { "this host's ceiling is" } else { "this deployment gives" };
-    format!("the flow needs {} of at least {}{}; {gives} {}", f.limit, dep::show(&f.limit, unit, f.min), reason(&f.reason), dep::show(&f.limit, unit, n))
+    let gives = if ceiling { "this server allows at most" } else { "this deployment gives" };
+    format!("the flow needs its {} to be at least {}{}; {gives} {}", dep::label(&f.limit), dep::show(&f.limit, unit, f.min), reason(&f.reason), dep::show(&f.limit, unit, n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use holon_author::deployment::{label, LIMIT_LABELS};
+
+    /// A limit is named one way on screen, by holon-author's one table, in every sentence of the
+    /// server's that names one: a difference, what a flow needs (below a deployment's value and
+    /// above this server's most), a change of settings, the settings listed, and the terminal's
+    /// Settings rows. If this fails, a place names a limit by its code name, or by words of its
+    /// own, and a person reads one limit two ways.
+    #[test]
+    fn every_sentence_names_a_limit_by_its_one_plain_label() {
+        let policy = Policy::default();
+        let rows = |name: &str| {
+            let grant = serde_json::json!({ "requirements": { "limits": { name: 7 } }, "items": [] });
+            let policy = serde_json::json!({ "defaults": { name: 5 } });
+            crate::workbench::settings::limit_rows_of(&grant, &policy)
+        };
+        for (name, plain) in LIMIT_LABELS {
+            let floor = Floor { limit: name.to_string(), min: 30_000, reason: None, unit: None };
+            let lines = [
+                worded(&Said::Limit, name, "a", "b", &None),
+                said(&floor, 20_000, &policy),
+                holon_author::describe::limit_changed(name, Some(1), Some(2)),
+                crate::settingscmd::shown("s", "here", &serde_json::json!({ "requirements": { "limits": { name: 5 } } })).join("\n"),
+            ];
+            for line in &lines {
+                assert!(line.contains(plain), "{name} is {plain:?} wherever it is named: {line}");
+                assert!(!line.replace(&format!("({name})"), "").contains(name), "{name} by its code name: {line}");
+            }
+            assert_eq!(rows(name), vec![label(name).to_string()], "the terminal's Settings row of {name}");
+        }
+    }
 }

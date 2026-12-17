@@ -126,7 +126,7 @@ describe("the Settings pane of a deployed flow", () => {
     expect(new Set(names).size, names.join(" | ")).toBe(names.length);
     const rows: [string, "flow" | "ask" | "view"][] = names.map((n) => [n, FLOWS_OWN.includes(n) ? "flow" : VIEW.includes(n) ? "view" : "ask"]);
     // Every control the deployment's settings have is among them.
-    for (const want of ["web pages from", "agents may run reset", "agents may read its logs", "requests per run"]) expect(names, want).toContain(want);
+    for (const want of ["web pages from", "agents may run reset", "agents may read its logs", "calls out per run"]) expect(names, want).toContain(want);
     expect(names.filter((n) => FLOWS_OWN.includes(n)).sort()).toEqual([...FLOWS_OWN].sort());
     for (const [name, goes] of rows) {
       act(() => root?.unmount());

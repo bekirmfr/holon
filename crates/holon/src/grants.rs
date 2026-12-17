@@ -29,7 +29,7 @@ pub(crate) fn recheck(dep: &mut Deployment, caps: &Capabilities, policy: &Policy
         return;
     }
     let manifest = dep.grant.manifest_of(caps.iter());
-    dep.attention = dep.grant.attention(&manifest, policy).or_else(|| crate::floors::short(dep.server.as_ref(), &dep.grant, policy).map(|why| format!("below its flow's floor: {why}")));
+    dep.attention = dep.grant.attention(&manifest, policy).or_else(|| crate::floors::short(dep.server.as_ref(), &dep.grant, policy));
     match (&dep.attention, dep.life.status) {
         (Some(why), Status::Running) => {
             let _ = dep.life.pause();
@@ -138,7 +138,7 @@ pub(crate) fn change_grant(state: &AppState, slug: &str, change: &ChangeRequest,
         if !change.lower.is_empty()
             && let Some(why) = crate::floors::short(dep.server.as_ref(), &grant, &policy)
         {
-            return Err(err(400, format!("that's below its flow's floor: {why}")));
+            return Err(err(400, format!("not lowered: {why}")));
         }
         let made: Vec<String> = grant.changes.iter().skip(dep.grant.changes.len()).map(|c| c.change.clone()).collect();
         dep.grant = grant;

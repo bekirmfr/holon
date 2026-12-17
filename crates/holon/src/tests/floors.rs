@@ -135,19 +135,19 @@ fn a_floor_holds_on_every_path_and_a_default_is_said() {
         assert_eq!(got, went, "a first deploy at {ms}: {answer} {preview}");
         if went == Went::Refused {
             let said = serde_json::from_str::<Value>(&answer).unwrap()["error"].as_str().unwrap().to_string();
-            assert!(said.ends_with("needs request_timeout_ms of at least 30 s (\"the bank answers in up to 25 s\"); this deployment gives 25 s"), "{said}");
+            assert!(said.ends_with("the flow needs its request timeout to be at least 30 s (\"the bank answers in up to 25 s\"); this deployment gives 25 s"), "{said}");
             assert!(preview["refused"].as_str().is_some_and(|r| r.contains("at least 30 s")), "{preview}");
             continue;
         }
         if went == Went::Said {
-            assert_eq!(preview["differences"][0]["said"], format!("request_timeout_ms: the flow says 50 s (\"the bank answers in up to 25 s\"); this deployment gives {} s", ms / 1000), "{preview}");
+            assert_eq!(preview["differences"][0]["said"], format!("request timeout: the flow says 50 s (\"the bank answers in up to 25 s\"); this deployment gives {} s", ms / 1000), "{preview}");
         }
         assert_eq!(held(&state).0, ms);
         // holon settings shows what the flow says beside the value.
         let entry = serde_json::to_value(crate::deploy::deployment_entry(SLUG, &state.deployments.lock().unwrap()[SLUG], Some(&state.policy()))).unwrap();
         let shown = crate::settingscmd::shown(SLUG, "here", &entry).join("
 ");
-        assert!(shown.contains(&format!("request_timeout_ms {ms} (the flow: default 50 s, at least 30 s: \"the bank answers in up to 25 s\")")), "{shown}");
+        assert!(shown.contains(&format!("request timeout (request_timeout_ms): {} (the flow: default 50 s, at least 30 s: \"the bank answers in up to 25 s\")", holon_author::deployment::show("request_timeout_ms", holon_author::deployment::fitting_unit("request_timeout_ms", ms), ms))), "{shown}");
 
         // A settings change to each value, from this one.
         for (to, to_went) in [(60_000, Went::Ahead), (40_000, Went::Said), (25_000, Went::Refused)] {
@@ -165,7 +165,7 @@ fn a_floor_holds_on_every_path_and_a_default_is_said() {
         // A limit lowered: never paused, refused below the floor.
         let (code, answer) = lower(&state, 25_000);
         assert_eq!(code, 400, "lowered below the floor: {answer}");
-        assert!(answer.contains("needs request_timeout_ms of at least 30 s"), "{answer}");
+        assert!(answer.contains("not lowered: the flow needs its request timeout to be at least 30 s"), "{answer}");
         let to = 35_000.min(ms);
         let (code, answer) = lower(&state, to);
         assert_eq!(code, 200, "{answer}");
@@ -184,7 +184,7 @@ fn a_version_with_a_higher_floor_asks_for_the_raise_and_a_reload_below_one_pause
     let (_, preview) = preview(&state, two, &json!({}));
     assert!(preview["refused"].is_null(), "{preview}");
     assert!(preview["needs_approval"].as_array().unwrap().iter().any(|i| i == "Limit(request_timeout_ms=45000)"), "{preview}");
-    assert!(preview["raised"][0].as_str().unwrap().contains("raised from 40 s to 45 s, the flow's floor"), "{preview}");
+    assert!(preview["raised"][0].as_str().unwrap().contains("request timeout raised from 40 s to 45 s, the least the flow needs"), "{preview}");
     let (code, answer, _) = deploy(&state, two, json!({}));
     assert_eq!(code, 200, "{answer}");
     assert_eq!(held(&state), (45_000, None, Status::Running));
@@ -220,7 +220,7 @@ fn a_version_with_a_higher_floor_asks_for_the_raise_and_a_reload_below_one_pause
     assert!(attention.as_deref().is_some_and(|a| a.contains("ceiling of 40000")), "{attention:?}");
     let (code, answer, _) = deploy(&state, three, json!({}));
     assert_eq!(code, 400, "{answer}");
-    assert!(answer.contains("needs request_timeout_ms of at least 55 s") && answer.contains("this host's ceiling is 40 s"), "{answer}");
+    assert!(answer.contains("the flow needs its request timeout to be at least 55 s") && answer.contains("this server allows at most 40 s"), "{answer}");
     std::fs::write(&path, "[limits]\nrequest_timeout_ms = 20000\n[ceilings]\nrequest_timeout_ms = 120000\n").unwrap();
     assert_eq!(route(&state, &req("POST", "/permissions/reload", vec![])).status_code, 200);
     assert_eq!(held(&state), (55_000, None, Status::Running));

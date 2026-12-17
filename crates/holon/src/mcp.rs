@@ -388,7 +388,7 @@ pub(crate) fn tool_list() -> Value {
                 "type": "object",
                 "properties": {
                     "slug": slug,
-                    "limits": { "type": "object", "additionalProperties": { "type": ["integer", "null"], "minimum": 0 }, "description": "limits to set, by name (run_budget_ms, keep_runs, max_requests…): a number, or null for the host's default" },
+                    "limits": { "type": "object", "additionalProperties": { "type": ["integer", "null"], "minimum": 0 }, "description": "limits to set, by name (run_budget_ms, keep_runs, max_requests…): a number, or null for this server's default" },
                     "agents": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "its actions, by name: true lets agents run it, false no longer" },
                     "agents_all": { "type": "boolean", "description": "true lets agents run all its actions (those of the version it runs now; one a later version adds stays off), false none; made before `agents`, so {\"agents_all\": true, \"agents\": {\"refund\": false}} is all but refund" },
                     "agent_logs": { "type": "boolean", "description": "whether agents may read its log lines" },
@@ -554,7 +554,7 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
     // What its flow's floors raise, and where the deployment differs from its flow's defaults,
     // as the server says them (floors.rs).
     let floors: Vec<String> = list("raised").into_iter().chain(crate::floors::said_in(&preview)).collect();
-    let secrets_note = if floors.is_empty() { secrets_note } else { format!("\nIts flow's floors and defaults:\n{}{secrets_note}", floors.iter().map(|f| format!("  - {f}")).collect::<Vec<_>>().join("\n")) };
+    let secrets_note = if floors.is_empty() { secrets_note } else { format!("\nWhat its flow says of its settings:\n{}{secrets_note}", floors.iter().map(|f| format!("  - {f}")).collect::<Vec<_>>().join("\n")) };
     if let Some(w) = asked.why {
         body["why"] = json!(w);
     }
@@ -1925,10 +1925,10 @@ mod tests {
         json_of(&person, "POST", "/deploy", Some(Body::Json(json!({ "slug": "knob", "unit": plan.unit, "acknowledge": preview["needs_approval"], "document": plan.document })))).unwrap();
 
         let shown = tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap();
-        assert!(shown.contains("agents may run: none of its actions") && shown.contains("limits: the host's defaults"), "{shown}");
+        assert!(shown.contains("agents may run: none of its actions") && shown.contains("limits: this server's defaults"), "{shown}");
         let asked = tool_as(&agent, "settings", json!({ "slug": "knob", "agents": { "reset": true }, "limits": { "run_budget_ms": 3000 }, "why": "so on-call can reset it" })).unwrap();
         assert!(asked.starts_with("proposed a change to \"knob\"'s settings"), "{asked}");
-        assert!(asked.contains("agents may run reset") && asked.contains("run_budget_ms: the host's default → 3000"), "{asked}");
+        assert!(asked.contains("agents may run reset") && asked.contains("run budget: this server's default → 3 s"), "{asked}");
         // Nothing changed yet; and a limit it doesn't know is said, not sent.
         assert!(tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap().contains("none of its actions"));
         assert!(tool_as(&agent, "settings", json!({ "slug": "knob", "limits": { "nonsense": 1 } })).unwrap_err().contains("no limit"));
@@ -1942,7 +1942,7 @@ mod tests {
         let made = change(&person, "knob", &ops, true, None).unwrap();
         assert!(matches!(&made, Outcome::Changed { approved, .. } if !approved.is_empty()), "{made:?}");
         let shown = tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap();
-        assert!(shown.contains("agents may run: reset") && shown.contains("run_budget_ms 3000"), "{shown}");
+        assert!(shown.contains("agents may run: reset") && shown.contains("run budget (run_budget_ms): 3 s"), "{shown}");
         assert_eq!(state.proposals.all().into_iter().find(|p| p.slug == "knob").unwrap().state, crate::proposals::Decision::Approved);
         assert!(matches!(change(&person, "knob", &ops, true, None).unwrap(), Outcome::Same));
     }

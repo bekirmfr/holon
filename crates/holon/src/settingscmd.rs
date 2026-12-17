@@ -166,10 +166,9 @@ pub(crate) fn changes(was: &Settings, now: &Settings) -> Vec<String> {
     let mut names: Vec<&String> = a.keys().chain(b.keys()).collect();
     names.sort();
     names.dedup();
-    let value = |v: Option<&Value>| v.and_then(Value::as_u64).map_or("the host's default".to_string(), |n| n.to_string());
     for name in names {
         if a.get(name) != b.get(name) {
-            out.push(format!("{name}: {} → {}", value(a.get(name)), value(b.get(name))));
+            out.push(holon_author::describe::limit_changed(name, a.get(name).and_then(Value::as_u64), b.get(name).and_then(Value::as_u64)));
         }
     }
     let diff = |key: &str, on: &dyn Fn(&str) -> String, off: &dyn Fn(&str) -> String, out: &mut Vec<String>| {
@@ -274,16 +273,17 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
     let mut out = vec![format!("{slug:?} on {server}: its deployment's settings (every deploy keeps them)")];
     let limits = s.limits();
     if limits.is_empty() {
-        out.push("  limits: the host's defaults".into());
+        out.push("  limits: this server's defaults".into());
     } else {
         out.push("  limits:".into());
-        out.extend(limits.iter().map(|(k, v)| format!("    {k} {v}{}", flow_says(entry, k))));
+        // By its plain label, and the name `--limit` takes it by.
+        out.extend(limits.iter().map(|(k, v)| format!("    {} ({k}): {}{}", holon_author::deployment::label(k), limit_value(k, v), flow_says(entry, k))));
     }
-    // What its flow says of a limit it leaves to the host.
+    // What its flow says of a limit it leaves to this server's defaults.
     let unset: Vec<String> = flow_limits(entry).into_iter().filter(|k| !limits.iter().any(|(l, _)| l == k)).collect();
     if !unset.is_empty() {
-        out.push("  limits its flow says, left to the host:".into());
-        out.extend(unset.iter().map(|k| format!("    {k}{}", flow_says(entry, k))));
+        out.push("  limits its flow says, left to this server's defaults:".into());
+        out.extend(unset.iter().map(|k| format!("    {} ({k}){}", holon_author::deployment::label(k), flow_says(entry, k))));
     }
     out.push(format!("  agents may run: {}", holon_author::describe::agents_may_run(&s.set("agents"), &s.actions)));
     out.push(format!("  agents may read its log lines: {}", if s.agent_logs() { "yes" } else { "no" }));
@@ -312,6 +312,14 @@ pub(crate) fn shown(slug: &str, server: &str, entry: &Value) -> Vec<String> {
         }
     }
     out
+}
+
+/// A limit's value as a person reads it, in the largest unit it is whole in: `45 s`, `5 MiB`, `500`.
+fn limit_value(limit: &str, v: &Value) -> String {
+    match v.as_u64() {
+        Some(n) => holon_author::deployment::show(limit, holon_author::deployment::fitting_unit(limit, n), n),
+        None => v.to_string(),
+    }
 }
 
 /// The limits the flow of `entry`'s version says something of (floors.rs), by the host's names.
@@ -377,7 +385,7 @@ const USAGE: &str = "usage: holon settings <slug> [options]
   written http://, private addresses) is read from its code, not set here.
 
   --limit NAME=N           set a limit (run_budget_ms=3000, keep_runs=500) (repeatable)
-  --limit NAME=default     back to the host's default
+  --limit NAME=default     back to this server's default
   --agent ACTION           let agents run its action ACTION (repeatable)
   --no-agent ACTION        no longer (repeatable)
   --agents all             let agents run all its actions: those of the version it runs now (an
@@ -542,7 +550,7 @@ pub(crate) fn tool(api: &dyn Api, args: &Value) -> Result<String, String> {
     for (name, n) in args.get("limits").and_then(Value::as_object).into_iter().flatten() {
         ops.push(Op::Limit(name.clone(), match n {
             Value::Null => None,
-            n => Some(n.as_u64().ok_or_else(|| format!("limits.{name}: a whole number, or null for the host's default"))?),
+            n => Some(n.as_u64().ok_or_else(|| format!("limits.{name}: a whole number, or null for this server's default"))?),
         }));
     }
     if let Some(on) = args.get("agents_all") {
@@ -583,9 +591,9 @@ mod tests {
     fn each_change_is_made_and_said_and_the_rest_kept() {
         let was = settings(json!({ "limits": { "run_budget_ms": 2000 }, "agents": ["reset"], "plain_http": ["10.0.0.5"] }), &[]);
         let table: Vec<(Op, &str)> = vec![
-            (Op::Limit("run_budget_ms".into(), Some(3000)), "run_budget_ms: 2000 → 3000"),
-            (Op::Limit("run_budget_ms".into(), None), "run_budget_ms: 2000 → the host's default"),
-            (Op::Limit("keep_runs".into(), Some(500)), "keep_runs: the host's default → 500"),
+            (Op::Limit("run_budget_ms".into(), Some(3000)), "run budget: 2 s → 3 s"),
+            (Op::Limit("run_budget_ms".into(), None), "run budget: 2 s → this server's default"),
+            (Op::Limit("keep_runs".into(), Some(500)), "newest runs kept: this server's default → 500"),
             (Op::Agent("pay".into(), true), "agents may run pay"),
             (Op::Agent("reset".into(), false), "agents may no longer run reset"),
             (Op::AgentLogs(true), "agents may read its log lines"),

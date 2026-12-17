@@ -322,7 +322,7 @@ export function ReviewPage({
             {data.preview.missing_secrets.length > 0 && <p className="hl-flow__note">Not set yet: {data.preview.missing_secrets.join(", ")}. Until they are, those nodes stay empty.</p>}
             {data.preview.withheld && data.preview.withheld.length > 0 && <p className="hl-flow__note">Left out, for a person to grant back: {data.preview.withheld.join(", ")}.</p>}
             {[...(data.preview.raised ?? []), ...differencesSaid(data.preview)].map((l) => (
-              <p key={l} className="hl-flow__note" aria-label="its flow's floors and defaults">
+              <p key={l} className="hl-flow__note" aria-label="what its flow says of its settings">
                 {l}
               </p>
             ))}

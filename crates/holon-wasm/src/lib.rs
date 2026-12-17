@@ -348,6 +348,18 @@ pub fn settings_hold(moved: Option<u16>, others: bool) -> String {
     holon_author::describe::settings_hold(moved, others)
 }
 
+/// A limit's change, as every place says it (holon-author's `limit_changed`).
+#[wasm_bindgen]
+pub fn limit_changed(limit: &str, was: Option<f64>, now: Option<f64>) -> String {
+    holon_author::describe::limit_changed(limit, was.map(|n| n as u64), now.map(|n| n as u64))
+}
+
+/// `limit` (a host's name) as a person reads it: holon-author's one table (`LIMIT_LABELS`).
+#[wasm_bindgen]
+pub fn limit_label(limit: &str) -> String {
+    holon_author::deployment::label(limit).to_string()
+}
+
 /// The block's floor on `limit`, in the host's unit, if it sets one.
 #[wasm_bindgen]
 pub fn deployment_floor(block: &str, limit: &str) -> Option<f64> {

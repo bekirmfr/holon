@@ -16,15 +16,10 @@ use super::flow::Row;
 use crate::mcp::seg;
 use crate::settingscmd::{self, pages, Op, Outcome};
 
-/// The limits Settings shows by name, in words and their unit, whether asked for or not (the web's
-/// `SETTING_LIMITS`, flowFacts.ts); any other the flow asked for after them.
-const LIMITS: [(&str, &str, &str); 5] = [
-    ("max_requests", "calls out per run", ""),
-    ("run_budget_ms", "run budget", "ms"),
-    ("max_request_bytes", "request body size", "bytes"),
-    ("keep_runs", "newest runs kept", "runs"),
-    ("keep_run_days", "none older than", "days"),
-];
+/// The limits Settings shows by name, with their unit, whether asked for or not (the web's
+/// `SETTING_LIMITS`, flowFacts.ts); any other the flow asked for after them. Each by its plain
+/// label, holon-author's one table (`deployment::label`).
+const LIMITS: [(&str, &str); 5] = [("max_requests", ""), ("run_budget_ms", "ms"), ("max_request_bytes", "bytes"), ("keep_runs", "runs"), ("keep_run_days", "days")];
 
 /// A row of the Settings section.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,13 +71,19 @@ fn said(n: u64, unit: &str) -> String {
 /// The limit rows for `d`'s grant under the host's policy (`GET /permissions`, null when it can't
 /// be read: then none): the named ones first, then any other it asked for; a limit the host doesn't
 /// know is left out (the web's `limitRows`).
+/// The labels of `limit_rows`, for a test that holds them to the one table.
+#[cfg(test)]
+pub(crate) fn limit_rows_of(grant: &Value, policy: &Value) -> Vec<String> {
+    limit_rows(grant, policy).into_iter().filter_map(|r| if let Setting::Limit { label, .. } = r { Some(label) } else { None }).collect()
+}
+
 fn limit_rows(grant: &Value, policy: &Value) -> Vec<Setting> {
     let asked = &grant["requirements"]["limits"];
     let items: Vec<&str> = grant["items"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    let mut named: Vec<(String, String, String)> = LIMITS.iter().map(|(n, l, u)| (n.to_string(), l.to_string(), u.to_string())).collect();
+    let mut named: Vec<(String, String, String)> = LIMITS.iter().map(|(n, u)| (n.to_string(), holon_author::deployment::label(n).to_string(), u.to_string())).collect();
     let mut extra: Vec<&String> = asked.as_object().into_iter().flat_map(|m| m.keys()).filter(|k| !LIMITS.iter().any(|(n, ..)| n == k)).collect();
     extra.sort();
-    named.extend(extra.into_iter().map(|k| (k.clone(), k.clone(), if k.ends_with("_ms") { "ms" } else if k.ends_with("_bytes") { "bytes" } else { "" }.to_string())));
+    named.extend(extra.into_iter().map(|k| (k.clone(), holon_author::deployment::label(k).to_string(), if k.ends_with("_ms") { "ms" } else if k.ends_with("_bytes") { "bytes" } else { "" }.to_string())));
     named
         .into_iter()
         .filter_map(|(name, label, unit)| {

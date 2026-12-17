@@ -10,7 +10,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { alwaysTainted, flowSays, manifestTrigger, neverKeepKeyProblem, taintKeyProblem } from "./holon";
 import { useDryRun, type DryRunReport } from "./DryRun";
-import { actionsOf, applySettings, deploymentSettings, differencesSaid, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
+import { actionsOf, applySettings, deploymentSettings, differencesSaid, fieldOf, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { useCan } from "./can";
 import {
@@ -802,8 +802,9 @@ export function DeploySettings({
         <GroupHead label="limits" open={openGroups.has("limits")} onToggle={() => toggleGroup("limits")} />
         {openGroups.has("limits") && (
           <>
-            {LIMITS.filter(([name]) => !hideDefaults || req.limits?.[name] !== undefined || flowSays(block, name) !== null).map(([name, label]) => {
+            {LIMITS.filter(([name]) => !hideDefaults || req.limits?.[name] !== undefined || flowSays(block, name) !== null).map(([name]) => {
               const flow = flowSays(block, name);
+              const label = fieldOf(name);
               return (
                 <label key={name} style={{ display: "contents" }}>
                   <span>{label}</span>

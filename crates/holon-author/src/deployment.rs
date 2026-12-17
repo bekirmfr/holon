@@ -248,6 +248,57 @@ fn factor(units: &[(&str, u64)], unit: &str) -> u64 {
     units.iter().find(|(u, _)| *u == unit).map_or(1, |(_, f)| *f)
 }
 
+/// What a person reads for each limit, wherever one is named on screen: the server's sentences
+/// (floors.rs, settingscmd.rs, grants.rs), the terminal's Settings, and the browser through the
+/// wasm. One table, so a limit is never named two ways. No unit: the value said beside it has its
+/// own (`show`).
+pub const LIMIT_LABELS: [(&str, &str); 39] = [
+    ("connect_timeout_ms", "connect timeout"),
+    ("request_timeout_ms", "request timeout"),
+    ("claim_wait_ms", "wait for its state"),
+    ("commit_wait_ms", "wait to save its state"),
+    ("run_budget_ms", "run budget"),
+    ("clock_run_budget_ms", "run budget, clock"),
+    ("max_requests", "calls out per run"),
+    ("per_host_concurrency", "calls at once to one host"),
+    ("max_request_bytes", "request body size"),
+    ("max_response_bytes", "response size"),
+    ("max_header_bytes", "header size"),
+    ("max_redirects", "redirects followed"),
+    ("max_steps", "steps between calls out"),
+    ("max_fuel", "JavaScript instructions between calls out"),
+    ("max_memory", "memory between calls out"),
+    ("max_await_seconds", "longest wait"),
+    ("max_waiting_runs", "runs waiting at once"),
+    ("max_waiting_bytes", "waiting runs' size, in all"),
+    ("max_concurrent_runs", "runs answered at once"),
+    ("max_call_depth", "flows calling flows, deep"),
+    ("inline_file_bytes", "file read whole"),
+    ("max_file_read_bytes", "file reads per run"),
+    ("max_file_write_bytes", "file writes per run"),
+    ("max_files_per_run", "files per run"),
+    ("max_served_bytes", "file a route answers with"),
+    ("max_db_rows", "database rows per read"),
+    ("max_db_read_bytes", "database read size"),
+    ("db_statement_ms", "database statement time"),
+    ("max_db_statements", "database statements per run"),
+    ("max_pack_bytes", "pack size"),
+    ("max_packs_per_run", "packs per run"),
+    ("channel_keep", "packs a channel keeps"),
+    ("channel_buffer", "packs a subscriber may fall behind"),
+    ("max_subscribers", "subscribers per channel"),
+    ("max_websockets", "WebSocket connections open"),
+    ("max_message_bytes", "WebSocket message size"),
+    ("messages_per_second", "WebSocket messages a second, each"),
+    ("keep_runs", "newest runs kept"),
+    ("keep_run_days", "days runs are kept"),
+];
+
+/// `limit` (a host's name) as a person reads it (`LIMIT_LABELS`); a name the table lacks as it is.
+pub fn label(limit: &str) -> &str {
+    LIMIT_LABELS.iter().find(|(n, _)| *n == limit).map_or(limit, |(_, l)| *l)
+}
+
 /// The limits the block takes, by the server's names: every limit a flow can set but keep's (said
 /// by `keep`) and a module's (said by a `js()` function's own options).
 pub fn limits() -> impl Iterator<Item = &'static str> {
@@ -338,6 +389,19 @@ pub fn show(limit: &str, unit: Option<&str>, value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_limit_a_deployment_takes_has_one_plain_label_of_its_own() {
+        let named: Vec<&str> = LIMIT_LABELS.iter().map(|(n, _)| *n).collect();
+        let takes: Vec<&str> = crate::LIMIT_NAMES.iter().copied().filter(|n| !n.starts_with("module_")).collect();
+        assert_eq!(named, takes, "one label for each limit a deployment takes, in LIMIT_NAMES's order");
+        let mut labels: Vec<&str> = LIMIT_LABELS.iter().map(|(_, l)| *l).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), LIMIT_LABELS.len(), "no two limits read alike");
+        assert!(LIMIT_LABELS.iter().all(|(n, l)| !l.contains('_') && !l.contains("(") && l != n), "a label is words, with no unit");
+        assert_eq!(label("request_timeout_ms"), "request timeout");
+    }
 
     #[test]
     fn a_block_of_defaults_writes_each_limit_in_the_largest_unit_it_is_whole_in() {

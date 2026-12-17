@@ -33,6 +33,8 @@ import init, {
   agents_changed,
   asks_grouped,
   settings_hold,
+  limit_label,
+  limit_changed,
   family_params,
   compatible as wasm_compatible,
 } from "../wasm/holon_wasm.js";
@@ -402,6 +404,18 @@ export function asksGrouped(needs: string[]): string[] {
  *  `moved`, the port it moves to, if it does; `others`, whether anything else changes with it. */
 export function settingsHold(moved: number | undefined, others: boolean): string {
   return settings_hold(moved, others);
+}
+
+/** `limit` (a host's name) as a person reads it: holon-author's one table (`LIMIT_LABELS`), so a
+ *  limit reads the same in the browser as in the server's sentences and the terminal. */
+export function limitLabel(limit: string): string {
+  return limit_label(limit);
+}
+
+/** A limit's change, as every place says it (holon-author's `limit_changed`):
+ *  `request timeout: 45 s → 1 min`. */
+export function limitChanged(limit: string, was: number | undefined, now: number | undefined): string {
+  return limit_changed(limit, was, now);
 }
 
 export function describeItemSending(item: string, sent: Record<string, string[]> | undefined): string {
