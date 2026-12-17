@@ -217,7 +217,7 @@ fn a_version_with_a_higher_floor_asks_for_the_raise_and_a_reload_below_one_pause
     assert_eq!(route(&state, &req("POST", "/permissions/reload", vec![])).status_code, 200);
     let (n, attention, status) = held(&state);
     assert_eq!((n, status), (40_000, Status::Paused));
-    assert!(attention.as_deref().is_some_and(|a| a.contains("ceiling of 40000")), "{attention:?}");
+    assert!(attention.as_deref().is_some_and(|a| a.contains("request timeout of 55 s is above this host's ceiling of 40 s")), "{attention:?}");
     let (code, answer, _) = deploy(&state, three, json!({}));
     assert_eq!(code, 400, "{answer}");
     assert!(answer.contains("the flow needs its request timeout to be at least 55 s") && answer.contains("this server allows at most 40 s"), "{answer}");

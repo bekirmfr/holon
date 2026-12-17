@@ -924,7 +924,11 @@ impl Policy {
         if let Some((name, n)) = parse_limit(item) {
             return match self.ceilings.get(&name) {
                 None => Some(format!("unknown limit {name:?} (known: {})", LIMIT_NAMES.join(", "))),
-                Some(ceiling) if n > *ceiling => Some(format!("{name} = {n} is above this host's ceiling of {ceiling}")),
+                // By its plain label and its unit, as every sentence that names a limit.
+                Some(ceiling) if n > *ceiling => {
+                    use holon_author::{deployment::label, describe::limit_shown};
+                    Some(format!("{} of {} is above this host's ceiling of {}", label(&name), limit_shown(&name, n), limit_shown(&name, *ceiling)))
+                }
                 _ => None,
             };
         }

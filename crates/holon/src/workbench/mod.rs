@@ -14,7 +14,7 @@ mod graph;
 mod host;
 mod record;
 mod palette;
-mod policy;
+pub(crate) mod policy;
 mod review;
 pub(crate) mod settings;
 mod shell;

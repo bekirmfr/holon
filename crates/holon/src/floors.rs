@@ -159,7 +159,8 @@ mod tests {
     /// server's that names one: a difference, what a flow needs (below a deployment's value and
     /// above this server's most), a change of settings, the settings listed, the terminal's
     /// Settings rows, an approval item, the "Its limits" row of what a flow touches, and holon
-    /// grant's lowering and its refusal to raise. If this fails, a place names a limit by its code name, or by words of its
+    /// grant's lowering and its refusal to raise, the policy's refusal above a ceiling and the
+    /// terminal review's check against the policy. If this fails, a place names a limit by its code name, or by words of its
     /// own, and a person reads one limit two ways.
     #[test]
     fn every_sentence_names_a_limit_by_its_one_plain_label() {
@@ -184,6 +185,9 @@ mod tests {
                 said(&floor, 20_000, &policy),
                 holon_author::describe::limit_changed(name, Some(1), Some(2)),
                 crate::settingscmd::shown("s", "here", &serde_json::json!({ "requirements": { "limits": { name: 5 } } })).join("\n"),
+                policy.ceilings.get(name).map(|c| policy.refuses_item(&format!("Limit({name}={})", c + 1)).unwrap_or_default()).unwrap_or_else(|| plain.to_string()),
+                crate::workbench::policy::policy_rows(&serde_json::json!([]), &[], &serde_json::json!({ *name: 20 }), false, Some(&serde_json::json!({ "defaults": { *name: 10 }, "ceilings": { *name: 50 } })), Ok(()), false)
+                    .into_iter().map(|(_, t)| t).find(|t| t.contains("ceiling")).unwrap_or_default(),
             ];
             for (k, line) in lines.iter().enumerate() {
                 // keep's approval items say it in a sentence of their own ("keep its newest 500

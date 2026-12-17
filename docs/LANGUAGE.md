@@ -1808,7 +1808,7 @@ what the flow deploys as; its options are its settings (`Settings`):
 
 | Option | Meaning |
 |---|---|
-| `deployment: { … }` | What the flow says of its deployments, below: each value a default, a limit's or `keep`'s with a floor too, and a reason |
+| `deployment: { … }` | What the flow says of its deployments, below: each value a default, a limit's or `keep`'s with the least the flow needs too, and a reason |
 | `port`, `keep`, `limits`, `browsers` | Refused, all of a line's in one sentence that gives the settings to write, its own values moved into `deployment` (into the block the line already has, if it has one), `browsers` as `allowed_origins` and a limit under a name that ends in its unit, a whole number in it, its other settings kept, and checked first: `port and limits now go inside deployment: write { deployment: { port: 18963, limits: { max_requests: 7 } } }`. Each of keep's runs and days and each limit is moved on its own, beside what the block has; one written both inside the block and beside it is refused, at the one beside: `keep's runs inside deployment and beside it are one setting: keep the one you mean` |
 | `taint: ["x-api-key", "number"]` | Keys whose values the host keeps out of what it records of the flow's runs (a value shorter than a secret may be, which can't be told from ordinary text, and a true or false, are kept), each once, as written. They are a frozen `taint` param of its server unit, written only when there is one, so a version that drops a key is a different unit; a flow without handlers has no server and so none. The editor's deploy settings list them, beside the four every flow taints; a person's review of a version that drops one says so, and an agent's waits for a person, `Untaint("number")` |
 | `never_keep: ["cvc", "pin"]` | Keys whose values the host never keeps, guarded by where they stand, under their key, whatever their length; each once, as written, and none of them in `taint` too (`"cvc" is never kept, so it needn't be tainted too`, said where it is tainted). A tainted value is found once and then removed by its text wherever the run has it, which a short one can't be: a CVC `737` is also in an amount `1737`, so a tainted value under 6 characters is left as it is. A key never kept is replaced where it stands, at any length, by `‹never_keep:cvc›`: a record's field at any depth, a header's `[name, value]` pair, a JSON text's field at any depth (a body, a call's answer, a text the flow built, spliced over the value's own bytes, the rest of the text as it was), a query's or a form's `name=value`, either inside a JSON text's string too (a host's echo of the request); a value of 6 characters or more is removed by its text everywhere too, as a tainted one is. Nothing else is touched: the amount `1737` stays. A write or a send that holds the key in one of those places is refused, as a write of a secret is: state, a collection, a file, a database, a channel, a mail, a queue, a line of the flow's log, another flow's action; a request to a host is sent (sending the CVC to the payment processor is the point), and its record is redacted as the rest. In this stage, a flow with `never_keep` can't wait (`await event`, `await approval`: a waiting run is stored whole until it goes on, the value with it), said where it waits; and a value read out of its key into a plain value (`const c = req.json.cvc`) is followed no further, so `state.c = c` or `console.log(c)` keeps it. The value is in the server's memory while the run goes on. A frozen `never_keep` param of its server unit, written only when there is one; the editor's deploy settings list them under "never keeps", `holon check` says `it never keeps: cvc`, and an agent's version that drops one (or moves it back to `taint`) waits for a person, `KeepAgain("cvc")`; one that moves a key from `taint` here asks nothing |
@@ -1847,18 +1847,18 @@ optional but one of the first two:
 - **`default`** is what a first deploy starts from, shown with its reason to the person approving
   it, who keeps or changes it. A later version never changes a deployment's value: a changed
   default shows in its review.
-- **`min`**, on a limit or `keep` only, is a **floor**: a deployment below it is refused, on every
+- **`min`**, on a limit or `keep` only, is **the least the flow needs**: a deployment below it is refused, on every
   path (a first deploy, a new version, a settings change, a limit lowered, a restore), and a host
   whose ceiling falls below it refuses the deploy, or pauses the deployment when its policy is
   reloaded so. A value other than the default, above or below, goes ahead, said where it is
-  deployed or shown, as every path says it. A floor grants nothing: a raise up to it
-  is approved by a person as any raise is. A floor without a default is where a first deploy
-  starts. A default below its floor is a mistake; `max` isn't taken (floors only).
+  deployed or shown, as every path says it. A `min` grants nothing: a raise up to it
+  is approved by a person as any raise is. A `min` without a default is where a first deploy
+  starts. A default below its `min` is a mistake; `max` isn't taken (only the least is said).
 - **`reason`** is one line of 1 to 200 characters, the author's, shown quoted beside the value.
 
 The block is kept as written, in the host's names and units with the unit each limit was written
 in, as a frozen `deployment` param of its server unit, written whenever it says more than the
-port: so a version that changes a default, a floor or a reason is another unit, every path can say
+port: so a version that changes a default, a `min` or a reason is another unit, every path can say
 where a deployment differs from it, and `holon fmt` gives back the unit the author chose. Its
 defaults are the document's `port`, `requirements` and `browsers` too, which a first deploy reads.
 A block of the port alone is kept as the port, as a canvas keeps it.
