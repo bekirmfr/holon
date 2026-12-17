@@ -2544,13 +2544,13 @@ fn settings_lower_in_place_and_a_raise_takes_a_new_version() {
     assert_eq!(grant()["lowered"], serde_json::json!({ "keep_runs": 2, "run_budget_ms": 1000 }));
     assert_eq!(kept(), 2);
     let changes: Vec<String> = grant()["changes"].as_array().unwrap().iter().map(|c| c["change"].as_str().unwrap().to_string()).collect();
-    assert_eq!(changes, ["lowered keep_runs to 2", "lowered run_budget_ms to 1000"]);
+    assert_eq!(changes, ["lowered newest runs kept to 2", "lowered run budget to 1 s"]);
 
     // Raised: refused whole, the agents' setting with it.
     let raised = settings(serde_json::json!({ "lower": { "keep_runs": 4 }, "agents_propose": true }));
     assert_eq!(raised.status_code, 400);
     let said = body_json(raised)["error"].as_str().unwrap_or_default().to_string();
-    assert!(said.contains("keep_runs is 2") && said.contains("a change of its settings (holon settings), which a person approves"), "{said}");
+    assert!(said.contains("newest runs kept is 2 for this deployment") && said.contains("a change of its settings (holon settings), which a person approves"), "{said}");
     assert_eq!(grant()["lowered"]["keep_runs"], 2);
     assert!(state.deployments.lock().unwrap()["w"].agents_propose_off, "nothing in the change applied");
 

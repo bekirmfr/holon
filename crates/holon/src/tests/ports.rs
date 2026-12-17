@@ -76,7 +76,18 @@ fn ports(state: &AppState, slug: &str) -> (Option<u16>, Option<u16>) {
 fn answers(port: u16, want: bool) -> bool {
     let deadline = std::time::Instant::now() + EVENTUALLY;
     loop {
-        let now = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok_and(|_| raw_http(port, b"GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 200"));
+        // One exchange on one connection: a listener let go between a connect and the request
+        // reads as not answering, never as a panic (seen under a whole-workspace run's load).
+        let now = (|| {
+            use std::io::{Read, Write};
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+            stream.set_read_timeout(Some(EVENTUALLY)).ok()?;
+            stream.write_all(b"GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").ok()?;
+            let mut got = Vec::new();
+            stream.read_to_end(&mut got).ok()?;
+            Some(got.starts_with(b"HTTP/1.1 200"))
+        })()
+        .unwrap_or(false);
         if now == want || std::time::Instant::now() > deadline {
             return now;
         }
