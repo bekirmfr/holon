@@ -66,7 +66,11 @@ pub fn describe_item(item: &str) -> String {
             Some((name, steps)) => format!("wait for approval \"{name}\" by {}, and continue later", steps.said()),
             None => format!("wait for an approval \"{a}\""),
         }),
-        ("Limit", |a| format!("raise {}", a.replacen('=', " to ", 1))),
+        // A limit by its plain label, its value in the largest unit it is whole in.
+        ("Limit", |a| match a.split_once('=').map(|(l, n)| (l, n.parse::<u64>())) {
+            Some((limit, Ok(n))) => format!("raise {} to {}", crate::deployment::label(limit), limit_shown(limit, n)),
+            _ => format!("raise {}", a.replacen('=', " to ", 1)),
+        }),
         ("Browser", |a| if a == "*" { "answer web pages from any site".into() } else { format!("answer web pages from {a}") }),
         ("Tag", |a| format!("join the tag \"{a}\": whoever is bound on it acts on this flow")),
         ("Untaint", |a| format!("record the values of \"{a}\" again, which it keeps out of its records now")),
@@ -344,12 +348,18 @@ pub fn asks_grouped(needs: &[String], one: impl Fn(&str) -> String) -> Vec<Strin
     out
 }
 
+/// A limit's value as a person reads it, in the largest unit it is whole in: `45 s`, `5 MiB`, `500`.
+pub fn limit_shown(limit: &str, n: u64) -> String {
+    use crate::deployment::{fitting_unit, show};
+    show(limit, fitting_unit(limit, n), n)
+}
+
 /// A limit's change, as every place says it: its plain label (`deployment::LIMIT_LABELS`), and each
 /// value in the largest unit it is whole in, or this server's default where it sets none:
 /// `request timeout: 45 s → 1 min`.
 pub fn limit_changed(limit: &str, was: Option<u64>, now: Option<u64>) -> String {
-    use crate::deployment::{fitting_unit, label, show};
-    let value = |v: Option<u64>| v.map_or("this server's default".to_string(), |n| show(limit, fitting_unit(limit, n), n));
+    use crate::deployment::label;
+    let value = |v: Option<u64>| v.map_or("this server's default".to_string(), |n| limit_shown(limit, n));
     format!("{}: {} → {}", label(limit), value(was), value(now))
 }
 
@@ -393,7 +403,8 @@ mod tests {
         assert_eq!(describe_item(r#"HttpRequest("hooks.slack.com")"#), "call https://hooks.slack.com");
         assert_eq!(describe_item(r#"SecretRead("api_token")"#), r#"read the secret "api_token""#);
         assert_eq!(describe_item(r#"SecretAnswer("api_token")"#), r#"answer its callers with the secret "api_token", or with what is computed from it"#);
-        assert_eq!(describe_item("Limit(max_requests=80)"), "raise max_requests to 80");
+        assert_eq!(describe_item("Limit(max_requests=80)"), "raise calls out per run to 80");
+        assert_eq!(describe_item("Limit(request_timeout_ms=45000)"), "raise request timeout to 45 s");
         assert_eq!(describe_item("Limit(keep_runs=2000)"), "keep its newest 2000 runs in its log");
         assert_eq!(describe_item("Limit(keep_run_days=30)"), "keep its runs in its log for up to 30 days");
         assert_eq!(describe_item(r#"DbRead("shop/orders")"#), r#"read the table "orders" of the database "shop""#);

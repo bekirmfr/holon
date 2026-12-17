@@ -1096,7 +1096,9 @@ impl Grant {
             };
             if n > current {
                 return Err(format!(
-                    "{name} is {current} for this deployment; raising it is a change of its settings (holon settings), which a person approves"
+                    "{} is {} for this deployment; raising it is a change of its settings (holon settings), which a person approves",
+                    holon_author::deployment::label(name),
+                    holon_author::describe::limit_shown(name, current)
                 ));
             }
             // Lowering never pauses (docs/L4s/one-deploy-plan.md §3.2): what it asked for stays
@@ -1104,7 +1106,7 @@ impl Grant {
             // one. It used to take that item back, pausing a deployment a person had only made
             // safer.
             g.lowered.insert(name.clone(), n);
-            changes.push(format!("lowered {name} to {n}"));
+            changes.push(format!("lowered {} to {}", holon_author::deployment::label(name), holon_author::describe::limit_shown(name, n)));
         }
         if let Some(keep) = req.keep_running
             && keep != g.keep_running

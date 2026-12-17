@@ -97,6 +97,9 @@ pub(crate) fn part(item: &str) -> (&'static str, &'static str, String, String) {
             // Memory said in MiB, as the approval says it.
             Some((limit, n)) => match n.parse::<u64>() {
                 Ok(bytes) if limit == holon_core::MEMORY_LIMIT => ("limits", "limit", limit.to_string(), format!("{} MiB", bytes / (1024 * 1024))),
+                // By its plain label, its value in its unit (holon-author's one table); a
+                // module's own budget, which a flow's settings don't set, by its name.
+                Ok(v) if !limit.starts_with("module_") => ("limits", "limit", holon_author::deployment::label(limit).to_string(), holon_author::describe::limit_shown(limit, v)),
                 _ => ("limits", "limit", limit.to_string(), n.to_string()),
             },
             None => ("limits", "limit", arg, String::new()),

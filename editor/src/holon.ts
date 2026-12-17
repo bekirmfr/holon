@@ -35,6 +35,7 @@ import init, {
   settings_hold,
   limit_label,
   limit_changed,
+  limit_shown,
   family_params,
   compatible as wasm_compatible,
 } from "../wasm/holon_wasm.js";
@@ -414,6 +415,12 @@ export function limitLabel(limit: string): string {
 
 /** A limit's change, as every place says it (holon-author's `limit_changed`):
  *  `request timeout: 45 s → 1 min`. */
+/** A limit's value as a person reads it, in the largest unit it is whole in (holon-author's
+ *  `limit_shown`): `45 s`. */
+export function limitShown(limit: string, n: number): string {
+  return limit_shown(limit, n);
+}
+
 export function limitChanged(limit: string, was: number | undefined, now: number | undefined): string {
   return limit_changed(limit, was, now);
 }

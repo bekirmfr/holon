@@ -348,6 +348,12 @@ pub fn settings_hold(moved: Option<u16>, others: bool) -> String {
     holon_author::describe::settings_hold(moved, others)
 }
 
+/// A limit's value as a person reads it (holon-author's `limit_shown`): `45 s`.
+#[wasm_bindgen]
+pub fn limit_shown(limit: &str, n: f64) -> String {
+    holon_author::describe::limit_shown(limit, n as u64)
+}
+
 /// A limit's change, as every place says it (holon-author's `limit_changed`).
 #[wasm_bindgen]
 pub fn limit_changed(limit: &str, was: Option<f64>, now: Option<f64>) -> String {
