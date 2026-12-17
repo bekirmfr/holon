@@ -5,8 +5,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { initSync } from "../wasm/holon_wasm.js";
 import { checkItem, checkWaiting, LIMIT_MEANINGS, versionName } from "./policyMeans";
 import type { HostPolicy, Proposal } from "./server";
+
+// A limit is named by holon-author's one table, through the wasm.
+initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
 
 /** holon-author's LIMIT_NAMES, as its source lists them (the two module limits by their names). */
 function limitNames(): string[] {
@@ -38,8 +42,8 @@ describe("what the policy means", () => {
   });
 
   it("checks an item as the server would at its deploy", () => {
-    expect(checkItem("Limit(max_requests=800)", policy)).toMatchObject({ says: "refused", why: expect.stringContaining("ceiling for max_requests is 500") });
-    expect(checkItem("Limit(max_requests=80)", policy)).toMatchObject({ says: "person", why: expect.stringContaining("up to its ceiling of 500") });
+    expect(checkItem("Limit(max_requests=800)", policy)).toMatchObject({ says: "refused", why: "the policy refuses: its ceiling for calls out per run is 500" });
+    expect(checkItem("Limit(max_requests=80)", policy)).toMatchObject({ says: "person", why: "the policy allows up to its ceiling of 500: a person approves it" });
     expect(checkItem("Limit(max_requests=20)", policy).says).toBe("auto");
     expect(checkItem("Limit(no_such=1)", policy).says).toBe("refused");
     expect(checkItem('PlainHttp("legacy.local")', policy).says).toBe("refused");

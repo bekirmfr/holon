@@ -3,6 +3,7 @@
 // a waiting version checked against the policy as it is now, item by item, as the server's
 // `refuses_item` and `is_auto` (permissions.rs) would take it at its deploy.
 
+import { limitLabel, limitShown } from "./holon";
 import type { HostPolicy, Proposal } from "./server";
 
 /** Each limit a flow may ask for, and what it holds a run to, in one sentence. */
@@ -71,10 +72,11 @@ export function checkItem(item: string, policy: HostPolicy): Verdict {
     const [name, n] = limit;
     const ceiling = policy.ceilings[name];
     if (ceiling === undefined) return { item, says: "refused", why: `the policy refuses: it knows no limit ${name}` };
-    if (n > ceiling) return { item, says: "refused", why: `the policy refuses: its ceiling for ${name} is ${ceiling}` };
+    // The limit by its plain label and its values in their unit, as the approval item beside it.
+    if (n > ceiling) return { item, says: "refused", why: `the policy refuses: its ceiling for ${limitLabel(name)} is ${limitShown(name, ceiling)}` };
     const def = policy.defaults[name];
-    if (def !== undefined && n <= def) return { item, says: "auto", why: `the policy grants without asking: it is at or under the default, ${def}` };
-    return { item, says: "person", why: `the policy allows up to its ceiling of ${ceiling}: a person approves it` };
+    if (def !== undefined && n <= def) return { item, says: "auto", why: `the policy grants without asking: it is at or under the default, ${limitShown(name, def)}` };
+    return { item, says: "person", why: `the policy allows up to its ceiling of ${limitShown(name, ceiling)}: a person approves it` };
   }
   if (item.startsWith("PlainHttp(") && !policy.allow_plain_http) return { item, says: "refused", why: "the policy refuses: grants.allow_plain_http is off" };
   if (item === "PrivateAddresses" && !policy.allow_private_addresses) return { item, says: "refused", why: "the policy refuses: grants.allow_private_addresses is off" };
