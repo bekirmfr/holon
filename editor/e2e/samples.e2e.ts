@@ -143,27 +143,31 @@ test("Replay the draft on a deployed sample: its newest runs, run again on the t
   await expect(replay.getByLabel("replay summary")).toHaveText(/^(\d+) replayed · \1 same$/, { timeout: WAITS.replay });
 });
 
-test("a deployment whose port another program holds says, in view mode, it isn't answering", async ({ page, request }) => {
+test("a deploy on a port another program holds is refused, saying why; the port freed, it deploys and answers there", async ({ page, request }) => {
   const { createServer } = await import("node:net");
   // Hello API's port moved up 1000 past where samples deploy: one no other test deploys on.
+  const port = 8101 + SAMPLE_SHIFT + 1000;
   const holder = createServer();
-  await new Promise<void>((done) => holder.listen(8101 + SAMPLE_SHIFT + 1000, "127.0.0.1", done));
+  await new Promise<void>((done) => holder.listen(port, "127.0.0.1", done));
   await openSample(page, "Hello API");
-  const port = await deploy(page, { at: 8101 + SAMPLE_SHIFT + 1000 });
-  expect(port).toBe(8101 + SAMPLE_SHIFT + 1000);
-  await expect(page.locator(".hl-canvas")).toContainText("not answering");
-  await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
-  const banner = page.locator(".hl-view__not-listening");
-  await expect(banner).toContainText(`could not listen on port ${port}`);
-  await page.locator(".hl-canvas").getByRole("button", { name: "edit", exact: true }).click();
+  // Tried before anything is kept (deploy.rs port_tried): refused whole, in the owner's sentence.
+  await openDeployPanel(page);
+  await deploySettings(page).getByRole("textbox").first().fill(String(port));
+  const deployBtn = page.locator(".hl-canvas").getByRole("button", { name: /^(deploy|update)/ });
+  await expect(deployBtn).toBeEnabled({ timeout: WAITS.read });
+  await deployBtn.dispatchEvent("click");
+  const refused = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/deploy");
+  await page.getByRole("dialog").getByRole("button", { name: /^(Approve and deploy|Deploy|Update)$/ }).click();
+  expect((await refused).status()).toBe(409);
+  await expect(page.getByText(`port ${port} is in use by another program on this machine: choose another port, or stop that program`).first()).toBeVisible();
 
   // The port freed and deployed again: it answers there, and says nothing.
   await new Promise((done) => holder.close(done));
-  expect(await deploy(page, 0)).toBe(port);
+  expect(await deploy(page, { at: port })).toBe(port);
   await expect(page.locator(".hl-canvas")).not.toContainText("not answering");
   expect((await request.get(`http://127.0.0.1:${port}/hello/Ada`)).status()).toBe(200);
   await viewNewestRun(page);
-  await expect(banner).toHaveCount(0);
+  await expect(page.locator(".hl-view__not-listening")).toHaveCount(0);
 });
 
 test("the Inspector shows the selected node in edit mode: its ports, and its unit inside", async ({ page }) => {
@@ -1063,9 +1067,9 @@ test("rolling-log keeps only its newest 5 runs, as its deploy settings ask, whil
   // the host's default, which asks nobody; what its first deploy starts from.
   await openDeployPanel(page);
   const settings = deploySettings(page);
-  const runs = settings.getByLabel("runs the log keeps");
+  const runs = settings.getByLabel("newest runs kept");
   await expect(runs).toHaveValue("5");
-  await expect(settings.getByLabel("days the log keeps runs")).toHaveValue("1");
+  await expect(settings.getByLabel("days runs are kept")).toHaveValue("1");
   // Its text's keep line says so: the line typed, the settings show it (untouched, a first
   // deploy's follow the text). Changed in the settings, it is the deployment's, not the flow's:
   // the text says what it said (docs/L4s/one-deploy-plan.md, a flow a class, a deployment its

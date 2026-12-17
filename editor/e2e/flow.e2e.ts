@@ -128,7 +128,7 @@ test("a flow's settings: a permission revoked pauses it and granted back runs it
   await budget.getByRole("button", { name: "Lower" }).click();
   await expect(limits.getByRole("status")).toContainText(`run budget lowered to ${(now - 500).toLocaleString()} ms`);
   await expect(budget).toContainText(`lowered from ${now.toLocaleString()} ms`);
-  await expect(permissions.locator(".hl-flow__changes")).toContainText(`lowered run_budget_ms to ${now - 500}`);
+  await expect(permissions.locator(".hl-flow__changes")).toContainText(`lowered run budget to ${now - 500} ms`);
   await expect(state).toHaveText("live");
   expect((await request.get(`http://127.0.0.1:${port}/hello/Ada`)).status()).toBe(200);
 
