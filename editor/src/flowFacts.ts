@@ -4,7 +4,7 @@
 // settings as numbers, each lowered in place or raised by a new version.
 
 import { formatValue } from "./diagnostics";
-import type { WValue } from "./holon";
+import { limitLabel, type WValue } from "./holon";
 import { field, text } from "./runs";
 import type { CellHistory, Grant, LogEntry } from "./server";
 
@@ -103,14 +103,15 @@ export function filesWritten(entries: LogEntry[]): FileWrote[] {
   return [...files.values()].map(({ seen: _, ...f }) => f).sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
 }
 
-/** The limits Settings shows, by name, in words and their unit, whether asked for or not: what a
- *  person most often changes (§8.4). Any other the flow asked for is shown after them. */
-export const SETTING_LIMITS: { name: string; label: string; unit: string; group: "limits" | "runs kept" }[] = [
-  { name: "max_requests", label: "calls out per run", unit: "", group: "limits" },
-  { name: "run_budget_ms", label: "run budget", unit: "ms", group: "limits" },
-  { name: "max_request_bytes", label: "request body size", unit: "bytes", group: "limits" },
-  { name: "keep_runs", label: "newest runs kept", unit: "runs", group: "runs kept" },
-  { name: "keep_run_days", label: "none older than", unit: "days", group: "runs kept" },
+/** The limits Settings shows, by name, with their unit, whether asked for or not: what a person
+ *  most often changes (§8.4). Any other the flow asked for is shown after them. Each by its plain
+ *  label, holon-author's one table (`limitLabel`). */
+export const SETTING_LIMITS: { name: string; unit: string; group: "limits" | "runs kept" }[] = [
+  { name: "max_requests", unit: "", group: "limits" },
+  { name: "run_budget_ms", unit: "ms", group: "limits" },
+  { name: "max_request_bytes", unit: "bytes", group: "limits" },
+  { name: "keep_runs", unit: "runs", group: "runs kept" },
+  { name: "keep_run_days", unit: "days", group: "runs kept" },
 ];
 
 /** One limit as its runs are held to it: what it asked for (granted, else the host's default),
@@ -126,8 +127,8 @@ export function limitRows(grant: Grant, defaults: Record<string, number>, ceilin
   const extra = Object.keys(asked)
     .filter((n) => !named.has(n))
     .sort()
-    .map((name) => ({ name, label: name, unit: name.endsWith("_ms") ? "ms" : name.endsWith("_bytes") ? "bytes" : "", group: "limits" as const }));
-  return [...SETTING_LIMITS, ...extra].flatMap((l) => {
+    .map((name) => ({ name, unit: name.endsWith("_ms") ? "ms" : name.endsWith("_bytes") ? "bytes" : "", group: "limits" as const }));
+  return [...SETTING_LIMITS, ...extra].map((l) => ({ ...l, label: limitLabel(l.name) })).flatMap((l) => {
     const def = defaults[l.name];
     if (def === undefined) return [];
     const a = asked[l.name];

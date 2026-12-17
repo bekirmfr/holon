@@ -342,7 +342,7 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
     }
 
     if method == "GET" && url == "/deployments" {
-        return handle_get_deployments(&state.deployments, &caller);
+        return handle_get_deployments(&state.deployments, &caller, &state.policy());
     }
 
     if method == "GET" && url == "/runs/waiting" {
@@ -483,7 +483,10 @@ pub(crate) fn route(state: &AppState, request: &Request) -> Response {
             }
         } else if let Some(slug) = rest.strip_suffix("/settings") {
             if method == "POST" {
-                return crate::proposals::handle_post_settings(state, slug, request, &caller);
+                // Its port may have moved: the listener moves with it.
+                let response = crate::proposals::handle_post_settings(state, slug, request, &caller);
+                sync_listeners(state);
+                return response;
             }
         } else if let Some(slug) = rest.strip_suffix("/tick") {
             if method == "POST" {

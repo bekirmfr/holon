@@ -41,7 +41,7 @@ import {
 } from "holon"
 import { now } from "holon:clock"
 
-flow("payment-batch", { port: 8182 })
+flow("payment-batch", { deployment: { port: 8182 } })
 
 const DEBTOR = "Acme Payouts GmbH"
 const DEBTOR_IBAN = "DE89370400440532013000"

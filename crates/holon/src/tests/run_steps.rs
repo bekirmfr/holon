@@ -26,7 +26,7 @@ const CANARY: &str = "live_canary_7f3a";
 /// an approval that shows nothing named, so it lists the run's input (approval_shows.rs).
 const FLOW: &str = r#"import { action, approval, flow, route } from "holon"
 
-flow("steps", { port: 18097 })
+flow("steps", { deployment: { port: 18097 } })
 
 route.post("/check", (req) => {
   const key = req.json.key
@@ -102,7 +102,7 @@ const STEPS: [&str; 3] = ["/deployments/steps/log", "/deployments/steps/export",
 /// Every agent tool, with what it is asked: a new tool fails `the_tools_are_swept` until it has a
 /// row here.
 fn tool_calls() -> Vec<(&'static str, Value)> {
-    let other = "import { flow, route } from \"holon\"\n\nflow(\"other\", { port: 18098 })\n\nroute.get(\"/\", () => \"hi\")\n";
+    let other = "import { flow, route } from \"holon\"\n\nflow(\"other\", { deployment: { port: 18098 } })\n\nroute.get(\"/\", () => \"hi\")\n";
     vec![
         ("reference", json!({})),
         ("check", json!({ "text": FLOW })),
@@ -122,6 +122,7 @@ fn tool_calls() -> Vec<(&'static str, Value)> {
         ("explain", json!({ "slug": "steps" })),
         ("history", json!({ "slug": "steps" })),
         ("restore", json!({ "slug": "steps", "run": 1 })),
+        ("settings", json!({ "slug": "steps" })),
     ]
 }
 
@@ -451,7 +452,7 @@ const KEPT_CANARY: &str = "kept_canary_4d2b";
 const KEPT: &str = r#"import { every, flow, route } from "holon"
 import state from "state"
 
-flow("kept", { port: 18099 })
+flow("kept", { deployment: { port: 18099 } })
 
 route.post("/note", (req) => {
   state.note = req.json.note
@@ -684,7 +685,7 @@ import state from "state"
 import events from "queue:events"
 import prices from "feed:prices"
 
-flow("listens", { port: 18095 })
+flow("listens", { deployment: { port: 18095 } })
 
 on.queue(events, (m) => {
   state.last = m.id
@@ -1026,7 +1027,7 @@ fn no_answer_says_where_or_why_the_data_folder_failed() {
     }
     let forgot = "a forget, two hours on (keys::forget, as POST /admin/keys/forget answers)";
     let fresh = |slug: &'static str, port: u16| {
-        let text = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{slug}\", {{ port: {port} }})\n\nroute.get(\"/\", () => \"hi\")\n");
+        let text = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{slug}\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/\", () => \"hi\")\n");
         let (deployed, run) = (deploy_answer(&state, &ada, slug, &text), send(&state, &ada, "POST", &format!("/deployments/{slug}/request"), json!({ "method": "GET", "url": "/", "headers": [], "body": "" })));
         (deployed.0.max(run.0), format!("{} {}", deployed.1, run.1))
     };
@@ -1328,7 +1329,7 @@ fn deploy_answer(state: &AppState, ada: &str, slug: &str, text: &str) -> (u16, S
 const TEXTS: &str = r#"import { flow, route } from "holon"
 import texts from "folder:texts"
 
-flow("texts", { port: 18096 })
+flow("texts", { deployment: { port: 18096 } })
 
 route.get("/read", () => {
   console.log("read a.txt")

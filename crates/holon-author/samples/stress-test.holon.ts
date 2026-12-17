@@ -14,7 +14,7 @@
 //   curl http://127.0.0.1:8171/strict        one by hand: "strict ok"
 import { flow, route } from "holon"
 
-flow("stress-test", { port: 8171 })
+flow("stress-test", { deployment: { port: 8171 } })
 
 // Recorded, and on disk before it answers.
 route.get("/strict", () => "strict ok")

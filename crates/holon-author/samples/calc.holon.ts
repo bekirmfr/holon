@@ -10,7 +10,7 @@
 //   curl -d '{"op":"div","a":1,"b":0}' http://127.0.0.1:8116/calc    400
 import { flow, route, status } from "holon"
 
-flow("calc", { port: 8116 })
+flow("calc", { deployment: { port: 8116 } })
 
 // Answers the value of the op's case, or 400 when it has none.
 route.post("/calc", (req) => {

@@ -14,7 +14,7 @@ import state from "state"
 import visits from "collection:visits"
 import { now } from "holon:clock"
 
-flow("counter", { port: 8155 })
+flow("counter", { deployment: { port: 8155 } })
 
 // Each hit adds one to the count kept across runs, and says it: ++state.hits is the count it
 // makes, from 0 when there is none yet.

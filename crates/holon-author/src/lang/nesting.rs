@@ -564,7 +564,7 @@ mod tests {
 
     /// A flow whose handler runs `body`, with `a` and a function `f` to use in it.
     fn handler(body: &str) -> String {
-        format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ port: 8999 }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n{body}}})\n")
+        format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ deployment: {{ port: 8999 }} }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n{body}}})\n")
     }
 
     fn answering(e: &str) -> String {
@@ -667,7 +667,7 @@ mod tests {
 
     /// A flow reading the secret `k`, sending `value`, made of it, to a host, with `a`.
     fn sending(defs: &str, value: &str) -> String {
-        format!("import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport api from \"host:api.example.com\"\n\nflow(\"deep\", {{ port: 8999 }})\n\n{defs}\nroute.get(\"/\", async (req) => {{\n  const a = req.query.a\n  const r = await api.get(\"/a\", {{ headers: {{ a, k: {value} }} }})\n  return r.status\n}})\n")
+        format!("import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport api from \"host:api.example.com\"\n\nflow(\"deep\", {{ deployment: {{ port: 8999 }} }})\n\n{defs}\nroute.get(\"/\", async (req) => {{\n  const a = req.query.a\n  const r = await api.get(\"/a\", {{ headers: {{ a, k: {value} }} }})\n  return r.status\n}})\n")
     }
 
     /// Each way a text made the work of an entry that reads it double with each level it nests

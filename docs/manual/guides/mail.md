@@ -55,7 +55,7 @@ holon mail remove ops
 import { flow, route, status } from "holon"
 import ops from "mail:ops"
 
-flow("contact", { port: 8190 })
+flow("contact", { deployment: { port: 8190 } })
 
 // Each message sent to the form is mailed to support, who answers its sender.
 route.post("/contact", (req) => {

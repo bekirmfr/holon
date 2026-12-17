@@ -97,7 +97,7 @@ describe("a result kept is the result compiled now", () => {
   });
 
   it("a text nested near the bound and past it: the steps, the check and the one pass answer the same, and none traps", () => {
-    const nested = (n: number) => `import { flow, route } from "holon"\n\nflow("deep", { port: 8999 })\n\nfunction f(x) {\n  return x + 1\n}\n\nroute.post("/", (req) => {\n  const a = req.json.a\n  return ${"f(".repeat(n)}a${")".repeat(n)}\n})\n`;
+    const nested = (n: number) => `import { flow, route } from "holon"\n\nflow("deep", { deployment: { port: 8999 } })\n\nfunction f(x) {\n  return x + 1\n}\n\nroute.post("/", (req) => {\n  const a = req.json.a\n  return ${"f(".repeat(n)}a${")".repeat(n)}\n})\n`;
     // The compiler's bound is 128 levels (holon-author's nesting.rs).
     for (const n of [8, 112, 120, 128, 129, 512]) {
       const text = nested(n);
@@ -521,7 +521,7 @@ describe("with a worker: a graph is written as code once per state, and its fact
     /** The i-th asker: every third wants the lines too (the Inspector), the others the text. */
     const ask = (d: Doc, i: number) => (i % 3 === 2 ? printLinesLater("hello-api", d as never, ev, { by: "inspector: the node's line" }) : printLater("hello-api", d as never, ev, { by: BY[i % BY.length] }));
     const textOf = (v: unknown) => (typeof v === "string" ? v : (v as { text: string }).text);
-    const facts = () => compiler.requestFacts(() => ({}), "8101", [[], [], []], () => ({}), { by: "graph facts" });
+    const facts = () => compiler.requestFacts(() => ({}), "8101", [[], [], [], undefined], () => ({}), { by: "graph facts" });
     return { compiler, ev, doc, changed, movedTo, ask, textOf, facts };
   }
   const posted = () => FakeWorker.asked.map((a) => a.op);

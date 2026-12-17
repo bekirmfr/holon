@@ -33,7 +33,7 @@ beforeAll(() => {
   Range.prototype.getBoundingClientRect = () => new DOMRect();
 });
 
-const TEXT = 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  return `Hello, ${req.params.name}`\n})\n';
+const TEXT = 'import { flow, route } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => {\n  return `Hello, ${req.params.name}`\n})\n';
 
 let root: Root | null = null;
 afterEach(() => {

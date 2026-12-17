@@ -68,11 +68,17 @@ fn needs(state: &AppState, token: &str, staged: &Staged) -> Value {
 /// `token`'s deploy of `staged`, approving `acknowledge`, held once it is worked out while
 /// `meanwhile` changes the deployment, then let go: what it answers.
 fn held(state: &AppState, token: &str, staged: &Staged, acknowledge: &Value, meanwhile: impl FnOnce()) -> (u16, Value) {
+    held_doing(|| deploy(state, token, staged, acknowledge), meanwhile)
+}
+
+/// `doing`, a deploy or a settings change, held once it is worked out while `meanwhile` changes
+/// the deployment, then let go: what it answers.
+fn held_doing(doing: impl FnOnce() -> (u16, Value) + Send, meanwhile: impl FnOnce()) -> (u16, Value) {
     let (there, arrived) = mpsc::channel();
     let (go, waits) = mpsc::channel();
     crate::deploy::HELD.lock().unwrap().insert(("deploy", SLUG.into()), (there, waits));
     std::thread::scope(|s| {
-        let deploying = s.spawn(|| deploy(state, token, staged, acknowledge));
+        let deploying = s.spawn(doing);
         let reached = arrived.recv_timeout(EVENTUALLY);
         crate::deploy::HELD.lock().unwrap().remove(&("deploy", SLUG.to_string()));
         reached.expect("the deploy is worked out, and held before it is put in");
@@ -114,7 +120,9 @@ fn now(state: &AppState) -> (String, bool, Option<u64>) {
 ///   for what was revoked, and the person's is refused until they approve it;
 /// - a limit lowered: sent again, the agent's version deploys at once, the limit still lowered;
 /// - agents' versions no longer let deploy at once: sent again, it waits for a person;
-/// - another version, deployed by a person: sent again, the agent's deploys at once over it.
+/// - another version, deployed by a person: sent again, the agent's deploys at once over it;
+/// - a settings change, held itself while a person revokes: the revoke stands, the setting unset;
+/// - the deployment's settings changed, under an agent's version: the settings stand.
 #[test]
 fn a_deploy_undoes_nothing_a_person_changed_while_it_was_worked_out() {
     let refused = |when: &str, (code, said): (u16, Value)| {
@@ -171,4 +179,20 @@ fn a_deploy_undoes_nothing_a_person_changed_while_it_was_worked_out() {
     refused("another version", held(&state, &scout, &changed, &nothing, theirs));
     assert_eq!(now(&state).0, other.unit, "the person's version");
     assert_eq!(deploy(&state, &scout, &changed, &nothing).0, 200, "sent again, it deploys at once over it");
+
+    // A settings change, worked out from the deployment as a deploy is, held while a person revokes.
+    let (state, ada, _, base) = server();
+    let settings = format!("/deployments/{SLUG}/settings");
+    let logs = || send(&state, &ada, "POST", &settings, json!({ "requirements": { "agent_logs": true }, "acknowledge": ["AgentReadsLogs"] }));
+    refused("a revoke, under a settings change", held_doing(logs, || revoke(&state, &ada)));
+    assert_eq!(now(&state), (base.unit.clone(), false, None), "the revoke stands");
+    assert!(!state.deployments.lock().unwrap()[SLUG].asked.agent_logs, "the setting unset");
+
+    // The deployment's settings changed, under an agent's version.
+    let (state, ada, scout, base) = server();
+    let changed = stage(&state, &ada, "noted");
+    let pages = || assert_eq!(send(&state, &ada, "POST", &settings, json!({ "browsers": ["https://app.example"] })).0, 200);
+    refused("its settings changed", held(&state, &scout, &changed, &nothing, pages));
+    assert_eq!(now(&state).0, base.unit, "the version as it was");
+    assert_eq!(state.deployments.lock().unwrap()[SLUG].browsers, ["https://app.example"], "the settings stand");
 }

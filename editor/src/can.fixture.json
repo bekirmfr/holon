@@ -489,7 +489,7 @@
     "POST /deployments/{slug}/runs/{id}/decide": "run.decide",
     "POST /deployments/{slug}/secrets/{name}": "secret.set",
     "POST /deployments/{slug}/secrets/{name}/rollback": "secret.roll-back",
-    "POST /deployments/{slug}/settings": "flow.deploy",
+    "POST /deployments/{slug}/settings": "flow.propose",
     "POST /deployments/{slug}/stop": "flow.lifecycle",
     "POST /deployments/{slug}/tick": "flow.lifecycle",
     "POST /flows": "flow.edit",

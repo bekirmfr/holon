@@ -57,7 +57,10 @@ permission (`permission_kind`). A clock's period is at most `MAX_PERIOD` (366 da
 A server deployment with a `port` gets a listener of its own on `--data-host` (default
 `127.0.0.1`), started and stopped by `sync_listeners` as deployments come, go, stop or change port
 (`dataplane::start_listener`: hyper on a shared tokio runtime, at most `max_connections`). A port
-another program holds is said on the deployment (`listen_error`). `serve_flow` matches the request
+another program holds is refused where a deployment takes it (a deploy, a restore, an approved
+proposal, a settings change: `deploy::port_tried`, under the deployments lock), and the socket that
+try opened is the one the listener starts on; at a start, or a run of a stopped one, it is said on
+the deployment (`listen_error`). `serve_flow` matches the request
 to a route (`match_route`), answers 503 for a deployment not running, and fires the endpoint with
 the request record, the clock and random numbers sourced. It runs on the blocking pool, however
 short: nothing computes on a data-plane worker ([G2](../themes/resilience.md#g2-a-deployment-cant-slow-another)).
@@ -286,8 +289,8 @@ the message again.
 - **Files are polled**, every second where the OS gives notices and every 30 s regardless: a dropped
   notice costs up to 30 s; a network share is looked at every second. A file that never stops
   changing never runs; a burst past 100 waits for the next looks.
-- **One port per deployment**, all on one `--data-host`; a port taken by another program leaves
-  the deployment deployed but not answering.
+- **One port per deployment**, all on one `--data-host`; a port another program took after it was
+  deployed leaves it not answering at the next start, said on the deployment.
 - **Resume routes on a paused deployment answer 503**, though its waiting runs still expire.
 - **A lazy run may be lost in the last second before a power loss**, its line and the state it
   saved; an unrecorded one leaves only
@@ -301,7 +304,7 @@ the message again.
 In `crates/holon/src/tests.rs`:
 
 - Routes: `a_server_deployment_answers_on_its_own_port_within_limits`,
-  `a_server_deployment_whose_port_is_taken_says_it_is_not_answering`,
+  `a_server_deployment_whose_port_is_taken_is_refused_saying_why`,
   `listening_beyond_loopback_warns_that_it_is_plain_http`,
   and, against the real server in `crates/holon/tests/data_plane.rs`,
   `nothing_a_run_computes_holds_up_the_data_plane` (G2).

@@ -12,7 +12,7 @@ import { every, flow, route, status } from "holon"
 import httpbin from "host:httpbin.org"
 import postman_echo from "host:postman-echo.com"
 
-flow("fan-out", { port: 8169 })
+flow("fan-out", { deployment: { port: 8169 } })
 
 // Passes the event on to the billing listener and the audit one.
 route.post("/events", async (req) => {

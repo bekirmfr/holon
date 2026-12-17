@@ -6,7 +6,7 @@
 import { action, flow, route } from "holon"
 import state from "state"
 
-flow("case-05-choice-inside-function", { port: 9645 })
+flow("case-05-choice-inside-function", { deployment: { port: 9645 } })
 
 export const ping = action((x) => ++state.pinged)
 

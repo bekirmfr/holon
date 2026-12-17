@@ -33,6 +33,7 @@ pub mod builder;
 pub mod canvas;
 pub mod commands;
 pub mod composites;
+pub mod deployment;
 pub mod describe;
 pub mod editing;
 pub mod flow;

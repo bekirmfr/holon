@@ -134,9 +134,9 @@ const NOTES = samples().find((s) => s.name === "notes-api")!;
 /** A unit no page holds: a node of it can't be made ready to be written as code. */
 const NO_UNIT = "f".repeat(64);
 const unprepared = (h: Held) => h.nodes.some((n) => (n.data.body as { hash?: string }).hash === NO_UNIT);
-const LOUDER = 'import { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n';
+const LOUDER = 'import { flow, route, uppercase } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n';
 const LOUDEST = LOUDER.replace("Hello,", "HELLO,");
-const MISTAKE = 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n';
+const MISTAKE = 'import { flow, route } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => nope)\n';
 const REFUSED = 'import { action, flow } from "holon"\nimport { go } from "flow:me"\n\nflow("me")\n\nexport const go = action(async (input) => {\n  const r = await go(input)\n  return r\n})\n';
 /** A key that lands in a render where the code is older than its graph: never an event's text. */
 const KEYED = `${LOUDER}// a key in the render\n`;

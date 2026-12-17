@@ -12,7 +12,7 @@ by the tables its SQL names. The design, its slices and what each built differen
 import { flow, route } from "holon"
 import shop from "database:shop"
 
-flow("orders-api", { port: 8150 })
+flow("orders-api", { deployment: { port: 8150 } })
 
 route.get("/order/:id", (req) =>
   shop.one("select id, customer, total, refunded from orders where id = $1", req.params.id),

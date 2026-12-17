@@ -89,6 +89,7 @@ mod firing;
 #[cfg(test)]
 mod fixtures;
 mod grantcmd;
+mod floors;
 mod grants;
 mod heads;
 mod history;
@@ -133,6 +134,7 @@ mod stopping;
 mod sync;
 mod secret_sources;
 mod secretcmd;
+mod settingscmd;
 mod secrets;
 mod selfmanage;
 mod skipped;
@@ -369,6 +371,10 @@ struct AppState {
     /// deployments table by `sync_listeners`. `None` turns listening off (the tests, which call
     /// `serve_data` directly instead of opening sockets).
     listeners: Option<Mutex<Listeners>>,
+    /// slug → (port, socket) for a port a deploy or a settings change opened under the deployments
+    /// lock (deploy.rs `port_tried`), until `sync_listeners` starts its listener on that very
+    /// socket: no gap between the try and the listener for another program to take the port.
+    bound: Mutex<BTreeMap<String, (u16, std::net::TcpListener)>>,
     /// What the data plane holds every connection and request to, and the address it binds
     /// (dataplane.rs).
     data_limits: dataplane::DataLimits,
@@ -441,6 +447,13 @@ type Listeners = BTreeMap<String, (u16, dataplane::Stop)>;
 /// One deployment's keyed state, shared between its fires and persistence (see `Deployment::state`).
 type DeploymentState = Arc<claims::StateCell>;
 
+/// `server` as read from its unit, answering on its deployment's `port` if it listens (has a route
+/// or a websocket): a unit holds no port of its own (`holon_core::Server::port`).
+fn serve_on(mut server: Server, port: Option<u16>) -> Server {
+    server.port = port.filter(|_| !server.routes.is_empty() || !server.websockets.is_empty());
+    server
+}
+
 /// A registered deployment. `triggers` is derived **once**, at deploy time, from the unit's
 /// own capability closure (`capabilities()`) — safe to cache rather than re-derive on every
 /// `GET /deployments`, since a unit's hash is its whole identity: the same hash can never later
@@ -492,10 +505,15 @@ struct Deployment {
     /// restart keeps them, the last second's at most lost to a crash (an unrecorded handler's
     /// failures are in its tally alone, resilience-audit-L4.md §2.8). Never persisted.
     counts_changed: bool,
-    /// The routes and port, when the unit is a server declaration (`holon_core::read_server`):
-    /// such a deployment is answered on its own port by the data plane (`data.rs`), not by
-    /// `/trigger` or the clock. Derived from the unit at deploy and load time, never persisted.
+    /// The routes, when the unit is a server declaration (`holon_core::read_server`): such a
+    /// deployment is answered on its own port by the data plane (`data.rs`), not by `/trigger` or
+    /// the clock. Derived from the unit at deploy and load time, never persisted; its `port` is
+    /// set from [`Deployment::port`] whenever it is read ([`serve_on`]), so what reads
+    /// `server.port` reads the deployment's.
     server: Option<Server>,
+    /// The port it answers on, its record's (`DeploymentRecord::port`): the deployment's, never
+    /// its unit's. Kept by a version without routes, unserved until one has them again.
+    port: Option<u16>,
     /// The kinds of step its unit holds (`units::kinds_of_steps`), from its closure at deploy and
     /// load, a paused one's too. Never persisted.
     kinds_of_steps: Vec<String>,
@@ -508,6 +526,9 @@ struct Deployment {
     uses: Option<Vec<HolonUse>>,
     /// The web pages it answers from other sites (wire.rs's `browsers`; listeners.rs).
     browsers: Vec<String>,
+    /// What was asked for it beyond its graph, before its unit's additions (wire.rs's
+    /// `DeploymentRecord::asked`): the deployment's, kept by a deploy that doesn't say them.
+    asked: Requirements,
     /// Running, paused or stopped, and every run session so far with its end-of-session state
     /// snapshot (lifecycle.rs). Persisted.
     life: Lifecycle,
@@ -566,7 +587,7 @@ struct Deployment {
     /// Its record as the deployments file had it and its unit's port, while what its start said
     /// of it waits to be written (persist.rs's `load_one`, `Events::hold`): one whose lines can't
     /// be is held with them (`made_ready`). None once written, and for one not loaded so.
-    start_record: Option<(serde_json::Value, Option<u16>)>,
+    start_record: Option<serde_json::Value>,
 }
 
 const USAGE: &str = "usage: holon <command>
@@ -598,6 +619,8 @@ const USAGE: &str = "usage: holon <command>
                                      (--level, --run N, --until N, --limit N, --follow)
   wait <slug> [--timeout SECONDS]    hold until a person decides the flow's proposal: how, and why
                                      (for an agent to run in the background after it proposes)
+  settings <slug>                    its deployment's settings (limits, what agents may run and
+                                     read, its web pages); --limit, --agent, --browsers change them
   grant <slug>                       what it is granted; --revoke, --grant, --lower LIMIT=N
   grants | policy [--reload]         who holds what (admin); the host's policy
   secret list|history|set|rollback|remove|bind|cap|bound|unbind|env
@@ -765,6 +788,7 @@ fn main() {
         Some("logs") => std::process::exit(logscmd::run(&rest)),
         Some("wait") => std::process::exit(waitcmd::run(&rest)),
         Some("grant") => std::process::exit(grantcmd::grant(&rest)),
+        Some("settings") => std::process::exit(settingscmd::run(&rest)),
         Some("grants") => std::process::exit(grantcmd::grants(&rest)),
         Some("policy") => std::process::exit(grantcmd::policy(&rest)),
         Some("secret") => std::process::exit(secretcmd::cli(&rest)),
@@ -1503,6 +1527,7 @@ fn serve(args: Vec<String>) {
         flows_path: flows_at,
         port,
         listeners: Some(Mutex::new(BTreeMap::new())),
+        bound: Mutex::new(BTreeMap::new()),
         data_limits,
         policy: crate::sync::RwLock::new(policy),
         policy_path: policy_at,

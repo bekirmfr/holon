@@ -2,10 +2,16 @@
 // choices, what a run sent out, its secrets and where they went, witnessed or not, the files its
 // runs wrote, its limits and how a typed one applies, and a cell's values over time.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { initSync } from "../wasm/holon_wasm.js";
 import { cellPoints, filesWritten, firstComment, limitChange, limitRows, runNowOptions, secretUses, startsSaid, wentOut, witnessed } from "./flowFacts";
 import type { WValue } from "./holon";
 import type { CellHistory, Grant, LogEntry } from "./server";
+
+// A limit's row is named by holon-author's one table, through the wasm.
+initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
 
 const run = (seq: number, extra: Partial<LogEntry> = {}): LogEntry => ({
   seq,

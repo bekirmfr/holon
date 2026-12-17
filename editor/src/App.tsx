@@ -57,7 +57,8 @@ import { knownNames, rememberName, restoreDocument } from "./docUnits";
 import { DialogProvider, useDialog } from "./Dialog";
 import { ToastProvider, useToast } from "./ui/Toast";
 import { TryRequest } from "./TryRequest";
-import { DeploySettings, DEFAULT_SETTINGS } from "./DeploySettings";
+import { DeploySettings, DEFAULT_SETTINGS, NO_NEEDS, type CodeNeeds } from "./DeploySettings";
+import { deploymentSettings, textSettings } from "./deploymentSettings";
 import { EditBottomPane, ProblemsTab, ReplayDraft, type Problem } from "./BottomPane";
 import { useBottomPane } from "./useBottomPane";
 import { templateNames } from "./templates";
@@ -108,7 +109,7 @@ import { applyTheme, applyUi, storedTheme, storedUi, useDark, type Ui } from "./
 import { useCanvasHistory } from "./useCanvasHistory";
 import { useDeployments } from "./useDeployments";
 import { buildSample, samples, type Sample } from "./samples";
-import { blankTab, freshTab, metaSetter, savedKeyOf, sourceToSave, syncKeyOf, tabFromDocument as tabFromDoc, tabKind, type FlowMeta, type Mode, type TabState } from "./tabs";
+import { blankTab, freshTab, metaSetter, savedKeyOf, settingsOf, sourceToSave, syncKeyOf, tabFromDocument as tabFromDoc, tabKind, type FlowMeta, type Mode, type TabState } from "./tabs";
 import { NodeActions, NodeDocs, nodeDescriber } from "./NodeDocs";
 import { AuthGate, useSignOut, type Me } from "./AuthGate";
 import { Shell, type Waiting } from "./ui/Shell";
@@ -309,6 +310,7 @@ function Canvas({
   const setSavedOnServer = useMemo(() => metaSetter(setFlow, "saved"), []);
   const setSavedAt = useMemo(() => metaSetter(setFlow, "savedAt"), []);
   const setSettings = useMemo(() => metaSetter(setFlow, "settings"), []);
+  const setAsk = useMemo(() => metaSetter(setFlow, "ask"), []);
   const setSavedKey = useMemo(() => metaSetter(setFlow, "savedKey"), []);
   const setNotice = useMemo(() => metaSetter(setFlow, "notice"), []);
   const setViewing = useMemo(() => metaSetter(setFlow, "viewing"), []);
@@ -633,11 +635,13 @@ function Canvas({
       const hash = flowUnitHash(doc.nodes as PrimitiveNodeType[], doc.edges as Edge[], ev, port, doc.server ?? {});
       const server = deriveServer(doc.nodes as PrimitiveNodeType[], doc.edges as Edge[], ev, port, doc.server ?? {});
       const caps = ev.deployed_capability_names(hash) as string[];
+      const needs = ev.hosts_needs(hash) as CodeNeeds;
+      const first = textSettings(settingsOf(doc.server)).requirements ?? {};
       // Its unrecorded handlers, each an item to approve (the server reads them from the unit).
       const unrecorded = [...server.endpoints.map((e) => ({ label: `${e.method} ${e.path}`, log: e.log })), ...server.clocks, ...server.files, ...server.mails, ...server.feeds, ...server.queues, ...server.actions]
         .filter((h) => h.log === "unrecorded")
         .map((h) => h.label);
-      return { items: manifestItems(caps, { ...doc.server?.requirements, unrecorded, tags }), optional: doc.server?.requirements?.optional ?? [], trigger: manifestTrigger(caps) };
+      return { items: manifestItems(caps, { ...first, ...needs, unrecorded, tags }), optional: first.optional ?? [], trigger: manifestTrigger(caps) };
     },
     [ev, byName],
   );
@@ -687,7 +691,7 @@ function Canvas({
     return deriveServer(ns, es, ev, settings.port, settings);
     // live.current is read on purpose: canvasKey changes exactly when the structure does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep, settings.deployment]);
   const derived = useMemo(
     (): DerivedServer => derivedHere ?? laterNow?.derived ?? { ...(later?.derived ?? NOTHING_DERIVED), serverHash: null, errors: [WORDS.readingCanvas] },
     [derivedHere, laterNow, later],
@@ -724,7 +728,7 @@ function Canvas({
     }
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep, settings.deployment]);
   const flowCaps = big ? (laterNow?.caps ?? later?.caps ?? null) : flowCapsHere;
   const flowCapabilities = useMemo(() => flowCaps ?? [], [flowCaps]);
   // Where the canvas's flow sends each secret it reads, and what is made with it (core's
@@ -740,8 +744,23 @@ function Canvas({
     }
     // live.current is read on purpose, as `flowCaps` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep, settings.deployment]);
   const flowSent = big ? (laterNow?.sent ?? later?.sent) : flowSentHere;
+  // What its code says it needs (core's `hosts_needs`): plain HTTP to a host written `http://`,
+  // private addresses for one written as one; the Settings pane shows them, as a deploy infers them.
+  // A large canvas's facts are worked out off the page, without these: none shown for one yet.
+  const codeNeeds = useMemo<CodeNeeds>(() => {
+    if (big) return NO_NEEDS;
+    try {
+      const { nodes: ns, edges: es } = live.current;
+      if (ns.length === 0) return NO_NEEDS;
+      return ev.hosts_needs(flowUnitHash(ns, es, ev, settings.port, settings)) as CodeNeeds;
+    } catch {
+      return NO_NEEDS;
+    }
+    // live.current is read on purpose, as `flowCaps` above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep, settings.deployment]);
   // The queues it sends to, by name: Try a request says what their messages came to.
   const sendsTo = useMemo(() => flowCapabilities.flatMap((c) => /^QueueSend\("(.*)"\)$/.exec(c)?.[1] ?? []), [flowCapabilities]);
   // What each node does with a secret (a request it is sent in, a write the host refuses, the
@@ -756,7 +775,7 @@ function Canvas({
     }
     // live.current is read on purpose, as `derived` above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep]);
+  }, [big, canvasKey, ev, byName, settings.port, settings.tags, settings.taint, settings.never_keep, settings.deployment]);
   const secretMarks = big ? (laterNow?.marks ?? later?.marks ?? NO_MARKS) : secretMarksHere;
   // Nothing would start a run: no route, clock, file, mail, feed or queue handler or action (docs/L4s/triggers-L4.md
   // fork 14). Deploy is greyed, saying what to add. Not said of a canvas that doesn't derive: that
@@ -851,6 +870,8 @@ function Canvas({
     settled: derivedAgain,
     flowCapabilities,
     settings,
+    ask: flow.ask,
+    onAskSent: () => setAsk(null),
     source,
     getViewport,
     ev,
@@ -879,8 +900,12 @@ function Canvas({
     if (flowCaps === null) return null;
     const handlers = [...derived.endpoints.map((e) => ({ label: `${e.method} ${e.path}`, log: e.log })), ...derived.clocks, ...derived.files, ...derived.actions];
     const unrecorded = handlers.filter((h) => h.log === "unrecorded").map((h) => h.label);
-    return manifestItems(flowCaps, { ...settings.requirements, unrecorded, tags: settings.tags });
-  }, [flowCaps, derived, settings.requirements, settings.tags]);
+    // Under the settings its deploy would run it under: changed here, its deployment's, or (a
+    // first deploy) what the text says; and what its code needs.
+    const under = flow.ask ?? (deployedEntry ? deploymentSettings(deployedEntry) : textSettings(settings));
+    const plain = [...new Set([...(under.requirements?.plain_http ?? []), ...codeNeeds.plain_http])];
+    return manifestItems(flowCaps, { ...under.requirements, plain_http: plain, private_addresses: under.requirements?.private_addresses === true || codeNeeds.private_addresses, unrecorded, tags: settings.tags });
+  }, [flowCaps, derived, settings, flow.ask, deployedEntry, codeNeeds]);
   const deployedUnit = deployedEntry?.unit;
   const [deployedItems, setDeployedItems] = useState<{ unit: string; items: string[] } | null>(null);
   useEffect(() => {
@@ -1834,6 +1859,11 @@ function Canvas({
                 open={editing && bottomShown && bottom.tab === "settings"}
                 settings={settings}
                 setSettings={editSettings}
+                ask={flow.ask}
+                setAsk={setAsk}
+                deployment={deployedEntry}
+                onApplied={refreshDeployments}
+                needs={codeNeeds}
                 slug={flowName}
                 secretNames={secretNames}
                 capabilities={flowCapabilities}

@@ -335,8 +335,7 @@ export function BottomPane({
       )}
       {listenError && (
         <div className="hl-view__not-listening" style={{ color: bad, padding: "4px 8px" }}>
-          ✗ not answering: {listenError}. Requests sent to that port reach whatever holds it, not this
-          deployment; free the port, then deploy again.
+          ✗ not answering: {listenError}
         </div>
       )}
       <LogTab

@@ -24,7 +24,7 @@ import { base64, flow, route } from "holon"
 import api_password from "secret:api_password"
 import httpbin from "host:httpbin.dev"
 
-flow("basic-auth", { port: 8201 })
+flow("basic-auth", { deployment: { port: 8201 } })
 
 // Calls the API with a Basic header built from the secret.
 route.get("/call", async () => {

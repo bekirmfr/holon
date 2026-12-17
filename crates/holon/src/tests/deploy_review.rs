@@ -331,7 +331,7 @@ fn every_agent_version_waits_for_a_person_unless_one_lets_the_flow_take_it() {
 
 const SHOWN: &str = r#"import { flow, route } from "holon"
 
-flow("shown", { port: 18447, browsers: ["https://a.example"], taint: ["card"], never_keep: ["cvc"], tags: ["t1"] })
+flow("shown", { deployment: { port: 18447, allowed_origins: ["https://a.example"] }, tags: ["t1"], taint: ["card"], never_keep: ["cvc"] })
 
 route.get("/a", () => "a")
 
@@ -368,7 +368,7 @@ fn a_review_shows_all_a_version_changes_and_what_it_shows_deploys() {
         &state,
         &ada,
         &SHOWN
-            .replace(r#"port: 18447, browsers: ["https://a.example"], taint: ["card"], never_keep: ["cvc"], tags: ["t1"]"#, r#"port: 18448, browsers: ["https://a.example", "https://b.example"], tags: ["t2"]"#)
+            .replace(r#"deployment: { port: 18447, allowed_origins: ["https://a.example"] }, tags: ["t1"], taint: ["card"], never_keep: ["cvc"]"#, r#"deployment: { port: 18448, allowed_origins: ["https://a.example", "https://b.example"] }, tags: ["t2"]"#)
             .replace(r#"() => "a")"#, r#"() => "A")"#)
             .replace(r#"route.get("/b", () => "b")"#, r#"route.get("/c", () => "c")"#)
             .replace(r#"route.get("/hi", () => "hi")"#, r#"route.get("/hi", () => "hi", { log: "lazy" })"#),
@@ -397,12 +397,15 @@ fn a_review_shows_all_a_version_changes_and_what_it_shows_deploys() {
             "  ~ answers pages from: https://a.example → https://a.example https://b.example",
             "  ~ keeps out of its records: card → none of its own",
             "  ~ never keeps: cvc → none",
-            "  ~ port: 18447 → 18448",
             "  ~ GET /hi logs its runs: strict → lazy",
         ] {
             assert!(lines.iter().any(|l| l == want), "{who}: {want:?} in {lines:#?}");
         }
         assert!(lines.iter().any(|l| l.contains("joins t2")) && lines.iter().any(|l| l.contains("leaves t1")), "{who}: {lines:#?}");
+        // Its port is the deployment's: the version's other default is said, and doesn't move it.
+        assert!(!lines.iter().any(|l| l.contains("~ port")), "{who}: {lines:#?}");
+        let said = crate::floors::said_in(&preview(token, &next, &both));
+        assert!(said.iter().any(|l| l == "port: the flow says 18448; this deployment answers on 18447"), "{who}: {said:#?}");
     }
     // An agent's version that keeps a key again asks a person for it, as one that records a
     // tainted key again does: an item it needs approved, said in words, beside its settings' line.
@@ -469,9 +472,9 @@ fn a_review_shows_all_a_version_changes_and_what_it_shows_deploys() {
 fn a_versions_text_is_the_code_it_runs() {
     let (state, book, ada) = server();
     let scout = agent(&book, "scout");
-    let text = |says: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"canvas\", {{ port: 18471 }})\n\nroute.get(\"/\", () => \"{says}\")\n");
+    let text = |says: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"canvas\", {{ deployment: {{ port: 18471 }} }})\n\nroute.get(\"/\", () => \"{says}\")\n");
     let (a, b) = (stage(&state, &ada, &text("a")), stage(&state, &ada, &text("b")));
-    let other = stage(&state, &ada, "import { flow, route } from \"holon\"\n\nflow(\"other\", { port: 18472 })\n\nroute.get(\"/\", () => \"other\")\n");
+    let other = stage(&state, &ada, "import { flow, route } from \"holon\"\n\nflow(\"other\", { deployment: { port: 18472 } })\n\nroute.get(\"/\", () => \"other\")\n");
     let ours = env!("CARGO_PKG_VERSION");
     // A deploy of `unit` (none: the text's alone), with `text` and `layout` (none when null).
     let deploy = |token: &str, unit: Option<&str>, text: &Value, layout: &Value| {
@@ -637,7 +640,7 @@ import state from "state"
 import crm from "host:crm.example.com"
 import notes from "folder:notes"
 
-flow("sync", { port: 18431 })
+flow("sync", { deployment: { port: 18431 } })
 
 every("1h", () => {
   state.summary = 3
@@ -822,4 +825,53 @@ fn an_approval_whose_steps_no_one_here_can_take_is_not_ready() {
         );
         assert_eq!(preview["refused"].as_str(), refused, "{what}");
     }
+}
+
+/// An agent's settings change waits for a person, as its version does (docs/L4s/one-deploy-plan.md
+/// §8): sent to `POST …/settings`, it changes nothing and is kept as a proposal naming the
+/// settings it asks, the flow left unsaved and its version count as it was; a person who sets
+/// those settings approves it, and one who sets others doesn't. The agent can't acknowledge.
+#[test]
+fn an_agents_settings_change_waits_for_a_person() {
+    let (state, book, ada) = server();
+    let scout = agent(&book, "scout");
+    let slug = "kept-settings";
+    let unit = stage(&state, &ada, &super::kept_settings::flow(1));
+    assert_eq!(deploy_as(&state, &ada, slug, &unit, false).0, 200);
+    let asked = || state.deployments.lock().unwrap()[slug].asked.agents.clone();
+    let path = format!("/deployments/{slug}/settings");
+    let set = json!({ "requirements": { "agents": ["reset"] }, "why": "to reset it" });
+
+    let mut acknowledged = set.clone();
+    acknowledged["acknowledge"] = json!(["AgentRuns(\"reset\")"]);
+    let (code, said) = send(&state, &scout, "POST", &path, acknowledged);
+    assert_eq!(code, 403, "an agent approves nothing: {said}");
+
+    let (code, said) = send(&state, &scout, "POST", &path, set.clone());
+    assert_eq!(code, 202, "{said}");
+    let proposal = &said["proposal"];
+    assert_eq!(proposal["settings"]["requirements"], json!({ "agents": ["reset"] }), "{said}");
+    assert_eq!(proposal["needs"], json!(["AgentRuns(\"reset\")"]), "{said}");
+    assert!(proposal["saved_at"].is_null(), "its code is the deployment's: nothing saved: {said}");
+    assert!(asked().is_empty(), "nothing changed while it waits");
+    let id = proposal["id"].as_u64().unwrap();
+    let decided = |id: u64| state.proposals.all().into_iter().find(|p| p.id == id).unwrap().state;
+    assert_eq!(decided(id), crate::proposals::Decision::Waiting);
+    let deployments = state.deployments.lock().unwrap();
+    assert_eq!(deployments[slug].versions.len(), 1, "no new version");
+    assert!(deployments[slug].events.entries().iter().any(|e| e.kind == "proposal" && e.what == "a settings change proposed: to reset it"));
+    drop(deployments);
+
+    // A person's change to other settings leaves it waiting; setting what it asks approves it.
+    let other = json!({ "requirements": { "agent_logs": true }, "acknowledge": ["AgentReadsLogs"] });
+    assert_eq!(send(&state, &ada, "POST", &path, other).0, 200);
+    assert_eq!(decided(id), crate::proposals::Decision::Waiting);
+    let (code, said) = send(&state, &scout, "POST", &path, set.clone());
+    assert_eq!(code, 202, "{said}");
+    let id = said["proposal"]["id"].as_u64().unwrap();
+    let approve = json!({ "requirements": { "agents": ["reset"] }, "acknowledge": said["proposal"]["needs"] });
+    let (code, said) = send(&state, &ada, "POST", &path, approve);
+    assert_eq!(code, 200, "{said}");
+    assert_eq!(asked(), BTreeSet::from(["reset".to_string()]));
+    assert_eq!(decided(id), crate::proposals::Decision::Approved);
 }

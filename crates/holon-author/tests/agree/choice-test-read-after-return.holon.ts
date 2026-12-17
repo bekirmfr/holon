@@ -7,7 +7,7 @@ import { flow, route } from "holon"
 import state from "state"
 import notes from "collection:notes"
 
-flow("case-08-choice-test-read-after-return", { port: 9648 })
+flow("case-08-choice-test-read-after-return", { deployment: { port: 9648 } })
 
 function rec(x) {
   ++state.f

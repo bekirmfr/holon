@@ -20,7 +20,7 @@
 import { flow, route } from "holon"
 import httpbin from "host:httpbin.dev"
 
-flow("card-check", { port: 8202, taint: ["number"], never_keep: ["cvc"] })
+flow("card-check", { deployment: { port: 8202 }, taint: ["number"], never_keep: ["cvc"] })
 
 // Sends the card to the processor, and answers its last four digits and what the processor said.
 route.post("/check", async (req) => {

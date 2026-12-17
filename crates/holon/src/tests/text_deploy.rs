@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 #[ignore = "heavy: about 20 minutes, a flow of some 14,000 nodes compiled four times in a debug build"]
 fn a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text() {
     let routes = 560;
-    let mut text = String::from("import { flow, route } from \"holon\"\n\nflow(\"big\", { port: 18297 })\n");
+    let mut text = String::from("import { flow, route } from \"holon\"\n\nflow(\"big\", { deployment: { port: 18297 } })\n");
     for i in 0..routes {
         text.push_str(&format!(
             "\nroute.get(\"/r{i}/:n\", (req) => {{\n  const a = req.params.n\n  const b = `${{a}}-{i}`\n  const c = b.toUpperCase()\n  const d = c.length > 3 ? c : `${{c}}!`\n  return {{ route: {i}, a, b, c, d }}\n}})\n"
@@ -41,7 +41,7 @@ fn a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text() {
     let (person, agent) = (Signed { state: &state, token: &p.ada }, Signed { state: &state, token: &p.claude });
     // A person deploys it as `holon deploy` does.
     let staged = crate::deploycmd::stage(&person, &plan, "big", &text).unwrap();
-    assert!(crate::deploycmd::commit(&person, &plan, staged).unwrap().is_none(), "deployed, not proposed");
+    assert!(crate::deploycmd::commit(&person, staged).unwrap().is_none(), "deployed, not proposed");
     let kept = crate::mcp::kept(&person, "big", "").unwrap();
     assert_eq!((kept["unit"].as_str(), kept["text"].as_str()), (Some(plan.unit.as_str()), Some(text.as_str())));
 

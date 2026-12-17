@@ -112,9 +112,12 @@ pub(crate) fn policy_rows(touches: &Value, items: &[String], limits: &Value, pri
         }
         for (name, n) in limits.as_object().into_iter().flatten().filter_map(|(k, v)| Some((k, v.as_u64()?))) {
             let Some(host) = policy["defaults"][name].as_u64().filter(|h| n > *h) else { continue };
+            // By its plain label and its values in their unit, as every sentence that names a limit.
+            let shown = |v: u64| holon_author::describe::limit_shown(name, v);
+            let it = format!("{} {}: above the host's {}", holon_author::deployment::label(name), shown(n), shown(host));
             rows.push(match policy["ceilings"][name].as_u64() {
-                None => (true, format!("{name} = {n}: above the host's {host}, with no ceiling")),
-                Some(c) => (n <= c, format!("{name} = {n}: above the host's {host}, {} its ceiling of {c}", if n <= c { "within" } else { "past" })),
+                None => (true, format!("{it}, with no ceiling")),
+                Some(c) => (n <= c, format!("{it}, {} its ceiling of {}", if n <= c { "within" } else { "past" }, shown(c))),
             });
         }
         for item in items.iter().filter(|i| !hosts.contains(*i)) {
@@ -155,7 +158,7 @@ mod tests {
                 (true, "it calls api.example.com: the host allows it, and grants it without asking (auto Network(*))"),
                 (false, "plain HTTP to old.example.com: the host doesn't allow it"),
                 (true, "private addresses: the host allows reaching them"),
-                (false, "keep_runs = 900: above the host's 100, past its ceiling of 500"),
+                (false, "newest runs kept 900: above the host's 100, past its ceiling of 500"),
                 (false, "bob may not approve it"),
             ]
         );

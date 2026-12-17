@@ -18,7 +18,7 @@ import { flow, route } from "holon"
 import people from "collection:people"
 import room from "channel:room"
 
-flow("room", { port: 8132 })
+flow("room", { deployment: { port: 8132 } })
 
 route.websocket("/room/:name", {
   open: (req) => {
@@ -90,7 +90,7 @@ opening the host refuses never runs `open`, and is answered with an HTTP status:
 | Status | Why |
 |---|---|
 | 426 | a GET on the path that isn't a WebSocket's opening |
-| 403 | a page from another site: its `Origin` must be the flow's own host or one its `browsers` names (a program that sends no `Origin` may connect) |
+| 403 | a page from another site: its `Origin` must be the flow's own host or one its `allowed_origins` names (a program that sends no `Origin` may connect) |
 | 503 | the flow isn't running, or holds `max_websockets` already, or `open` would run past the flow's `max_concurrent_runs` (with `Retry-After`) |
 
 An opening `open` accepts but the host can't hold after all (its channel has all the subscribers

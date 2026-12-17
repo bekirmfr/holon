@@ -19,11 +19,17 @@ import { findRoutes } from "./derive";
 // unit it derives: the same code the command line runs.
 
 /** A flow's deploy settings that are part of the unit it deploys as: its tags, the keys it keeps
- *  out of its records, and those it never keeps. */
-export type UnitSettings = { tags?: string[]; taint?: string[]; never_keep?: string[] };
+ *  out of its records, those it never keeps, and its flow line's deployment block. */
+export type UnitSettings = { tags?: string[]; taint?: string[]; never_keep?: string[]; deployment?: unknown };
 
-/** `unit` as the Evaluator takes it: its tags, its taint keys, then the keys it never keeps. */
-export const unitArgs = (unit: UnitSettings): [string[], string[], string[]] => [unit.tags ?? [], unit.taint ?? [], unit.never_keep ?? []];
+/** `unit` as the Evaluator takes it: its tags, its taint keys, the keys it never keeps, then its
+ *  deployment block in JSON, if it has one. */
+export const unitArgs = (unit: UnitSettings): [string[], string[], string[], string | undefined] => [
+  unit.tags ?? [],
+  unit.taint ?? [],
+  unit.never_keep ?? [],
+  unit.deployment === undefined ? undefined : JSON.stringify(unit.deployment),
+];
 
 /** The unit a flow deploys as: its server when it has routes, else the whole canvas as one
  *  composite. Throws why it can't be derived. */

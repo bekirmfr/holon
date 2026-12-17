@@ -54,14 +54,65 @@ pub struct Settings {
     /// hand on, as written, once each, none of them tainted too: part of its server unit too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never_keep: Vec<String>,
+    /// The flow line's `deployment` block, when it is written so: its defaults are in `port`,
+    /// `requirements` and `browsers` too; its floors and reasons only here. Part of its server
+    /// unit (`routes::server_unit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deployment: Option<crate::deployment::Deployment>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Settings {
+    /// What its flow line's `deployment` block says: the block it keeps, or, where it keeps none (a
+    /// canvas's), the block its limits and origins make; with its port as the port's default
+    /// (`Deployment::with_port`, as the unit holds it).
+    pub fn block(&self) -> Option<crate::deployment::Deployment> {
+        let limits = self.requirements.as_ref().and_then(|r| r.extra.get("limits")).and_then(Value::as_object).cloned().unwrap_or_default();
+        let block = self.deployment.clone().or_else(|| crate::deployment::Deployment::of_defaults(None, &limits, self.browsers.as_deref()));
+        crate::deployment::Deployment::with_port(block.as_ref(), self.port.parse().ok())
+    }
+
+    /// Where `self` and `other` differ, each named by the word the text writes it under (the one
+    /// table of them): `port`, `keep` and `limits` (by their limits), `allowed_origins`, `optional`,
+    /// `tags`, `taint`, `never_keep`, and `deployment` for a floor or a reason when no default
+    /// differs. What the text has no word for is named by its own key.
+    pub fn differing_words(&self, other: &Settings) -> Vec<String> {
+        fn limits(s: &Settings, keep: bool) -> Value {
+            let all = s.requirements.as_ref().and_then(|r| r.extra.get("limits")).and_then(Value::as_object);
+            Value::Object(all.into_iter().flatten().filter(|(k, _)| k.starts_with("keep_") == keep).map(|(k, v)| (k.clone(), v.clone())).collect())
+        }
+        type Of = fn(&Settings) -> Value;
+        let table: [(&str, Of); 8] = [
+            ("port", |s| Value::String(s.port.clone())),
+            ("keep", |s| limits(s, true)),
+            ("limits", |s| limits(s, false)),
+            ("allowed_origins", |s| serde_json::to_value(&s.browsers).unwrap_or_default()),
+            ("optional", |s| serde_json::to_value(s.requirements.as_ref().map(|r| &r.optional)).unwrap_or_default()),
+            ("tags", |s| serde_json::to_value(&s.tags).unwrap_or_default()),
+            ("taint", |s| serde_json::to_value(&s.taint).unwrap_or_default()),
+            ("never_keep", |s| serde_json::to_value(&s.never_keep).unwrap_or_default()),
+        ];
+        let mut out: Vec<String> = table.iter().filter(|(_, of)| of(self) != of(other)).map(|(w, _)| w.to_string()).collect();
+        if out.is_empty() && self.deployment != other.deployment {
+            out.push("deployment".into());
+        }
+        // The rest, by its own key: what a requirement or a document carries that the text names
+        // no other way.
+        let rest = |s: &Settings| -> Map<String, Value> {
+            let mut m = s.extra.clone();
+            m.extend(s.requirements.iter().flat_map(|r| r.extra.iter()).filter(|(k, _)| *k != "limits").map(|(k, v)| (k.clone(), v.clone())));
+            m
+        };
+        let (a, b) = (rest(self), rest(other));
+        let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+        out.extend(keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).cloned());
+        out
+    }
+
     /// What its server unit holds of them.
     pub fn unit(&self) -> UnitSettings<'_> {
-        UnitSettings { tags: &self.tags, taint: &self.taint, never_keep: &self.never_keep }
+        UnitSettings { tags: &self.tags, taint: &self.taint, never_keep: &self.never_keep, deployment: self.deployment.as_ref() }
     }
 }
 
@@ -72,6 +123,7 @@ pub struct UnitSettings<'a> {
     pub tags: &'a [String],
     pub taint: &'a [String],
     pub never_keep: &'a [String],
+    pub deployment: Option<&'a crate::deployment::Deployment>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

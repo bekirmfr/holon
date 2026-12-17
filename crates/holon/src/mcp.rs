@@ -379,6 +379,27 @@ pub(crate) fn tool_list() -> Value {
                 "required": ["slug"]
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
+        },
+        {
+            "name": "settings",
+            "title": "A deployment's settings, or propose a change to them",
+            "description": "A deployment's settings: its limits, which of its actions agents may run, whether agents may read its log lines, what it can run without, the web pages it answers, and the port its routes answer on. They are the deployment's, not the flow's text's: every deploy keeps them, so a new version never changes them. With a change, it is proposed for a person, on the version it runs (no new version), with your why; the answer says what would change and where they approve it. What its code needs (plain HTTP to a host written `http://`, private addresses) follows from its code, not from here.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": slug,
+                    "limits": { "type": "object", "additionalProperties": { "type": ["integer", "null"], "minimum": 0 }, "description": "limits to set, by name (run_budget_ms, keep_runs, max_requests…): a number, or null for this server's default" },
+                    "agents": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "its actions, by name: true lets agents run it, false no longer" },
+                    "agents_all": { "type": "boolean", "description": "true lets agents run all its actions (those of the version it runs now; one a later version adds stays off), false none; made before `agents`, so {\"agents_all\": true, \"agents\": {\"refund\": false}} is all but refund" },
+                    "agent_logs": { "type": "boolean", "description": "whether agents may read its log lines" },
+                    "optional": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "items it asks for, named as the grant lists them (SecretRead(\"k\")): true it can run without it, false it requires it" },
+                    "browsers": { "type": "array", "items": { "type": "string" }, "description": "the web pages it answers, all of them: origins, or \"*\" for any site; [] for none" },
+                    "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "the port its routes answer on" },
+                    "why": { "type": "string", "description": "what the change is for, in one line, for the person who reviews it" }
+                },
+                "required": ["slug"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
         }
     ])
 }
@@ -465,6 +486,7 @@ pub(crate) fn call_tool(name: &str, args: &Value, connect: &Connect, ctx: &Ctx) 
             }
         }
         "restore" => restore(&*connect()?, args),
+        "settings" => crate::settingscmd::tool(&*connect()?, args),
         other => Err(format!("there is no tool \"{other}\"")),
     }
 }
@@ -514,9 +536,10 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
     let plan = agent::plan(text)?;
     let slug = slug.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&plan.name).to_string();
     // The text is what is deployed: the server compiles it (docs/L4s/text-deploy-plan.md), and the
-    // unit compiled here is the one it must come to, the code this agent checked.
-    let mut body = crate::deploycmd::flow_body(&slug, &plan, text);
-    let preview = json_of(api, "POST", "/deploy/preview", Some(Body::Json(body.clone())))?;
+    // unit compiled here is the one it must come to, the code this agent checked. As `holon deploy`
+    // and the terminal ask it: the deployment's settings kept, a first deploy's from the text
+    // (deploycmd.rs).
+    let (mut body, preview) = crate::deploycmd::previewed(api, &plan, &slug, text)?;
     if let Some(why) = preview.get("refused").and_then(Value::as_str) {
         return Err(format!("this server won't run it: {why}"));
     }
@@ -528,6 +551,10 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
     } else {
         format!("\nSecrets not set yet (an admin sets them in the editor, in the flow's Settings): {}. Until then, a run that reads one gets nothing.", missing.join(", "))
     };
+    // What its flow's floors raise, and where the deployment differs from its flow's defaults,
+    // as the server says them (floors.rs).
+    let floors: Vec<String> = list("raised").into_iter().chain(crate::floors::said_in(&preview)).collect();
+    let secrets_note = if floors.is_empty() { secrets_note } else { format!("\nWhat its flow says of its settings:\n{}{secrets_note}", floors.iter().map(|f| format!("  - {f}")).collect::<Vec<_>>().join("\n")) };
     if let Some(w) = asked.why {
         body["why"] = json!(w);
     }
@@ -568,7 +595,7 @@ fn deploy(api: &dyn Api, text: &str, slug: Option<&str>, asked: Asked) -> Result
         out.push(format!("What starts its runs: {}.", t.keys().cloned().collect::<Vec<_>>().join(", ")));
     }
     if let Some(e) = entry.get("listen_error").and_then(Value::as_str) {
-        out.push(format!("But its port can't be opened: {e}"));
+        out.push(format!("But it is not answering: {e}"));
     }
     if let Some(status) = entry.get("status").and_then(Value::as_str).filter(|s| *s != "running") {
         out.push(format!("It is {status}: a person starts it from the editor's deployed page."));
@@ -628,7 +655,7 @@ pub(crate) fn waits_for(entry: &Value, saved: Option<&Value>) -> Vec<String> {
         waits.push(format!("to start it: it is {s} (the editor's deployed page)"));
     }
     if let Some(e) = entry.get("listen_error").and_then(Value::as_str) {
-        waits.push(format!("to free its port: {e}"));
+        waits.push(format!("to make it answer again: {e}"));
     }
     let deployed_at = entry.get("deployed_at_epoch_seconds").and_then(Value::as_u64).unwrap_or(0);
     if let Some(f) = saved.filter(|f| f.get("saved_at_epoch_seconds").and_then(Value::as_u64).unwrap_or(0) > deployed_at) {
@@ -1636,7 +1663,7 @@ mod tests {
             let plan = agent::plan(text).unwrap();
             let staged = crate::deploycmd::stage(api, &plan, "slugs", text).unwrap();
             let approves = staged.approves;
-            let kept = crate::deploycmd::commit(api, &plan, staged).unwrap_or_else(|e| panic!("{e}"));
+            let kept = crate::deploycmd::commit(api, staged).unwrap_or_else(|e| panic!("{e}"));
             (approves, kept.map(|p| (p["state"].as_str().unwrap_or_default().to_string(), p["needs"].as_array().is_some_and(|n| !n.is_empty()))))
         };
         let deployed = || json_of(&ada, "GET", "/deployments", None).unwrap()["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == "slugs").map(|d| d["unit"].clone());
@@ -1693,10 +1720,11 @@ mod tests {
         let saved = serde_json::from_slice::<Value>(&body_bytes(route(&state, &req_as(&p.ada, "GET", "/flows/slugs", vec![])))).unwrap();
         assert_eq!(saved["text"], text, "the saved flow is the text a deploy sends");
         assert!(serde_json::from_slice::<Value>(&body_bytes(route(&state, &req_as(&p.ada, "GET", "/deployments", vec![])))).unwrap()["deployments"].as_array().unwrap().is_empty());
-        // A person approves it (the editor's deploy: everything the preview asked).
+        // A person approves it (the editor's deploy: everything the preview asked, and, a first
+        // deploy, what its text asks: its secret optional).
         let plan = agent::plan(text).unwrap();
-        let preview: Value = serde_json::from_slice(&body_bytes(route(&state, &req_as(&p.ada, "POST", "/deploy/preview", serde_json::to_vec(&json!({ "slug": "slugs", "unit": plan.unit })).unwrap())))).unwrap();
-        let approve = json!({ "slug": "slugs", "unit": plan.unit, "acknowledge": preview["needs_approval"], "text": text });
+        let preview: Value = serde_json::from_slice(&body_bytes(route(&state, &req_as(&p.ada, "POST", "/deploy/preview", serde_json::to_vec(&json!({ "slug": "slugs", "unit": plan.unit, "requirements": plan.requirements })).unwrap())))).unwrap();
+        let approve = json!({ "slug": "slugs", "unit": plan.unit, "acknowledge": preview["needs_approval"], "text": text, "requirements": plan.requirements });
         assert_eq!(route(&state, &req_as(&p.ada, "POST", "/deploy", serde_json::to_vec(&approve).unwrap())).status_code, 200);
         // A new version waits for a person too, whatever it changes; this one asks for nothing new.
         let v2 = text.replace("\"unsigned\"", "\"not signed\"");
@@ -1793,7 +1821,7 @@ mod tests {
     fn a_flow_that_answers_browsers_deploys_with_them_as_a_list() {
         let mut state = test_state();
         let p = with_people(&mut state);
-        let text = "import { flow, route } from \"holon\"\n\nflow(\"page-api\", { port: 8199, browsers: [\"https://app.example\", \"*\"] })\n\nroute.get(\"/hi\", (req) => {\n  const name = req.query.name ?? \"you\"\n  return `hi ${name}`\n})\n";
+        let text = "import { flow, route } from \"holon\"\n\nflow(\"page-api\", { deployment: { port: 8199, allowed_origins: [\"https://app.example\", \"*\"] } })\n\nroute.get(\"/hi\", (req) => {\n  const name = req.query.name ?? \"you\"\n  return `hi ${name}`\n})\n";
         let first = tool(&state, &p.claude, "deploy", json!({ "text": text })).unwrap();
         assert!(first.starts_with("Not deployed yet"), "{first}");
         let plan = agent::plan(text).unwrap();
@@ -1816,9 +1844,9 @@ mod tests {
     fn refusals_and_mistakes_come_back_as_failed_tools_in_sentences() {
         let mut state = test_state();
         let p = with_people(&mut state);
-        let e = tool(&state, &p.claude, "check", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n" })).unwrap_err();
+        let e = tool(&state, &p.claude, "check", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n" })).unwrap_err();
         assert!(e.contains("text:5:23: unknown name \"nope\"") && e.contains('^'), "{e}");
-        assert!(tool(&state, &p.claude, "deploy", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n" })).is_err());
+        assert!(tool(&state, &p.claude, "deploy", json!({ "text": "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n" })).is_err());
         assert!(tool(&state, &p.ada, "explain", json!({ "slug": "nobody" })).unwrap_err().contains("404"));
         let e = tool(&state, &p.claude, "explain", json!({ "slug": "nobody" })).unwrap_err();
         assert!(e.contains("run.steps") && e.contains("holon bind viewer --to claude --flow nobody"), "{e}");
@@ -1837,14 +1865,14 @@ mod tests {
         assert_eq!(json_of(&person, "GET", "/flows/agent-slugs", None).unwrap()["saved_by"], "claude", "proposed under its own name");
         // Approving it itself is refused; deploying what needs approval proposes it.
         let plan = agent::plan(SLUGS_TEXT).unwrap();
-        let ask = |acknowledge: Value| Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit, "acknowledge": acknowledge, "text": SLUGS_TEXT })));
+        let ask = |acknowledge: Value| Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit, "acknowledge": acknowledge, "text": SLUGS_TEXT, "requirements": plan.requirements })));
         let approved = json_of(&agent, "POST", "/deploy", ask(json!(["NetworkIngress"]))).unwrap_err();
         assert!(approved.contains("refused") && approved.contains("an agent doesn't approve"), "{approved}");
         let unasked = json_of(&agent, "POST", "/deploy", ask(json!([]))).unwrap();
         assert_eq!(unasked["proposal"]["state"], "waiting", "{unasked}");
         // The person approves, and lets its agent versions that ask for nothing more deploy at
         // once; then the agent's next version deploys, and it calls it.
-        let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit })))).unwrap();
+        let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "agent-slugs", "unit": plan.unit, "requirements": plan.requirements })))).unwrap();
         json_of(&person, "POST", "/deploy", ask(preview["needs_approval"].clone())).unwrap();
         let_at_once(&person, "agent-slugs");
         let v2 = SLUGS_TEXT.replace("\"unsigned\"", "\"not signed\"");
@@ -1877,6 +1905,46 @@ mod tests {
         let replaced = json_of(&agent, "POST", "/flows", Some(Body::Json(json!({ "name": "mine", "text": "" })))).unwrap_err();
         assert!(replaced.contains("saved by ada") && replaced.contains("doesn't replace"), "{replaced}");
         assert_eq!(person.send("POST", "/deployments/agent-slugs/stop", None).unwrap().0, 200);
+    }
+
+    /// **Guards:** a deployment's settings are its own (docs/L4s/one-deploy-plan.md, settingscmd.rs):
+    /// an agent reads them, and a change it asks is a proposal, nothing changed; a person who sets
+    /// the same makes it, approving what it asks, and the proposal with it.
+    #[test]
+    fn an_agent_proposes_a_settings_change_and_a_person_makes_it() {
+        use crate::settingscmd::{change, Op, Outcome};
+        let mut state = test_state();
+        let p = with_people(&mut state);
+        let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
+        let text = "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"knob\")\n\nexport const reset = action((input) => {\n  state.n = 0\n  return 0\n})\n";
+        let plan = agent::plan(text).unwrap();
+        for unit in &plan.units {
+            json_of(&person, "POST", "/unit", Some(Body::Bytes(unit.clone()))).unwrap();
+        }
+        let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "knob", "unit": plan.unit })))).unwrap();
+        json_of(&person, "POST", "/deploy", Some(Body::Json(json!({ "slug": "knob", "unit": plan.unit, "acknowledge": preview["needs_approval"], "document": plan.document })))).unwrap();
+
+        let shown = tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap();
+        assert!(shown.contains("agents may run: none of its actions") && shown.contains("limits: this server's defaults"), "{shown}");
+        let asked = tool_as(&agent, "settings", json!({ "slug": "knob", "agents": { "reset": true }, "limits": { "run_budget_ms": 3000 }, "why": "so on-call can reset it" })).unwrap();
+        assert!(asked.starts_with("proposed a change to \"knob\"'s settings"), "{asked}");
+        assert!(asked.contains("agents may run reset") && asked.contains("run budget: this server's default → 3 s"), "{asked}");
+        // Nothing changed yet; and a limit it doesn't know is said, not sent.
+        assert!(tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap().contains("none of its actions"));
+        assert!(tool_as(&agent, "settings", json!({ "slug": "knob", "limits": { "nonsense": 1 } })).unwrap_err().contains("no limit"));
+        let waiting = state.proposals.all().into_iter().find(|p| p.slug == "knob").expect("its proposal");
+        assert_eq!((waiting.state, waiting.why.as_str()), (crate::proposals::Decision::Waiting, "so on-call can reset it"));
+
+        // The person sets the same: asked first, then made, the proposal approved with it.
+        let ops = [Op::Agent("reset".into(), true), Op::Limit("run_budget_ms".into(), Some(3000))];
+        let first = change(&person, "knob", &ops, false, None).unwrap();
+        assert!(matches!(&first, Outcome::NeedsApproval { needs, .. } if needs.iter().any(|n| n == "AgentRuns(\"reset\")")), "{first:?}");
+        let made = change(&person, "knob", &ops, true, None).unwrap();
+        assert!(matches!(&made, Outcome::Changed { approved, .. } if !approved.is_empty()), "{made:?}");
+        let shown = tool_as(&agent, "settings", json!({ "slug": "knob" })).unwrap();
+        assert!(shown.contains("agents may run: reset") && shown.contains("run budget (run_budget_ms): 3 s"), "{shown}");
+        assert_eq!(state.proposals.all().into_iter().find(|p| p.slug == "knob").unwrap().state, crate::proposals::Decision::Approved);
+        assert!(matches!(change(&person, "knob", &ops, true, None).unwrap(), Outcome::Same));
     }
 
     /// An agent reads a deployment's history, and sees what going back would change: the code's
@@ -1960,7 +2028,7 @@ mod tests {
         };
         deploy_with(json!([])).unwrap();
         let refused = tool_as(&agent, "run", json!({ "slug": "ticker", "action": "reset", "input": { "to": 3 } })).unwrap_err();
-        assert!(refused.contains("refused") && refused.contains("agents may not run"), "{refused}");
+        assert!(refused.contains("refused") && refused.contains("agents may not run") && refused.contains("holon settings ticker --agent reset"), "the refusal names the command that lets them: {refused}");
         let ran = tool_as(&person, "run", json!({ "slug": "ticker", "action": "reset", "input": { "to": 3 } })).unwrap();
         assert!(ran.starts_with("action reset → {\"set\":3,"), "a person runs it: {ran}");
 
@@ -2007,7 +2075,7 @@ mod tests {
         let read = tool_as(&person, "logs", json!({ "slug": "traced-payout" })).unwrap();
         assert!(read.contains("payout asked p-1 250") && read.contains("WARN") && read.contains("over the usual limit p-2"), "a person reads them: {read}");
         let refused = tool_as(&agent, "logs", json!({ "slug": "traced-payout" })).unwrap_err();
-        assert!(refused.contains("agents may not read") && refused.contains("agents may read its logs"), "{refused}");
+        assert!(refused.contains("agents may not read") && refused.contains("holon settings traced-payout --agent-logs on"), "the refusal names the command that lets them: {refused}");
 
         // Asked for, the preview has a person approve it; granted, the agent reads them, filtered as asked.
         let preview = deploy_with(true).unwrap();
@@ -2064,7 +2132,7 @@ mod tests {
         let mut state = test_state();
         let p = with_people(&mut state);
         let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
-        let (text, slug) = ("import { flow, route } from \"holon\"\n\nflow(\"quiet-api\", { port: 18261 })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/hi\", () => \"hi\")\n", Some("quiet-api"));
+        let (text, slug) = ("import { flow, route } from \"holon\"\n\nflow(\"quiet-api\", { deployment: { port: 18261 } })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/hi\", () => \"hi\")\n", Some("quiet-api"));
         assert!(deploy(&agent, text, slug).unwrap().starts_with("Not deployed yet"));
         let plan = agent::plan(text).unwrap();
         let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "quiet-api", "unit": plan.unit })))).unwrap();
@@ -2105,7 +2173,7 @@ mod tests {
         let mut state = test_state();
         let p = with_people(&mut state);
         let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
-        let text = "import { flow, route, status } from \"holon\"\n\nflow(\"price\", { port: 18262 })\n\nroute.post(\"/price\", (req) => {\n  const total = req.json.total ?? 0\n  if (!(total > 0)) {\n    return status(422, \"an order has a total\")\n  }\n  return { total, price: (req.json.member ?? false) ? total * 0.9 : total }\n})\n";
+        let text = "import { flow, route, status } from \"holon\"\n\nflow(\"price\", { deployment: { port: 18262 } })\n\nroute.post(\"/price\", (req) => {\n  const total = req.json.total ?? 0\n  if (!(total > 0)) {\n    return status(422, \"an order has a total\")\n  }\n  return { total, price: (req.json.member ?? false) ? total * 0.9 : total }\n})\n";
         let replay = |text: &str, runs: Option<u64>| tool_as(&agent, "replay", json!({ "text": text, "runs": runs }));
         let refused = replay(text, None).unwrap_err();
         assert!(refused.contains("run.steps") && refused.contains("holon bind viewer --to claude --flow price"), "{refused}");
@@ -2264,11 +2332,12 @@ mod tests {
         call_tool(name, &args, &connect, &Ctx::default())
     }
 
-    /// What a flow lets out through its settings is a person's to widen: the sites whose pages read
-    /// what it answers (`browsers`), in their visitors' browsers, and the values its records keep (a
-    /// key it no longer taints is recorded, where an agent may read it). An agent's version that
-    /// keeps them, or narrows them, deploys; one that widens them waits for a person as a proposal,
-    /// and the deployment keeps them as the person left them. A person's review says the change.
+    /// What a flow lets out is a person's to widen. The values its records keep (a key it no longer
+    /// taints is recorded, where an agent may read it) are its text's: an agent's version that keeps
+    /// them, or narrows them, deploys; one that widens them waits for a person as a proposal, and the
+    /// deployment keeps them as the person left them. The sites whose pages read what it answers
+    /// (`browsers`) are the deployment's: an agent's text changes none of them. A person's review
+    /// says the change.
     #[test]
     fn an_agent_doesnt_widen_what_a_flow_lets_out() {
         let mut state = test_state();
@@ -2277,7 +2346,9 @@ mod tests {
         // Each row's flow on a port of its own: a stopped deployment keeps its port.
         let text = |slug: &str, settings: &str, says: &str| {
             let port = if slug == "sites" { 8232 } else { 8233 };
-            format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{slug}\", {{ port: {port}{settings} }})\n\nroute.get(\"/hi\", () => \"{says}\")\n")
+            // The sites a deployment answers pages from are in its block; the others beside it.
+            let (origins, settings) = if settings.contains("allowed_origins") { (settings, "") } else { ("", settings) };
+            format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{slug}\", {{ deployment: {{ port: {port}{origins} }}{settings} }})\n\nroute.get(\"/hi\", () => \"{says}\")\n")
         };
         // A person's deploy of `text`, approving what it needs; its preview.
         let deployed_by_person = |text: &str, slug: &str| {
@@ -2307,15 +2378,6 @@ mod tests {
         }
         let rows = [
             Row {
-                slug: "sites",
-                base: r#", browsers: "https://app.example""#,
-                wider: r#", browsers: ["https://app.example", "https://other.example"]"#,
-                narrower: "",
-                words: "answer web pages from https://other.example",
-                review: ("answers pages from", "https://app.example", "https://app.example https://other.example"),
-                held: |d| d.browsers.clone(),
-            },
-            Row {
                 slug: "keys",
                 base: r#", taint: ["x-api-key", "number"]"#,
                 wider: r#", taint: ["x-api-key"]"#,
@@ -2342,6 +2404,21 @@ mod tests {
             assert_eq!(preview["settings"], json!([{ "name": setting, "now": now, "then": then }]), "{slug}");
             assert_eq!(person.send("POST", &format!("/deployments/{slug}/stop"), None).unwrap().0, 200);
         }
+        // The sites whose pages read what it answers are the deployment's (docs/L4s/one-deploy-plan.md):
+        // an agent's version whose text names others, more or fewer, deploys and changes none of
+        // them; a person's deploy that sends them sets them, and the review says how.
+        let slug = "sites";
+        let (base, wider) = (r#", allowed_origins: ["https://app.example"]"#, r#", allowed_origins: ["https://app.example", "https://other.example"]"#);
+        let browsers = |state: &AppState| state.deployments.lock().unwrap()[slug].browsers.clone();
+        deployed_by_person(&text(slug, base, "hi"), slug);
+        let_at_once(&person, slug);
+        for (says, other) in [("hello", wider), ("hey", "")] {
+            assert!(deploy(&agent, &text(slug, other, says), Some(slug)).unwrap().starts_with("Deployed \"sites\""), "{other}");
+            assert_eq!(browsers(&state), ["https://app.example"], "as the person left them, whatever the agent's text says");
+        }
+        let preview = deployed_by_person(&text(slug, wider, "hi"), slug);
+        assert_eq!(preview["settings"], json!([{ "name": "answers pages from", "now": "https://app.example", "then": "https://app.example https://other.example" }]));
+        assert_eq!(browsers(&state), ["https://app.example", "https://other.example"]);
     }
 
     /// An agent's new code never inherits a secret a person let the old code read (redaction
@@ -2352,7 +2429,7 @@ mod tests {
         let mut state = test_state();
         let p = with_people(&mut state);
         let (agent, person) = (Signed { state: &state, token: &p.claude }, Signed { state: &state, token: &p.ada });
-        let v1 = "import { flow, route, sha256, status } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"peek\", { port: 8231 })\n\nroute.get(\"/k\", () => {\n  return { k: sha256(api_key) } ?? status(400)\n})\n";
+        let v1 = "import { flow, route, sha256, status } from \"holon\"\nimport api_key from \"secret:api_key\"\n\nflow(\"peek\", { deployment: { port: 8231 } })\n\nroute.get(\"/k\", () => {\n  return { k: sha256(api_key) } ?? status(400)\n})\n";
         let v2 = v1.replace("sha256", "base64");
         // A person deploys the version that hashes the key, and sets the key.
         let plan = agent::plan(v1).unwrap();
@@ -2632,7 +2709,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reference","arguments":{"topic":"concat"}}}"#,
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"check","arguments":{"text":"import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"check","arguments":{"text":"import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n"}}}"#,
             r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nope"}}"#,
             r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"check","arguments":{"text":5}}}"#,
             r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"call","arguments":{"slug":"s","method":"GET","path":"/","headers":"x"}}}"#,
@@ -2656,7 +2733,7 @@ mod tests {
         assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
         assert_eq!(answers[0]["result"]["serverInfo"]["name"], "holon");
         let names: Vec<&str> = answers[1]["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["reference", "check", "save", "deploy", "replay", "call", "run", "whoami", "deployments", "flows", "runs", "decide", "logs", "state", "explain", "history", "restore"]);
+        assert_eq!(names, ["reference", "check", "save", "deploy", "replay", "call", "run", "whoami", "deployments", "flows", "runs", "decide", "logs", "state", "explain", "history", "restore", "settings"]);
         assert_eq!(answers[2]["result"]["isError"], false);
         assert!(answers[2]["result"]["content"][0]["text"].as_str().unwrap().starts_with("concat("));
         assert_eq!(answers[3]["result"]["isError"], true, "a mistake is a tool's failure, said: {}", answers[3]);

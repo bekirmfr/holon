@@ -25,7 +25,7 @@ import stripe_webhook_secret from "secret:stripe_webhook_secret"
 import hooks from "host:hooks.slack.com"
 import { now } from "holon:clock"
 
-flow("stripe-to-slack", { port: 8103 })
+flow("stripe-to-slack", { deployment: { port: 8103 } })
 
 // Stripe: the event in the request, if Stripe signed it.
 function fromStripe(req) {

@@ -19,7 +19,7 @@
 import { flow, respond, route } from "holon"
 import journal from "folder:journal"
 
-flow("journal", { port: 8125 })
+flow("journal", { deployment: { port: 8125 } })
 
 // Adds the posted text as a line at the end of the page's file.
 route.post("/journal/:page", (req) => {

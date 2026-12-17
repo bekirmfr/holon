@@ -94,7 +94,7 @@ test("a flow's header and status: what starts it, its last day, what it may sinc
   await expect(page).toHaveURL(/#hello-api\.settings$/);
 });
 
-test("a flow's settings: a permission revoked pauses it and granted back runs it, a limit lowered in place and a raise sent to a new version, stopped and removed", async ({ page, request }) => {
+test("a flow's settings: a permission revoked pauses it and granted back runs it, a limit raised and lowered in place, stopped and removed", async ({ page, request }) => {
   await openSample(page, "Hello API");
   const port = await deploy(page);
   await page.goto("/#hello-api.settings");
@@ -112,17 +112,25 @@ test("a flow's settings: a permission revoked pauses it and granted back runs it
   expect((await request.get(`http://127.0.0.1:${port}/hello/Ada`)).status()).toBe(200);
   await expect(page.getByRole("region", { name: "sessions" }).getByRole("row").first()).toBeVisible();
 
-  // Its run budget: lowered here at once; a higher one is a new version, in the editor.
+  // Its run budget: raised here, as a deploy of the version it runs would ask it (the settings are
+  // the deployment's, no new version), then lowered at once below what it was raised to: it keeps
+  // running (lowering never pauses, docs/L4s/one-deploy-plan.md §3.2).
   const limits = page.getByRole("region", { name: "limits" });
   const budget = limits.getByRole("row").filter({ hasText: "run budget" });
-  const now = Number((await budget.getByRole("cell").nth(1).textContent())!.replace(/[^\d]/g, ""));
-  await budget.getByRole("textbox").fill(String(now + 1000));
-  await expect(budget.getByRole("button", { name: "Raise in a new version…" })).toBeVisible();
-  await budget.getByRole("textbox").fill(String(now - 1000));
+  const was = Number((await budget.getByRole("cell").nth(1).textContent())!.replace(/[^\d]/g, ""));
+  const now = was + 1000;
+  await budget.getByRole("textbox").fill(String(now));
+  await budget.getByRole("button", { name: "Raise…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^(Change|Approve and change)$/ }).click();
+  await expect(limits.getByRole("status")).toContainText("Changed. They hold from its next run, on the version it runs.");
+  await expect(budget.getByRole("cell").nth(1)).toHaveText(`${now.toLocaleString()} ms`);
+  await budget.getByRole("textbox").fill(String(now - 500));
   await budget.getByRole("button", { name: "Lower" }).click();
-  await expect(limits.getByRole("status")).toContainText(`run budget lowered to ${(now - 1000).toLocaleString()} ms`);
+  await expect(limits.getByRole("status")).toContainText(`run budget lowered to ${(now - 500).toLocaleString()} ms`);
   await expect(budget).toContainText(`lowered from ${now.toLocaleString()} ms`);
-  await expect(permissions.locator(".hl-flow__changes")).toContainText(`lowered run_budget_ms to ${now - 1000}`);
+  await expect(permissions.locator(".hl-flow__changes")).toContainText(`lowered run budget to ${now - 500} ms`);
+  await expect(state).toHaveText("live");
+  expect((await request.get(`http://127.0.0.1:${port}/hello/Ada`)).status()).toBe(200);
 
   // Removed: once stopped, by typing its name.
   const remove = page.getByRole("region", { name: "remove" });

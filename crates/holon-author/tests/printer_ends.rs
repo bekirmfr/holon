@@ -40,7 +40,7 @@ const TIMES: usize = 8;
 /// (print.rs `lands_in_a_branch`) was the map's to say.
 const STEADY: &[(&str, &str)] = &[(
     "an arm awaiting a call, its test a step that can fail",
-    "import { flow, route } from \"holon\"\nimport { pay } from \"flow:payments\"\n\nflow(\"till\", { port: 19701 })\n\nroute.post(\"/d\", async (req) => {\n  const got = (JSON.parse(req.body) ?? true) ? await pay({ text: \"3\" }) : \"no\"\n  return \"d\"\n})\n",
+    "import { flow, route } from \"holon\"\nimport { pay } from \"flow:payments\"\n\nflow(\"till\", { deployment: { port: 19701 } })\n\nroute.post(\"/d\", async (req) => {\n  const got = (JSON.parse(req.body) ?? true) ? await pay({ text: \"3\" }) : \"no\"\n  return \"d\"\n})\n",
 )];
 
 /// A step a person moves, with what it moves onto: the trigger's source node and output.
@@ -147,7 +147,7 @@ const STEPS: &[(&str, &str)] = &[("JSON.parse", "JSON.parse("), ("a request", "a
 
 #[test]
 fn the_printer_ends_on_every_rewired_canvas() {
-    let head = "import { action, event, every, flow, route } from \"holon\"\nimport state from \"state\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\nimport api from \"host:httpbin.org\"\n\nflow(\"pieces\", { port: 19700 })\n\n";
+    let head = "import { action, event, every, flow, route } from \"holon\"\nimport state from \"state\"\nimport audit from \"channel:audit\"\nimport other from \"channel:other\"\nimport api from \"host:httpbin.org\"\n\nflow(\"pieces\", { deployment: { port: 19700 } })\n\n";
     let mut texts: Vec<(String, String)> = holon_author::samples::samples().iter().map(|s| (s.name.to_string(), s.text.to_string())).collect();
     texts.extend(PIECES.iter().enumerate().map(|(i, p)| (format!("piece {}", i + 1), format!("{head}{p}"))));
     for (i, p) in PLACED.iter().enumerate() {
@@ -220,7 +220,7 @@ fn the_printer_ends_on_every_rewired_canvas() {
                 Err(e) if what == "nothing" => as_written.push(format!("{name}: {e}")),
                 Err(e) => {
                     refused += 1;
-                    if e.contains("run another flow than the canvas shows") {
+                    if print::reads_as_another_flow(&e) {
                         read_back.push(format!("{name}, {what}"));
                     }
                 }

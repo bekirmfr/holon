@@ -315,7 +315,7 @@ import box from "folder:box"
 import ops from "mail:ops"
 import out from "queue:out"
 
-flow("kept", {{ port: {kept_port}, keep: {{ runs: 200 }} }})
+flow("kept", {{ deployment: {{ port: {kept_port}, keep: {{ runs: 200 }} }} }})
 
 route.post("/note", (req) => {{
   console.log("noted", req.json.text)
@@ -357,7 +357,7 @@ route.get("/about", () => "{canary}")
         r#"import {{ flow, route }} from "holon"
 import state from "state"
 
-flow("gone", {{ port: {gone_port} }})
+flow("gone", {{ deployment: {{ port: {gone_port} }} }})
 
 route.post("/keep", (req) => {{
   state.text = req.json.text
@@ -372,7 +372,7 @@ route.post("/keep", (req) => {{
         r#"import {{ flow, route }} from "holon"
 import state from "state"
 
-flow("rolled", {{ port: {rolled_port}, keep: {{ runs: 20 }} }})
+flow("rolled", {{ deployment: {{ port: {rolled_port}, keep: {{ runs: 20 }} }} }})
 
 route.post("/keep", (req) => {{
   state.text = req.json.text
@@ -779,7 +779,7 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     server.holon(&["policy", "--backup", &backup.display().to_string()]);
     let flow_port = free_port();
     let file = texts.join("pay.holon.ts");
-    std::fs::write(&file, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"pay\", {{ port: {flow_port} }})\n\nroute.post(\"/bump\", () => {{\n  state.n = (state.n ?? 0) + 1\n  return state.n\n}})\n")).unwrap();
+    std::fs::write(&file, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"pay\", {{ deployment: {{ port: {flow_port} }} }})\n\nroute.post(\"/bump\", () => {{\n  state.n = (state.n ?? 0) + 1\n  return state.n\n}})\n")).unwrap();
     server.holon(&["deploy", &file.display().to_string(), "--approve"]);
     server.holon(&["secret", "set", "pay", "api", "--from", "env:HOLON_SECRET_PAY"]);
     server.holon(&["secret", "set", "pay", "signing", "--from", "vault:secret/pay#signing"]);
@@ -792,7 +792,7 @@ fn a_refused_start_changes_nothing_and_asks_no_one() {
     // leaves it, and the start that loads it names them (holon's persist.rs, `judge_lines`).
     let notes_port = free_port();
     let notes = texts.join("notes.holon.ts");
-    std::fs::write(&notes, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"notes\", {{ port: {notes_port} }})\n\nroute.post(\n  \"/note\",\n  () => {{\n    state.n = (state.n ?? 0) + 1\n    return state.n\n  }},\n  {{ log: \"lazy\" }},\n)\n")).unwrap();
+    std::fs::write(&notes, format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"notes\", {{ deployment: {{ port: {notes_port} }} }})\n\nroute.post(\n  \"/note\",\n  () => {{\n    state.n = (state.n ?? 0) + 1\n    return state.n\n  }},\n  {{ log: \"lazy\" }},\n)\n")).unwrap();
     server.holon(&["deploy", &notes.display().to_string(), "--approve"]);
     until("notes answers", 60, || status(&post(notes_port, "/note", "{}")) == 200);
     let notes_head = data.join("deployments.state").join("notes");
@@ -1169,7 +1169,7 @@ fn keys_are_rotated_and_forgotten_on_the_real_server() {
             r#"import {{ flow, route }} from "holon"
 import state from "state"
 
-flow("shop", {{ port: {shop_port} }})
+flow("shop", {{ deployment: {{ port: {shop_port} }} }})
 
 route.post("/bump", () => {{
   state.n = (state.n ?? 0) + 1
@@ -1265,7 +1265,7 @@ route.post("/bump", () => {{
     let away = base.join("new.key.away");
     std::fs::rename(&new_file, &away).unwrap();
     let late = texts.join("late.holon.ts");
-    std::fs::write(&late, format!("import {{ flow, route }} from \"holon\"\n\nflow(\"late\", {{ port: {} }})\n\nroute.get(\"/\", () => \"late\")\n", free_port())).unwrap();
+    std::fs::write(&late, format!("import {{ flow, route }} from \"holon\"\n\nflow(\"late\", {{ deployment: {{ port: {} }} }})\n\nroute.get(\"/\", () => \"late\")\n", free_port())).unwrap();
     let at = port.to_string();
     let deploy_late = || offline(&home, &["deploy", &late.display().to_string(), "--approve", "--server", &at]);
     let (went, said) = deploy_late();
@@ -1322,7 +1322,7 @@ fn a_run_log_that_cant_all_be_read_is_an_error_at_the_commands() {
             r#"import {{ flow, route }} from "holon"
 import state from "state"
 
-flow("kept", {{ port: {shop_port} }})
+flow("kept", {{ deployment: {{ port: {shop_port} }} }})
 
 route.post("/bump", () => {{
   state.n = (state.n ?? 0) + 1

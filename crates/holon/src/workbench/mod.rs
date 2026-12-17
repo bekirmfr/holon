@@ -14,15 +14,15 @@ mod graph;
 mod host;
 mod record;
 mod palette;
-mod policy;
+pub(crate) mod policy;
 mod review;
-mod settings;
+pub(crate) mod settings;
 mod shell;
 mod text;
 mod ui;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::io::Write;
 use std::time::Duration;

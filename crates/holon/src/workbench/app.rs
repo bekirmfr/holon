@@ -333,6 +333,9 @@ pub(crate) enum Modal {
     Restore { slug: String, point: Point, sel: usize },
     /// What a restore would do, as its dry run answers: confirming it restores.
     DryRun { slug: String, point: Point, code: bool, state: bool, review: Review, needs: Vec<String>, refused: bool },
+    /// A settings change that grants new permissions, as its preview says it: approving it, once
+    /// they are marked read (t, as a deploy's and a restore's), changes them.
+    Settings { slug: String, ops: Vec<crate::settingscmd::Op>, review: Review, needs: Vec<String> },
     /// Sending a deployment a request, running an action, firing a clock.
     Call(CallForm),
     /// A line typed in: a secret's value (shown as dots), a session's number; `at` is where
@@ -361,6 +364,7 @@ pub(crate) enum Then {
     ApprovePicked,
     /// A flow's settings changed (`…/settings`, or `…/grant` for keep running), and what to say.
     Settings { slug: String, grant: bool, body: Value, said: String },
+    /// A deployment's settings changed by these, what they ask approved (settingscmd.rs).
     /// A secret rolled back to a version, its dry run read.
     Rollback { slug: String, name: String, version: u64 },
 }
@@ -402,8 +406,12 @@ pub(crate) enum Ask {
     AccessDecline { id: u64, withdraw: bool },
     /// A note kept with a deploy: the deploy dialog it was typed from, back once it is.
     DeployNote(Box<Modal>),
-    /// A limit of a flow, lowered: to what, typed (it holds `now`).
+    /// A limit of a flow, changed: to what, typed (it holds `now`).
     Lower { slug: String, name: String, now: u64 },
+    /// The web pages a flow answers: which, typed.
+    Browsers { slug: String },
+    /// The port its routes answer on, typed.
+    Port { slug: String },
     /// A flow removed, its name typed; its keys forgotten too, when asked.
     Remove { slug: String, forget: bool },
     /// A secret rolled back: to which version, typed.
@@ -1262,7 +1270,7 @@ impl App {
         let Some(c) = self.client.as_ref() else { return };
         let needs = staged.needs.len();
         let _ = &text;
-        match c.commit(&plan, staged) {
+        match c.commit(staged) {
             // Kept for someone who may approve what it needs.
             Ok(Some(proposal)) => {
                 let waits: Vec<&str> = proposal["needs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -2044,8 +2052,8 @@ impl App {
                 }
                 Err(e) => Pending::Proposal(Box::new(p), e),
             }
-        } else if wait.starts_with("to free its port") {
-            Pending::Said(format!("Its port is taken: {wait}. Stop what holds it, then deploy it again."))
+        } else if let Some(why) = wait.strip_prefix("to make it answer again: ") {
+            Pending::Said(format!("Not answering: {why}"))
         } else {
             let staged = latest_text(c, slug).and_then(|(text, _)| {
                 let plan = agent::plan(&text)?;
@@ -2159,9 +2167,9 @@ impl App {
     fn resolve(&mut self, slug: &str, wait: &str) {
         if wait.starts_with("to start it") {
             self.modal = Some(Modal::Confirm { title: format!("Run {slug}?"), lines: vec![format!("\"{slug}\" is {}: run it again, as you.", self.status_of(slug))], then: Then::Lifecycle(slug.to_string(), "run", None) });
-        } else if wait.starts_with("to free its port") {
+        } else if let Some(why) = wait.strip_prefix("to make it answer again: ") {
             self.open_flow(slug);
-            self.fail(format!("{slug}: {wait} (stop what holds it, then deploy again)"));
+            self.fail(format!("Not answering: {why}"));
         } else {
             self.edit(slug);
             if self.page == Page::Editor {
@@ -2345,6 +2353,7 @@ impl App {
             Modal::Restore { .. } => self.restore_key(k),
             Modal::SecretSource(_) => self.secret_source_key(k),
             Modal::DryRun { .. } => self.dry_run_key(k),
+            Modal::Settings { .. } => self.settings_key(k),
             Modal::Call(_) => self.call_key(k),
             Modal::Input { value, at, then, .. } => match k.code {
                 // A deploy's note not typed: back to the deploy, as it was.
@@ -2504,7 +2513,7 @@ impl App {
             Click::Scroll(_) => {}
             // Dialogs that ask something keep it until answered; the others close.
             Click::Outside => {
-                if !matches!(self.modal, Some(Modal::Approve { .. } | Modal::DryRun { .. } | Modal::Input { .. } | Modal::Confirm { .. } | Modal::Call(_))) {
+                if !matches!(self.modal, Some(Modal::Approve { .. } | Modal::DryRun { .. } | Modal::Settings { .. } | Modal::Input { .. } | Modal::Confirm { .. } | Modal::Call(_))) {
                     self.modal = None;
                 }
             }
@@ -2587,7 +2596,7 @@ impl App {
             List::Graph | List::GraphPane => self.tab_graph_pick(list, i, again),
             List::Admin | List::AdminPane => self.admin_pick(list, i, again),
             List::Review => {
-                if let Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. }) = self.modal.as_mut() {
+                if let Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. } | Modal::Settings { review, .. }) = self.modal.as_mut() {
                     review.click(i);
                 } else if let Some(Approval { what: Pending::Deploy(s), keys, .. }) = self.approval.as_mut() {
                     *keys = true;
@@ -2632,7 +2641,7 @@ impl App {
             List::Graph | List::GraphPane => self.tab_graph_scroll(list, by),
             List::Admin | List::AdminPane => self.admin_scroll(list, by),
             _ => {
-                if let Some(Modal::Lines { scroll, .. } | Modal::Help { scroll } | Modal::Approve { review: Review { scroll, .. }, .. } | Modal::DryRun { review: Review { scroll, .. }, .. }) = self.modal.as_mut() {
+                if let Some(Modal::Lines { scroll, .. } | Modal::Help { scroll } | Modal::Approve { review: Review { scroll, .. }, .. } | Modal::DryRun { review: Review { scroll, .. }, .. } | Modal::Settings { review: Review { scroll, .. }, .. }) = self.modal.as_mut() {
                     *scroll = (*scroll as isize + by).max(0) as usize;
                 } else if let (None, Some(Approval { what: Pending::Deploy(s), .. })) = (&self.modal, self.approval.as_mut()) {
                     s.review.scroll = (s.review.scroll as isize + by).max(0) as usize;
@@ -2744,7 +2753,8 @@ fn staging(c: &Client, slug: String, plan: agent::Plan, text: String, before: Op
     // While it runs, and the host's policy it relies on, as the web's review says them; the policy
     // read only by whoever may (policy.view).
     let policy = c.may("policy.view", None).ok().and_then(|_| c.get("/permissions").ok());
-    let asks = plan.requirements.clone().unwrap_or_default();
+    // What it asks: the text's on a first deploy, the deployment's own after (its settings).
+    let asks = staged.asked.clone();
     let mut foot = vec![(Tone::Head, "While it runs".to_string())];
     let defaults = policy.as_ref().map_or(Value::Null, |p| p["defaults"].clone());
     foot.extend(super::policy::while_it_runs(plan.port, &staged.touches, &asks["limits"], &defaults).into_iter().map(|(k, v)| (Tone::Plain, format!("  {k:<11} {v}"))));

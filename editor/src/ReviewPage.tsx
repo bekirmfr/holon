@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Reviewable } from "./approvals";
 import { useDecline } from "./ApprovalsPage";
-import { browsersOf } from "./DeploySettings";
+import { deploySends, differencesSaid, textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { codeHunk, touchHunks } from "./hunks";
 import { holonGraph, type FlowGraph } from "./holonText";
@@ -26,6 +26,7 @@ import { mayGroups, policyRows, textLines, whileItRuns } from "./reviewMay";
 import { askAgain, touchLines } from "./touches";
 import { follow, format, type Route } from "./routes";
 import {
+  askSettings,
   deployUnit,
   getDeployedDocument,
   getFlow,
@@ -36,6 +37,7 @@ import {
   ServerError,
   type DeployPreview,
   type DeploymentEntry,
+  type DeploymentSettings,
   type FlowDocument,
   type FlowRecord,
   type HostPolicy,
@@ -61,6 +63,11 @@ type Loaded = {
   hash: string;
   document: FlowDocument;
   preview: DeployPreview;
+  /** What approving it sends of the deployment's settings: a settings change's, or a first
+   *  deploy's (what its text says); none for a version of a deployed flow, which keeps them. */
+  sending: DeploymentSettings | undefined;
+  /** The settings it runs under once approved. */
+  under: DeploymentSettings;
 };
 
 type View = "changes" | "whole" | "canvas";
@@ -137,7 +144,10 @@ export function ReviewPage({
       if (proposal && hash !== proposal.unit) {
         throw new Error(`this proposal's document builds another version (${hash.slice(0, 12)}) than the one proposed (${proposal.unit.slice(0, 12)}): what it shows isn't what was proposed, so it isn't approved here. Decline it from Approvals.`);
       }
-      const preview = await previewDeploy(slug, hash, saved.document.server?.requirements, saved.document.server ? browsersOf(saved.document.server) : undefined);
+      // A settings change is reviewed under the settings it asks; a first deploy under what its text
+      // says; a version of a deployed flow under its deployment's own, which approving keeps.
+      const { sending, under } = deploySends(entry, proposal?.settings ?? null, textSettings(saved.document.server));
+      const preview = await previewDeploy(slug, hash, sending?.requirements, sending?.browsers, sending?.port);
       const written = (doc: FlowDocument) => {
         try {
           return textOf(slug, doc);
@@ -155,6 +165,8 @@ export function ReviewPage({
         hash,
         document,
         preview,
+        sending,
+        under,
       };
     })().then(
       (d) => fresh && setData(d),
@@ -201,8 +213,11 @@ export function ReviewPage({
     setBusy(true);
     setError("");
     try {
-      // The text as saved or proposed, which the server compiles and must come to the unit reviewed.
-      await deployUnit(slug, data.hash, data.preview.needs_approval, { text: data.saved.text, layout: data.saved.layout ?? null, document: data.document }, data.saved.document.server?.requirements, note);
+      // A settings change is approved by setting them (proposals.rs `approved`); a version, by
+      // deploying it: the text as saved or proposed, which the server compiles and must come to
+      // the unit reviewed.
+      if (data.proposal?.settings) await askSettings(slug, { ...data.proposal.settings, acknowledge: data.preview.needs_approval });
+      else await deployUnit(slug, data.hash, data.preview.needs_approval, { text: data.saved.text, layout: data.saved.layout ?? null, document: data.document }, data.sending, note);
       onDeployed(slug, data.version);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -225,7 +240,7 @@ export function ReviewPage({
     next();
   });
   const gone = groups.find((g) => g.key === "gone")?.rows ?? [];
-  const requirements = data?.saved.document.server?.requirements;
+  const requirements = data?.under.requirements;
   const hostPolicy = typeof policy === "object" ? policy : null;
   const running = useMemo(
     () =>
@@ -306,6 +321,11 @@ export function ReviewPage({
             ))}
             {data.preview.missing_secrets.length > 0 && <p className="hl-flow__note">Not set yet: {data.preview.missing_secrets.join(", ")}. Until they are, those nodes stay empty.</p>}
             {data.preview.withheld && data.preview.withheld.length > 0 && <p className="hl-flow__note">Left out, for a person to grant back: {data.preview.withheld.join(", ")}.</p>}
+            {[...(data.preview.raised ?? []), ...differencesSaid(data.preview)].map((l) => (
+              <p key={l} className="hl-flow__note" aria-label="what its flow says of its settings">
+                {l}
+              </p>
+            ))}
             <div className="hl-review-page__group" role="group" aria-label="while it runs">
               <h3>While it runs</h3>
               <dl className="hl-flow__facts">

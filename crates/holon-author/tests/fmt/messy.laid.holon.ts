@@ -4,7 +4,7 @@ import state from "state"
 import notes from "collection:notes"
 import { charge } from "flow:billing"
 
-flow("messy", { port: 8000 })
+flow("messy", { deployment: { port: 8000 } })
 
 // a function
 function fee(total: number, vip) {

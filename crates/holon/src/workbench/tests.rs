@@ -80,6 +80,67 @@ fn screen(app: &mut App, width: u16, height: u16) -> String {
     (0..height).map(|y| (0..width).map(|x| buffer[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
 }
 
+/// What the terminal shows of `slug` on `api`'s server, page by page, as wide screens of text: its
+/// row on the Flows page, its own page, and the Approvals page (for the crate's tests of what
+/// every place shows of a deployment).
+pub(crate) fn pages_of(api: Box<dyn Api>, slug: &str) -> Vec<(&'static str, String)> {
+    let mut app = App::new(None);
+    app.attach(Client::new(api));
+    app.refresh();
+    app.page = Page::Flows;
+    let flows = screen(&mut app, 320, 40);
+    app.open_flow(slug);
+    app.refresh();
+    let flow = screen(&mut app, 320, 40);
+    app.page = Page::Approvals;
+    app.approvals_part = super::approvals::Part::Deploys;
+    let approvals = screen(&mut app, 320, 40);
+    vec![("the terminal's Flows page", flows), ("the terminal's flow page", flow), ("the terminal's Approvals", approvals)]
+}
+
+/// `slug`'s Settings in the terminal, as `api` sees them: its "tick all its actions" row (`on`) or
+/// "untick all", entered, and the change approved where it asks (its permissions marked read
+/// first). The review's lines, where it asked, and what the terminal then said.
+pub(crate) fn all_from_terminal(api: Box<dyn Api>, slug: &str, on: bool) -> (Vec<String>, String) {
+    let mut app = App::new(None);
+    app.attach(Client::new(api));
+    app.refresh();
+    app.open_flow(slug);
+    app.refresh();
+    app.flow_section(Section::Settings);
+    pick_setting(&mut app, |s| matches!(s, super::settings::Setting::AgentsAll(b) if *b == on));
+    press(&mut app, KeyCode::Enter);
+    let review = match &app.modal {
+        Some(Modal::Settings { review, .. }) => review.top.iter().map(|(_, l)| l.clone()).collect(),
+        _ => vec![],
+    };
+    if !review.is_empty() {
+        press(&mut app, KeyCode::Char('t'));
+        press(&mut app, KeyCode::Enter);
+    }
+    (review, note(&app))
+}
+
+/// `ops` asked of `slug`'s settings from the terminal, as `api`: the review's foot, where it asked
+/// for approval (then approved, its permissions marked read first), and what the terminal then said.
+pub(crate) fn settings_from_terminal(api: Box<dyn Api>, slug: &str, ops: Vec<crate::settingscmd::Op>) -> (Vec<String>, String) {
+    let mut app = App::new(None);
+    app.attach(Client::new(api));
+    app.refresh();
+    app.open_flow(slug);
+    app.refresh();
+    app.settings_ops(slug.to_string(), ops, false);
+    let foot = match &app.modal {
+        Some(Modal::Settings { review, .. }) => review.foot.iter().map(|(_, l)| l.clone()).collect(),
+        _ => vec![],
+    };
+    if !foot.is_empty() {
+        press(&mut app, KeyCode::Char('t'));
+        press(&mut app, KeyCode::Enter);
+    }
+    (foot, note(&app))
+}
+
 /// A clock flow: its beat in its state, every 5 seconds.
 const BEATS: &str = "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"beats\")\n\nevery(\"5s\", () => {\n  state.beats = (state.beats ?? 0) + 1\n})\n";
 /// A flow run by hand: its action on line 6, `const n` on 7, `state.n = n` on 8, `return n` on 9.
@@ -2033,9 +2094,9 @@ fn the_editor_shows_what_the_server_keeps_only_to_its_grants() {
     send("POST", "/people", serde_json::json!({ "name": "scout", "kind": "agent", "role": "agent" }));
     let scout = send("POST", "/people/scout/tokens", serde_json::json!({ "label": "its editor" }))["token"].as_str().unwrap().to_string();
     let flows = [
-        ("steps", "import { action, approval, flow, route } from \"holon\"\n\nflow(\"steps\", { port: 18291 })\n\nroute.post(\"/check\", (req) => {\n  const key = req.json.key\n  return key.startsWith(\"live_\") ? \"a live key\" : \"a test key\"\n})\n\nexport const pay = action(async (order) => {\n  const decision = await approval(\"payout\", { expires: \"1h\" })\n  return decision.approved\n})\n"),
-        ("kept", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { port: 18292 })\n\nroute.post(\"/note\", (req) => {\n  state.note = req.json.note\n  return \"kept\"\n})\n"),
-        ("logged", "import { flow, route } from \"holon\"\n\nflow(\"logged\", { port: 18293 })\n\nroute.post(\"/say\", (req) => {\n  console.log(\"said\", req.json.word)\n  return \"said\"\n})\n"),
+        ("steps", "import { action, approval, flow, route } from \"holon\"\n\nflow(\"steps\", { deployment: { port: 18291 } })\n\nroute.post(\"/check\", (req) => {\n  const key = req.json.key\n  return key.startsWith(\"live_\") ? \"a live key\" : \"a test key\"\n})\n\nexport const pay = action(async (order) => {\n  const decision = await approval(\"payout\", { expires: \"1h\" })\n  return decision.approved\n})\n"),
+        ("kept", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { port: 18292 } })\n\nroute.post(\"/note\", (req) => {\n  state.note = req.json.note\n  return \"kept\"\n})\n"),
+        ("logged", "import { flow, route } from \"holon\"\n\nflow(\"logged\", { deployment: { port: 18293 } })\n\nroute.post(\"/say\", (req) => {\n  console.log(\"said\", req.json.word)\n  return \"said\"\n})\n"),
     ];
     for (slug, text) in flows {
         let plan = holon_author::agent::plan(text).unwrap();
@@ -2560,7 +2621,7 @@ export const close = action(async (books) => {
 
 /// R121: approving new permissions takes a mark first (t), one rule over every way the editor
 /// approves, as the web's tick: a deploy from a tab, a proposal picked on the Approvals page, a
-/// restore's dry run. Each says why it waits while unmarked, and goes through once marked. The mark
+/// restore's dry run, a change of a deployment's settings. Each says why it waits while unmarked, and goes through once marked. The mark
 /// approves only the list it was made for: read afresh (the dialog opened again, another proposal
 /// picked and back) it is gone, and a list grown under it is refused, so a mark made for three
 /// permissions never approves four. Asking nothing new, each goes at once, no mark asked. Each
@@ -2645,12 +2706,30 @@ fn approving_new_permissions_takes_a_mark_first_however_it_is_approved() {
     }, restored);
     go_back_to_the_first_run(&mut app);
     goes_at_once("a restore", &mut app, KeyCode::Char('y'), restored);
+
+    // A settings change: letting agents run bump asks for it; read afresh (esc, asked again), the
+    // mark is gone. A change asking nothing new is changed at once, with no dialog (the Settings
+    // test's lowered limit).
+    let let_agents = |app: &mut App| {
+        app.refresh();
+        app.open_flow("bump");
+        app.flow_section(Section::Settings);
+        pick_setting(app, |s| matches!(s, super::settings::Setting::AgentRuns { action, on: false } if action == "bump"));
+        press(app, KeyCode::Enter);
+        assert!(matches!(app.modal, Some(Modal::Settings { .. })), "{}", note(app));
+    };
+    let changed = |app: &App| app.note.as_ref().is_some_and(|n| !n.error && n.text.starts_with("changed bump's settings"));
+    let_agents(&mut app);
+    takes_a_mark("a settings change", &mut app, KeyCode::Enter, |app| {
+        press(app, KeyCode::Esc);
+        let_agents(app);
+    }, changed);
 }
 
 /// The review of what `app` approves now: a dialog's, else the Approvals page's pick's.
 fn review_of(app: &App) -> Option<&super::review::Review> {
     match (&app.modal, &app.approval) {
-        (Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. }), _) => Some(review),
+        (Some(Modal::Approve { review, .. } | Modal::DryRun { review, .. } | Modal::Settings { review, .. }), _) => Some(review),
         (None, Some(super::app::Approval { what: super::app::Pending::Deploy(s), .. })) => Some(&s.review),
         _ => None,
     }
@@ -2660,7 +2739,7 @@ fn review_of(app: &App) -> Option<&super::review::Review> {
 fn approving(app: &mut App) -> Option<&mut Vec<String>> {
     match (&mut app.modal, &mut app.approval) {
         (Some(Modal::Approve { staged, .. }), _) => Some(&mut staged.needs),
-        (Some(Modal::DryRun { needs, .. }), _) => Some(needs),
+        (Some(Modal::DryRun { needs, .. } | Modal::Settings { needs, .. }), _) => Some(needs),
         (None, Some(super::app::Approval { what: super::app::Pending::Deploy(s), .. })) => Some(&mut s.staged.needs),
         _ => None,
     }
@@ -2869,9 +2948,21 @@ fn pick_setting(app: &mut App, pick: impl Fn(&super::settings::Setting) -> bool)
     app.flow_load();
 }
 
-/// A flow's Settings, as the web console's: a limit lowered at once and a higher one refused
-/// (a new version raises it); keep running turned on; agents' proposals turned off; the flow stopped, then run again from a session's state; a secret rolled
-/// back after its dry run; and the flow removed, its name typed.
+/// A settings change asked (settingscmd.rs): approved where it asks for approval, its new
+/// permissions marked read first (t), then said.
+fn approve_settings(app: &mut App) {
+    if matches!(app.modal, Some(Modal::Settings { .. })) {
+        press(app, KeyCode::Char('t'));
+        press(app, KeyCode::Enter);
+    }
+    assert!(note(app).starts_with("changed bump's settings"), "{}", note(app));
+}
+
+/// A flow's Settings, as the web console's: a limit lowered at once, and raised again as a change
+/// of its deployment's settings, the lowering lifted; agents let run its action, and read its log
+/// lines; the pages it answers; keep running turned on; agents' proposals turned off; the flow
+/// stopped, then run again from a session's state; a secret rolled back after its dry run; and the
+/// flow removed, its name typed.
 #[test]
 fn a_flows_settings_lower_its_limits_turn_its_switches_and_remove_it() {
     use super::flow::{access_rows, Access};
@@ -2892,7 +2983,30 @@ fn a_flows_settings_lower_its_limits_turn_its_switches_and_remove_it() {
     pick_setting(&mut app, |s| matches!(s, Setting::Limit { name, .. } if name == "keep_runs"));
     press(&mut app, KeyCode::Enter);
     typed(&mut app, "50\n");
-    assert!(note(&app).contains("raising it takes a new version"), "{}", note(&app));
+    approve_settings(&mut app);
+    let d = app.detail.as_ref().unwrap();
+    assert!(super::settings::settings_rows(d).iter().any(|s| matches!(s, Setting::Limit { name, now: 50, lowered: None, .. } if name == "keep_runs")), "{:?}", super::settings::settings_rows(d));
+
+    // Agents may run its action, and read its log lines: each a change of its settings, approved.
+    pick_setting(&mut app, |s| matches!(s, Setting::AgentRuns { action, on: false } if action == "bump"));
+    press(&mut app, KeyCode::Enter);
+    approve_settings(&mut app);
+    pick_setting(&mut app, |s| matches!(s, Setting::AgentLogs(false)));
+    press(&mut app, KeyCode::Enter);
+    approve_settings(&mut app);
+    let entry = app.client.as_ref().unwrap().deployment("bump").unwrap();
+    assert_eq!((entry["requirements"]["agents"].clone(), entry["requirements"]["agent_logs"].clone()), (serde_json::json!(["bump"]), serde_json::json!(true)), "{entry}");
+    assert!(app.detail.as_ref().unwrap().grant["grant"]["items"].as_array().unwrap().iter().any(|i| i == "AgentRuns(\"bump\")"), "{}", app.detail.as_ref().unwrap().grant);
+
+    // The pages it answers, typed over what it answers now.
+    pick_setting(&mut app, |s| matches!(s, Setting::Browsers(b) if b.is_empty()));
+    press(&mut app, KeyCode::Enter);
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Backspace);
+    }
+    typed(&mut app, "https://shop.example\n");
+    approve_settings(&mut app);
+    assert_eq!(app.client.as_ref().unwrap().deployment("bump").unwrap()["browsers"], serde_json::json!(["https://shop.example"]));
 
     // Keep running, on.
     pick_setting(&mut app, |s| matches!(s, Setting::KeepRunning(false)));
@@ -2991,7 +3105,14 @@ fn live_settings() {
     pick_setting(&mut app, |s| matches!(s, Setting::Limit { name, .. } if name == "keep_runs"));
     press(&mut app, KeyCode::Enter);
     typed(&mut app, "50\n");
-    assert!(note(&app).contains("raising it takes a new version"), "{}", note(&app));
+    keep("keep_runs raised, asked", &mut app);
+    approve_settings(&mut app);
+    keep("keep_runs raised", &mut app);
+    pick_setting(&mut app, |s| matches!(s, Setting::AgentRuns { action, on: false } if action == "bump"));
+    press(&mut app, KeyCode::Enter);
+    keep("agents may run bump, asked", &mut app);
+    approve_settings(&mut app);
+    keep("agents may run bump", &mut app);
 
     pick_setting(&mut app, |s| matches!(s, Setting::KeepRunning(false)));
     press(&mut app, KeyCode::Enter);
@@ -3730,7 +3851,7 @@ fn a_run_that_sent_a_secret_names_the_host_and_never_the_value() {
     let bind = serde_json::json!({ "value": "srv_live_shared_77", "to": [host] });
     assert_eq!(route(&state, &req("POST", "/admin/secrets/api_key", serde_json::to_vec(&bind).unwrap())).status_code, 200);
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ port: 18193 }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ deployment: {{ port: 18193 }} }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
     );
     let slug = crate::tests::deploy_text_to(&state, &text, &[&host]);
     let (status, ..) = crate::tests::data_call(&state, &slug, "GET", "/go", "");
@@ -3907,7 +4028,7 @@ fn live_record() {
     let (host, _) = crate::tests::counting_server();
     ok(as_ada.post("/admin/secrets/api_key", serde_json::json!({ "value": "srv_live_shared_77", "to": [host] })), "the secret");
     let sends = format!(
-        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ port: 18194 }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\nimport api from \"host:{host}\"\n\nflow(\"sends\", {{ deployment: {{ port: 18194 }} }})\n\nroute.get(\"/go\", async () => {{\n  const called = await api.get(\"/api\", {{ headers: {{ authorization: `Bearer ${{api_key}}` }} }})\n  return {{ status: called.status }}\n}})\n"
     );
     deploy(&mut app, &sends);
     keep("sends: deployed", &mut app);

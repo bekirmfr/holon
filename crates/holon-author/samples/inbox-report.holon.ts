@@ -20,7 +20,7 @@ import { flow, js, respond, route, status } from "holon"
 import inbox from "folder:inbox"
 import reports from "folder:reports"
 
-flow("inbox-report", { port: 8123 })
+flow("inbox-report", { deployment: { port: 8123 } })
 
 // Summarizes a CSV: how many rows, and a Markdown table of each number column's total.
 const summarize = js(

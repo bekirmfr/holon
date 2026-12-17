@@ -12,7 +12,7 @@ import { flow, js, route, status } from "holon"
 import words from "collection:words"
 import { now } from "holon:clock"
 
-flow("nearest", { port: 8117 })
+flow("nearest", { deployment: { port: 8117 } })
 
 // Finds the candidate closest to a word, and how many edits away it is.
 const closest = js(

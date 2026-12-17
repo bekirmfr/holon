@@ -17,7 +17,7 @@
 //   a body without scores to /board    400
 import { flow, length, route, status } from "holon"
 
-flow("leaderboard", { port: 8174 })
+flow("leaderboard", { deployment: { port: 8174 } })
 
 // The board: the top three with their places, the players, the first to 100, a zero, the total.
 route.post("/board", (req) => {

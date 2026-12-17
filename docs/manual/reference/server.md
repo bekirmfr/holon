@@ -715,8 +715,8 @@ server or these ports listen beyond loopback. It has no sign-in: a flow guards i
 | a resume token that isn't valid | 404 |
 | the route's answer has no value | 404, or the status its `?? status(…)` says |
 
-A browser page from another site may call the routes only if the flow lists its origin in
-`browsers` (or the deploy settings' **web pages from**).
+A browser page from another site may call the routes only if the deployment's settings list its
+origin (**web pages from**), which a first deploy takes from the text's `allowed_origins`.
 
 Every answer is sent with `X-Content-Type-Options: nosniff`, so a browser takes it as the type it
 says: JSON that echoes what its caller sent isn't run as a page. A flow that sets the header keeps
@@ -739,7 +739,7 @@ connection closes, and isn't refused.
 Each deployment's log is `deployments.logs/<slug>.jsonl`: one JSON entry per run, each with the
 hash of the one before. It keeps the deployment's retention: the newest `keep_runs` (the host's
 `--keep-runs`, 500 by default), none older than `keep_run_days` (any age by default), both limits
-a deployment may ask for in its deploy settings or its text's `keep` line
+a deployment may ask for in its deploy settings or its text's `deployment: { keep }`
 ([Permissions](permissions.md#limits)). Older runs
 are cut from the front of the file, which keeps its newest line, so the chain goes on; a witness
 hears a `trim`. An entry holds the

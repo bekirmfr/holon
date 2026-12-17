@@ -21,7 +21,7 @@ import watch from "collection:watch"
 import posts from "feed:posts"
 import { now } from "holon:clock"
 
-flow("bluesky-mentions", { port: 8192 })
+flow("bluesky-mentions", { deployment: { port: 8192 } })
 
 // Each post created: kept when it mentions the word, by its address.
 on.feed(

@@ -15,7 +15,7 @@
 //   holon logs traced-payout --follow         keeps reading as new lines come
 import { flow, route, status } from "holon"
 
-flow("traced-payout", { port: 8147 })
+flow("traced-payout", { deployment: { port: 8147 } })
 
 route.post("/payout", (req) => {
   console.log("payout asked", req.json.id, req.json.amount)

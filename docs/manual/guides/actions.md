@@ -11,7 +11,7 @@ editor, a script or an agent, as someone signed in, and its run is logged like a
 import { action, flow, route } from "holon"
 import state from "state"
 
-flow("counter", { port: 8170 })
+flow("counter", { deployment: { port: 8170 } })
 
 route.post("/hit", () => {
   const n = (state.hits ?? 0) + 1
@@ -90,9 +90,10 @@ On a server with accounts, whoever holds `run.call` on the flow may run an actio
 admin); a viewer sees the rows, and **run** disabled, saying why. Each run's log entry says who ran it and what they sent, under the action's label
 (`action reset`), and view mode replays it like any run ([The web editor](editor.md)).
 
-An agent may run an action only when a person has let it. In the deploy settings (the editor's **Settings**), **agents
-may run** lists the flow's actions; ticking one asks for `AgentRuns("reset")`, which a person
-approves as they do any permission, at the next deploy. It is optional: without it the flow runs
+An agent may run an action only when a person has let it. In the deployment's settings (the editor's **Settings**),
+**agents may run** lists the flow's actions; ticking one, or `holon settings <slug> --agent reset`, asks for
+`AgentRuns("reset")`, which a person approves as they do any permission, as a change of its settings (no new
+version; every later deploy keeps it). It is optional: without it the flow runs
 the same, and an agent that tries is refused ("agents may not run …"). Revoking it on the deployed
 page (**permissions ▸**) refuses agents again at once. An agent runs an action with `holon mcp`'s
 **run** tool, which answers what the action answered and the run's number, for **explain**
@@ -108,7 +109,7 @@ import { flow, route, status } from "holon"
 import orders from "collection:orders"
 import { charge } from "flow:billing"
 
-flow("shop", { port: 8159 })
+flow("shop", { deployment: { port: 8159 } })
 
 route.post("/orders", async (req) => {
   const paid = await charge({ id: req.json.id, amount: req.json.amount })

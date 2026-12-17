@@ -9,7 +9,7 @@ import type { Edge } from "@xyflow/react";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { deriveServer, flowUnitHash } from "./canvasOps";
 import { compileHolon, inspectAt, printedName, printHolon, printHolonLines, sourceLineOf } from "./holonText";
-import { manifestItems } from "./holon";
+import { flowSays, manifestItems } from "./holon";
 import { buildSample, samples } from "./samples";
 
 
@@ -18,12 +18,12 @@ initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm"
 
 const HELLO = `import { concat, flow, route } from "holon"
 
-flow("hello-api", { port: 8101 })
+flow("hello-api", { deployment: { port: 8101 } })
 
 route.get("/hello/:name", (req) => concat("Hello, ", req.params.name))
 `;
 
-const unitOf = (doc: { nodes: unknown[]; edges: unknown[]; server?: { port: string; tags?: string[]; taint?: string[] } }, ev: Evaluator) =>
+const unitOf = (doc: { nodes: unknown[]; edges: unknown[]; server?: { port: string; tags?: string[]; taint?: string[]; deployment?: unknown } }, ev: Evaluator) =>
   flowUnitHash(doc.nodes as PrimitiveNodeType[], doc.edges as Edge[], ev, doc.server?.port ?? "", doc.server ?? {});
 
 describe("flows as text", () => {
@@ -44,7 +44,7 @@ describe("flows as text", () => {
     const ev = new Evaluator();
     const early = `import { action, event, flow, route } from "holon"
 
-flow("early", { port: 8997 })
+flow("early", { deployment: { port: 8997 } })
 
 route.post("/start", (req) => job(req.json).waiting)
 
@@ -64,12 +64,39 @@ export const job = action(async (order) => {
     expect(unitOf(back.doc, ev)).toBe(unitOf(doc, ev));
   });
 
+  it("deploys a flow's deployment block in its unit: a floor changed is another unit, printed back as written", () => {
+    const text = (min: number) => `import { flow, route } from "holon"
+
+flow("bank-sync", {
+  deployment: {
+    port: 8101,
+    limits: {
+      request_timeout_seconds: { default: 45, min: ${min}, reason: "the bank answers in up to 25 s" },
+    },
+  },
+})
+
+route.get("/", () => "ok")
+`;
+    const ev = new Evaluator();
+    const { doc } = compileHolon(text(30), ev);
+    const settings = doc.server as { port: string; requirements?: { limits?: Record<string, number> }; deployment?: unknown };
+    expect(settings.requirements?.limits?.request_timeout_ms).toBe(45000);
+    expect(settings.deployment).toBeDefined();
+    expect(flowSays(settings.deployment, "request_timeout_ms")).toEqual({ says: 'default 45 s, at least 30 s: "the bank answers in up to 25 s"', min: 30000 });
+    expect(flowSays(settings.deployment, "max_requests")).toBeNull();
+    const unit = unitOf(doc, ev);
+    expect(unitOf(compileHolon(text(20), ev).doc, ev)).not.toBe(unit);
+    expect(unitOf({ ...doc, server: { ...settings, deployment: undefined } }, ev)).not.toBe(unit);
+    expect(printHolon("bank-sync", doc, ev)).toBe(text(30));
+  });
+
   it("carries a handler's log level to its draft, whatever the handler does", () => {
     const ev = new Evaluator();
     const board = `import { flow, route } from "holon"
 import notes from "collection:notes"
 
-flow("board", { port: 8170 })
+flow("board", { deployment: { port: 8170 } })
 
 route.get("/health", () => "ok", { log: "unrecorded" })
 
@@ -123,7 +150,7 @@ route.post("/notes", (req) => {
     const ev = new Evaluator();
     const text = `import { concat, flow, route } from "holon"
 
-flow("joined", { port: 8000 })
+flow("joined", { deployment: { port: 8000 } })
 
 function shout(words) {
   const said = words.toUpperCase()
@@ -151,7 +178,7 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
         return e instanceof Error ? e.message : String(e);
       }
     };
-    const flow = (body: string) => `import { flow, route } from "holon"\n\nflow("f", { port: 8200 })\n\n${body}\n`;
+    const flow = (body: string) => `import { flow, route } from "holon"\n\nflow("f", { deployment: { port: 8200 } })\n\n${body}\n`;
     expect(fails(flow('route.get("/a", () => nope)'))).toBe('line 5, column 23: unknown name "nope"');
     // Into a template literal too.
     expect(fails(flow('route.get("/a", () => `${nope} likes`)'))).toBe('line 5, column 26: unknown name "nope"');
@@ -162,7 +189,7 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
 
   it("writes a canvas as text, keeps a text's names through it, and knows each node's line", () => {
     const ev = new Evaluator();
-    const src = 'import { flow, route } from "holon"\n\nflow("f", { port: 8200 })\n\nroute.get("/x", (req) => {\n  const n = req.params.id\n  return `${n} likes`\n})\n';
+    const src = 'import { flow, route } from "holon"\n\nflow("f", { deployment: { port: 8200 } })\n\nroute.get("/x", (req) => {\n  const n = req.params.id\n  return `${n} likes`\n})\n';
     const { name, doc, names } = compileHolon(src, ev);
     expect(printHolon(name, doc, ev, names)).toBe(src);
     const { text, lines } = printHolonLines(name, doc, ev, names);
@@ -178,7 +205,7 @@ route.post("/j", (req) => concat(shout(req.json.words), "-", "!"))
     const { doc } = compileHolon(HELLO, ev);
     // Its settings changed: the text is printed from the canvas again, the tab still unnamed.
     const again = printHolon(printedName(null, HELLO, ev), { ...doc, server: { ...doc.server!, port: "8102" } }, ev);
-    expect(again).toContain('flow("hello-api", { port: 8102 })');
+    expect(again).toContain('flow("hello-api", { deployment: { port: 8102 } })');
     // A named tab's name is its own; a text that doesn't compile says none.
     expect(printedName("other", HELLO, ev)).toBe("other");
     expect(printedName(null, "flow(", ev)).toBeNull();

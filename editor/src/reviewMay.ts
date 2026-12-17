@@ -5,6 +5,7 @@
 // flow's text it comes from, found by scanning the text for its name, as the workbench marks
 // names (review.rs) — the nearest line, not a proof.
 
+import { limitLabel, limitShown } from "./holon";
 import { cannotDecide, touchLines, type SettingChange, type Touch, type TouchLine } from "./touches";
 
 export type MayRow = { line: TouchLine; anchor: number | null };
@@ -202,7 +203,9 @@ export function policyRows({
       const host = policy.defaults[name];
       if (host === undefined || n <= host) continue;
       const ceiling = policy.ceilings[name];
-      rows.push({ ok: ceiling === undefined || n <= ceiling, text: ceiling === undefined ? `${name} = ${n}: above the host's ${host}, with no ceiling` : `${name} = ${n}: above the host's ${host}, ${n <= ceiling ? "within" : "past"} its ceiling of ${ceiling}` });
+      // By its plain label and its values in their unit, as every sentence that names a limit.
+      const it = `${limitLabel(name)} ${limitShown(name, n)}: above the host's ${limitShown(name, host)}`;
+      rows.push({ ok: ceiling === undefined || n <= ceiling, text: ceiling === undefined ? `${it}, with no ceiling` : `${it}, ${n <= ceiling ? "within" : "past"} its ceiling of ${limitShown(name, ceiling)}` });
     }
     for (const item of items.filter((i) => !hosts.has(i))) {
       const auto = autoGrants(policy.auto, item);

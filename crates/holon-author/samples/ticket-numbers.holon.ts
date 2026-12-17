@@ -23,7 +23,7 @@
 import { flow, route, status } from "holon"
 import tickets from "database:tickets"
 
-flow("ticket-numbers", { port: 8152 })
+flow("ticket-numbers", { deployment: { port: 8152 } })
 
 // Takes the next number, records who holds it, and answers it.
 route.post("/ticket", (req) => {

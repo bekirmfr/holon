@@ -14,7 +14,7 @@
 import { action, event, flow, route } from "holon"
 import state from "state"
 
-flow("refund-review", { port: 8137 })
+flow("refund-review", { deployment: { port: 8137 } })
 
 // Starts the refund's run: what it answered, when it answered before waiting, else its review link.
 // A body that isn't JSON is a refund naming nothing (`?? {}`): without it, nothing would start.

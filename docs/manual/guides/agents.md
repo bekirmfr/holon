@@ -115,6 +115,7 @@ The tools `holon mcp` offers:
 | `explain` | one run as the program: each statement's value, where a missing value came from, the effects and calls. It takes a person's grant ([below](#reading-a-runs-steps)) |
 | `history` | a deployment's timeline: its runs, each with the version it ran on, and what was done to it between them, by whom (deploys, restores, grant changes, secrets, pausing); with a `cell`, the runs that changed that value, before and after |
 | `restore` | a dry run of going back to a version or a run: the code's text beside today's, the permissions, what it touches (each folder, database, secret, host, key… new, gone or as now, and whether the server is ready for it), the state's keys and items now → then, the runs since and the files they wrote; it changes nothing. With `ask`, it saves the restore for you to approve |
+| `settings` | a deployment's settings: its limits, which actions agents may run, whether they may read its log lines, what it can run without, its web pages, its port. They are the deployment's: a new version never changes them. With a change, it is proposed for you to approve, on the version it runs, with a `why` |
 
 `check` and `reference` need no server; the rest reach the one `holon mcp` connects to.
 
@@ -159,14 +160,18 @@ any role an admin binds it on one flow or through a group it is in
 own making included. `whoami` lists each, where it holds and what it allows, so the agent
 knows before it tries what it must ask you for.
 
-An agent runs a flow's [action](actions.md) only once you let it: in the deploy settings (the editor's **Settings**),
-**agents may run** lists the flow's actions, and each one you tick asks for `AgentRuns("name")`,
-which you approve at the next deploy. Until then, `run` answers that agents may not run it, and
+An agent runs a flow's [action](actions.md) only once you let it: in the deployment's settings (the editor's **Settings**),
+**agents may run** lists the flow's actions, and each one you tick, or `holon settings <slug> --agent name`, asks for
+`AgentRuns("name")`, which you approve as a change of its settings; every later deploy keeps it. **tick all** (or
+`--agents all`, or `--agents all-except refund,void`) ticks every action it has now; one a later version adds
+stays unticked. Until then, `run`
+answers that agents may not run it, naming that command, and
 revoking it on the deployed page refuses them again. The agent's runs are logged as anyone's,
 "by *ada-agent*".
 
 An agent reads a flow's log lines, what its flow wrote with `console.log`, only once you let it too: **agents may read
-its logs** in the deploy settings asks for `AgentReadsLogs`, which you approve at the next deploy. Then the `logs` tool
+its logs** in its settings (or `holon settings <slug> --agent-logs on`) asks for `AgentReadsLogs`, which you approve as a change
+of its settings. Then the `logs` tool
 answers, oldest first, a line each (when, level, the run, the text), at a level or louder, or a run's lines; until then it
 answers that agents may not read them, and so it does once you revoke it.
 
@@ -237,7 +242,7 @@ deploy at once**, off until someone who may approve its deploys turns it on, and
 who did. Turned on, a version that asks for nothing more deploys from the agent at once; turn it
 off again from the same place. The policy's `[agents] deploy_at_once = false` keeps it off on
 every flow. Even with it on, some versions still wait for you. A version
-that asks for something new (another host, another secret, a site in its `browsers` line whose
+that asks for something new (another host, another secret, a site in its `allowed_origins` whose
 pages it doesn't answer yet) is proposed to you again. So is a
 version whose code changed and that reads a secret: what a secret is used for is the code, so a
 person approves it again. A secret the flow marks optional doesn't hold it up: the version

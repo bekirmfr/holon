@@ -1,13 +1,15 @@
 // A flow's Settings tab (FlowPage.tsx, web-console-L4.md §8.4): every setting of a deployed flow
 // in one place, changed in place where a change narrows it. What it is granted (revoke, grant
-// back, keep running), its secrets, its limits and the runs it keeps (lowered at once; raised by a
-// new version, which a person approves), its network, whether agents may propose its versions,
+// back, keep running), its secrets, its limits and the runs it keeps (lowered at once; raised as a
+// deploy of the version it runs would ask it, which a person approves where it needs approving:
+// the settings are the deployment's, docs/L4s/one-deploy-plan.md), its network, whether agents may propose its versions,
 // its waiting runs, its sessions and what it holds; and its lifecycle: pause or resume, stop, and
 // remove. Each control follows `can` on the flow (FlowPage.tsx asks it for them all).
 
 import { useEffect, useRef, useState } from "react";
 import { SecretRow } from "./DeploySettings";
 import { useDialog } from "./Dialog";
+import { actionsOf, applySettings, deploymentSettings } from "./deploymentSettings";
 import { approvalSaid, isApproval, shownSaid } from "./decisions";
 import { summarizeState } from "./diagnostics";
 import { limitChange, limitRows, type LimitRow } from "./flowFacts";
@@ -95,12 +97,12 @@ export function SettingsTab({
   return (
     <div className="hl-flow__settings">
       <p className="hl-flow__note hl-flow__settings-how">
-        Each setting changes here. One that narrows what it may do applies at once; one that widens it is a new version, which a person approves.
+        Each setting changes here, and a deploy keeps it. One that narrows what it may do applies at once; one that widens it is asked as a deploy asks it, approved by a person where it needs approving.
       </p>
       <Permissions slug={slug} view={view} error={grantError} manifest={manifest} focus={focus} onChanged={(v) => (setView(v), onChanged())} may={can.may("grant")} />
       {secretNames.length > 0 && <Secrets slug={slug} names={secretNames} may={can.may("setSecret")} envNames={can.holds("resources")} />}
-      <Limits slug={slug} title="Limits" group="limits" rows={rows} known={policy !== null} may={can.may("settings")} onChanged={reread} onEdit={onEdit} />
-      <Limits slug={slug} title="Runs kept" group="runs kept" rows={rows} known={policy !== null} may={can.may("settings")} onChanged={reread} onEdit={onEdit} />
+      <Limits slug={slug} entry={entry} title="Limits" group="limits" rows={rows} known={policy !== null} may={can.may("settings")} onChanged={reread} />
+      <Limits slug={slug} entry={entry} title="Runs kept" group="runs kept" rows={rows} known={policy !== null} may={can.may("settings")} onChanged={reread} />
       <Network view={view} policy={policy} may={can.may("grant")} onChange={(item) => changeGrant(slug, { revoke: [item] }).then((v) => (setView(v), onChanged()))} onEdit={onEdit} />
       <Agents slug={slug} entry={entry} agents={manifest?.requirements?.agents ?? []} may={can.may("settings")} mayLet={can.may("grant")} onChanged={onChanged} />
       {(entry.waiting ?? 0) > 0 && <Waiting slug={slug} count={entry.waiting ?? 0} />}
@@ -288,12 +290,28 @@ const valueSaid = (n: number, unit: string) => `${n.toLocaleString()}${unit ? ` 
 
 /** Its limits, or the runs its log keeps: each as it holds now, and where that comes from (asked
  *  for, the host's default, lowered, the policy's ceiling). A lower one applies at once
- *  (`POST …/settings`, a deployer's); a higher one widens what it may do, so it is a new version,
- *  made in the editor and approved by a person. */
-function Limits({ slug, title, group, rows, known, may, onChanged, onEdit }: { slug: string; title: string; group: LimitRow["group"]; rows: LimitRow[]; known: boolean; may: Answer; onChanged: () => void; onEdit: () => void }) {
+ *  (`POST …/settings`, a deployer's); a higher one widens what it may do, so it is asked as a
+ *  deploy of the version it runs would ask it (its preview shown first), approved by a person
+ *  where it needs approving. */
+function Limits({ slug, entry, title, group, rows, known, may, onChanged }: { slug: string; entry: DeploymentEntry; title: string; group: LimitRow["group"]; rows: LimitRow[]; known: boolean; may: Answer; onChanged: () => void }) {
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const dialog = useDialog();
   const shown = rows.filter((r) => r.group === group);
+  const raise = async (r: LimitRow, to: number) => {
+    setMsg(null);
+    const was = deploymentSettings(entry);
+    const now = { ...was, requirements: { ...was.requirements, limits: { ...was.requirements?.limits, [r.name]: to } } };
+    try {
+      const said = await applySettings(slug, entry.unit, was, now, dialog, actionsOf(entry));
+      if (!said) return;
+      setTyped((t) => ({ ...t, [r.name]: "" }));
+      setMsg({ text: `${r.label} to ${valueSaid(to, r.unit)}: ${said}`, bad: false });
+      onChanged();
+    } catch (e) {
+      setMsg({ text: say(e), bad: true });
+    }
+  };
   const lower = (r: LimitRow, to: number) => {
     setMsg(null);
     changeSettings(slug, { lower: { [r.name]: to } }).then(
@@ -341,8 +359,8 @@ function Limits({ slug, title, group, rows, known, may, onChanged, onEdit }: { s
                   <td>
                     <input className="hl-flow__filter hl-flow__number" inputMode="numeric" aria-label={`change ${r.label} to`} value={t} {...gateOf(may)} onChange={(e) => setTyped({ ...typed, [r.name]: e.target.value })} />{" "}
                     {how === "raise" ? (
-                      <button className="hl-flow__button" onClick={onEdit} {...gateOf(may, { title: "a higher limit widens what it may do: change it in the editor's Settings and deploy it, a new version a person approves" })}>
-                        Raise in a new version…
+                      <button className="hl-flow__button" onClick={() => raise(r, Number(t))} {...gateOf(may, { title: "a higher limit widens what it may do: asked as a deploy of the version it runs asks it, approved by a person where it needs approving" })}>
+                        Raise…
                       </button>
                     ) : (
                       <button className="hl-flow__button" onClick={() => lower(r, Number(t))} {...gateOf(may, { disabled: how !== "lower", title: how === "bad" ? "a whole number, 0 or more" : "lower it now, without a new version; the next runs are held to it" })}>
@@ -366,8 +384,11 @@ function Limits({ slug, title, group, rows, known, may, onChanged, onEdit }: { s
 function Network({ view, policy, may, onChange, onEdit }: { view: GrantView | null; policy: HostPolicy | null; may: Answer; onChange: (item: string) => Promise<unknown>; onEdit: () => void }) {
   const [msg, setMsg] = useState("");
   const grant = view?.grant;
-  const plain = [...(grant?.requirements.plain_http ?? [])];
-  const privateAsked = grant?.requirements.private_addresses === true;
+  // Asked, or inferred from its code (a host written http://, one written as a private address),
+  // granted or taken back.
+  const held_ = [...(grant?.items ?? []), ...(grant?.revoked ?? [])];
+  const plain = [...new Set([...(grant?.requirements.plain_http ?? []), ...held_.flatMap((i) => /^PlainHttp\((".*")\)$/.exec(i)?.[1] ?? []).map((h) => JSON.parse(h) as string)])].sort();
+  const privateAsked = grant?.requirements.private_addresses === true || held_.includes("PrivateAddresses");
   const held = (item: string) => grant?.items.includes(item) === true;
   const revoke = (item: string) => {
     setMsg("");
@@ -411,7 +432,7 @@ function Network({ view, policy, may, onChange, onEdit }: { view: GrantView | nu
         </li>
       </ul>
       <p className="hl-flow__note">
-        A host more, plain HTTP or private addresses is a new version, which a person approves:{" "}
+        A host more is a new version, which a person approves; plain HTTP to a host and private addresses follow from how its code writes the host:{" "}
         <button className="hl-flow__link" onClick={onEdit}>
           open it in the editor
         </button>

@@ -79,7 +79,7 @@ Find the **Hello API** sample and press **Open**. It opens in its own tab, as an
 ```ts
 import { flow, route } from "holon"
 
-flow("hello-api", { port: 8101 })
+flow("hello-api", { deployment: { port: 8101 } })
 
 route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
 ```
@@ -133,7 +133,7 @@ Switch back to **edit**. In the text pane, change the route to answer a record i
 import { flow, route } from "holon"
 import { now } from "holon:clock"
 
-flow("hello-api", { port: 8101 })
+flow("hello-api", { deployment: { port: 8101 } })
 
 route.get("/hello/:name", (req) => ({ greeting: `Hello, ${req.params.name}`, at: now }))
 ```

@@ -289,7 +289,7 @@ export function FlowToolbar({
       )}
       {entry?.listen_error && (
         <span style={{ color: "var(--bad)", fontSize: 11 }} title={entry.listen_error}>
-          ⚠ port in use
+          ⚠ not answering
         </span>
       )}
       {error && <span style={{ color: "var(--bad)", fontSize: 11, maxWidth: 420 }}>{error}</span>}

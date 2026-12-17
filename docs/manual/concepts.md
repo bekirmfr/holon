@@ -14,7 +14,7 @@ that graph, and a change in either one is a change to the graph.
 ```ts
 import { flow, route } from "holon"
 
-flow("greet", { port: 8102 })
+flow("greet", { deployment: { port: 8102 } })
 
 route.post("/greet", (req) => {
   const name = req.json.name ?? "stranger"

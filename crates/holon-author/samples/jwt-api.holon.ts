@@ -19,7 +19,7 @@ import { now } from "holon:clock"
 import partners from "collection:partners"
 import payouts from "collection:payouts"
 
-flow("jwt-api", { port: 8198 })
+flow("jwt-api", { deployment: { port: 8198 } })
 
 // A partner's public key, trusted by a person: a JWK or a PEM text, under the partner's id.
 export const trust = action((input) => {

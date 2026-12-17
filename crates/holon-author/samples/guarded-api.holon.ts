@@ -18,7 +18,7 @@ import { flow, hmac_sha256, route, secure_equals, status } from "holon"
 import api_token from "secret:api_token"
 import receipt_key from "secret:receipt_key" with { optional: "true" }
 
-flow("guarded-api", { port: 8109 })
+flow("guarded-api", { deployment: { port: 8109 } })
 
 // Checks the bearer token, then answers a receipt signed over the path (401 without the token).
 route.get("/me", (req) => {

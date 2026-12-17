@@ -238,7 +238,7 @@ mod tests {
     /// of each nesting form is `nesting.rs`'s `WRITTEN_BACK`).
     fn early_returns(n: usize) -> String {
         let rows: String = (1..=n).map(|k| format!("  if (req.json.a === {k}) {{\n    return {k}\n  }}\n")).collect();
-        format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ port: 8080 }})\n\nroute.post(\"/\", (req) => {{\n{rows}  return 0\n}})\n")
+        format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nroute.post(\"/\", (req) => {{\n{rows}  return 0\n}})\n")
     }
 
     /// **Guards:** what the way in takes and the way back can't write is one visible list: each

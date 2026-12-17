@@ -33,7 +33,7 @@ its handlers (routes, clocks, file handlers and actions):
 // A comment runs from // to the end of the line.
 import { flow, route } from "holon"
 
-flow("example", { port: 8200 })
+flow("example", { deployment: { port: 8200 } })
 
 route.get("/ping", () => "pong")
 ```
@@ -89,6 +89,7 @@ An import names something the flow uses from outside a run. Its source says what
 | `import prices from "feed:NAME"` | a feed of server-sent events, a WebSocket or a Postgres channel, bound by an admin: `on.feed(prices, (e) => …)` runs on each event it sends |
 | `import payouts from "queue:NAME"` | an Amazon SQS queue, bound by an admin: `payouts.send({ data, group })` sends to it once the run is over; `on.queue(payouts, (m) => …)` runs on each message it holds |
 | `import api from "host:HOST"` | a host the flow calls over HTTPS, as `await api.get("/path")` |
+| `import meter from "host:http://HOST"` | a host it calls over plain HTTP: the deploy asks for plain HTTP to it, and for private addresses when it is written as one (`localhost`, `192.168.1.20:8080`) |
 | `import { now } from "holon:clock"` | the time the run started |
 | `import { random } from "holon:random"` | one random number for the run |
 | `import { random_bytes } from "holon:random"` | the run's 32 random bytes |
@@ -100,14 +101,11 @@ its import is an unknown name, and the mistake says so. Imports are static, at t
 literal source: a secret or a host can't come from a value.
 
 **Settings.** `flow(NAME, { … })` comes once, after the imports. Its name is what the flow deploys
-as; its options are the deploy settings:
+as; its options say what the flow is and what it asks of its deployments:
 
 | Option | Meaning |
 |---|---|
-| `port: 8102` | A flow with routes: the port its server answers on. |
-| `keep: { runs: 500, days: 30 }` | How many runs the deployment's log keeps, and for how many days; either alone works. The deploy settings' **runs the log keeps** and **days the log keeps runs** (see [Checking runs](../guides/checking-runs.md)). |
-| `limits: { run_budget_ms: "1m", request_timeout_ms: "50s", max_requests: 100 }` | Any other limit of the deploy settings, by its name there (see [Permissions](../reference/permissions.md#limits)). A `_ms` or `_seconds` limit takes a duration as text or a whole number in its unit, the others a whole number. More than the host's default asks for approval. |
-| `browsers: ["https://app.example"]` | The web origins allowed to call the flow from a browser (CORS), or `"*"`. One origin may be written alone, `browsers: "*"`. |
+| `deployment: { port: 8102, keep: { runs: 500 }, limits: { request_timeout_seconds: 45 }, allowed_origins: ["https://app.example"] }` | What the flow says of its deployments: the port a flow with routes answers on, how many runs (and for how many days) the log keeps, any limit of the deploy settings (see [Permissions](../reference/permissions.md#limits)) under a name that ends in its unit, a whole number in it (`_ms`, `_seconds`, `_minutes`; `_bytes`, `_kib`, `_mib`, `_gib`), and the web origins allowed to call it from a browser (CORS), or `"*"`. Each value is a default, where a first deploy starts; a limit or `keep`'s runs or days may say the least the flow needs too, `{ default: 45, min: 30, reason: "the bank answers in up to 25 s" }`, which no deployment of the flow goes below. A deployment's own values are its settings, which a person changes with `holon settings` or in its Settings tab. More than the host's default asks for approval. |
 | `taint: ["x-api-key", "number"]` | Keys whose values the server never keeps of the flow's runs, each once (see **Tainted keys**, below). The editor's deployment settings list them under "keeps out of its records", where a key is added or removed. |
 | `never_keep: ["cvc", "pin"]` | Keys whose values the server never keeps, guarded by where they stand, whatever their length; each once, and none of them tainted too (see **Keys never kept**, below). The editor's deployment settings list them under "never keeps". |
 | `tags: ["payments"]` | The flow's tags: lowercase letters, digits and `-`, up to 40 of them each. Whoever is bound on a tag acts on every flow deployed with it ([People and access](../guides/people.md)). A version that adds a tag asks for approval, and the review says who the tag lets in. |
@@ -226,7 +224,7 @@ into another body:
 ```ts
 import { flow, route } from "holon"
 
-flow("switch-example", { port: 8201 })
+flow("switch-example", { deployment: { port: 8201 } })
 
 route.post("/size", (req) => {
   switch (req.json.size) {
@@ -261,7 +259,7 @@ import { flow, route, status } from "holon"
 import notes from "collection:notes"
 import state from "state"
 
-flow("try-example", { port: 8208 })
+flow("try-example", { deployment: { port: 8208 } })
 
 function checked(note) {
   if (note.text === "") throw new Error("a note has some text")
@@ -780,7 +778,7 @@ import seen from "collection:seen"
 import uploads from "folder:uploads"
 import { now } from "holon:clock"
 
-flow("handlers", { port: 8203 })
+flow("handlers", { deployment: { port: 8203 } })
 
 every("1h", (now) => {
   state.last_tick = now
@@ -855,7 +853,7 @@ The `log` option changes that:
 import { flow, route } from "holon"
 import notes from "collection:notes"
 
-flow("board", { port: 8170 })
+flow("board", { deployment: { port: 8170 } })
 
 route.get("/health", () => "ok", { log: "unrecorded" })
 
@@ -905,7 +903,7 @@ write and call placed in it, whether or not it reads the trigger:
 import { flow, route } from "holon"
 import state from "state"
 
-flow("hits", { port: 8204 })
+flow("hits", { deployment: { port: 8204 } })
 
 route.get("/hit", () => {
   const hits = (state.hits ?? 0) + 1
@@ -927,7 +925,7 @@ import { flow, route, status } from "holon"
 import state from "state"
 import notes from "collection:notes"
 
-flow("first-seen", { port: 8205 })
+flow("first-seen", { deployment: { port: 8205 } })
 
 route.post("/notes/:id", (req) => {
   const id = req.params.id
@@ -985,7 +983,7 @@ import state from "state"
 import posts from "collection:posts"
 import { now } from "holon:clock"
 
-flow("publish-example", { port: 8202 })
+flow("publish-example", { deployment: { port: 8202 } })
 
 function publish(slug, body) {
   state.last_post = slug
@@ -1168,7 +1166,7 @@ expression underlined. This flow uses a name it never binds:
 ```ts broken
 import { flow, route } from "holon"
 
-flow("broken", { port: 8200 })
+flow("broken", { deployment: { port: 8200 } })
 
 route.get("/a", () => nope)
 ```

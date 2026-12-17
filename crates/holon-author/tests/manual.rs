@@ -301,7 +301,7 @@ import shop from "database:shop"
 import updates from "channel:updates"
 import api from "host:api.example.com"
 
-flow("waits", { port: 8999 })
+flow("waits", { deployment: { port: 8999 } })
 
 route.post("/start", (req) => {
   const started = job(req.json)
@@ -345,7 +345,7 @@ import far from "host:127.0.0.1:18307"
 import marks from "collection:marks"
 import state from "state"
 
-flow("afterwait", { port: 8998 })
+flow("afterwait", { deployment: { port: 8998 } })
 
 route.post("/one/:id", (req) => one({ id: req.params.id }).waiting)
 
@@ -368,7 +368,7 @@ export const one = action(async (input) => {
 const A_RETURN_BEFORE_THE_WAIT: &str = r#"import { action, event, flow, route } from "holon"
 import updates from "channel:updates"
 
-flow("early", { port: 8997 })
+flow("early", { deployment: { port: 8997 } })
 
 route.post("/start", (req) => job(req.json).waiting)
 
@@ -389,7 +389,7 @@ export const job = action(async (order) => {
 const AN_EVENT_THEN_AN_APPROVAL: &str = r#"import { action, approval, event, flow, route } from "holon"
 import updates from "channel:updates"
 
-flow("twowaits", { port: 8996 })
+flow("twowaits", { deployment: { port: 8996 } })
 
 route.post("/hold", (req) => hold(req.json).waiting.paid)
 
@@ -804,7 +804,7 @@ fn a_return_before_the_first_wait_answers_without_it() {
         let uses = format!("{defs}{after}");
         let import = |name: &str, line: &str| if uses.contains(&format!("{name}.")) || uses.contains(&format!("{name}[")) { format!("{line}\n") } else { String::new() };
         format!(
-            "import {{ action, event, flow, route }} from \"holon\"\n{}{}{}{}\nflow(\"early\", {{ port: 8997 }})\n\nroute.post(\"/start\", (req) => job(req.json).waiting)\n\nroute.post(\"/go/:token\", () => \"ok\", {{ resumes: \"go\" }})\n\n{defs}export const job = action(async (order) => {{\n{returns}  const go = await event(\"go\", {{ expires: \"1d\" }})\n{after}  return go.method\n}})\n",
+            "import {{ action, event, flow, route }} from \"holon\"\n{}{}{}{}\nflow(\"early\", {{ deployment: {{ port: 8997 }} }})\n\nroute.post(\"/start\", (req) => job(req.json).waiting)\n\nroute.post(\"/go/:token\", () => \"ok\", {{ resumes: \"go\" }})\n\n{defs}export const job = action(async (order) => {{\n{returns}  const go = await event(\"go\", {{ expires: \"1d\" }})\n{after}  return go.method\n}})\n",
             import("state", "import state from \"state\""),
             import("updates", "import updates from \"channel:updates\""),
             import("orders", "import orders from \"collection:orders\""),

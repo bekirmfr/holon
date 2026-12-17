@@ -18,7 +18,7 @@ use std::path::PathBuf;
 const FLOW: &str = r#"import { action, flow } from "holon"
 import state from "state"
 
-flow("pages", { keep: { runs: 72 } })
+flow("pages", { deployment: { keep: { runs: 72 } } })
 
 export const echo = action((x) => {
   state.n = (state.n ?? 0) + 1

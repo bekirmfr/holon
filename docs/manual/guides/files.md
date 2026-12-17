@@ -50,7 +50,7 @@ import { flow, length, route, status } from "holon"
 import inbox from "folder:inbox"
 import reports from "folder:reports"
 
-flow("inbox-report", { port: 8112 })
+flow("inbox-report", { deployment: { port: 8112 } })
 
 route.post("/report", (req) => {
   const name = req.json.name
@@ -110,7 +110,7 @@ import { flow, route } from "holon"
 import archive from "folder:archive"
 import logs from "folder:logs"
 
-flow("log-archive", { port: 8124 })
+flow("log-archive", { deployment: { port: 8124 } })
 
 route.get("/logs/:name/tail", (req) => logs.lines(req.params.name, { from: -20, limit: 20 }))
 
@@ -142,7 +142,7 @@ A route answers with a file of a folder with `f.serve(name)`: a built web app, a
 import { flow, respond, route, status } from "holon"
 import site from "folder:site"
 
-flow("site", { port: 8196 })
+flow("site", { deployment: { port: 8196 } })
 
 route.get("/api/hello", () => ({ hello: "world" }))
 
@@ -241,7 +241,7 @@ import { flow, on, route } from "holon"
 import files from "channel:files"
 import drop from "folder:drop"
 
-flow("drop-board", { port: 8206 })
+flow("drop-board", { deployment: { port: 8206 } })
 
 on.file.created(drop, (f) => {
   files.send({ name: f.name, size: f.size })

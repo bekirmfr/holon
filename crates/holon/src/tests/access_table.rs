@@ -126,7 +126,7 @@ fn rows(unit: &str) -> Vec<Row> {
         at("GET", "/deployments", "", All),
         at("GET", "/runs/waiting", "", SignedIn),
         at("POST", "/deployments/none/grant", "[]", Editors),
-        at("POST", "/deployments/none/settings", "[]", Editors),
+        at("POST", "/deployments/none/settings", "[]", EditorsAndAgents),
         at("POST", "/deployments/none/tick", "", Editors),
         at("POST", "/deployments/none/restore", "[]", EditorsAndAgents),
         at("DELETE", "/deployments/none", "", Editors),

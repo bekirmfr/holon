@@ -97,7 +97,7 @@ not JSON to be parsed: the same sentences `holon check` and the editor use.
    names (`agent::text_of`). One deployment in full reads before it has ever run, which `explain`
    can't: what it may do from its manifest, the secrets it reads against the ones set (names
    only), and what it waits on a person for, each said as what they do: deploy it again (its
-   `attention`), start it (paused or stopped), free its port (`listen_error`), or review a version
+   `attention`), start it (paused or stopped), make it answer again (`listen_error`, which says why and what to do), or review a version
    saved under its name since it was deployed (from the flows page). `save` is `deploy`'s first
    half on its own: the agent keeps a draft, or hands one to a person, without asking for
    anything.

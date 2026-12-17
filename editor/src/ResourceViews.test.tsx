@@ -172,6 +172,6 @@ describe("Policy's views", () => {
     expect(el.textContent).toContain("1 of 2 deployments run within it; chat can't run as granted");
     const items = [...el.querySelectorAll(".hl-policy-check__item")].map((i) => i.textContent);
     expect(items[0]).toMatch(/^\?refunds v4 would call https:\/\/api\.stripe\.com, which nothing in the policy refuses: a person approves it$/);
-    expect(items[1]).toMatch(/^✕refunds v4 would .*max_requests.*, which the policy refuses: its ceiling for max_requests is 500$/);
+    expect(items[1]).toMatch(/^✕refunds v4 would raise calls out per run to 900, which the policy refuses: its ceiling for calls out per run is 500$/);
   });
 });

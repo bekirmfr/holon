@@ -19,7 +19,7 @@ const FLOW: &str = r#"import { action, flow } from "holon"
 import state from "state"
 import items from "collection:items"
 
-flow("kept", { keep: { runs: 72 } })
+flow("kept", { deployment: { keep: { runs: 72 } } })
 
 export const bump = action(() => {
   const n = (state.n ?? 0) + 1

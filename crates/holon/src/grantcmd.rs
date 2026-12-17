@@ -18,8 +18,8 @@ const GRANT_USAGE: &str = "usage: holon grant <slug> [--json]
 
   --revoke ITEM            take an item back, named as this prints it (repeatable)
   --grant ITEM             give back an item its version asks for (repeatable)
-  --lower LIMIT=N          hold a limit below what it is (repeatable); raising one takes a
-                           deploy
+  --lower LIMIT=N          hold a limit below what it is (repeatable); it keeps running.
+                           Raising one is holon settings, which asks for approval
   --keep-running           from now on, when its grant no longer covers it, keep it running:
                            the calls it lacks fail
   --pause-when-uncovered   from now on, pause it instead until its grant covers it (the default)

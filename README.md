@@ -46,7 +46,7 @@ import stripe_webhook_secret from "secret:stripe_webhook_secret"
 import hooks from "host:hooks.slack.com"
 import { now } from "holon:clock"
 
-flow("stripe-to-slack", { port: 8103 })
+flow("stripe-to-slack", { deployment: { port: 8103 } })
 
 route.post("/stripe", async (req) => {
   const verified = stripe.verify(req, stripe_webhook_secret, now)
@@ -66,7 +66,7 @@ $ holon check hook.holon.ts
 stripe-to-slack: 21 nodes, 24 wires
 a server on :8103
   POST /stripe
-unit 447b60d6a9c1891f…
+unit 72040c8869495272…
 it may:
   read the clock
   call https://hooks.slack.com

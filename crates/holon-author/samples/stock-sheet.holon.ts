@@ -21,7 +21,7 @@ import { flow, respond, route } from "holon"
 import stock from "collection:stock"
 import sheets from "folder:sheets"
 
-flow("stock-sheet", { port: 8161 })
+flow("stock-sheet", { deployment: { port: 8161 } })
 
 // Sets an item's count and adds the change as a line to the sheet.
 route.put("/stock/:item", (req) => {

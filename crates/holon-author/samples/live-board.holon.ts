@@ -19,7 +19,7 @@ import updates from "channel:updates"
 import { now } from "holon:clock"
 import { random } from "holon:random"
 
-flow("live-board", { port: 8126 })
+flow("live-board", { deployment: { port: 8126 } })
 
 // The board's page: the tickets so far, a form to add one, and new ones as they arrive.
 const page = js(function html(board) {

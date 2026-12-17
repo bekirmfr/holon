@@ -13,7 +13,7 @@
 import { flow, route, status } from "holon"
 import notes from "collection:notes"
 
-flow("notes-api", { port: 8102 })
+flow("notes-api", { deployment: { port: 8102 } })
 
 // A page of notes, in key order, after the id given (from the start without one). It only reads,
 // so it is lazy: recorded, on disk within a second of its answer.

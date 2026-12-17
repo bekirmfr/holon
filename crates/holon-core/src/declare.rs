@@ -274,9 +274,12 @@ pub struct Action {
     pub log: LogLevel,
 }
 
-/// A server unit, read and checked. `port` is there when it has a route.
+/// A server unit, read and checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
+    /// The port it answers on: never the unit's (a unit holds none: its flow's default is in its
+    /// `deployment` block), but its deployment's, which the host sets from the deployment's
+    /// record once the unit is read. `None` as read, and for a server with no route.
     pub port: Option<u16>,
     /// The keys its flow taints (its `taint` param, joined by spaces): their values never reach
     /// what the host keeps of any of its runs, wherever a run has them, nor do those of
@@ -289,6 +292,10 @@ pub struct Server {
     /// Its flow's tags (its `tags` param, joined by spaces), sorted, once each ([`is_tag`]): a
     /// binding on one covers the flow while it is deployed with it.
     pub tags: Vec<String>,
+    /// Its flow line's `deployment` block (its `deployment` param), as the author's crate writes
+    /// it (JSON: defaults, floors and reasons, by the host's limit names), when it has one: the
+    /// host refuses a deployment below a floor.
+    pub deployment: Option<String>,
     pub routes: Vec<Route>,
     pub clocks: Vec<Clock>,
     pub files: Vec<FileHandler>,
@@ -427,7 +434,6 @@ pub fn read_websocket(unit: &Unit) -> Option<(String, &'static str)> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeclError {
     NotAServer,
-    BadPort(String),
     ServerHasWiring,
     UnresolvedEndpoint { child: u32 },
     NotAnEndpoint { child: u32 },
@@ -599,16 +605,8 @@ pub fn read_server(unit: &Unit, resolver: &impl Resolver) -> Result<Server, Decl
             return Err(DeclError::WebSocketClash { path: w.path.clone(), other: format!("GET {}", r.path) });
         }
     }
-    // A port only for a server with a route or a websocket: a flow of clocks, files and actions
-    // listens on none.
-    let listens = !routes.is_empty() || !websockets.is_empty();
-    let port = match frozen(unit, "port") {
-        None if !listens => None,
-        text => match text.unwrap_or("").parse::<u16>() {
-            Ok(p) if p != 0 && listens => Some(p),
-            _ => return Err(DeclError::BadPort(text.unwrap_or("").to_string())),
-        },
-    };
+    // Its port is its deployment's, never the unit's (`Server::port`).
+    let port = None;
     let taint: Vec<String> = frozen(unit, "taint").unwrap_or("").split_whitespace().map(str::to_string).collect();
     if let Some(bad) = taint.iter().find(|k| !is_taint_key(k)) {
         return Err(DeclError::BadTaintKey(bad.clone()));
@@ -621,7 +619,8 @@ pub fn read_server(unit: &Unit, resolver: &impl Resolver) -> Result<Server, Decl
     if let Some((_, bad)) = tags.iter().enumerate().find(|&(i, t)| !is_tag(t) || (i > 0 && tags[i - 1] >= *t)) {
         return Err(DeclError::BadTag(bad.clone()));
     }
-    Ok(Server { port, taint, never_keep, tags, routes, clocks, files, mails, feeds, queues, websockets, actions })
+    let deployment = frozen(unit, "deployment").map(str::to_string);
+    Ok(Server { port, taint, never_keep, tags, deployment, routes, clocks, files, mails, feeds, queues, websockets, actions })
 }
 
 /// Why a unit is not a well-formed endpoint.
@@ -801,10 +800,10 @@ mod tests {
         .unwrap()
     }
 
-    fn server(port: &str, children: Vec<Hash>) -> Unit {
+    fn server(children: Vec<Hash>) -> Unit {
         Unit {
             body: UnitBody::Composite { children, edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", port)],
+            params: vec![Param::frozen("declare", "server")],
             inputs: vec![],
             outputs: vec![],
         }
@@ -832,20 +831,20 @@ mod tests {
     fn a_handlers_log_level_is_read_as_written() {
         let mut r = MapResolver::new();
         let plain = endpoint(&mut r, "GET", "/a");
-        assert_eq!(read_server(&server("8080", vec![plain]), &r).unwrap().routes[0].log, LogLevel::Strict, "strict without a param");
+        assert_eq!(read_server(&server(vec![plain]), &r).unwrap().routes[0].log, LogLevel::Strict, "strict without a param");
         for (word, level) in [("lazy", LogLevel::Lazy), ("unrecorded", LogLevel::Unrecorded), ("strict", LogLevel::Strict)] {
             let e = endpoint_logged(&mut r, "/a", handler(), word);
-            assert_eq!(read_server(&server("8080", vec![e]), &r).unwrap().routes[0].log, level, "{word}");
+            assert_eq!(read_server(&server(vec![e]), &r).unwrap().routes[0].log, level, "{word}");
         }
         let bad = endpoint_logged(&mut r, "/a", handler(), "verbose");
-        assert_eq!(read_server(&server("8080", vec![bad]), &r), Err(DeclError::BadLogLevel { child: 0, value: "verbose".into() }));
+        assert_eq!(read_server(&server(vec![bad]), &r), Err(DeclError::BadLogLevel { child: 0, value: "verbose".into() }));
 
         // A handler that writes state is as lazy as its author says: the level is authored, and
         // what an unrecorded one leaves out is the approval's to say.
         let writes = Unit { body: UnitBody::Primitive { name: "store_write".into() }, params: vec![Param::frozen("key", "k")], ..handler() };
         for (word, level) in [("lazy", LogLevel::Lazy), ("unrecorded", LogLevel::Unrecorded)] {
             let e = endpoint_logged(&mut r, "/a", writes.clone(), word);
-            assert_eq!(read_server(&server("8080", vec![e]), &r).unwrap().routes[0].log, level, "{word}");
+            assert_eq!(read_server(&server(vec![e]), &r).unwrap().routes[0].log, level, "{word}");
         }
     }
 
@@ -855,8 +854,8 @@ mod tests {
     fn a_servers_tags_are_read_as_written_and_checked() {
         let mut r = MapResolver::new();
         let e = endpoint(&mut r, "GET", "/a");
-        let tagged = |tags: &str| Unit { params: [server("80", vec![e]).params, vec![Param::frozen("tags", tags)]].concat(), ..server("80", vec![e]) };
-        assert_eq!(read_server(&server("80", vec![e]), &r).unwrap().tags, Vec::<String>::new());
+        let tagged = |tags: &str| Unit { params: [server(vec![e]).params, vec![Param::frozen("tags", tags)]].concat(), ..server(vec![e]) };
+        assert_eq!(read_server(&server(vec![e]), &r).unwrap().tags, Vec::<String>::new());
         assert_eq!(read_server(&tagged("ops payments"), &r).unwrap().tags, ["ops", "payments"]);
         for (tags, bad) in [("Payments", "Payments"), ("payments ops", "ops"), ("ops ops", "ops"), ("a_b", "a_b"), (&"x".repeat(41), &"x".repeat(41))] {
             assert_eq!(read_server(&tagged(tags), &r), Err(DeclError::BadTag(bad.to_string())), "{tags}");
@@ -878,8 +877,8 @@ mod tests {
     fn a_servers_never_kept_keys_are_read_as_written_and_checked() {
         let mut r = MapResolver::new();
         let e = endpoint(&mut r, "GET", "/a");
-        let with = |params: &[(&str, &str)]| Unit { params: [server("80", vec![e]).params, params.iter().map(|(n, v)| Param::frozen(*n, *v)).collect()].concat(), ..server("80", vec![e]) };
-        assert_eq!(read_server(&server("80", vec![e]), &r).unwrap().never_keep, Vec::<String>::new());
+        let with = |params: &[(&str, &str)]| Unit { params: [server(vec![e]).params, params.iter().map(|(n, v)| Param::frozen(*n, *v)).collect()].concat(), ..server(vec![e]) };
+        assert_eq!(read_server(&server(vec![e]), &r).unwrap().never_keep, Vec::<String>::new());
         let read = read_server(&with(&[("taint", "number"), ("never_keep", "cvc pin")]), &r).unwrap();
         assert_eq!((read.taint, read.never_keep), (vec!["number".to_string()], vec!["cvc".to_string(), "pin".to_string()]));
         for (taint, never_keep, bad) in [("", "cvc cvc", "cvc"), ("cvc", "pin cvc", "cvc"), ("", "a‹b", "a‹b"), ("", &"x".repeat(129), &"x".repeat(129))] {
@@ -894,8 +893,8 @@ mod tests {
         let one = endpoint(&mut r, "GET", "/todos/:id");
         let new = endpoint(&mut r, "GET", "/todos/new");
         let create = endpoint(&mut r, "POST", "/todos");
-        let s = read_server(&server("8080", vec![list, one, new, create]), &r).unwrap();
-        assert_eq!(s.port, Some(8080));
+        let s = read_server(&server(vec![list, one, new, create]), &r).unwrap();
+        assert_eq!(s.port, None, "a unit holds no port: its deployment's is set by the host");
         assert_eq!(s.routes.len(), 4);
 
         let (route, params) = match_route(&s, "GET", "/todos/42").unwrap();
@@ -920,32 +919,30 @@ mod tests {
         let mut r = MapResolver::new();
         let braces = endpoint(&mut r, "GET", "/todos/{title}");
         let colon = endpoint(&mut r, "GET", "/todos/:title");
-        let s = read_server(&server("80", vec![braces]), &r).unwrap();
+        let s = read_server(&server(vec![braces]), &r).unwrap();
         let (_, params) = match_route(&s, "GET", "/todos/buy%20milk").unwrap();
         assert_eq!(params.get("title").map(String::as_str), Some("buy%20milk"), "raw here; the host decodes");
-        assert!(matches!(read_server(&server("80", vec![braces, colon]), &r), Err(DeclError::DuplicateRoute { .. })));
+        assert!(matches!(read_server(&server(vec![braces, colon]), &r), Err(DeclError::DuplicateRoute { .. })));
     }
 
     #[test]
     fn rejects_malformed_servers() {
         let mut r = MapResolver::new();
         let ok = endpoint(&mut r, "GET", "/a");
-        for port in ["0", "70000", "http", ""] {
-            assert_eq!(read_server(&server(port, vec![ok]), &r), Err(DeclError::BadPort(port.into())));
-        }
+        assert_eq!(read_server(&server(vec![ok]), &r).map(|s| s.port), Ok(None), "a unit holds no port: its deployment's is set by the host");
         let clash = endpoint(&mut r, "GET", "/a/:x");
         let clash2 = endpoint(&mut r, "GET", "/a/:y");
-        assert!(matches!(read_server(&server("80", vec![clash, clash2]), &r), Err(DeclError::DuplicateRoute { .. })));
+        assert!(matches!(read_server(&server(vec![clash, clash2]), &r), Err(DeclError::DuplicateRoute { .. })));
         let bad_method = endpoint(&mut r, "FETCH", "/a");
-        assert!(matches!(read_server(&server("80", vec![bad_method]), &r), Err(DeclError::BadMethod { child: 0, .. })));
+        assert!(matches!(read_server(&server(vec![bad_method]), &r), Err(DeclError::BadMethod { child: 0, .. })));
         for path in ["a", "/a//b", "/a/:", "/a/:x/:x", "/a b", "/a?b", "/a/*", "/a/*x/b", "/*x/*y", "/:x/*x", "*x", "/a/**x"] {
             let e = endpoint(&mut r, "GET", path);
-            assert!(matches!(read_server(&server("80", vec![e]), &r), Err(DeclError::BadPath { .. })), "{path}");
+            assert!(matches!(read_server(&server(vec![e]), &r), Err(DeclError::BadPath { .. })), "{path}");
         }
         let plain = r.insert(handler()).unwrap();
-        assert_eq!(read_server(&server("80", vec![plain]), &r), Err(DeclError::NotAnEndpoint { child: 0 }));
+        assert_eq!(read_server(&server(vec![plain]), &r), Err(DeclError::NotAnEndpoint { child: 0 }));
         assert_eq!(
-            read_server(&server("80", vec![[7; 32]]), &r),
+            read_server(&server(vec![[7; 32]]), &r),
             Err(DeclError::UnresolvedEndpoint { child: 0 })
         );
         assert_eq!(read_server(&handler(), &r), Err(DeclError::NotAServer));
@@ -962,7 +959,7 @@ mod tests {
         let mut r = MapResolver::new();
         let paths = ["/api/hello", "/api/:name", "/api/*rest", "/docs/*page", "/*path", "/"];
         let hashes: Vec<Hash> = paths.iter().map(|p| endpoint(&mut r, "GET", p)).collect();
-        let s = read_server(&server("80", hashes.clone()), &r).unwrap();
+        let s = read_server(&server(hashes.clone()), &r).unwrap();
         let picked = |path: &str| match_route(&s, "GET", path).map(|(route, params)| (route.path.clone(), params.into_iter().collect::<Vec<_>>()));
         let one = |path: &str, name: &str, value: &str| Some((path.to_string(), vec![(name.to_string(), value.to_string())]));
         // Any route without a rest first, then the longest prefix.
@@ -985,10 +982,10 @@ mod tests {
         let x = endpoint(&mut r, "GET", "/a/*x");
         let y = endpoint(&mut r, "GET", "/a/*y");
         let param = endpoint(&mut r, "GET", "/a/:x");
-        assert!(matches!(read_server(&server("80", vec![x, y]), &r), Err(DeclError::DuplicateRoute { .. })));
-        assert!(read_server(&server("80", vec![x, param]), &r).is_ok());
+        assert!(matches!(read_server(&server(vec![x, y]), &r), Err(DeclError::DuplicateRoute { .. })));
+        assert!(read_server(&server(vec![x, param]), &r).is_ok());
         let other = endpoint(&mut r, "GET", "/:b/*x");
-        assert!(read_server(&server("80", vec![x, other]), &r).is_ok());
+        assert!(read_server(&server(vec![x, other]), &r).is_ok());
     }
 
     fn clock(r: &mut MapResolver, seconds: &str) -> Hash {
@@ -1008,27 +1005,26 @@ mod tests {
     fn a_server_holds_clocks_and_one_of_clocks_alone_has_no_port() {
         let mut r = MapResolver::new();
         let (two, hourly) = (clock(&mut r, "2"), clock(&mut r, "3600"));
-        let alone = Unit { params: vec![Param::frozen("declare", "server")], ..server("", vec![two, hourly]) };
+        let alone = server(vec![two, hourly]);
         let s = read_server(&alone, &r).unwrap();
         assert_eq!((s.port, s.routes.len()), (None, 0));
         assert_eq!(s.clocks.iter().map(|c| (c.seconds, c.label.as_str(), c.handler)).collect::<Vec<_>>(), [(2, "every 2s", two), (3600, "every 1h", hourly)]);
         assert!(!crate::capabilities(&alone, &r).contains(crate::Capability::NetworkIngress), "a server of clocks listens for nothing");
 
         let e = endpoint(&mut r, "GET", "/a");
-        let both = server("8080", vec![e, two]);
+        let both = server(vec![e, two]);
         let s = read_server(&both, &r).unwrap();
-        assert_eq!((s.port, s.routes.len(), s.clocks.len()), (Some(8080), 1, 1));
+        assert_eq!((s.port, s.routes.len(), s.clocks.len()), (None, 1, 1));
         assert!(crate::capabilities(&both, &r).contains(crate::Capability::NetworkIngress));
 
-        // A port is a route's; one period per clock; a period is whole seconds, 1s to 366d.
-        assert_eq!(read_server(&server("8080", vec![two]), &r), Err(DeclError::BadPort("8080".into())));
-        assert_eq!(read_server(&server("80", vec![e, two, two]), &r), Err(DeclError::DuplicateClock { seconds: 2 }));
+        // One period per clock; a period is whole seconds, 1s to 366d.
+        assert_eq!(read_server(&server(vec![e, two, two]), &r), Err(DeclError::DuplicateClock { seconds: 2 }));
         for bad in ["0", "1.5", "x", "31622401"] {
             let c = clock(&mut r, bad);
-            assert_eq!(read_server(&server("80", vec![e, c]), &r), Err(DeclError::BadEndpointShape { child: 1 }), "{bad}");
+            assert_eq!(read_server(&server(vec![e, c]), &r), Err(DeclError::BadEndpointShape { child: 1 }), "{bad}");
         }
         assert_eq!(clock_label(MAX_PERIOD), "every 366d");
-        assert_eq!(read_server(&Unit { params: vec![Param::frozen("declare", "server")], ..server("", vec![]) }, &r), Err(DeclError::NoHandlers));
+        assert_eq!(read_server(&Unit { params: vec![Param::frozen("declare", "server")], ..server(vec![]) }, &r), Err(DeclError::NoHandlers));
     }
 
     fn file_handler(r: &mut MapResolver, params: &[(&str, &str)]) -> Hash {
@@ -1055,7 +1051,7 @@ mod tests {
     fn a_server_holds_actions_each_a_capability_of_its_own() {
         let mut r = MapResolver::new();
         let (reset, reindex) = (action(&mut r, "reset"), action(&mut r, "reindex"));
-        let alone = Unit { params: vec![Param::frozen("declare", "server")], ..server("", vec![reset, reindex]) };
+        let alone = Unit { params: vec![Param::frozen("declare", "server")], ..server(vec![reset, reindex]) };
         let s = read_server(&alone, &r).unwrap();
         assert_eq!((s.port, s.routes.len()), (None, 0));
         assert_eq!(s.actions.iter().map(|a| (a.name.as_str(), a.label.as_str(), a.handler)).collect::<Vec<_>>(), [("reset", "action reset", reset), ("reindex", "action reindex", reindex)]);
@@ -1064,9 +1060,9 @@ mod tests {
         assert!(caps.contains(crate::Capability::Action("reset".into())) && caps.contains(crate::Capability::Action("reindex".into())));
         assert!(!caps.contains(crate::Capability::NetworkIngress), "an action is never the network's");
         let e = endpoint(&mut r, "GET", "/a");
-        assert_eq!(read_server(&server("80", vec![e, reset, reset]), &r), Err(DeclError::DuplicateAction { name: "reset".into() }));
+        assert_eq!(read_server(&server(vec![e, reset, reset]), &r), Err(DeclError::DuplicateAction { name: "reset".into() }));
         let bad = action(&mut r, "../x");
-        assert_eq!(read_server(&server("80", vec![e, bad]), &r), Err(DeclError::BadEndpointShape { child: 1 }));
+        assert_eq!(read_server(&server(vec![e, bad]), &r), Err(DeclError::BadEndpointShape { child: 1 }));
     }
 
     /// A server's file handlers (its `on file` blocks) are children beside its endpoints, each
@@ -1077,7 +1073,7 @@ mod tests {
         let drop = file_handler(&mut r, &[("folder", "drop")]);
         let gone = file_handler(&mut r, &[("folder", "drop"), ("on", "deleted")]);
         let csv = file_handler(&mut r, &[("folder", "drop"), ("matching", "*.csv")]);
-        let alone = Unit { params: vec![Param::frozen("declare", "server")], ..server("", vec![drop, gone, csv]) };
+        let alone = Unit { params: vec![Param::frozen("declare", "server")], ..server(vec![drop, gone, csv]) };
         let s = read_server(&alone, &r).unwrap();
         assert_eq!((s.port, s.routes.len(), s.clocks.len()), (None, 0, 0));
         let labels: Vec<&str> = s.files.iter().map(|f| f.label.as_str()).collect();
@@ -1086,12 +1082,12 @@ mod tests {
         assert_eq!(s.files[0].handler, drop);
 
         let e = endpoint(&mut r, "GET", "/a");
-        assert_eq!(read_server(&server("80", vec![e, drop]), &r).unwrap().files.len(), 1);
+        assert_eq!(read_server(&server(vec![e, drop]), &r).unwrap().files.len(), 1);
         // One handler per line; a folder is a name, `on` new or deleted, `matching` a glob.
-        assert_eq!(read_server(&server("80", vec![e, drop, drop]), &r), Err(DeclError::DuplicateFileHandler { label: "on file drop".into() }));
+        assert_eq!(read_server(&server(vec![e, drop, drop]), &r), Err(DeclError::DuplicateFileHandler { label: "on file drop".into() }));
         for bad in [&[("folder", "../x")][..], &[], &[("folder", "a"), ("on", "moved")], &[("folder", "a"), ("matching", "a**")]] {
             let f = file_handler(&mut r, bad);
-            assert_eq!(read_server(&server("80", vec![e, f]), &r), Err(DeclError::BadEndpointShape { child: 1 }), "{bad:?}");
+            assert_eq!(read_server(&server(vec![e, f]), &r), Err(DeclError::BadEndpointShape { child: 1 }), "{bad:?}");
         }
     }
 
@@ -1120,8 +1116,8 @@ mod tests {
         let mut r = MapResolver::new();
         let (open, message, close) = (socket_block(&mut r, "/room/:name", "open"), socket_block(&mut r, "/room/:name", "message"), socket_block(&mut r, "/room/:name", "close"));
         let echo = socket_block(&mut r, "/echo", "message");
-        let s = read_server(&server("8132", vec![open, message, echo, close]), &r).unwrap();
-        assert_eq!(s.port, Some(8132), "a websocket listens, as a route does");
+        let s = read_server(&server(vec![open, message, echo, close]), &r).unwrap();
+        assert!(crate::capabilities(&server(vec![open, message, echo, close]), &r).iter().any(|c| matches!(c, crate::Capability::WebSocket(_))), "a websocket listens, as a route does");
         let got: Vec<(&str, Vec<&str>)> = s.websockets.iter().map(|w| (w.path.as_str(), w.blocks().map(|b| b.label.as_str()).collect())).collect();
         assert_eq!(
             got,
@@ -1137,25 +1133,24 @@ mod tests {
         assert_eq!((w.path.as_str(), params.get("name").map(String::as_str)), ("/room/:name", Some("ada")));
         assert!(match_websocket(&s, "/room").is_none());
 
-        let alone = server("8132", vec![echo]);
+        let alone = server(vec![echo]);
         let caps = crate::capabilities(&alone, &r);
         assert!(caps.contains(crate::Capability::WebSocket("/echo".into())));
         assert!(!caps.contains(crate::Capability::NetworkIngress), "its own item says it listens");
 
         // One block of each per websocket; a path is a page or a connection, and two spellings of
         // one path are one clash.
-        assert_eq!(read_server(&server("80", vec![open, open]), &r), Err(DeclError::DuplicateSocketBlock { label: "WebSocket /room/:name open".into() }));
+        assert_eq!(read_server(&server(vec![open, open]), &r), Err(DeclError::DuplicateSocketBlock { label: "WebSocket /room/:name open".into() }));
         let page = endpoint(&mut r, "GET", "/room/:who");
-        assert_eq!(read_server(&server("80", vec![page, open]), &r), Err(DeclError::WebSocketClash { path: "/room/:name".into(), other: "GET /room/:who".into() }));
+        assert_eq!(read_server(&server(vec![page, open]), &r), Err(DeclError::WebSocketClash { path: "/room/:name".into(), other: "GET /room/:who".into() }));
         let post = endpoint(&mut r, "POST", "/room/:who");
-        assert!(read_server(&server("80", vec![post, open]), &r).is_ok(), "a POST is no page");
+        assert!(read_server(&server(vec![post, open]), &r).is_ok(), "a POST is no page");
         let other = socket_block(&mut r, "/room/{who}", "message");
-        assert_eq!(read_server(&server("80", vec![open, other]), &r), Err(DeclError::WebSocketClash { path: "/room/{who}".into(), other: "WebSocket /room/:name".into() }));
+        assert_eq!(read_server(&server(vec![open, other]), &r), Err(DeclError::WebSocketClash { path: "/room/{who}".into(), other: "WebSocket /room/:name".into() }));
         for (path, on) in [("/a", "upgrade"), ("a", "open"), ("/a/:x/:x", "message")] {
             let bad = socket_block(&mut r, path, on);
-            assert_eq!(read_server(&server("80", vec![bad]), &r), Err(DeclError::BadEndpointShape { child: 0 }), "{path} {on}");
+            assert_eq!(read_server(&server(vec![bad]), &r), Err(DeclError::BadEndpointShape { child: 0 }), "{path} {on}");
         }
-        assert_eq!(read_server(&Unit { params: vec![Param::frozen("declare", "server")], ..server("", vec![echo]) }, &r), Err(DeclError::BadPort(String::new())));
     }
 
     #[test]
@@ -1166,7 +1161,7 @@ mod tests {
         let out = crate::eval(r.resolve(&e).unwrap(), &[Some(request)], &r);
         assert_eq!(out.into_vec(), vec![Some(crate::Value::Text("hi".into()))]);
 
-        let caps = crate::capabilities(&server("80", vec![e]), &r);
+        let caps = crate::capabilities(&server(vec![e]), &r);
         assert!(caps.contains(crate::Capability::NetworkIngress), "a server's manifest says it listens");
         assert!(crate::capabilities(r.resolve(&e).unwrap(), &r).is_pure(), "an endpoint alone does not");
     }
@@ -1177,7 +1172,6 @@ mod tests {
         let mut r = MapResolver::new();
         let a = endpoint(&mut r, "GET", "/a");
         let b = endpoint(&mut r, "GET", "/b");
-        assert_ne!(hash_unit(&server("80", vec![a])).unwrap(), hash_unit(&server("80", vec![b])).unwrap());
-        assert_ne!(hash_unit(&server("80", vec![a])).unwrap(), hash_unit(&server("81", vec![a])).unwrap());
+        assert_ne!(hash_unit(&server(vec![a])).unwrap(), hash_unit(&server(vec![b])).unwrap());
     }
 }

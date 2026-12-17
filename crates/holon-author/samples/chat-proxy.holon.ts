@@ -26,7 +26,7 @@ import room from "channel:room"
 import anthropic from "host:api.anthropic.com"
 import { now } from "holon:clock"
 
-flow("chat-proxy", { port: 8127 })
+flow("chat-proxy", { deployment: { port: 8127 } })
 
 // The page: a box to ask in, the answer as it streams, and the last 10 exchanges.
 const page = js(function html(past) {

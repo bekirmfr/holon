@@ -377,10 +377,22 @@ impl Requirements {
         self
     }
 
-    /// [`with_module_limits`](Requirements::with_module_limits) and
-    /// [`with_declared`](Requirements::with_declared): what the unit itself asks for.
+    /// These requirements with what `root`'s calls say they need (docs/L4s/one-deploy-plan.md
+    /// §3.1): plain HTTP to each host it calls written `http://`, and private addresses when a host
+    /// it calls is written as one (`localhost`, `192.168.1.20`). Inferred from the code, as its
+    /// hosts are, never only asked: a deploy that doesn't ask for them still needs them.
+    pub(crate) fn with_inferred(mut self, root: &holon_core::Unit, resolver: &impl holon_core::Resolver) -> Requirements {
+        let (plain, private) = holon_core::hosts_needs(root, resolver);
+        self.plain_http.extend(plain);
+        self.private_addresses |= private;
+        self
+    }
+
+    /// [`with_module_limits`](Requirements::with_module_limits),
+    /// [`with_declared`](Requirements::with_declared) and
+    /// [`with_inferred`](Requirements::with_inferred): what the unit itself asks for.
     pub(crate) fn of_unit(self, root: &holon_core::Unit, resolver: &impl holon_core::Resolver) -> Requirements {
-        self.with_module_limits(root, resolver).with_declared(root, resolver)
+        self.with_module_limits(root, resolver).with_declared(root, resolver).with_inferred(root, resolver)
     }
 }
 
@@ -912,7 +924,11 @@ impl Policy {
         if let Some((name, n)) = parse_limit(item) {
             return match self.ceilings.get(&name) {
                 None => Some(format!("unknown limit {name:?} (known: {})", LIMIT_NAMES.join(", "))),
-                Some(ceiling) if n > *ceiling => Some(format!("{name} = {n} is above this host's ceiling of {ceiling}")),
+                // By its plain label and its unit, as every sentence that names a limit.
+                Some(ceiling) if n > *ceiling => {
+                    use holon_author::{deployment::label, describe::limit_shown};
+                    Some(format!("{} of {} is above this host's ceiling of {}", label(&name), limit_shown(&name, n), limit_shown(&name, *ceiling)))
+                }
                 _ => None,
             };
         }
@@ -940,11 +956,15 @@ impl Policy {
     /// limit needs nobody's permission).
     pub(crate) fn needs_approval(&self, manifest: &Manifest, previous: Option<&Grant>) -> BTreeSet<String> {
         let defaults = self.defaults();
+        // A limit at or below what it is covered by asks nothing: the host's default, or a value of
+        // it the deployment was granted (a granted limit covers any lower value of it, so lowering
+        // one in its settings needs no one).
+        let granted = |name: &str| previous.into_iter().flat_map(|g| g.items.iter()).filter_map(|i| parse_limit(i)).filter(|(n, _)| n == name).map(|(_, v)| v).max();
         let lowered: BTreeSet<String> = manifest
             .requirements
             .limits
             .iter()
-            .filter(|(name, n)| defaults.get(*name).is_some_and(|d| *n <= d))
+            .filter(|(name, n)| defaults.get(*name).is_some_and(|d| *n <= d) || granted(name).is_some_and(|g| **n <= g))
             .map(|(name, n)| format!("Limit({name}={n})"))
             .collect();
         manifest
@@ -1080,20 +1100,17 @@ impl Grant {
             };
             if n > current {
                 return Err(format!(
-                    "{name} is {current} for this deployment; raising it takes a new version, which a person approves"
+                    "{} is {} for this deployment; raising it is a change of its settings (holon settings), which a person approves",
+                    holon_author::deployment::label(name),
+                    holon_author::describe::limit_shown(name, current)
                 ));
             }
-            // A raised limit it asked for above the new value isn't granted any more.
-            if let Some(&asked_n) = g.requirements.limits.get(name)
-                && asked_n > n
-            {
-                let item = format!("Limit({name}={asked_n})");
-                if g.items.remove(&item) {
-                    g.revoked.insert(item);
-                }
-            }
+            // Lowering never pauses (docs/L4s/one-deploy-plan.md §3.2): what it asked for stays
+            // granted, a granted limit covering any lower value of it; runs are held to the lower
+            // one. It used to take that item back, pausing a deployment a person had only made
+            // safer.
             g.lowered.insert(name.clone(), n);
-            changes.push(format!("lowered {name} to {n}"));
+            changes.push(format!("lowered {} to {}", holon_author::deployment::label(name), holon_author::describe::limit_shown(name, n)));
         }
         if let Some(keep) = req.keep_running
             && keep != g.keep_running
@@ -1114,6 +1131,12 @@ impl Grant {
         let default = *policy.defaults().get(name)?;
         let base = self.granted_limits().get(name).copied().unwrap_or(default);
         Some(self.lowered.get(name).map_or(base, |l| base.min(*l)))
+    }
+
+    /// Limit `name` as runs under this grant get it: [`Grant::limit`], then no more than the
+    /// host's ceiling, as [`Permit::new`] holds them.
+    pub(crate) fn held(&self, name: &str, policy: &Policy) -> Option<u64> {
+        self.limit(name, policy).map(|n| policy.ceilings.get(name).map_or(n, |c| n.min(*c)))
     }
 
     /// The limits it asked for that are granted.

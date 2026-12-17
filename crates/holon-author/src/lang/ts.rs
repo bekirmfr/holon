@@ -639,7 +639,7 @@ impl<'s, 't> Reader<'s, 't> {
             }
         }
         if !self.kind_seen {
-            return fail(Span::default(), "a flow says what it is first: flow(\"name\", { port: 8080 }), after its imports");
+            return fail(Span::default(), "a flow says what it is first: flow(\"name\", { deployment: { port: 8080 } }), after its imports");
         }
         let mut headers = self.headers;
         let at = headers.first().map(|h| h.span).unwrap_or_default();
@@ -862,7 +862,10 @@ impl<'s, 't> Reader<'s, 't> {
             }
             ("host", host) if !host.is_empty() => {
                 let local = one("a host", "import api from \"host:api.example.com\"")?;
-                self.imports.insert(local, Noun::Host(host.into()));
+                // Called over HTTPS, written bare or `https://`; over plain HTTP, written
+                // `http://`, which the flow then needs (docs/L4s/one-deploy-plan.md §3.1).
+                let address = host.strip_prefix("https://").unwrap_or(host);
+                self.imports.insert(local, Noun::Host(address.into()));
             }
             ("holon", "clock") | ("holon", "random") => {
                 for n in named() {
@@ -1050,7 +1053,9 @@ impl<'s, 't> Reader<'s, 't> {
         }
     }
 
-    /// `flow("chess", { port, keep, browsers, limits, taint, never_keep, tags })`: the flow's name and deploy settings.
+    /// `flow("chess", { deployment, taint, never_keep, tags })`: the flow's name and settings; `port`,
+    /// `keep`, `browsers` and `limits` are taken beside them until the samples are rewritten into
+    /// `deployment`, never with it.
     fn kind(&mut self, c: &js::CallExpression) -> R<()> {
         let at = self.span(c.span);
         if std::mem::replace(&mut self.kind_seen, true) {
@@ -1058,7 +1063,7 @@ impl<'s, 't> Reader<'s, 't> {
         }
         let args: Vec<&js::Expression> = c.arguments.iter().filter_map(|a| a.as_expression()).collect();
         if args.len() != c.arguments.len() || args.is_empty() || args.len() > 2 {
-            return fail(at, "flow takes its name, then its settings: flow(\"name\", { port: 8080 })");
+            return fail(at, "flow takes its name, then its settings: flow(\"name\", { deployment: { port: 8080 } })");
         }
         let js::Expression::StringLiteral(name) = self.unwrap(args[0]) else {
             return fail(self.span(args[0].span()), "the flow's name is written in quotes: flow(\"name\")");
@@ -1066,33 +1071,19 @@ impl<'s, 't> Reader<'s, 't> {
         self.header(HeaderKind::Flow(name.value.to_string()), at);
         let Some(settings) = args.get(1) else { return Ok(()) };
         let js::Expression::ObjectExpression(o) = self.unwrap(settings) else {
-            return fail(self.span(settings.span()), "a flow's settings are an object: { port: 8080 }");
+            return fail(self.span(settings.span()), "a flow's settings are an object: { deployment: { port: 8080 } }");
         };
         // The keys it taints and those it never keeps, each with its place: one in both is said there.
         let mut tainted: Vec<(String, Span)> = Vec::new();
         let mut never_kept: Vec<(String, Span)> = Vec::new();
-        for (key, value, span) in self.fields(o)? {
+        let fields = self.fields(o)?;
+        for (key, value, span) in fields.iter().cloned() {
             match key.as_str() {
-                "port" => match self.unwrap(value) {
-                    js::Expression::NumericLiteral(n) => self.header(HeaderKind::Port(number_text(n)), span),
-                    _ => return fail(self.span(value.span()), "port is a number: port: 8080"),
-                },
-                "browsers" => {
-                    let origins = match self.unwrap(value) {
-                        js::Expression::StringLiteral(s) => vec![s.value.to_string()],
-                        js::Expression::ArrayExpression(a) => {
-                            let mut origins = Vec::new();
-                            for item in &a.elements {
-                                match item.as_expression().map(|e| self.unwrap(e)) {
-                                    Some(js::Expression::StringLiteral(s)) => origins.push(s.value.to_string()),
-                                    _ => return fail(self.span(item.span()), "an origin is written in quotes: \"https://app.example\""),
-                                }
-                            }
-                            origins
-                        }
-                        _ => return fail(self.span(value.span()), "browsers are origins in quotes: browsers: [\"https://app.example\"], or \"*\""),
-                    };
-                    self.header(HeaderKind::Browsers(origins), span);
+                // Refused after the rest is checked (below): the line it gives keeps the rest.
+                k if OLD_FLOW_KEYS.contains(&k) => {}
+                "deployment" => {
+                    let d = self.deployment(value)?;
+                    self.header(HeaderKind::Deployment(Box::new(d)), span);
                 }
                 "taint" | "never_keep" => {
                     let never = key == "never_keep";
@@ -1137,37 +1128,7 @@ impl<'s, 't> Reader<'s, 't> {
                     tags.sort();
                     self.header(HeaderKind::Tags(tags), span);
                 }
-                "keep" => {
-                    let js::Expression::ObjectExpression(k) = self.unwrap(value) else {
-                        return fail(self.span(value.span()), "keep says how many runs and for how many days: keep: { runs: 500, days: 30 }");
-                    };
-                    let (mut runs, mut days) = (None, None);
-                    for (key, value, _) in self.fields(k)? {
-                        let n = match self.unwrap(value) {
-                            js::Expression::NumericLiteral(n) if n.value >= 1.0 && n.value.fract() == 0.0 => n.value as u64,
-                            _ => return fail(self.span(value.span()), format!("keep's {key} is a whole number, 1 or more")),
-                        };
-                        match key.as_str() {
-                            "runs" => runs = Some(n),
-                            "days" => days = Some(n),
-                            other => return fail(self.span(value.span()), format!("keep has runs and days, not \"{other}\"")),
-                        }
-                    }
-                    if runs.is_none() && days.is_none() {
-                        return fail(self.span(value.span()), "keep says how many runs, or for how many days: keep: { runs: 500 }");
-                    }
-                    self.header(HeaderKind::Keep { runs, days }, span);
-                }
-                "limits" => {
-                    let js::Expression::ObjectExpression(l) = self.unwrap(value) else {
-                        return fail(self.span(value.span()), "limits are an object: limits: { run_budget_ms: \"1m\" }");
-                    };
-                    for (name, value, span) in self.fields(l)? {
-                        let limit = self.limit(&name, value)?;
-                        self.header(limit, span);
-                    }
-                }
-                other => return fail(span, format!("a flow's settings are port, keep, browsers, limits, taint, never_keep and tags, not \"{other}\"")),
+                other => return fail(span, format!("a flow's settings are deployment, taint, never_keep and tags, not \"{other}\"")),
             }
         }
         // A key it never keeps is kept out of its records already, and more strictly: said where
@@ -1175,32 +1136,293 @@ impl<'s, 't> Reader<'s, 't> {
         if let Some((key, at)) = tainted.iter().find(|(k, _)| never_kept.iter().any(|(n, _)| n == k)) {
             return fail(*at, format!("\"{key}\" is never kept, so it needn't be tainted too"));
         }
+        // The deployment's values are said in its block (docs/L4s/one-deploy-plan.md §3.2): the keys
+        // written beside it before are refused, at the first, with the settings to write instead,
+        // once every other setting of the line is taken, so the line it gives is taken as it is.
+        if let Some((_, _, span)) = fields.iter().find(|(k, _, _)| OLD_FLOW_KEYS.contains(&k.as_str())) {
+            return fail(*span, self.old_keys_moved(&fields)?);
+        }
         Ok(())
     }
 
-    /// One limit of the deploy settings, as the `limit` line reads it: a whole number in its unit,
-    /// or a duration in quotes for one counted in milliseconds or seconds.
-    fn limit(&self, name: &str, value: &js::Expression) -> R<HeaderKind> {
-        let at = self.span(value.span());
-        let known = || crate::LIMIT_NAMES.iter().filter(|n| !n.starts_with("keep_") && !n.starts_with("module_")).copied().collect::<Vec<_>>().join(", ");
-        if name.starts_with("keep_") {
-            return fail(at, format!("{name} is said by keep: keep: {{ runs: 500, days: 30 }}"));
-        }
-        if !crate::LIMIT_NAMES.contains(&name) || name.starts_with("module_") {
-            return fail(at, format!("{name} isn't a limit a flow can set (a js() function says its fuel in its own options); the limits: {}", known()));
-        }
-        let value = match self.unwrap(value) {
-            js::Expression::NumericLiteral(n) => Some(n.value).filter(|v| v.fract() == 0.0 && *v >= 0.0).map(|v| v as u64),
-            js::Expression::StringLiteral(s) => match duration(s.value.as_str()) {
-                Some(seconds) if name.ends_with("_ms") => Some(seconds * 1000.0).filter(|ms| ms.fract() == 0.0).map(|ms| ms as u64),
-                Some(seconds) if name.ends_with("_seconds") => Some(seconds).filter(|s| s.fract() == 0.0).map(|s| s as u64),
-                Some(_) => return fail(at, format!("{name} isn't a duration: give it a whole number")),
-                None => return fail(at, format!("{:?} isn't a duration: \"60s\", \"5m\", \"2h\", \"1d\"", s.value.as_str())),
-            },
-            _ => return fail(at, "a limit is a whole number, or a duration in quotes: \"60s\""),
+    /// Why a flow line's old keys (`OLD_FLOW_KEYS`) are refused, in one sentence for them all: the
+    /// cause, then its settings as they are written now, the person's own values moved into the
+    /// deployment block (one it already has, if it has one) as `holon fmt` writes it, and every
+    /// other setting of the line kept, so the line given is taken as it is and reads as the same
+    /// settings.
+    fn old_keys_moved(&self, fields: &[(String, &js::Expression, Span)]) -> R<String> {
+        use crate::deployment::{self as dep, Origins};
+        let old: Vec<&str> = fields.iter().map(|(k, _, _)| k.as_str()).filter(|k| OLD_FLOW_KEYS.contains(k)).collect();
+        let block = fields.iter().find(|(k, _, _)| k == "deployment");
+        let mut d = match block {
+            Some((_, value, _)) => self.deployment(value)?,
+            None => dep::Deployment::default(),
         };
-        let Some(value) = value else { return fail(at, format!("{name} takes a whole number in its unit")) };
-        Ok(HeaderKind::Limit { name: name.to_string(), value })
+        // The old keys, read as the block reads its own; a limit then in the largest unit its values
+        // are whole in, as `holon fmt` writes a block of defaults.
+        let moved: Vec<(String, &js::Expression, Span)> = fields.iter().filter(|(k, _, _)| OLD_FLOW_KEYS.contains(&k.as_str()) && k != "browsers").cloned().collect();
+        let mut m = self.deployment_fields(moved)?;
+        for (limit, s) in m.limits.iter_mut() {
+            if s.unit.is_none()
+                && let Some(n) = s.default.or(s.min)
+                && let Some(unit) = dep::fitting_unit(limit, n)
+                && [s.default, s.min].into_iter().flatten().all(|v| dep::from_server(limit, Some(unit), v).is_some())
+            {
+                s.unit = Some(unit.to_string());
+            }
+        }
+        // A value both inside the block and beside it can't be moved without losing one: the
+        // person keeps the one they mean, as with any key written twice.
+        let at = |key: &str| fields.iter().find(|(k, _, _)| k == key).map(|f| f.2).unwrap_or_default();
+        // The settings an object beside the block holds (keep's, limits'), each with its place.
+        let beside = |key: &str| {
+            fields
+                .iter()
+                .find(|(k, _, _)| k == key)
+                .and_then(|(_, v, _)| match self.unwrap(v) {
+                    js::Expression::ObjectExpression(o) => self.fields(o).ok(),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
+        if let Some(p) = m.port {
+            if d.port.is_some() {
+                return fail(at("port"), "key \"port\" is written twice, inside deployment and beside it: keep the one you mean");
+            }
+            d.port = Some(p);
+        }
+        // keep's runs and days are two settings, as two limits are: each is moved on its own, and
+        // only one written on both sides is refused, at the one beside.
+        if let Some(k) = m.keep {
+            let inside = d.keep.get_or_insert_with(Default::default);
+            for (name, moved, slot) in [("runs", k.runs, &mut inside.runs), ("days", k.days, &mut inside.days)] {
+                let Some(moved) = moved else { continue };
+                if slot.is_some() {
+                    let span = beside("keep").into_iter().find(|(n, _, _)| n == name).map(|f| f.2).unwrap_or_else(|| at("keep"));
+                    return fail(span, format!("keep's {name} inside deployment and beside it are one setting: keep the one you mean"));
+                }
+                *slot = Some(moved);
+            }
+        }
+        for (limit, s) in m.limits {
+            if let Some(inside) = d.limits.get(&limit) {
+                // Named as the person wrote each, at the one beside it.
+                let inside = dep::written_name(&limit, inside.unit.as_deref());
+                let (name, span) = beside("limits")
+                    .into_iter()
+                    .find(|(name, _, _)| dep::read_name(name).is_some_and(|(l, _)| l == limit))
+                    .map(|(name, _, span)| (name, span))
+                    .unwrap_or_else(|| (limit.clone(), at("limits")));
+                return fail(span, format!("{inside} inside deployment and {name} beside it are one limit: keep the one you mean"));
+            }
+            d.limits.insert(limit, s);
+        }
+        if let Some((_, value, span)) = fields.iter().find(|(k, _, _)| k == "browsers") {
+            if d.allowed_origins.is_some() {
+                return fail(*span, "browsers is allowed_origins now, and the deployment block has allowed_origins already: keep the one you mean");
+            }
+            let origins = match self.unwrap(value) {
+                js::Expression::StringLiteral(l) => l.value.split(|c: char| c == ',' || c.is_whitespace()).filter(|o| !o.is_empty()).map(str::to_string).collect(),
+                js::Expression::ArrayExpression(a) => a
+                    .elements
+                    .iter()
+                    .map(|item| match item.as_expression().map(|e| self.unwrap(e)) {
+                        Some(js::Expression::StringLiteral(o)) => Ok(o.value.to_string()),
+                        _ => fail(self.span(item.span()), "an origin is written in quotes: \"https://app.example\""),
+                    })
+                    .collect::<R<Vec<String>>>()?,
+                _ => return fail(*span, "browsers are origins in quotes: browsers: [\"https://app.example\"]"),
+            };
+            d.allowed_origins = Some(Origins { default: origins, reason: None });
+        }
+        // The line's other settings as written, in the order `holon fmt` writes them.
+        let mut kept = vec![format!("deployment: {}", d.text())];
+        let rank = |k: &str| ["tags", "taint", "never_keep"].iter().position(|x| *x == k).unwrap_or(3);
+        let mut rest: Vec<&(String, &js::Expression, Span)> = fields.iter().filter(|(k, _, _)| k != "deployment" && !OLD_FLOW_KEYS.contains(&k.as_str())).collect();
+        rest.sort_by_key(|(k, _, _)| rank(k));
+        kept.extend(rest.iter().map(|(k, v, _)| format!("{k}: {}", self.text(v.span()))));
+        let settings = format!("{{ {} }}", kept.join(", "));
+        let named: Vec<&str> = old.iter().copied().filter(|k| *k != "browsers").collect();
+        let browsers = old.contains(&"browsers");
+        let names = match named.as_slice() {
+            [] => String::new(),
+            [one] => one.to_string(),
+            [init @ .., last] => format!("{} and {last}", init.join(", ")),
+        };
+        let go = if named == ["port"] || named == ["keep"] { "goes" } else { "go" };
+        Ok(match (named.is_empty(), browsers, block.is_some()) {
+            (true, _, false) => format!("browsers is now allowed_origins, inside deployment: write {settings}"),
+            (true, _, true) => format!("browsers is now allowed_origins, inside the deployment block this line already has: write {settings}"),
+            (false, false, false) => format!("{names} now {go} inside deployment: write {settings}"),
+            (false, false, true) => format!("{names} {go} inside the deployment block this line already has: write {settings}"),
+            (false, true, false) => format!("{names} now {go} inside deployment, and browsers is now allowed_origins there: write {settings}"),
+            (false, true, true) => format!("{names} {go} inside the deployment block this line already has, and browsers is now allowed_origins there: write {settings}"),
+        })
+    }
+
+    /// `deployment: { port, keep, limits, allowed_origins }` (deployment.rs): each value a default,
+    /// or `{ default, min, reason }`, a limit under a name that ends in its unit.
+    fn deployment(&self, value: &js::Expression) -> R<crate::deployment::Deployment> {
+        let js::Expression::ObjectExpression(o) = self.unwrap(value) else {
+            return fail(self.span(value.span()), "deployment is an object: deployment: { port: 8080 }");
+        };
+        self.deployment_fields(self.fields(o)?)
+    }
+
+    /// A deployment block from its fields (`deployment`), or the old keys of a flow line read as one.
+    fn deployment_fields(&self, fields: Vec<(String, &js::Expression, Span)>) -> R<crate::deployment::Deployment> {
+        use crate::deployment::{self as dep, Deployment, Keep, Origins};
+        let mut d = Deployment::default();
+        for (key, value, span) in fields {
+            match key.as_str() {
+                "port" => {
+                    let s = self.setting(value, "port", false, None)?;
+                    if s.default.is_some_and(|p| !(1..=65535).contains(&p)) {
+                        return fail(self.span(value.span()), "a port is from 1 to 65535");
+                    }
+                    d.port = Some(s);
+                }
+                "keep" => {
+                    let js::Expression::ObjectExpression(k) = self.unwrap(value) else {
+                        return fail(self.span(value.span()), "keep says how many runs and for how many days: keep: { runs: 500, days: 30 }");
+                    };
+                    let mut keep = Keep::default();
+                    for (key, value, span) in self.fields(k)? {
+                        let what = format!("keep's {key}");
+                        let slot = match key.as_str() {
+                            "runs" => &mut keep.runs,
+                            "days" => &mut keep.days,
+                            other => return fail(span, format!("keep has runs and days, not \"{other}\"")),
+                        };
+                        let s = self.setting(value, &what, true, None)?;
+                        if s.default == Some(0) || s.min == Some(0) {
+                            return fail(self.span(value.span()), format!("{what} is a whole number, 1 or more"));
+                        }
+                        *slot = Some(s);
+                    }
+                    if keep == Keep::default() {
+                        return fail(self.span(value.span()), "keep says how many runs, or for how many days: keep: { runs: 500 }");
+                    }
+                    d.keep = Some(keep);
+                }
+                "limits" => {
+                    let js::Expression::ObjectExpression(l) = self.unwrap(value) else {
+                        return fail(self.span(value.span()), "limits are an object: limits: { run_budget_seconds: 60 }");
+                    };
+                    for (name, value, span) in self.fields(l)? {
+                        let Some((limit, unit)) = dep::read_name(&name) else {
+                            return fail(span, unknown_limit(&name));
+                        };
+                        if let Some(s) = d.limits.get(limit) {
+                            return fail(span, format!("{name} is said once: it is {} too", dep::written_name(limit, s.unit.as_deref())));
+                        }
+                        let s = self.setting(value, &name, true, Some((limit, unit)))?;
+                        d.limits.insert(limit.to_string(), s);
+                    }
+                }
+                "allowed_origins" => {
+                    let list = |e: &js::Expression| -> R<Vec<String>> {
+                        match self.unwrap(e) {
+                            js::Expression::StringLiteral(s) => Ok(vec![s.value.to_string()]),
+                            js::Expression::ArrayExpression(a) => a
+                                .elements
+                                .iter()
+                                .map(|item| match item.as_expression().map(|e| self.unwrap(e)) {
+                                    Some(js::Expression::StringLiteral(s)) => Ok(s.value.to_string()),
+                                    _ => fail(self.span(item.span()), "an origin is written in quotes: \"https://app.example\""),
+                                })
+                                .collect(),
+                            _ => fail(self.span(e.span()), "allowed_origins are origins in quotes: allowed_origins: [\"https://app.example\"], or \"*\""),
+                        }
+                    };
+                    let origins = match self.unwrap(value) {
+                        js::Expression::ObjectExpression(o) => {
+                            let mut origins = Origins::default();
+                            let mut given = false;
+                            for (key, value, span) in self.fields(o)? {
+                                match key.as_str() {
+                                    "default" => (origins.default, given) = (list(value)?, true),
+                                    "reason" => origins.reason = Some(self.reason(value)?),
+                                    "min" | "max" => return fail(span, "allowed_origins takes no floor: floors are on limits and keep"),
+                                    other => return fail(span, format!("allowed_origins says default and reason, not \"{other}\"")),
+                                }
+                            }
+                            if !given {
+                                return fail(self.span(value.span()), "allowed_origins gives its origins: { default: [\"https://app.example\"], reason: \"…\" }");
+                            }
+                            origins
+                        }
+                        _ => Origins { default: list(value)?, reason: None },
+                    };
+                    d.allowed_origins = Some(origins);
+                }
+                "browsers" => return fail(span, "the web pages that may call it are allowed_origins: allowed_origins: [\"https://app.example\"]"),
+                other => return fail(span, format!("a deployment says port, keep, limits and allowed_origins, not \"{other}\"")),
+            }
+        }
+        Ok(d)
+    }
+
+    /// One value of the deployment block: a number, its default, or `{ default, min, reason }`,
+    /// `min` only where `floors`. `limit` is the server's limit and the unit it is written in: the
+    /// value is kept in the server's unit.
+    fn setting(&self, value: &js::Expression, what: &str, floors: bool, limit: Option<(&str, Option<&str>)>) -> R<crate::deployment::Setting> {
+        use crate::deployment as dep;
+        let number = |e: &js::Expression| -> R<(u64, u64)> {
+            let at = self.span(e.span());
+            let n = match self.unwrap(e) {
+                js::Expression::NumericLiteral(n) if n.value >= 0.0 && n.value.fract() == 0.0 && n.value <= 9_007_199_254_740_991.0 => n.value as u64,
+                js::Expression::StringLiteral(s) => {
+                    return fail(at, format!("{what} is a number in the unit its name says, not text: {:?} could be read more than one way", s.value.as_str()));
+                }
+                _ => return fail(at, format!("{what} is a whole number")),
+            };
+            let Some((limit, unit)) = limit else { return Ok((n, n)) };
+            match dep::to_server(limit, unit, n) {
+                Some(server) => Ok((n, server)),
+                None => fail(at, format!("{what}: {n} isn't a whole number of what the server counts it in; write it as {}", dep::written_name(limit, None))),
+            }
+        };
+        let mut s = dep::Setting { unit: limit.and_then(|(_, u)| u).map(str::to_string), ..Default::default() };
+        let js::Expression::ObjectExpression(o) = self.unwrap(value) else {
+            s.default = Some(number(value)?.1);
+            return Ok(s);
+        };
+        let (mut default, mut min) = (None, None);
+        for (key, value, span) in self.fields(o)? {
+            match key.as_str() {
+                "default" => default = Some(number(value)?),
+                "min" if floors => min = Some(number(value)?),
+                "min" => return fail(span, format!("{what} takes no floor: floors are on limits and keep")),
+                "max" => return fail(span, "a flow sets floors only, with min: max isn't taken"),
+                "reason" => s.reason = Some(self.reason(value)?),
+                other => return fail(span, format!("a value says default, min and reason, not \"{other}\"")),
+            }
+        }
+        if default.is_none() && min.is_none() {
+            let shape = if floors { "{ default: 45, min: 30, reason: \"…\" }" } else { "{ default: 8080, reason: \"…\" }" };
+            return fail(self.span(value.span()), format!("{what} gives a default{}: {shape}", if floors { " or a min" } else { "" }));
+        }
+        if let (Some((d, ds)), Some((m, ms))) = (default, min)
+            && ds < ms
+        {
+            return fail(self.span(value.span()), format!("{what}'s default, {d}, is below its min, {m}"));
+        }
+        (s.default, s.min) = (default.map(|(_, n)| n), min.map(|(_, n)| n));
+        Ok(s)
+    }
+
+    /// A value's reason: one line in quotes, shown to the person approving.
+    fn reason(&self, value: &js::Expression) -> R<String> {
+        let at = self.span(value.span());
+        let js::Expression::StringLiteral(s) = self.unwrap(value) else {
+            return fail(at, "a reason is one line in quotes: reason: \"the bank answers in up to 25 s\"");
+        };
+        let text = s.value.trim();
+        if text.is_empty() || text.contains(['\n', '\r']) || text.chars().count() > crate::deployment::REASON_MAX {
+            return fail(at, format!("a reason is one line of 1 to {} characters", crate::deployment::REASON_MAX));
+        }
+        Ok(text.to_string())
     }
 
     // ── handlers ─────────────────────────────────────────────────────────────────────────────
@@ -6477,6 +6699,10 @@ impl Takes {
     }
 }
 
+/// The keys a flow line took beside its settings before the deployment block said them: refused,
+/// with the line to write (`old_keys_moved`).
+const OLD_FLOW_KEYS: [&str; 4] = ["port", "keep", "limits", "browsers"];
+
 /// There is no `start`: an action called is started, and one awaited is called.
 const START_IS_A_CALL: &str =
     "\"holon\" has no start: an action called without await is started, const started = payment(req.json), and one awaited is called, await charge(x)";
@@ -6587,6 +6813,22 @@ fn declares_method(m: &str) -> bool {
 /// key `"1000"` in JavaScript too.
 fn number_text(n: &js::NumericLiteral) -> String {
     holon_core::number_text(n.value)
+}
+
+/// Why a name isn't a limit the deployment block takes, and what to write instead.
+fn unknown_limit(name: &str) -> String {
+    use crate::deployment as dep;
+    if name.starts_with("keep_") {
+        return format!("{name} is said by keep: keep: {{ runs: 500, days: 30 }}");
+    }
+    if name.starts_with("module_") {
+        return format!("{name} isn't a limit a flow can set: a js() function says its fuel in its own options");
+    }
+    if dep::limits().any(|l| l == name) {
+        return format!("{name} takes its unit in its name: {}", dep::written_name(name, Some("mib")));
+    }
+    let own: Vec<String> = dep::written_names().into_iter().filter(|(_, _, u)| u.is_none()).map(|(w, _, _)| w).collect();
+    format!("{name} isn't a limit a flow can set; the limits: {} (a length of time also in _seconds or _minutes, a size in _kib, _mib or _gib)", own.join(", "))
 }
 
 /// What a key written twice in one object is said as ([`Reader::no_key_twice`]): the key in
@@ -7723,7 +7965,7 @@ mod tests {
     /// of its value.
     #[test]
     fn a_number_is_its_value_however_it_is_spelled() {
-        let text = |n: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"n\", {{ port: 8000 }})\n\nroute.get(\"/n\", () => [{n}, -{n}, {{ {n}: \"key\" }}])\n");
+        let text = |n: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"n\", {{ deployment: {{ port: 8000 }} }})\n\nroute.get(\"/n\", () => [{n}, -{n}, {{ {n}: \"key\" }}])\n");
         for (plain, spellings) in [
             ("0.1", &["0.10", ".1", "1e-1", "1E-1", "0.1_0"][..]),
             ("1000", &["1e3", "1E3", "1_000", "0x3e8", "0o1750", "0b1111101000", "1000.0", "1000.", "1e+3"]),
@@ -7736,7 +7978,7 @@ mod tests {
             }
         }
         // `-0` is `0`, as core's values are: the two are equal.
-        let alone = |n: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"n\", {{ port: 8000 }})\n\nroute.get(\"/n\", () => {n})\n");
+        let alone = |n: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"n\", {{ deployment: {{ port: 8000 }} }})\n\nroute.get(\"/n\", () => {n})\n");
         same_unit("-0 as 0", &alone("-0"), &alone("0"));
     }
 
@@ -7748,11 +7990,11 @@ mod tests {
         let pairs = [
             (
                 "guarded write",
-                "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nflow(\"w\", { port: 8000 })\nroute.post(\"/n\", (req) => {\n  if (req.json.keep) notes[req.json.id] = req.json.text\n  return \"ok\"\n})\n",
+                "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nflow(\"w\", { deployment: { port: 8000 } })\nroute.post(\"/n\", (req) => {\n  if (req.json.keep) notes[req.json.id] = req.json.text\n  return \"ok\"\n})\n",
                 r#"import { flow, route } from "holon"
 import notes from "collection:notes"
 
-flow("w", { port: 8000 })
+flow("w", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   notes[req.json.id] = req.json.keep ? req.json.text : undefined
@@ -7762,10 +8004,10 @@ route.post("/n", (req) => {
             ),
             (
                 "function",
-                "import { flow, route } from \"holon\"\nflow(\"s\", { port: 8000 })\nfunction slugify(text) {\n  const slug = text.toLowerCase().split(\" \").join(\"-\")\n  return slug\n}\nroute.post(\"/s\", (req) => ({ slug: slugify(req.json.title) }))\n",
+                "import { flow, route } from \"holon\"\nflow(\"s\", { deployment: { port: 8000 } })\nfunction slugify(text) {\n  const slug = text.toLowerCase().split(\" \").join(\"-\")\n  return slug\n}\nroute.post(\"/s\", (req) => ({ slug: slugify(req.json.title) }))\n",
                 r#"import { flow, route } from "holon"
 
-flow("s", { port: 8000 })
+flow("s", { deployment: { port: 8000 } })
 
 function slugify(text) {
   const slug = text.toLowerCase().split(" ").join("-")
@@ -7777,10 +8019,10 @@ route.post("/s", (req) => ({ slug: slugify(req.json.title) }))
             ),
             (
                 "function of several outputs",
-                "import { flow, route } from \"holon\"\nflow(\"m\", { port: 8000 })\nconst split_name = (full) => {\n  const first = full.first\n  return { first, last: full.last }\n}\nroute.post(\"/m\", (req) => {\n  const { first, last } = split_name(req.json)\n  return { first, last }\n})\n",
+                "import { flow, route } from \"holon\"\nflow(\"m\", { deployment: { port: 8000 } })\nconst split_name = (full) => {\n  const first = full.first\n  return { first, last: full.last }\n}\nroute.post(\"/m\", (req) => {\n  const { first, last } = split_name(req.json)\n  return { first, last }\n})\n",
                 r#"import { flow, route } from "holon"
 
-flow("m", { port: 8000 })
+flow("m", { deployment: { port: 8000 } })
 
 function split_name(full) {
   const first = full.first
@@ -7798,11 +8040,11 @@ route.post("/m", (req) => {
             ),
             (
                 "settings",
-                "import { flow, every } from \"holon\"\nimport state from \"state\"\nflow(\"k\", { keep: { runs: 5, days: 1 }, limits: { run_budget_ms: \"1m\", max_waiting_runs: 10 } })\nevery(\"1m\", () => {\n  state.beats = (state.beats ?? 0) + 1\n})\n",
+                "import { flow, every } from \"holon\"\nimport state from \"state\"\nflow(\"k\", { deployment: { keep: { runs: 5, days: 1 }, limits: { max_waiting_runs: 10, run_budget_minutes: 1 } } })\nevery(\"1m\", () => {\n  state.beats = (state.beats ?? 0) + 1\n})\n",
                 r#"import { every, flow } from "holon"
 import state from "state"
 
-flow("k", { keep: { runs: 5, days: 1 }, limits: { run_budget_ms: "1m", max_waiting_runs: 10 } })
+flow("k", { deployment: { keep: { runs: 5, days: 1 }, limits: { max_waiting_runs: 10, run_budget_minutes: 1 } } })
 
 every("1m", () => {
   state.beats = (state.beats ?? 0) + 1
@@ -7811,10 +8053,10 @@ every("1m", () => {
             ),
             (
                 "defaults and constants",
-                "import { flow, route } from \"holon\"\nflow(\"d\", { port: 8000 })\nconst limit = 50\nroute.get(\"/d\", ({ query }) => {\n  const { after = \"\", by } = query\n  return { after, by, limit }\n})\n",
+                "import { flow, route } from \"holon\"\nflow(\"d\", { deployment: { port: 8000 } })\nconst limit = 50\nroute.get(\"/d\", ({ query }) => {\n  const { after = \"\", by } = query\n  return { after, by, limit }\n})\n",
                 r#"import { flow, route } from "holon"
 
-flow("d", { port: 8000 })
+flow("d", { deployment: { port: 8000 } })
 
 const limit = 50
 
@@ -7827,10 +8069,10 @@ route.get("/d", (req) => {
             ),
             (
                 "a function returning an expression",
-                "import { flow, route } from \"holon\"\nflow(\"o\", { port: 8000 })\nfunction slugify(text) {\n  return text.toLowerCase().split(\" \").join(\"-\")\n}\nroute.post(\"/s\", (req) => slugify(req.json.title))\n",
+                "import { flow, route } from \"holon\"\nflow(\"o\", { deployment: { port: 8000 } })\nfunction slugify(text) {\n  return text.toLowerCase().split(\" \").join(\"-\")\n}\nroute.post(\"/s\", (req) => slugify(req.json.title))\n",
                 r#"import { flow, route } from "holon"
 
-flow("o", { port: 8000 })
+flow("o", { deployment: { port: 8000 } })
 
 function slugify(text) {
   const out = text.toLowerCase().split(" ").join("-")
@@ -7842,10 +8084,10 @@ route.post("/s", (req) => slugify(req.json.title))
             ),
             (
                 "ports named after a leaf and a keyword",
-                "import { flow, route } from \"holon\"\nflow(\"p\", { port: 8000 })\nconst total = (sum, json) => sum + json.extra\nroute.post(\"/t\", (req) => ({ total: total(req.json.sum, req.json), more: req.json.xs.map((sum) => sum + 1) }))\n",
+                "import { flow, route } from \"holon\"\nflow(\"p\", { deployment: { port: 8000 } })\nconst total = (sum, json) => sum + json.extra\nroute.post(\"/t\", (req) => ({ total: total(req.json.sum, req.json), more: req.json.xs.map((sum) => sum + 1) }))\n",
                 r#"import { flow, route } from "holon"
 
-flow("p", { port: 8000 })
+flow("p", { deployment: { port: 8000 } })
 
 function total(sum, json) {
   const out = sum + json.extra
@@ -7860,11 +8102,11 @@ route.post("/t", (req) => ({
             ),
             (
                 "a flow's action called",
-                "import { flow, route } from \"holon\"\nimport { charge } from \"flow:billing\"\nflow(\"c\", { port: 8000 })\nroute.post(\"/c\", async (req) => await charge(req.json))\n",
+                "import { flow, route } from \"holon\"\nimport { charge } from \"flow:billing\"\nflow(\"c\", { deployment: { port: 8000 } })\nroute.post(\"/c\", async (req) => await charge(req.json))\n",
                 r#"import { flow, route } from "holon"
 import { charge } from "flow:billing"
 
-flow("c", { port: 8000 })
+flow("c", { deployment: { port: 8000 } })
 
 route.post("/c", async (req) => await charge(req.json))
 "#,
@@ -7887,7 +8129,7 @@ route.post("/c", async (req) => await charge(req.json))
             (
                 "let, if and else if",
                 r#"import { flow, route } from "holon"
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 route.post("/fee", (req) => {
   let fee = 0
   if (req.json.express) {
@@ -7900,7 +8142,7 @@ route.post("/fee", (req) => {
 "#,
                 r#"import { flow, is_truthy, route } from "holon"
 
-flow("f", { port: 8000 })
+flow("f", { deployment: { port: 8000 } })
 
 route.post("/fee", (req) => {
   const fee = 0
@@ -7917,7 +8159,7 @@ route.post("/fee", (req) => {
                 "an early return",
                 r#"import { flow, route, status } from "holon"
 import state from "state"
-flow("p", { port: 8000 })
+flow("p", { deployment: { port: 8000 } })
 route.post("/pay", (req) => {
   const amount = req.json.amount
   if (amount > 1000) return status(403, "too much")
@@ -7928,7 +8170,7 @@ route.post("/pay", (req) => {
                 r#"import { flow, route, status } from "holon"
 import state from "state"
 
-flow("p", { port: 8000 })
+flow("p", { deployment: { port: 8000 } })
 
 route.post("/pay", (req) => {
   const amount = req.json.amount
@@ -7941,7 +8183,7 @@ route.post("/pay", (req) => {
             (
                 "the rest of destructuring, and changes in place",
                 r#"import { flow, route } from "holon"
-flow("o", { port: 8000 })
+flow("o", { deployment: { port: 8000 } })
 route.post("/order", (req) => {
   const { id, ...rest } = req.json
   const [first, ...others] = rest.items
@@ -7955,7 +8197,7 @@ route.post("/order", (req) => {
 "#,
                 r#"import { append, flow, head, route, tail, without_field } from "holon"
 
-flow("o", { port: 8000 })
+flow("o", { deployment: { port: 8000 } })
 
 route.post("/order", (req) => {
   const parts_1 = req.json
@@ -7977,7 +8219,7 @@ route.post("/order", (req) => {
                 "updates",
                 r#"import { flow, every } from "holon"
 import state from "state"
-flow("u", { port: 8000 })
+flow("u", { deployment: { port: 8000 } })
 every("1m", () => {
   let n = state.beats ?? 0
   n++
@@ -7988,7 +8230,7 @@ every("1m", () => {
                 r#"import { every, flow } from "holon"
 import state from "state"
 
-flow("u", { port: 8000 })
+flow("u", { deployment: { port: 8000 } })
 
 every("1m", () => {
   const n = state.beats ?? 0
@@ -8004,7 +8246,7 @@ every("1m", () => {
 import state from "state"
 import beats from "collection:beats"
 import { now } from "holon:clock"
-flow("v", { port: 8000 })
+flow("v", { deployment: { port: 8000 } })
 route.post("/v", (req) => {
   let i = 0
   const xs = [i++, i++, i, --i]
@@ -8017,7 +8259,7 @@ import state from "state"
 import beats from "collection:beats"
 import { now } from "holon:clock"
 
-flow("v", { port: 8000 })
+flow("v", { deployment: { port: 8000 } })
 
 route.post("/v", (req) => {
   const i = 0
@@ -8039,7 +8281,7 @@ route.post("/v", (req) => {
             (
                 "a swap, and var",
                 r#"import { flow, route } from "holon"
-flow("s", { port: 8000 })
+flow("s", { deployment: { port: 8000 } })
 route.post("/s", (req) => {
   var a = req.json.a;
   var b = req.json.b;
@@ -8049,7 +8291,7 @@ route.post("/s", (req) => {
 "#,
                 r#"import { flow, route } from "holon"
 
-flow("s", { port: 8000 })
+flow("s", { deployment: { port: 8000 } })
 
 route.post("/s", (req) => {
   const a = req.json.a
@@ -8064,7 +8306,7 @@ route.post("/s", (req) => {
                 "an action started, which awaits an event",
                 r#"import { flow, route, action, event } from "holon"
 import state from "state"
-flow("e", { port: 8000 })
+flow("e", { deployment: { port: 8000 } })
 route.post("/orders", (req) => {
   const started = order(req.json)
   return `/paid/${started.waiting.paid}`
@@ -8078,7 +8320,7 @@ route.get("/paid/:token", () => "thanks", { resumes: "paid" })
                 r#"import { action, event, flow, route } from "holon"
 import state from "state"
 
-flow("e", { port: 8000 })
+flow("e", { deployment: { port: 8000 } })
 
 route.post("/orders", (req) => {
   const started = order(req.json)
@@ -8097,7 +8339,7 @@ route.get("/paid/:token", () => "thanks", { resumes: "paid" })
                 "another flow's action started",
                 r#"import { flow, route } from "holon"
 import { charge } from "flow:billing"
-flow("s", { port: 8000 })
+flow("s", { deployment: { port: 8000 } })
 route.post("/s", (req) => {
   const started = charge(req.json)
   return started.run
@@ -8106,7 +8348,7 @@ route.post("/s", (req) => {
                 r#"import { flow, route } from "holon"
 import { charge } from "flow:billing"
 
-flow("s", { port: 8000 })
+flow("s", { deployment: { port: 8000 } })
 
 route.post("/s", (req) => {
   const started = charge(req.json)
@@ -8118,7 +8360,7 @@ route.post("/s", (req) => {
                 "a call under an if, read by nothing",
                 r#"import { flow, route } from "holon"
 import api from "host:api.example.com"
-flow("g", { port: 8000 })
+flow("g", { deployment: { port: 8000 } })
 route.post("/ping", async (req) => {
   if (req.json.loud) {
     const sent = await api.post("/ping", { body: req.json })
@@ -8130,7 +8372,7 @@ route.post("/ping", async (req) => {
                 r#"import { flow, route } from "holon"
 import example from "host:api.example.com"
 
-flow("g", { port: 8000 })
+flow("g", { deployment: { port: 8000 } })
 
 route.post("/ping", async (req) => {
   let sent
@@ -8147,7 +8389,7 @@ route.post("/ping", async (req) => {
             (
                 "a function's let, returned",
                 r#"import { flow, route } from "holon"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 function price(amount) {
   let fee = 1
   if (amount > 100) fee = 2
@@ -8157,7 +8399,7 @@ route.post("/t", (req) => price(req.json.amount))
 "#,
                 r#"import { flow, route } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 function price(amount) {
   const fee_1 = 1
@@ -8173,7 +8415,7 @@ route.post("/t", (req) => price(req.json.amount))
                 "a value that isn't a Boolean, read as a condition",
                 r#"import { flow, route, status } from "holon"
 import state from "state"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 route.post("/n", (req) => {
   if (req.json.s) {
     state.seen = req.json.s
@@ -8185,7 +8427,7 @@ route.post("/n", (req) => {
                 r#"import { flow, is_truthy, route, status } from "holon"
 import state from "state"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   if (is_truthy(req.json.s)) {
@@ -8200,7 +8442,7 @@ route.post("/n", (req) => {
                 "&& and || in a condition",
                 r#"import { flow, route } from "holon"
 import state from "state"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 route.post("/n", (req) => {
   if (req.json.a && (req.json.b || !req.json.c)) {
     state.seen = true
@@ -8211,7 +8453,7 @@ route.post("/n", (req) => {
                 r#"import { flow, is_truthy, route } from "holon"
 import state from "state"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   if (is_truthy(req.json.a) && (is_truthy(req.json.b) || !is_truthy(req.json.c))) {
@@ -8224,12 +8466,12 @@ route.post("/n", (req) => {
             (
                 "a status alone",
                 r#"import { flow, route, status } from "holon"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 route.post("/n", () => status(400))
 "#,
                 r#"import { flow, route, status } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", () => status(400, ""))
 "#,
@@ -8237,7 +8479,7 @@ route.post("/n", () => status(400, ""))
             (
                 "statuses alone, chosen by an if",
                 r#"import { flow, route, status } from "holon"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 route.post("/n", (req) => {
   if (req.json.x === 1) {
     return status(400)
@@ -8247,7 +8489,7 @@ route.post("/n", (req) => {
 "#,
                 r#"import { flow, route, status } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   const cond_1 = req.json.x === 1
@@ -8259,7 +8501,7 @@ route.post("/n", (req) => {
                 "try and catch",
                 r#"import { flow, route, status } from "holon"
 import notes from "collection:notes"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 route.post("/n", (req) => {
   try {
     const note = JSON.parse(req.body)
@@ -8273,7 +8515,7 @@ route.post("/n", (req) => {
                 r#"import { flow, has_value, route, status } from "holon"
 import notes from "collection:notes"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   let note
@@ -8290,7 +8532,7 @@ route.post("/n", (req) => {
             (
                 "a throw in a route",
                 r#"import { flow, route } from "holon"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 route.post("/n", (req) => {
   if (req.json.n > 10) throw new Error("too many")
   return { n: req.json.n }
@@ -8298,7 +8540,7 @@ route.post("/n", (req) => {
 "#,
                 r#"import { fail, flow, route } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   const cond_1 = req.json.n > 10
@@ -8309,7 +8551,7 @@ route.post("/n", (req) => {
             (
                 "a throw in a function of several outputs",
                 r#"import { flow, route } from "holon"
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 function order(o) {
   if (o.n > 10) throw new Error("too many")
   return { id: o.id, n: o.n }
@@ -8321,7 +8563,7 @@ route.post("/n", (req) => {
 "#,
                 r#"import { fail, flow, route } from "holon"
 
-flow("t", { port: 8000 })
+flow("t", { deployment: { port: 8000 } })
 
 function order(o, trigger) {
   const compare = o.n > 10
@@ -8399,7 +8641,7 @@ route.post("/n", (req) => order(req.json))
             ("route.post(\"/\", (req) => {\n  if (req.json.bad) throw new Error()\n  return 1\n})\n", "6:27: new Error takes its message: throw new Error(\"…\")"),
             ("route.post(\"/\", (req) => {\n  try {\n    switch (req.json.op) {\n      case \"a\":\n        return JSON.parse(req.body)\n    }\n  } catch {\n    return 2\n  }\n  return 1\n})\n", "7:5: a switch that returns, inside try, comes in a later slice: set a let in it, and return after the try"),
         ];
-        let head = "import { flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\nimport state from \"state\"\nflow(\"f\", { port: 8000 })\n";
+        let head = "import { flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\nimport state from \"state\"\nflow(\"f\", { deployment: { port: 8000 } })\n";
         let mut wrong = Vec::new();
         for (body, expected) in refused {
             let got = parse(&format!("{head}{body}")).map(|_| ()).map_err(|e| e.to_string());
@@ -8415,7 +8657,7 @@ route.post("/n", (req) => order(req.json))
     /// What can't be is refused, saying what to write.
     #[test]
     fn an_action_not_awaited_is_started() {
-        let head = "import { flow, route, action, event } from \"holon\"\nimport { charge } from \"flow:billing\"\nflow(\"f\", { port: 8000 })\nexport const pay = action(async (order) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  return paid.method\n})\n";
+        let head = "import { flow, route, action, event } from \"holon\"\nimport { charge } from \"flow:billing\"\nflow(\"f\", { deployment: { port: 8000 } })\nexport const pay = action(async (order) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  return paid.method\n})\n";
         let refused = [
             ("route.post(\"/\", async (req) => await pay(req.json))\n", "await pay(…) would wait for this flow's own action to end, which a flow can't yet: start it without await, const started = pay(x)"),
             ("route.post(\"/\", async (req) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  return paid.method\n})\n", ROUTE_WAITS),
@@ -8425,7 +8667,7 @@ route.post("/n", (req) => order(req.json))
             let e = parse(&format!("{head}{body}")).map(|_| ()).unwrap_err().to_string();
             assert!(e.contains(expected), "{body}\n  => {e}");
         }
-        let e = parse("import { flow, start } from \"holon\"\nflow(\"f\", { port: 8000 })\n").map(|_| ()).unwrap_err().to_string();
+        let e = parse("import { flow, start } from \"holon\"\nflow(\"f\", { deployment: { port: 8000 } })\n").map(|_| ()).unwrap_err().to_string();
         assert!(e.contains(START_IS_A_CALL), "{e}");
         // Started, the flow's own as another's; awaited, another's is called.
         let started = parse(&format!("{head}route.post(\"/\", (req) => pay(req.json).waiting.paid)\n")).unwrap_or_else(|e| panic!("{e}"));
@@ -8447,7 +8689,7 @@ route.post("/n", (req) => order(req.json))
     /// reads that the tie can't hold: refuse it again rather than tie it partly.
     #[test]
     fn a_wait_stands_alone_and_what_follows_tests_values_made_after_it() {
-        let head = "import { flow, action, event } from \"holon\"\nimport state from \"state\"\nflow(\"f\", { port: 8000 })\n";
+        let head = "import { flow, action, event } from \"holon\"\nimport state from \"state\"\nflow(\"f\", { deployment: { port: 8000 } })\n";
         let wait = "await event(\"paid\", { expires: \"1h\" })";
         let past = "past a wait, if (x !== undefined) waits for a value made after it";
         let refused = [
@@ -8496,7 +8738,7 @@ route.post("/n", (req) => order(req.json))
     /// write it back as written), or a refusal's words changed.
     #[test]
     fn an_answer_before_the_first_wait_is_a_row_right_above_it() {
-        let head = "import { flow, action, event } from \"holon\"\nimport state from \"state\"\nimport orders from \"collection:orders\"\nimport updates from \"channel:updates\"\nimport hooks from \"host:hooks.example\"\nflow(\"f\", { port: 8000 })\nfunction big(o) {\n  return o.amount > 100\n}\n";
+        let head = "import { flow, action, event } from \"holon\"\nimport state from \"state\"\nimport orders from \"collection:orders\"\nimport updates from \"channel:updates\"\nimport hooks from \"host:hooks.example\"\nflow(\"f\", { deployment: { port: 8000 } })\nfunction big(o) {\n  return o.amount > 100\n}\n";
         let action = |above: &str, after: &str| format!("{head}export const pay = action(async (order) => {{\n{above}  const paid = await event(\"paid\", {{ expires: \"1h\" }})\n{after}}})\n");
         let answer = "  return paid.method\n";
         let again = "state.m is written above the returns before the action's first wait and again after the wait";
@@ -8561,7 +8803,7 @@ route.post("/n", (req) => order(req.json))
     /// and `reduce` take no `async` function.
     #[test]
     fn an_async_function_is_the_function_without_it() {
-        let head = "import { flow, route } from \"holon\"\nimport hooks from \"host:hooks.example\"\nflow(\"a\", { port: 8000 })\n";
+        let head = "import { flow, route } from \"holon\"\nimport hooks from \"host:hooks.example\"\nflow(\"a\", { deployment: { port: 8000 } })\n";
         let written = |asy: &str, aw: &str| {
             format!(
                 "{head}{asy}function send(text) {{\n  const sent = {aw}hooks.post(\"/x\", {{ body: text }})\n  return sent.status\n}}\nconst ping = {asy}(path) => {aw}hooks.get(path)\nroute.post(\"/a\", {asy}(req) => {{\n  const s = {aw}send(req.body)\n  return {{ s, p: ({aw}ping(\"/ping\")).status }}\n}})\n"
@@ -8569,7 +8811,7 @@ route.post("/n", (req) => order(req.json))
         };
         same_unit("async function", &written("async ", "await "), &written("", ""));
 
-        let head = "import { flow, route, event } from \"holon\"\nimport { charge } from \"flow:billing\"\nflow(\"f\", { port: 8000 })\n";
+        let head = "import { flow, route, event } from \"holon\"\nimport { charge } from \"flow:billing\"\nflow(\"f\", { deployment: { port: 8000 } })\n";
         let refused = [
             ("async function w(x) {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  return paid.method ?? x\n}\nroute.post(\"/\", async (req) => await w(req.json))\n", FUNCTION_WAITS),
             ("function w(x) {\n  return event(\"paid\") ?? x\n}\nroute.post(\"/\", (req) => w(req.json))\n", FUNCTION_WAITS),
@@ -8595,15 +8837,15 @@ route.post("/n", (req) => order(req.json))
     #[test]
     fn a_parameters_type_is_its_ports_type() {
         let h = holon_of(
-            "import { flow } from \"holon\"\nflow(\"t\", { port: 8000 })\ntype Item = { price: number }\ntype Items = Item[]\ninterface Order { items: Items }\ntype Count = number\n\
+            "import { flow } from \"holon\"\nflow(\"t\", { deployment: { port: 8000 } })\ntype Item = { price: number }\ntype Items = Item[]\ninterface Order { items: Items }\ntype Count = number\n\
              function cost(items: Items, tax: number | undefined, names: Array<string>, pair: [Count, boolean], o: Order, x: unknown, b: Uint8Array): number {\n  return tax\n}\n",
         );
         let types: Vec<String> = h.inputs.iter().map(|p| written(p.ty.as_ref().expect("typed"))).collect();
         assert_eq!(types, ["List<Record>", "Number", "List<Text>", "Product<Number, Boolean>", "Record", "Any", "Bytes"]);
         assert_eq!(h.outputs.iter().map(|p| written(p.ty.as_ref().unwrap())).collect::<Vec<_>>(), ["Number"]);
-        let refused = parse("import { flow } from \"holon\"\nflow(\"t\", { port: 8000 })\ntype A = B\ntype B = A\nfunction f(a: A) {\n  return a\n}\n").unwrap_err();
+        let refused = parse("import { flow } from \"holon\"\nflow(\"t\", { deployment: { port: 8000 } })\ntype A = B\ntype B = A\nfunction f(a: A) {\n  return a\n}\n").unwrap_err();
         assert!(refused.message.contains("names itself"), "{refused}");
-        let union = parse("import { flow } from \"holon\"\nflow(\"t\", { port: 8000 })\nfunction f(a: number | string) {\n  return a\n}\n").unwrap_err();
+        let union = parse("import { flow } from \"holon\"\nflow(\"t\", { deployment: { port: 8000 } })\nfunction f(a: number | string) {\n  return a\n}\n").unwrap_err();
         assert_eq!(union.to_string(), "3:15: a union of different shapes is refused for now (the note's fork 19): give the port one type, or none");
     }
 
@@ -8611,12 +8853,12 @@ route.post("/n", (req) => order(req.json))
     /// columns are the text's.
     #[test]
     fn a_js_bodys_types_are_blanked_in_place() {
-        let file = parse("import { flow, js } from \"holon\"\nflow(\"j\", { port: 8000 })\nconst f = js(function out(a: number) {\n  const b: number = a as number\n  return b!\n})\n").unwrap();
+        let file = parse("import { flow, js } from \"holon\"\nflow(\"j\", { deployment: { port: 8000 } })\nconst f = js(function out(a: number) {\n  const b: number = a as number\n  return b!\n})\n").unwrap();
         let Some(Item::Js(j)) = file.items.first() else { panic!("a js holon") };
         assert_eq!(j.body, "\n  const b         = a          \n  return b \n");
         assert_eq!((j.name.text.as_str(), j.outputs[0].name.text.as_str()), ("f", "out"));
         assert_eq!(j.inputs[0].ty.as_ref().map(written).as_deref(), Some("Number"));
-        let e = parse("import { flow, js } from \"holon\"\nflow(\"j\", { port: 8000 })\nconst f = js(function out(a) {\n  enum E { A }\n  return a\n})\n").unwrap_err();
+        let e = parse("import { flow, js } from \"holon\"\nflow(\"j\", { deployment: { port: 8000 } })\nconst f = js(function out(a) {\n  enum E { A }\n  return a\n})\n").unwrap_err();
         assert_eq!(e.to_string(), "4:3: an enum compiles to code, which a js() body can't hold: use a record of constants");
     }
 
@@ -8632,7 +8874,7 @@ route.post("/n", (req) => order(req.json))
     }
 
     fn mistake(body: &str) -> String {
-        let head = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nflow(\"f\", { port: 8000 })\n";
+        let head = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nflow(\"f\", { deployment: { port: 8000 } })\n";
         parse(&format!("{head}{body}")).map(|_| ()).unwrap_err().to_string()
     }
 
@@ -8676,7 +8918,7 @@ route.post("/n", (req) => order(req.json))
             ("const a = n\n  return a + 1", None, false),
         ];
         // The body's first line is line 6 of the text.
-        let text = |body: &str| format!("import {{ flow, js, route }} from \"holon\"\n\nflow(\"j\", {{ port: 8000 }})\n\nconst f = js(function body(n) {{\n  {body}\n}})\n\nroute.get(\"/j\", () => f(1))\n");
+        let text = |body: &str| format!("import {{ flow, js, route }} from \"holon\"\n\nflow(\"j\", {{ deployment: {{ port: 8000 }} }})\n\nconst f = js(function body(n) {{\n  {body}\n}})\n\nroute.get(\"/j\", () => f(1))\n");
         let mut engine = Vec::new();
         for (body, line, _) in rows {
             let src = text(body);

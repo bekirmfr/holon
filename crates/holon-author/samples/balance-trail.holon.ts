@@ -20,7 +20,7 @@ import { flow, route } from "holon"
 import state from "state"
 import balances from "collection:balances"
 
-flow("balance-trail", { port: 8162 })
+flow("balance-trail", { deployment: { port: 8162 } })
 
 // Adds the amount to the account's balance, counts the move, and answers the new balance.
 route.post("/accounts/:id/move", (req) => {

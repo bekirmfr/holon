@@ -99,6 +99,8 @@ mod pgp;
 mod shapes;
 
 pub mod primitives;
+pub mod address;
+pub use address::{hosts_needs, is_private_host, is_private_ip};
 /// An approval's steps: who decides it, and in what order (docs/L4s/approval-steps-plan.md).
 pub mod approval;
 /// What a database leaf's SQL reads and writes (docs/L4s/databases-L4.md §4).
@@ -127,7 +129,7 @@ pub use hash::{
     Param, Port, Type, Unit, UnitBody, ENCODING_VERSION, MAX_TYPE_DEPTH,
 };
 pub use kind::{
-    capabilities, capabilities_of, effects_of, kind_of, unclassified, why_unclassified, Capabilities, Capability,
+    capabilities, capabilities_of, effects_of, hosts_of, kind_of, unclassified, why_unclassified, Capabilities, Capability,
     Effects, Kind,
 };
 pub use module::{

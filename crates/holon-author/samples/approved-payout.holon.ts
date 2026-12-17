@@ -82,7 +82,7 @@ import { action, approval, flow, route, status } from "holon"
 import bank from "database:bank"
 import httpbin from "host:httpbin.org"
 
-flow("approved-payout", { port: 8153, tags: ["payments"] })
+flow("approved-payout", { deployment: { port: 8153 }, tags: ["payments"] })
 
 // Starts the payout's run and answers at once, with the balance as it is now.
 route.post("/payout/:account", (req) => {

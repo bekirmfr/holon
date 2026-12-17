@@ -5,7 +5,7 @@
 
 import type { Edge } from "@xyflow/react";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
-import type { FlowDocument, LogEntry } from "./server";
+import type { DeploymentSettings, FlowDocument, LogEntry } from "./server";
 import type { FlowSettings } from "./DeploySettings";
 import { DEFAULT_SETTINGS } from "./DeploySettings";
 import { documentKey, structuralKey } from "./flowDoc";
@@ -32,6 +32,11 @@ export type FlowMeta = {
    *  save made since (useSavedFlows.ts); null for one not saved. */
   savedAt: number | null;
   settings: FlowSettings;
+  /** Its deployment's settings as the Settings pane changes them, not yet on the deployment: a
+   *  first deploy's, or a change the next deploy (or Apply) carries; null while untouched, the
+   *  text's for a first deploy and the deployment's own after (deploymentSettings.ts). Never
+   *  saved with the flow: they are the deployment's. */
+  ask: DeploymentSettings | null;
   /** What it was last saved or opened as (App's savedKeyOf); "" for one never saved. */
   savedKey: string;
   /** What opening it found wrong (units that could not be restored), said once when it is shown. */
@@ -109,31 +114,23 @@ export const savedKeyOf = (ns: PrimitiveNodeType[], es: Edge[], settings: FlowSe
 /** The text a save keeps with the flow: the pane's, when it was typed and stands for the canvas. */
 export const sourceToSave = (t: TextState, key: string): string | null => (t.typed && t.key === key && t.value !== null && t.value === t.synced ? t.value : null);
 
-/** The limits a flow's text says, in its `keep` line: the rest only the deploy settings do. */
-export const TEXT_LIMITS = ["keep_runs", "keep_run_days"];
-
-/** A document's deploy settings, with the defaults for what it doesn't say. */
+/** A document's settings, as its text says them, with the defaults for what it doesn't: the
+ *  flow's own (port, tags, taint, never_keep, its deployment block) and what a first deploy starts from (limits, what it
+ *  can run without, the pages it answers). What only a deployment says (agents, its log lines,
+ *  exceptions) isn't the flow's, and isn't read from it. */
 export function settingsOf(server: FlowDocument["server"]): FlowSettings {
+  const limits = server?.requirements?.limits;
+  const optional = server?.requirements?.optional;
+  const requirements = { ...(limits && Object.keys(limits).length > 0 ? { limits } : {}), ...(optional && optional.length > 0 ? { optional } : {}) };
   return {
     port: server?.port ?? DEFAULT_SETTINGS.port,
-    ...(server?.requirements ? { requirements: server.requirements } : {}),
+    ...(Object.keys(requirements).length > 0 ? { requirements } : {}),
     ...(server?.browsers ? { browsers: server.browsers } : {}),
     ...(server?.tags?.length ? { tags: server.tags } : {}),
     ...(server?.taint?.length ? { taint: server.taint } : {}),
     ...(server?.never_keep?.length ? { never_keep: server.never_keep } : {}),
+    ...(server?.deployment !== undefined ? { deployment: server.deployment } : {}),
   };
-}
-
-/** A flow's settings once a typed text, whose document's settings are `server`, is applied over
- *  `was`, the flow's before: everything the text says (port, browsers, tags, taint, never_keep, optional,
- *  keep), and what only the deploy settings say (the other limits, the exceptions) as it was. */
-export function settingsSaid(server: FlowDocument["server"], was: FlowSettings): FlowSettings {
-  const { requirements: said, ...rest } = settingsOf(server);
-  const { optional: _, limits: before, ...unsaid } = was.requirements ?? {};
-  const optional = said?.optional;
-  const limits = { ...Object.fromEntries(Object.entries(before ?? {}).filter(([name]) => !TEXT_LIMITS.includes(name))), ...said?.limits };
-  const requirements = { ...unsaid, ...(Object.keys(limits).length > 0 ? { limits } : {}), ...(optional && optional.length > 0 ? { optional } : {}) };
-  return { ...rest, ...(Object.keys(requirements).length > 0 ? { requirements } : {}) };
 }
 
 /** A fresh flow's meta, in edit mode. */
@@ -143,6 +140,7 @@ export function blankMeta(name: string | null): FlowMeta {
     saved: false,
     savedAt: null,
     settings: DEFAULT_SETTINGS,
+    ask: null,
     savedKey: "",
     notice: "",
     viewing: null,

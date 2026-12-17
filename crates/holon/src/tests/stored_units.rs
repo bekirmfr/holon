@@ -355,7 +355,7 @@ const DAMAGES: &[Damage] = &[
 #[test]
 fn a_deploy_over_a_damaged_unit_file_mends_it_or_says_it_cannot() {
     let dir = unique_temp_path("damaged-units");
-    let text = "import { flow, route } from \"holon\"\n\nflow(\"mended\", { port: 8197 })\n\nroute.get(\"/hit/:name\", (req) => [req.params.name, \"hit\"].map((w) => w.toUpperCase()).join(\" \"))\n";
+    let text = "import { flow, route } from \"holon\"\n\nflow(\"mended\", { deployment: { port: 8197 } })\n\nroute.get(\"/hit/:name\", (req) => [req.params.name, \"hit\"].map((w) => w.toUpperCase()).join(\" \"))\n";
     let runs = |state: &AppState| data_call(state, "mended", "GET", "/hit/ann", "");
     // Another unit, of another flow: what a file spoilt as `OTHER` opens to.
     let other = holon_author::agent::plan(&text.replace("hit", "missed")).unwrap().units.into_iter().last().unwrap();

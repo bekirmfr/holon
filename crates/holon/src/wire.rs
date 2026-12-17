@@ -318,15 +318,25 @@ pub(crate) struct DeployRequestBody {
     /// compiler laid out.
     #[serde(default)]
     pub(crate) layout: Option<holon_author::kept_layout::Layout>,
-    /// What it needs beyond its graph: limits, exceptions (permissions.rs).
+    /// What it needs beyond its graph: limits, exceptions (permissions.rs). The deployment's
+    /// values: sent, they replace what it has; absent, it keeps what it has (a first deploy:
+    /// none), so a deploy that doesn't say them (the terminal's, `holon deploy`'s, an agent's)
+    /// never takes back what someone set (docs/L4s/one-deploy-plan.md, D2).
     #[serde(default)]
-    pub(crate) requirements: Requirements,
+    pub(crate) requirements: Option<Requirements>,
+    /// The saved flows its version places as nodes; absent, as the deployment has them.
     #[serde(default)]
     pub(crate) uses: Option<Vec<HolonUse>>,
     /// The web pages it answers from other sites (CORS): `*` for any, else origins
-    /// (`https://example.com`); none by default, as a browser then refuses them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) browsers: Vec<String>,
+    /// (`https://example.com`); none by default, as a browser then refuses them. Absent, as the
+    /// deployment has them, as `requirements`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) browsers: Option<Vec<String>>,
+    /// The port its routes answer on, where said (a settings change's, `holon settings --port`):
+    /// the deployment's from then on. Unsaid, the deployment keeps its own; a first deploy, or the
+    /// first version with routes, takes its flow's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) port: Option<u16>,
     /// An agent's, when it needs a person's approval and is kept as a proposal: what it changes,
     /// in a line, and more to say (proposals.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -424,9 +434,19 @@ pub(crate) struct DeploymentRecord {
     /// (`https://example.com`); none by default, as a browser then refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) browsers: Vec<String>,
+    /// The port it answers on: the deployment's, never its unit's (a unit holds only its flow's
+    /// default, in its `deployment` block). Set at its first deploy with routes from that default,
+    /// kept by every version after, changed by its settings. None for one that never had a route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) port: Option<u16>,
     /// The saved flows its version places as nodes (`FlowRecord::uses`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) uses: Option<Vec<HolonUse>>,
+    /// What was asked for it beyond its graph, before what its unit adds (its modules' limits,
+    /// its unrecorded handlers, its tags): what a deploy that doesn't say them keeps. Absent in a
+    /// file from before: its latest version's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) asked: Option<Requirements>,
     /// A person turned off agents proposing its versions (proposals.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) agents_propose_off: bool,
@@ -453,6 +473,10 @@ pub(crate) struct RouteEntry {
     pub(crate) path: String,
     /// `strict`, `lazy` or `unrecorded`.
     pub(crate) log: String,
+}
+
+fn is_default<T: Default + PartialEq>(t: &T) -> bool {
+    *t == T::default()
 }
 
 #[derive(Serialize)]
@@ -493,6 +517,11 @@ pub(crate) struct DeploymentEntry {
     /// (`https://example.com`); none by default, as a browser then refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) browsers: Vec<String>,
+    /// What it may do beyond its code, as set on the deployment (limits, what agents may run and
+    /// read, what is optional; docs/L4s/one-deploy-plan.md): what a deploy that doesn't say them
+    /// keeps, and what its settings change replaces. Absent when none is set.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) requirements: Requirements,
     /// Why it can't run until deployed again, if so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) attention: Option<String>,
@@ -518,6 +547,15 @@ pub(crate) struct DeploymentEntry {
     /// The tags it is deployed with: a binding on one covers it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) tags: Vec<String>,
+    /// What the flow of the version it runs says of its deployments, when it writes a
+    /// `deployment` block (floors.rs): each value's default, floor and reason, by the host's limit
+    /// names and in its units, with the unit the text wrote. Shown beside the deployment's values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) flow_deployment: Option<holon_author::deployment::Deployment>,
+    /// Where it differs from what that flow says of it (floors.rs `differences`): each with the
+    /// line every path prints as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) differences: Vec<crate::floors::Difference>,
 }
 
 /// One clock tick's result, kept in a deployment's bounded history. `outputs` is every settled

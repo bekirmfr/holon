@@ -66,7 +66,11 @@ pub fn describe_item(item: &str) -> String {
             Some((name, steps)) => format!("wait for approval \"{name}\" by {}, and continue later", steps.said()),
             None => format!("wait for an approval \"{a}\""),
         }),
-        ("Limit", |a| format!("raise {}", a.replacen('=', " to ", 1))),
+        // A limit by its plain label, its value in the largest unit it is whole in.
+        ("Limit", |a| match a.split_once('=').map(|(l, n)| (l, n.parse::<u64>())) {
+            Some((limit, Ok(n))) => format!("raise {} to {}", crate::deployment::label(limit), limit_shown(limit, n)),
+            _ => format!("raise {}", a.replacen('=', " to ", 1)),
+        }),
         ("Browser", |a| if a == "*" { "answer web pages from any site".into() } else { format!("answer web pages from {a}") }),
         ("Tag", |a| format!("join the tag \"{a}\": whoever is bound on it acts on this flow")),
         ("Untaint", |a| format!("record the values of \"{a}\" again, which it keeps out of its records now")),
@@ -286,6 +290,90 @@ fn table_of(arg: &str, verb: &str) -> String {
     }
 }
 
+/// Which of a flow's actions agents may run (`set`), said against the actions the version it
+/// runs has (`actions`), the shorter way: "none of its actions", "all 3 of its actions", "all 123
+/// of its actions except refund, void", or the names. The one wording every place that says it
+/// goes by (holon settings, the terminal, the agents' tool, the browser, a deployment's timeline),
+/// so it reads the same at three actions and at 123.
+pub fn agents_may_run(set: &[String], actions: &[String]) -> String {
+    if set.is_empty() {
+        return "none of its actions".into();
+    }
+    let n = actions.len();
+    if n >= 2 && set.iter().all(|a| actions.contains(a)) {
+        let mut left: Vec<&str> = actions.iter().filter(|a| !set.contains(a)).map(String::as_str).collect();
+        left.sort_unstable();
+        if left.is_empty() {
+            return format!("all {n} of its actions");
+        }
+        if left.len() < set.len() {
+            return format!("all {n} of its actions except {}", left.join(", "));
+        }
+    }
+    let mut names: Vec<&str> = set.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names.join(", ")
+}
+
+/// What changes in which actions agents may run, from `was` to `now`: a line by the action's name
+/// when one changes, and one line from what it was to what it is (`agents_may_run`) when more do.
+pub fn agents_changed(was: &[String], now: &[String], actions: &[String]) -> Vec<String> {
+    let on: Vec<&String> = now.iter().filter(|a| !was.contains(a)).collect();
+    let off: Vec<&String> = was.iter().filter(|a| !now.contains(a)).collect();
+    match (on.as_slice(), off.as_slice()) {
+        ([], []) => vec![],
+        ([a], []) => vec![format!("agents may run {a}")],
+        ([], [a]) => vec![format!("agents may no longer run {a}")],
+        _ => vec![format!("agents may run: {} → {}", agents_may_run(was, actions), agents_may_run(now, actions))],
+    }
+}
+
+/// What a change asks for, one line per item, with its `AgentRuns` items said as one line when
+/// there are two or more (`agents_changed` above it names them): "let agents run the 121 actions
+/// above". Each is still an item a person approves on its own; only the line is one.
+pub fn asks_grouped(needs: &[String], one: impl Fn(&str) -> String) -> Vec<String> {
+    let runs = needs.iter().filter(|n| n.starts_with("AgentRuns(")).count();
+    let mut out = vec![];
+    let mut said_runs = false;
+    for n in needs {
+        if runs >= 2 && n.starts_with("AgentRuns(") {
+            if !said_runs {
+                out.push(format!("let agents run the {runs} actions above"));
+                said_runs = true;
+            }
+        } else {
+            out.push(one(n));
+        }
+    }
+    out
+}
+
+/// A limit's value as a person reads it, in the largest unit it is whole in: `45 s`, `5 MiB`, `500`.
+pub fn limit_shown(limit: &str, n: u64) -> String {
+    use crate::deployment::{fitting_unit, show};
+    show(limit, fitting_unit(limit, n), n)
+}
+
+/// A limit's change, as every place says it: its plain label (`deployment::LIMIT_LABELS`), and each
+/// value in the largest unit it is whole in, or this server's default where it sets none:
+/// `request timeout: 45 s → 1 min`.
+pub fn limit_changed(limit: &str, was: Option<u64>, now: Option<u64>) -> String {
+    use crate::deployment::label;
+    let value = |v: Option<u64>| v.map_or("this server's default".to_string(), |n| limit_shown(limit, n));
+    format!("{}: {} → {}", label(limit), value(was), value(now))
+}
+
+/// When a settings change holds, said once it is asked or made, as every place says it (the
+/// owner's three forms): `moved`, the port it moves to, if it does, at once; `others`, whether
+/// anything else changes with it, from its next run.
+pub fn settings_hold(moved: Option<u16>, others: bool) -> String {
+    match (moved, others) {
+        (None, _) => "They hold from its next run, on the version it runs.".into(),
+        (Some(p), false) => format!("It answers on port {p} now, on the version it runs."),
+        (Some(p), true) => format!("It answers on port {p} now; the rest hold from its next run, on the version it runs."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{describe_item, describe_item_sending};
@@ -315,7 +403,8 @@ mod tests {
         assert_eq!(describe_item(r#"HttpRequest("hooks.slack.com")"#), "call https://hooks.slack.com");
         assert_eq!(describe_item(r#"SecretRead("api_token")"#), r#"read the secret "api_token""#);
         assert_eq!(describe_item(r#"SecretAnswer("api_token")"#), r#"answer its callers with the secret "api_token", or with what is computed from it"#);
-        assert_eq!(describe_item("Limit(max_requests=80)"), "raise max_requests to 80");
+        assert_eq!(describe_item("Limit(max_requests=80)"), "raise calls out per run to 80");
+        assert_eq!(describe_item("Limit(request_timeout_ms=45000)"), "raise request timeout to 45 s");
         assert_eq!(describe_item("Limit(keep_runs=2000)"), "keep its newest 2000 runs in its log");
         assert_eq!(describe_item("Limit(keep_run_days=30)"), "keep its runs in its log for up to 30 days");
         assert_eq!(describe_item(r#"DbRead("shop/orders")"#), r#"read the table "orders" of the database "shop""#);

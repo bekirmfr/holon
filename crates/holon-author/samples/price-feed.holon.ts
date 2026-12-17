@@ -19,7 +19,7 @@ import ticks from "channel:ticks"
 import prices from "feed:prices"
 import { now } from "holon:clock"
 
-flow("price-feed", { port: 8187 })
+flow("price-feed", { deployment: { port: 8187 } })
 
 // The page: the last price of each symbol, and each new one as it comes.
 const page = js(function html(board) {

@@ -444,6 +444,9 @@ pub(super) fn draw(f: &mut Frame, app: &mut App, area: Rect) {
             let foot = if *refused { ("It can't be done now.", super::BAD) } else { ("Nothing has changed yet.", WARN) };
             reviewed(f, app, area, review, &format!("Dry run: going back to {}", point.name), go.unwrap_or(""), None, Some(foot));
         }
+        Modal::Settings { slug, review, .. } => {
+            reviewed(f, app, area, review, &format!("Change {slug}'s settings"), "approve and change them", None, Some(("Nothing has changed yet.", WARN)));
+        }
         Modal::Call(form) => {
             let rect = centred(area, 104, 24.max(form.answer.len() as u16 + 10).min(36));
             let body = frame(f, app, rect, &format!("Call {}", form.slug), &[("enter", "send", KeyCode::Enter, NONE), ("tab", "next field", KeyCode::Tab, NONE), ("esc", "close", KeyCode::Esc, NONE)]);

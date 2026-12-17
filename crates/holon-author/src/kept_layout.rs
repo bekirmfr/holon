@@ -144,7 +144,7 @@ mod tests {
         (plan.unit, plan.document)
     }
 
-    const TEXT: &str = "import { flow, route } from \"holon\"\nflow(\"lay\", { port: 8101 })\nroute.get(\"/a/:n\", (req) => `a ${req.params.n}`)\nroute.get(\"/b\", (req) => ({ b: req.query.b ?? \"\" }))\n";
+    const TEXT: &str = "import { flow, route } from \"holon\"\nflow(\"lay\", { deployment: { port: 8101 } })\nroute.get(\"/a/:n\", (req) => `a ${req.params.n}`)\nroute.get(\"/b\", (req) => ({ b: req.query.b ?? \"\" }))\n";
 
     /// A canvas as the compiler lays it out has no layout; one moved by hand has one, which put on
     /// the text compiled again places every node where it was drawn, and on other code places none.

@@ -26,7 +26,7 @@ import volumes from "collection:volumes"
 import trades from "feed:trades"
 import exchange from "host:api.exchange.coinbase.com"
 
-flow("trade-tape", { port: 8193 })
+flow("trade-tape", { deployment: { port: 8193 } })
 
 // Each trade, added to its product's volume with the trades skipped before it, fetched: a page of
 // the trades before its id (after=<trade_id>), the newest first.

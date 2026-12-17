@@ -58,7 +58,7 @@ describe("every kind of thing a flow may do", () => {
     expect(pillOf('MailSend("ops/*")').label).toBe("ops → any address");
     expect(pillOf('Approval("payout/person,person")').label).toBe("payout");
     expect(pillOf("Limit(keep_runs=1000)")).toEqual({ thing: "history", label: "keeps 1000 runs" });
-    expect(pillOf("Limit(max_requests=80)")).toEqual({ thing: "gauge", label: "max requests 80" });
+    expect(pillOf("Limit(max_requests=80)")).toEqual({ thing: "gauge", label: "calls out per run 80" });
   });
 
   it("is told from every other by its icons", () => {

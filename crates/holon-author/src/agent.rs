@@ -70,6 +70,11 @@ pub fn plan(source: &str) -> Result<Plan, String> {
     // A module (a js node) adds no capability; its budgets are limits the deploy asks for, and
     // the person approving sees them (the server merges them into the manifest the same way).
     may.extend(holon_core::module_limits_of(&root, &store).iter().map(|(name, n)| format!("Limit({name}={n})")));
+    // What its calls say they need: plain HTTP to a host written `http://`, private addresses for
+    // one written as an address (the server infers them alike, permissions.rs `with_inferred`).
+    let (plain, private) = holon_core::hosts_needs(&root, &store);
+    may.extend(plain.iter().map(|h| format!("PlainHttp({h:?})")));
+    may.extend(private.then(|| "PrivateAddresses".to_string()));
     may.sort();
     let sent = holon_core::sent_secrets(&root, &store);
     let mut steered: Vec<String> = Vec::new();
@@ -850,7 +855,7 @@ A FILE (NAME.holon.ts: its imports, then flow(…), then its handlers)
   import { now } from "holon:clock"             the time; import { random } from "holon:random"
                                                 (and random_bytes, the run's 32, for pgp_encrypt)
   import { charge } from "flow:billing"         another deployed flow's action, by its slug
-  flow("notes-api", { port: 8102 })             its name (what it deploys as) and its settings:
+  flow("notes-api", { deployment: { port: 8102 } })             its name (what it deploys as) and its settings:
                                                 port, keep: { runs, days }, browsers, limits,
                                                 taint: ["x-api-key"] (keys the log never holds),
                                                 never_keep: ["cvc"] (keys never kept, at any length,
@@ -987,7 +992,7 @@ An example, end to end:
   import { flow, route } from "holon"
   import likes from "collection:likes"
 
-  flow("likes", { port: 8104 })
+  flow("likes", { deployment: { port: 8104 } })
 
   route.post("/posts/:id/like", (req) => {
     const count = (likes[req.params.id] ?? 0) + 1
@@ -1154,7 +1159,7 @@ mod tests {
 
     #[test]
     fn a_plan_says_each_mistake_as_check_does() {
-        let e = plan("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n").unwrap_err();
+        let e = plan("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n").unwrap_err();
         assert!(e.starts_with("text:5:23: unknown name \"nope\""), "{e}");
         assert!(e.contains("^^^^"), "{e}");
         assert!(plan("import { route, status } from \"holon\"\n\nroute.get(\"/a\", () => status(204))\n").unwrap_err().contains("a flow says what it is first"));
@@ -1284,7 +1289,7 @@ mod tests {
     /// and a step that gave its value shows that alone.
     #[test]
     fn a_steps_failure_is_why_it_gave_nothing_not_a_value() {
-        let p = plan("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 18650 })\n\nroute.post(\"/p\", (req) => {\n  const doc = JSON.parse(req.body)\n  const n = doc.a\n  return { n }\n})\n").unwrap();
+        let p = plan("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 18650 } })\n\nroute.post(\"/p\", (req) => {\n  const doc = JSON.parse(req.body)\n  const n = doc.a\n  return { n }\n})\n").unwrap();
         let trace: Vec<String> = serde_json::from_value(p.document["trace"]["POST /p"].clone()).unwrap();
         let nodes = p.document["nodes"].as_array().unwrap();
         let named = |name: &str| nodes.iter().find(|n| n["data"]["name"] == name).unwrap()["id"].as_str().unwrap().to_string();

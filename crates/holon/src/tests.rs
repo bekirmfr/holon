@@ -36,6 +36,20 @@ mod meanwhile;
 mod slug_meanwhile;
 /// What a value computed from a secret only steers is kept; what uses it as a value isn't (S2 2i).
 mod steering;
+/// A flow's floors hold on every path (docs/L4s/one-deploy-plan.md).
+mod floors;
+/// Where a deployment differs from its flow, every path says it as the server wrote it (floors.rs).
+mod differences;
+/// A deployment keeps its settings when a deploy doesn't say them (docs/L4s/one-deploy-plan.md).
+mod kept_settings;
+/// A deployment's port is its own: kept by every version, one deployment's (deploy.rs `port_holder`).
+mod ports;
+/// Agents may run all of a flow's actions, or all but some, said alike everywhere (settingscmd.rs `AgentsAll`).
+mod agents_all;
+/// When a settings change holds, said alike on every place (holon-author `settings_hold`).
+mod settings_hold;
+/// What a flow needs for the hosts it calls (plain HTTP, private addresses), from its code (docs/L4s/one-deploy-plan.md).
+mod inferred_needs;
 mod scopes;
 mod never_keep;
 mod tried_again;
@@ -67,6 +81,13 @@ use source::{in_test_modules, inert, test_files, test_modules};
 /// too (R127).
 mod places;
 use places::{names_no_place, temp_folder};
+
+/// A hand-made server unit's port: its flow's default, in its `deployment` block, as a flow
+/// line's `deployment: { port }` writes it (a unit holds no port of its own).
+fn port_default(port: &str) -> Param {
+    Param::frozen("deployment", format!("{{\"port\":{{\"default\":{port}}}}}"))
+}
+
 /// What `holon check` says the host refuses of a secret, the host refuses, and only that (R165).
 mod refused_secrets;
 /// What a statement reached or not does, case by case, against JavaScript: the debts of reached.
@@ -116,6 +137,7 @@ fn test_state_in(store: SharedStore, at: Place) -> AppState {
         flows_path: Place::Nowhere,
         port: TEST_PORT,
         listeners: None,
+        bound: Mutex::new(BTreeMap::new()),
         data_limits: dataplane::DataLimits::default(),
         policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
         policy_path: Place::Nowhere,
@@ -666,15 +688,25 @@ fn deploy_needs_each_requested_host_acknowledged_by_name() {
 /// host is this machine (127.0.0.1), which no deployment may reach without an explicit grant, so
 /// the request is refused at perform time. The refusal is the node's response, so the request
 /// fails (S2 3a) and the action with it, and the flow log records the round: the request, the
-/// response, and its node.
+/// response, and its node. Written as an address, the host makes the flow need private addresses,
+/// which a host that never grants them refuses at deploy; granted, then taken back as it keeps
+/// running, the call is held to the grant in force.
 #[test]
 fn a_deployed_request_is_performed_between_rounds_and_logged() {
     let state = test_state();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let unit = stage_text(&state, &caller_text(&host));
-    let ack = serde_json::json!({ "acknowledge": ["Action(\"call\")", format!("HttpRequest({host:?})")] });
+    let ack = serde_json::json!({ "acknowledge": ["Action(\"call\")", format!("HttpRequest({host:?})"), "PrivateAddresses"] });
+    let refused = deploy_json(&state, "caller", unit, ack.clone());
+    assert_eq!(refused.status_code, 400, "a host that never grants private addresses");
+    assert!(body_json(refused)["error"].as_str().unwrap().contains("this host can't grant that"));
+    *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]
+allow_private_addresses = true
+").unwrap());
     assert_eq!(deploy_json(&state, "caller", unit, ack).status_code, 200);
+    let taken = change_grant(&state, "caller", serde_json::json!({ "revoke": ["PrivateAddresses"], "keep_running": true }));
+    assert_eq!(taken.status_code, 200);
     let answered = body_json(run_action_named(&state, "caller", "call", serde_json::json!("/status")));
     // A request refused fails as a fetch that got no answer does (S2 3a): uncaught, the run fails.
     assert_eq!(answered["error"], "TypeError: fetch failed (blocked_address)", "this machine is a private address: {answered}");
@@ -769,7 +801,7 @@ fn deploy_asks_for_what_policy_doesnt_grant_and_only_once() {
 #[test]
 fn a_flows_keep_line_is_the_retention_its_deploy_asks_for() {
     let state = test_state();
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 3 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 3 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().expect("its keep line");
     assert_eq!(requirements, serde_json::json!({ "limits": { "keep_runs": 3 } }));
     for u in &plan.units {
@@ -985,7 +1017,7 @@ fn a_store_sweep_clears_the_states_no_kept_run_names_and_nothing_else() {
     let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
     let values = disk.values_dir();
     let state = test_state_with(SharedStore::on_disk(Box::new(disk), values.clone()));
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"kept\", { keep: { runs: 3 } })\n\nexport const bump = action(() => {\n  const n = (state.n ?? 0) + 1\n  state.n = n\n  notes[`k${n}`] = n\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"kept\", { deployment: { keep: { runs: 3 } } })\n\nexport const bump = action(() => {\n  const n = (state.n ?? 0) + 1\n  state.n = n\n  notes[`k${n}`] = n\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1062,7 +1094,7 @@ fn the_server_sweeps_its_store_on_its_own_and_not_again_for_nothing() {
     let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
     let values = disk.values_dir();
     let state = test_state_with(SharedStore::on_disk(Box::new(disk), values.clone()));
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 2 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 2 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1177,7 +1209,7 @@ fn each_flow_says_what_it_holds_in_memory_and_on_disk() {
     let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
     let values = disk.values_dir();
     let state = test_state_with(SharedStore::on_disk(Box::new(disk), values));
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 3 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 3 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1291,8 +1323,8 @@ fn a_full_disk_pauses_what_records_runs_until_there_is_room() {
     std::fs::create_dir_all(&disk).unwrap();
     state.deployments_path = std::path::Path::new(&disk).join("deployments.json").display().to_string().into();
     let set = |body: &str| route(&state, &req("POST", "/admin/storage", body.as_bytes().to_vec()));
-    let recorded = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { port: 8301 })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n", &[]);
-    let quiet = deploy_text_to(&state, "import { flow, route } from \"holon\"\n\nflow(\"health\", { port: 8302 })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n", &[]);
+    let recorded = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { port: 8301 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n", &[]);
+    let quiet = deploy_text_to(&state, "import { flow, route } from \"holon\"\n\nflow(\"health\", { deployment: { port: 8302 } })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n", &[]);
     let status = |slug: &str| state.deployments.lock().unwrap()[slug].life.status;
     // Floors of free space no disk has: its disk is full.
     assert_eq!(set(r#"{"warn_at":"1000T","full_at":"999T","when_full":"pause"}"#).status_code, 200);
@@ -1369,7 +1401,7 @@ fn a_full_disk_rolling_sweeps_what_only_the_cut_runs_named() {
     state.deployments_path = std::path::Path::new(&data).join("deployments.json").display().to_string().into();
     let path = std::path::PathBuf::from(unique_temp_path("roll-sweep-policy")).with_extension("toml");
     state.policy_path = path.display().to_string().into();
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 200 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 200 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1407,8 +1439,8 @@ fn a_full_disk_rolls_the_log_biggest_with_its_sealed_runs() {
     let disk = unique_temp_path("roll-sealed-disk");
     std::fs::create_dir_all(&disk).unwrap();
     state.deployments_path = std::path::Path::new(&disk).join("deployments.json").display().to_string().into();
-    let many = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"many\", { port: 8304 })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n", &[]);
-    let wide = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"wide\", { port: 8305 })\n\nexport const keep = action((input) => {\n  state.s = input\n})\n", &[]);
+    let many = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"many\", { deployment: { port: 8304 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n", &[]);
+    let wide = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"wide\", { deployment: { port: 8305 } })\n\nexport const keep = action((input) => {\n  state.s = input\n})\n", &[]);
     // Two lines in each file as written, the rest sealed.
     for slug in [&many, &wide] {
         state.deployments.lock().unwrap()[slug].log.with(|l| l.set_hot(2));
@@ -1456,7 +1488,7 @@ fn a_full_disk_rolls_the_log_keeping_the_most() {
     std::fs::create_dir_all(&disk).unwrap();
     state.deployments_path = std::path::Path::new(&disk).join("deployments.json").display().to_string().into();
     let set = |body: &str| route(&state, &req("POST", "/admin/storage", body.as_bytes().to_vec()));
-    let slug = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { port: 8303 })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n", &[]);
+    let slug = deploy_text_to(&state, "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { port: 8303 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n", &[]);
     for _ in 0..120 {
         assert_eq!(route(&state, &req("POST", &format!("/trigger/{slug}/bump"), b"{}".to_vec())).status_code, 200);
     }
@@ -1505,7 +1537,7 @@ fn the_runs_a_log_lets_go_of_are_backed_up_as_exports_verify_checks() {
     let set = |body: serde_json::Value| route(&state, &req("POST", "/admin/storage", serde_json::to_vec(&body).unwrap()));
     assert_eq!(set(serde_json::json!({ "backup": backup.display().to_string() })).status_code, 200);
     assert_eq!(set(serde_json::json!({ "backup": "s3://bucket" })).status_code, 400);
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 5 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 5 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1631,7 +1663,7 @@ fn a_removed_deployments_life_ends_whole_and_its_slug_used_again_starts_apart() 
     let backup = std::path::PathBuf::from(unique_temp_path("again-backup"));
     let set = serde_json::to_vec(&serde_json::json!({ "backup": backup.display().to_string() })).unwrap();
     assert_eq!(route(&state, &req("POST", "/admin/storage", set)).status_code, 200);
-    let text = "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"again\", { keep: { runs: 5, days: 1 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n";
+    let text = "import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"again\", { deployment: { keep: { runs: 5, days: 1 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n";
     let open = |p: &std::path::Path| verify::read_export(p, || Ok(std::sync::Arc::clone(crate::at_rest::keys()))).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let seqs_of = |export: &verify::Export| -> Vec<u64> { export.lines.iter().map(|l| serde_json::from_str::<recorder::LogEntry>(l).unwrap().seq).collect() };
     let exports = || -> BTreeMap<String, Vec<u8>> {
@@ -1728,7 +1760,7 @@ fn the_values_a_sweep_keeps_are_packed_and_read_back() {
     let disk = FileStore::new(&dir, crate::at_rest::store()).unwrap();
     let values = disk.values_dir();
     let state = test_state_with(SharedStore::on_disk(Box::new(disk), values.clone()));
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"kept\", { keep: { runs: 3 } })\n\nexport const bump = action(() => {\n  const n = (state.n ?? 0) + 1\n  state.n = n\n  notes[`k${n}`] = n\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"kept\", { deployment: { keep: { runs: 3 } } })\n\nexport const bump = action(() => {\n  const n = (state.n ?? 0) + 1\n  state.n = n\n  notes[`k${n}`] = n\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1785,7 +1817,7 @@ fn the_states_sealed_runs_left_are_kept_by_a_sweep() {
     let data = unique_temp_path("sealed-data");
     std::fs::create_dir_all(&data).unwrap();
     state.deployments_path = std::path::Path::new(&data).join("deployments.json").display().to_string().into();
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"kept\", { keep: { runs: 60 } })\n\nexport const bump = action(() => {\n  const n = (state.n ?? 0) + 1\n  state.n = n\n  notes[`k${n}`] = n\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"kept\", { deployment: { keep: { runs: 60 } } })\n\nexport const bump = action(() => {\n  const n = (state.n ?? 0) + 1\n  state.n = n\n  notes[`k${n}`] = n\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -1849,7 +1881,7 @@ fn a_sweep_that_cant_read_what_names_its_values_removes_none() {
         let data = PathBuf::from(unique_temp_path("unread-data"));
         std::fs::create_dir_all(&data).unwrap();
         state.deployments_path = data.join("deployments.json").display().to_string().into();
-        let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 60 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+        let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 60 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
         let requirements = plan.requirements.clone().unwrap();
         for u in &plan.units {
             assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -2086,7 +2118,7 @@ fn a_sweep_round_that_removed_nothing_is_warned_of_until_one_can_read() {
     std::fs::create_dir_all(&data).unwrap();
     state.deployments_path = data.join("deployments.json").display().to_string().into();
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[storage]\nsweep_every = \"1m\"").unwrap());
-    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { keep: { runs: 3 } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
+    let plan = holon_author::agent::plan("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"kept\", { deployment: { keep: { runs: 3 } } })\n\nexport const bump = action(() => {\n  state.n = (state.n ?? 0) + 1\n})\n").unwrap_or_else(|e| panic!("{e}"));
     let requirements = plan.requirements.clone().unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -2512,13 +2544,13 @@ fn settings_lower_in_place_and_a_raise_takes_a_new_version() {
     assert_eq!(grant()["lowered"], serde_json::json!({ "keep_runs": 2, "run_budget_ms": 1000 }));
     assert_eq!(kept(), 2);
     let changes: Vec<String> = grant()["changes"].as_array().unwrap().iter().map(|c| c["change"].as_str().unwrap().to_string()).collect();
-    assert_eq!(changes, ["lowered keep_runs to 2", "lowered run_budget_ms to 1000"]);
+    assert_eq!(changes, ["lowered newest runs kept to 2", "lowered run budget to 1 s"]);
 
     // Raised: refused whole, the agents' setting with it.
     let raised = settings(serde_json::json!({ "lower": { "keep_runs": 4 }, "agents_propose": true }));
     assert_eq!(raised.status_code, 400);
     let said = body_json(raised)["error"].as_str().unwrap_or_default().to_string();
-    assert!(said.contains("keep_runs is 2") && said.contains("a new version, which a person approves"), "{said}");
+    assert!(said.contains("newest runs kept is 2 for this deployment") && said.contains("a change of its settings (holon settings), which a person approves"), "{said}");
     assert_eq!(grant()["lowered"]["keep_runs"], 2);
     assert!(state.deployments.lock().unwrap()["w"].agents_propose_off, "nothing in the change applied");
 
@@ -2668,7 +2700,7 @@ fn a_run_of_every_kind_finds_the_handler_it_ran_by_its_kind_and_label() {
         let unit = stage_text(&state, sample.text);
         let resolver = closure(&state.store, unit).unwrap();
         let Ok(server) = read_server(resolver.resolve(&unit).unwrap(), &resolver) else { continue };
-        let Server { port: _, taint: _, never_keep: _, tags: _, routes, clocks, files, mails, feeds, queues, websockets, actions } = &server;
+        let Server { port: _, taint: _, never_keep: _, tags: _, deployment: _, routes, clocks, files, mails, feeds, queues, websockets, actions } = &server;
         let label = |l: &String| l.clone();
         let handlers: Vec<(&str, String, Hash, bool)> = [
             routes.iter().map(|r| ("request", format!("{} {}", r.method, r.path), r.endpoint, true)).collect::<Vec<_>>(),
@@ -2932,8 +2964,9 @@ fn a_revocation_can_keep_the_deployment_running_with_the_revoked_calls_failing()
     assert_eq!(view["status"], "paused");
 }
 
-/// Lowering a limit applies to the next run, and needs nobody's approval; raising one takes a
-/// deploy. Lowering a limit the flow asked for below what it asked takes that item back.
+/// Lowering a limit applies to the next run, and needs nobody's approval; raising one is a change
+/// of its settings. Lowering never pauses (docs/L4s/one-deploy-plan.md §3.2): below what it asked
+/// for, that item stays granted, a granted limit covering any lower value of it, and it runs on.
 #[test]
 fn a_limit_can_be_lowered_without_a_redeploy_but_not_raised() {
     let state = test_state();
@@ -2954,20 +2987,31 @@ fn a_limit_can_be_lowered_without_a_redeploy_but_not_raised() {
     assert_eq!(change_grant(&state, "w", serde_json::json!({ "lower": { "max_requests": 6 } })).status_code, 400, "raising");
     assert_eq!(change_grant(&state, "w", serde_json::json!({ "lower": { "max_request": 1 } })).status_code, 400, "unknown");
 
-    // Below what it asked for: that item is no longer granted, so it pauses.
+    // Below what it asked for: it keeps running, held to the lower one, what it asked for granted.
     let view = body_json(change_grant(&state, "w", serde_json::json!({ "lower": { "request_timeout_ms": 20000 } })));
-    assert_eq!(view["status"], "paused");
+    assert_eq!((view["status"].as_str(), view["attention"].as_str()), (Some("running"), None), "{view}");
+    assert!(view["grant"]["items"].as_array().unwrap().contains(&serde_json::json!("Limit(request_timeout_ms=60000)")), "{view}");
+    assert!(view["grant"]["revoked"].as_array().is_none_or(|r| r.is_empty()), "{view}");
     assert_eq!(limits(&state).request_timeout, Duration::from_secs(20));
-    let view = body_json(change_grant(&state, "w", serde_json::json!({ "grant": ["Limit(request_timeout_ms=60000)"] })));
-    assert_eq!(view["status"], "running");
-    assert_eq!(limits(&state).request_timeout, Duration::from_secs(60));
-    assert_eq!(limits(&state).max_requests, 5, "the other lowered limit stays");
 
-    // A redeploy doesn't undo what the host lowered.
+    // A redeploy doesn't undo what was lowered: what it asks for was granted already.
     let redeployed = deploy_json(&state, "w", writer, serde_json::json!({ "acknowledge": ack, "requirements": requirements }));
     assert_eq!(redeployed.status_code, 200);
     assert_eq!(limits(&state).max_requests, 5, "still lowered after a redeploy");
-    assert_eq!(limits(&state).request_timeout, Duration::from_secs(60), "what the deploy asked anew is granted");
+    assert_eq!(limits(&state).request_timeout, Duration::from_secs(20), "still lowered after a redeploy");
+
+    // A lower value of a granted limit asks no one: a settings change to it needs no approval,
+    // and holds it there, the lowering no longer needed.
+    let preview = body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": "w", "unit": to_hex(&writer), "requirements": { "limits": { "request_timeout_ms": 40000 } } })).unwrap())));
+    assert_eq!(preview["needs_approval"].as_array().unwrap().iter().filter(|i| i.as_str().unwrap().starts_with("Limit(")).count(), 0, "{preview}");
+
+    // Nor does one that acknowledges what it didn't need approving: only what the preview says
+    // needs approval approves anything, whichever path sent the list (docs/L4s/one-deploy-plan.md D4).
+    let mut more = ack.as_array().unwrap().clone();
+    more.push(serde_json::json!("Limit(max_requests=100)"));
+    let redeployed = deploy_json(&state, "w", writer, serde_json::json!({ "acknowledge": more, "requirements": requirements }));
+    assert_eq!(redeployed.status_code, 200);
+    assert_eq!(limits(&state).max_requests, 5, "still lowered after a deploy that acknowledges it unasked");
 }
 
 /// The policy file read again holds every deployment to it at once: a ceiling lowered below what a
@@ -3105,7 +3149,7 @@ fn a_run_id_is_recomputable_from_its_log_entry() {
 #[test]
 fn a_runs_id_hashes_what_its_record_keeps() {
     let state = claims_state("");
-    let text = "import { flow, route } from \"holon\"\nimport k from \"secret:k\"\n\nflow(\"ids\", { port: 18631, taint: [\"card\"], never_keep: [\"cvc\"] })\n\nroute.post(\"/p\", () => \"ok\")\n\nroute.get(\"/has\", () => ({ set: k.length > 0 }))\n";
+    let text = "import { flow, route } from \"holon\"\nimport k from \"secret:k\"\n\nflow(\"ids\", { deployment: { port: 18631 }, taint: [\"card\"], never_keep: [\"cvc\"] })\n\nroute.post(\"/p\", () => \"ok\")\n\nroute.get(\"/has\", () => ({ set: k.length > 0 }))\n";
     let slug = deploy_text_to(&state, text, &[]);
     let secret = "sk_live_alpha-0123456789";
     let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
@@ -3252,7 +3296,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     let people = serde_json::json!({ "name": "people", "path": dir.join("people.db").display().to_string(), "schema": "create table people (email text not null)" });
     assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&people).unwrap())).status_code, 200);
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport host from \"host:{host}\"\nimport people from \"database:people\"\n\nflow(\"ids-late\", {{ port: 18632, taint: [\"email\"] }})\n\nroute.post(\"/add\", (req) => {{\n  people.exec(\"insert into people (email) values ($1)\", req.body)\n  return \"ok\"\n}})\n\nroute.get(\"/call\", async (req) => {{\n  const got = await host.post(\"/ascii\", {{ body: JSON.stringify({{ email: req.query.q }}) }})\n  return {{ status: got.status }}\n}})\n\nroute.get(\"/row\", (req) => {{\n  const row = people.one(\"select email from people where email = $1\", req.query.q)\n  return {{ found: row.email === req.query.q }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport host from \"host:{host}\"\nimport people from \"database:people\"\n\nflow(\"ids-late\", {{ deployment: {{ port: 18632 }}, taint: [\"email\"] }})\n\nroute.post(\"/add\", (req) => {{\n  people.exec(\"insert into people (email) values ($1)\", req.body)\n  return \"ok\"\n}})\n\nroute.get(\"/call\", async (req) => {{\n  const got = await host.post(\"/ascii\", {{ body: JSON.stringify({{ email: req.query.q }}) }})\n  return {{ status: got.status }}\n}})\n\nroute.get(\"/row\", (req) => {{\n  const row = people.one(\"select email from people where email = $1\", req.query.q)\n  return {{ found: row.email === req.query.q }}\n}})\n"
     );
     let late = deploy_text(&state, &text, &host);
     let email = "bob@example.com";
@@ -3288,7 +3332,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     // the run id: the start writes no mark a run makes as it goes.)
     let far = echoing_server(false);
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\n\nflow(\"ids-echo\", {{ port: {} }})\n\nroute.post(\"/echo\", async (req) => {{\n  const got = await far.post(\"/e\", {{ body: k }})\n  return {{ same: got.body.slice(0, 12) === req.body }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\n\nflow(\"ids-echo\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/echo\", async (req) => {{\n  const got = await far.post(\"/e\", {{ body: k }})\n  return {{ same: got.body.slice(0, 12) === req.body }}\n}})\n",
         free_port()
     );
     let echo = deploy_text(&state, &text, &far);
@@ -3450,7 +3494,7 @@ fn what_a_run_throws_computed_from_a_secret_never_reaches_the_log() {
 #[test]
 fn the_runs_of_an_action_that_answers_before_its_wait_are_shown_on_its_text() {
     let state = test_state();
-    let text = "import { action, event, flow, route } from \"holon\"\n\nflow(\"early\", { port: 18431 })\n\nroute.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const job = action(async (order) => {\n  if (order.skip ?? false) return \"skipped\"\n  if (order.amount > 100) return { held: order.id }\n  const go = await event(\"go\", { expires: \"1d\" })\n  return go.method\n})\n";
+    let text = "import { action, event, flow, route } from \"holon\"\n\nflow(\"early\", { deployment: { port: 18431 } })\n\nroute.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const job = action(async (order) => {\n  if (order.skip ?? false) return \"skipped\"\n  if (order.amount > 100) return { held: order.id }\n  const go = await event(\"go\", { expires: \"1d\" })\n  return go.method\n})\n";
     let flow_hash = stage_text(&state, text);
     let preview = body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": "early", "unit": to_hex(&flow_hash) })).unwrap())));
     assert_eq!(deploy_json(&state, "early", flow_hash, serde_json::json!({ "acknowledge": preview["needs_approval"] })).status_code, 200);
@@ -3500,7 +3544,7 @@ fn the_runs_of_an_action_that_answers_before_its_wait_are_shown_on_its_text() {
 #[test]
 fn a_run_that_answers_before_its_wait_leaves_nothing_waiting() {
     let state = test_state();
-    let ends = "import { action, event, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"ends\", { port: 18432 })\n\nroute.post(\"/bare\", (req) => {\n  const started = bare(req.json ?? {})\n  return started.answer ?? \"nothing\"\n})\n\nroute.post(\"/unsure\", (req) => {\n  const started = unsure(req.json ?? {})\n  return started.answer ?? \"nothing\"\n})\n\nroute.get(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const bare = action(async (order) => {\n  if (order.skip ?? false) return\n  const go = await event(\"go\", { expires: \"1d\" })\n  state.bare = go.method\n  return \"went on\"\n})\n\nexport const unsure = action(async (order) => {\n  if (order.amount > 100) return \"big\"\n  const go = await event(\"go\", { expires: \"1d\" })\n  state.unsure = go.method\n  return \"went on\"\n})\n";
+    let ends = "import { action, event, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"ends\", { deployment: { port: 18432 } })\n\nroute.post(\"/bare\", (req) => {\n  const started = bare(req.json ?? {})\n  return started.answer ?? \"nothing\"\n})\n\nroute.post(\"/unsure\", (req) => {\n  const started = unsure(req.json ?? {})\n  return started.answer ?? \"nothing\"\n})\n\nroute.get(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const bare = action(async (order) => {\n  if (order.skip ?? false) return\n  const go = await event(\"go\", { expires: \"1d\" })\n  state.bare = go.method\n  return \"went on\"\n})\n\nexport const unsure = action(async (order) => {\n  if (order.amount > 100) return \"big\"\n  const go = await event(\"go\", { expires: \"1d\" })\n  state.unsure = go.method\n  return \"went on\"\n})\n";
     let deploy = |slug: &str, text: &str| {
         let flow_hash = stage_text(&state, text);
         let preview = body_json(route(&state, &req("POST", "/deploy/preview", serde_json::to_vec(&serde_json::json!({ "slug": slug, "unit": to_hex(&flow_hash) })).unwrap())));
@@ -3582,7 +3626,7 @@ fn a_durable_run_waits_resumes_by_token_and_expires() {
             &state,
             &Unit {
                 body: UnitBody::Composite { children: vec![orders, paid_route], edges: vec![] },
-                params: vec![frozen("declare", "server"), frozen("port", "18090")],
+                params: vec![frozen("declare", "server"), port_default("18090")],
                 inputs: vec![],
                 outputs: vec![],
             },
@@ -3908,7 +3952,7 @@ export const pass = action((order) => pay(order))
 import {{ pay }} from "flow:payouts"
 import {{ pass }} from "flow:middle"
 
-flow("relay", {{ port: {} }})
+flow("relay", {{ deployment: {{ port: {} }} }})
 
 route.post("/pay", (req) => pay({{ path: req.path }}))
 
@@ -4421,7 +4465,7 @@ fn a_waiting_runs_record_is_sealed_on_disk() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![orders, paid_route], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18094")],
+            params: vec![frozen("declare", "server"), port_default("18094")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -4491,7 +4535,7 @@ fn a_waiting_run_is_sealed_on_disk_with_secrets_in_memory_too() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![orders], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18095")],
+            params: vec![frozen("declare", "server"), port_default("18095")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -4546,7 +4590,7 @@ fn a_token_resumes_its_run_once_however_many_requests_carry_it() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![orders, paid_route], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18093")],
+            params: vec![frozen("declare", "server"), port_default("18093")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -4603,7 +4647,7 @@ fn waiting_is_held_to_the_granted_limits() {
             &state,
             &Unit {
                 body: UnitBody::Composite { children: vec![orders], edges: vec![] },
-                params: vec![frozen("declare", "server"), frozen("port", "18091")],
+                params: vec![frozen("declare", "server"), port_default("18091")],
                 inputs: vec![],
                 outputs: vec![],
             },
@@ -4672,6 +4716,7 @@ fn deployments_persist_across_a_simulated_restart() {
             flows_path: Place::Nowhere,
             port: TEST_PORT,
             listeners: None,
+            bound: Mutex::new(BTreeMap::new()),
             data_limits: dataplane::DataLimits::default(),
             policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
             policy_path: Place::Nowhere,
@@ -4707,6 +4752,7 @@ fn deployments_persist_across_a_simulated_restart() {
         flows_path: Place::Nowhere,
         port: TEST_PORT,
         listeners: None,
+        bound: Mutex::new(BTreeMap::new()),
         data_limits: dataplane::DataLimits::default(),
         policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
         policy_path: Place::Nowhere,
@@ -5343,7 +5389,7 @@ fn todo_server(state: &AppState, port: &str) -> Hash {
         state,
         &Unit {
             body: UnitBody::Composite { children: vec![list, create, one, delete], edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", port)],
+            params: vec![Param::frozen("declare", "server"), port_default(port)],
             inputs: vec![],
             outputs: vec![],
         },
@@ -5406,7 +5452,7 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![put, get, list, gone], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18093")],
+            params: vec![frozen("declare", "server"), port_default("18093")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -5578,7 +5624,7 @@ fn no_data_plane_worker_waits_on_the_deployments_table() {
     let mut state = test_state();
     state.listeners = Some(Mutex::new(BTreeMap::new()));
     let port = free_port();
-    let text = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"held\", {{ port: {port} }})\n\nroute.get(\"/ok\", () => \"ok\")\n");
+    let text = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"held\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/ok\", () => \"ok\")\n");
     deploy_plain_text(&state, &text);
     sync_listeners(&state);
     assert!(raw_http(port, b"GET /ok HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 200"));
@@ -5615,7 +5661,7 @@ fn a_restart_backs_up_the_runs_it_finds_past_their_age_before_it_lets_them_go() 
     // Runs kept a day, by the host's default.
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nkeep_run_days = 1\n").unwrap());
     let port = free_port();
-    deploy_plain_text(&state, &format!("import {{ flow, route }} from \"holon\"\n\nflow(\"aged\", {{ port: {port} }})\n\nroute.get(\"/x\", () => \"x\")\n"));
+    deploy_plain_text(&state, &format!("import {{ flow, route }} from \"holon\"\n\nflow(\"aged\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/x\", () => \"x\")\n"));
     // Its runs, three of them days past what it keeps, written as it ran them, before a restart.
     state.deployments.lock().unwrap().clear();
     let day = 24 * 3600 * 1000;
@@ -5803,7 +5849,7 @@ fn no_deployments_callers_hold_more_of_the_data_plane_than_its_share() {
     state.data_limits.max_runs = 3;
     let (held_port, beside_port) = (free_port(), free_port());
     let held = format!(
-        "import {{ flow, route }} from \"holon\"\nimport api from \"host:{host}\"\n\nflow(\"held\", {{ port: {held_port}, limits: {{ max_concurrent_runs: 2 }} }})\n\nroute.get(\"/slow\", async () => (await api.get(\"/slow\")).body)\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.websocket(\"/ws\", {{ message: (m) => `echo ${{m.text}}` }})\n"
+        "import {{ flow, route }} from \"holon\"\nimport api from \"host:{host}\"\n\nflow(\"held\", {{ deployment: {{ port: {held_port}, limits: {{ max_concurrent_runs: 2 }} }} }})\n\nroute.get(\"/slow\", async () => (await api.get(\"/slow\")).body)\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.websocket(\"/ws\", {{ message: (m) => `echo ${{m.text}}` }})\n"
     );
     deploy(&state, &held, &[&host]);
     let beside = held.replace("flow(\"held\"", "flow(\"beside\"").replace(&format!("port: {held_port}, limits: {{ max_concurrent_runs: 2 }}"), &format!("port: {beside_port}"));
@@ -5878,7 +5924,7 @@ fn no_deployments_callers_hold_more_of_the_data_plane_than_its_share() {
     assert_eq!(route(&state, &req("POST", "/admin/folders", serde_json::to_vec(&files).unwrap())).status_code, 200);
     let port = free_port();
     let text = format!(
-        "import {{ flow, respond, route }} from \"holon\"\nimport files from \"folder:files\"\nimport big from \"host:{big_host}\"\n\nflow(\"big\", {{ port: {port}, limits: {{ max_concurrent_runs: 1 }} }})\n\nroute.get(\"/whole\", async () => (await big.get(\"/big\")).body, {{ log: \"unrecorded\" }})\n\nroute.get(\"/file\", () => files.serve(\"big.txt\"))\n\nroute.get(\"/stream\", async () => {{\n  const sent = await big.get(\"/big\", {{ stream: true }})\n  return respond(sent.body, {{ stream: true }})\n}}, {{ log: \"unrecorded\" }})\n\nroute.get(\"/hi\", () => \"hi\")\n"
+        "import {{ flow, respond, route }} from \"holon\"\nimport files from \"folder:files\"\nimport big from \"host:{big_host}\"\n\nflow(\"big\", {{ deployment: {{ port: {port}, limits: {{ max_concurrent_runs: 1 }} }} }})\n\nroute.get(\"/whole\", async () => (await big.get(\"/big\")).body, {{ log: \"unrecorded\" }})\n\nroute.get(\"/file\", () => files.serve(\"big.txt\"))\n\nroute.get(\"/stream\", async () => {{\n  const sent = await big.get(\"/big\", {{ stream: true }})\n  return respond(sent.body, {{ stream: true }})\n}}, {{ log: \"unrecorded\" }})\n\nroute.get(\"/hi\", () => \"hi\")\n"
     );
     deploy(&state, &text, &[&big_host]);
     sync_listeners(&state);
@@ -5957,7 +6003,7 @@ fn no_server_holds_more_connections_open_than_its_total() {
     state.data_limits.header_timeout = Duration::from_secs(600);
     let (one, other) = (free_port(), free_port());
     for (name, port) in [("one", one), ("other", other)] {
-        let text = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{name}\", {{ port: {port} }})\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.websocket(\"/ws\", {{ message: (m) => `echo ${{m.text}}` }})\n");
+        let text = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.websocket(\"/ws\", {{ message: (m) => `echo ${{m.text}}` }})\n");
         let plan = holon_author::agent::plan(&text).unwrap_or_else(|e| panic!("{e}"));
         for u in &plan.units {
             assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -6034,7 +6080,7 @@ fn a_websocket_runs_its_blocks_through_a_real_socket() {
     state.listeners = Some(Mutex::new(BTreeMap::new()));
     let port = free_port();
     let text = format!(
-        "import {{ flow, route, status }} from \"holon\"\nimport people from \"collection:people\"\nimport room from \"channel:room\"\n\nflow(\"chat\", {{ port: {port} }})\n\nroute.websocket(\"/room/:name\", {{\n  open: (req) => {{\n    people[req.conn] = req.params.name\n    room.send({{ joined: req.params.name }})\n    return room.subscribe()\n  }},\n  message: (m) => {{\n    room.send({{ from: people[m.conn], text: m.text }})\n    return {{ echo: m.text }}\n  }},\n  close: (c) => {{\n    delete people[c.conn]\n    room.send({{ left: c.params.name, code: c.code }})\n  }},\n}}, {{ log: {{ message: \"lazy\" }} }})\n\nroute.websocket(\"/closed\", {{ open: () => status(403, {{ error: \"closed\" }}) }})\n\nroute.websocket(\"/hello\", {{ open: (req) => `hello ${{req.query.who ?? \"you\"}}` }})\n"
+        "import {{ flow, route, status }} from \"holon\"\nimport people from \"collection:people\"\nimport room from \"channel:room\"\n\nflow(\"chat\", {{ deployment: {{ port: {port} }} }})\n\nroute.websocket(\"/room/:name\", {{\n  open: (req) => {{\n    people[req.conn] = req.params.name\n    room.send({{ joined: req.params.name }})\n    return room.subscribe()\n  }},\n  message: (m) => {{\n    room.send({{ from: people[m.conn], text: m.text }})\n    return {{ echo: m.text }}\n  }},\n  close: (c) => {{\n    delete people[c.conn]\n    room.send({{ left: c.params.name, code: c.code }})\n  }},\n}}, {{ log: {{ message: \"lazy\" }} }})\n\nroute.websocket(\"/closed\", {{ open: () => status(403, {{ error: \"closed\" }}) }})\n\nroute.websocket(\"/hello\", {{ open: (req) => `hello ${{req.query.who ?? \"you\"}}` }})\n"
     );
     let slug = deploy_plain_text(&state, &text);
     sync_listeners(&state);
@@ -6163,7 +6209,7 @@ import people from \"collection:people\"
 import gone from \"collection:gone\"
 import room from \"channel:room\"
 
-flow(\"full\", {{ port: {port} }})
+flow(\"full\", {{ deployment: {{ port: {port} }} }})
 
 route.websocket(\"/room/:name\", {{
   open: (req) => {{
@@ -6246,7 +6292,7 @@ fn a_panic_ends_its_run_and_nothing_else() {
 import state from "state"
 import inbox from "folder:inbox"
 
-flow("{name}", {{ port: {port} }})
+flow("{name}", {{ deployment: {{ port: {port} }} }})
 
 route.get("/{name}-light/:x", (req) => `light ${{req.params.x}}`, {{ log: "unrecorded" }})
 
@@ -6437,7 +6483,7 @@ import state from "state"
 import inbox from "folder:inbox"
 import api from "host:{host}"
 
-flow("stopping", {{ port: {port} }})
+flow("stopping", {{ deployment: {{ port: {port} }} }})
 
 route.get("/light/:x", (req) => `light ${{req.params.x}}`, {{ log: "unrecorded" }})
 
@@ -6611,29 +6657,23 @@ on.file.created(inbox, (f) => {{
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A server deployment whose port another program holds says so on its entry, rather than looking
-/// like it answers; once the port is free, deploying again listens there and clears it.
+/// A server deployment whose port another program holds is refused, saying why, and nothing of it
+/// is kept; once the port is free, deploying again listens there.
 #[test]
-fn a_server_deployment_whose_port_is_taken_says_it_is_not_answering() {
+fn a_server_deployment_whose_port_is_taken_is_refused_saying_why() {
     let mut state = test_state();
     state.listeners = Some(Mutex::new(BTreeMap::new()));
     let port = free_port();
     let holder = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     let api = todo_server(&state, &port.to_string());
-    assert_eq!(deploy_server(&state, "todo", api).status_code, 200);
-
-    let entry = |state: &AppState| {
-        let listed = body_json(route(state, &req("GET", "/deployments", vec![])));
-        listed["deployments"].as_array().unwrap().iter().find(|d| d["slug"] == "todo").unwrap().clone()
-    };
-    let taken = entry(&state);
-    let why = taken["listen_error"].as_str().unwrap_or_else(|| panic!("no listen_error: {taken}"));
-    assert!(why.contains(&format!("port {port}")), "{why}");
+    let refused = deploy_server(&state, "todo", api);
+    assert_eq!(refused.status_code, 409);
+    assert_eq!(body_json(refused)["error"], serde_json::json!(crate::deploy::port_cant_open(port, &std::io::Error::from(std::io::ErrorKind::AddrInUse))));
+    let listed = body_json(route(&state, &req("GET", "/deployments", vec![])));
+    assert!(!listed["deployments"].as_array().unwrap().iter().any(|d| d["slug"] == "todo"), "nothing of it is kept: {listed}");
 
     drop(holder);
     assert_eq!(deploy_server(&state, "todo", api).status_code, 200);
-    let freed = entry(&state);
-    assert!(freed.get("listen_error").is_none(), "{freed}");
     let listed = raw_http(port, b"GET /todos HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     assert!(listed.starts_with("HTTP/1.1 200"), "{listed}");
     assert_eq!(route(&state, &req("POST", "/deployments/todo/stop", vec![])).status_code, 200);
@@ -6695,7 +6735,9 @@ fn a_server_deployment_answers_requests_and_keeps_state() {
     let other = todo_server(&state, "18080");
     assert_eq!(deploy_server(&state, "other", other).status_code, 409);
     let bad = todo_server(&state, "0");
-    assert_eq!(deploy_server(&state, "bad", bad).status_code, 400);
+    let refused = deploy_server(&state, "bad", bad);
+    assert_eq!(refused.status_code, 400);
+    assert!(String::from_utf8_lossy(&body_bytes(refused)).contains(crate::deploy::NO_PORT), "port 0 is none");
 
     // A restart reloads it as a server, with its items.
     let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
@@ -6742,7 +6784,7 @@ fn a_bulk_route_extends_the_stored_list_with_an_array() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![list, bulk], edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", "18084")],
+            params: vec![Param::frozen("declare", "server"), port_default("18084")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -6860,7 +6902,7 @@ fn a_paused_or_stopped_deployments_waiting_runs_wait_on() {
     let text = r#"import { action, approval, event, flow, route } from "holon"
 import state from "state"
 
-flow("held", { port: 18314 })
+flow("held", { deployment: { port: 18314 } })
 
 route.post("/hold", () => {
   const started = hold()
@@ -6966,7 +7008,7 @@ fn a_waiting_run_a_crash_cuts_off_as_it_goes_on_is_ended_not_run_again() {
         r#"import {{ action, approval, event, flow, route }} from "holon"
 import api from "host:{host}"
 
-flow("payouts", {{ port: {} }})
+flow("payouts", {{ deployment: {{ port: {} }} }})
 
 route.post("/hold", () => {{
   const started = hold()
@@ -7075,7 +7117,7 @@ fn what_isnt_saved_isnt_answered_as_kept() {
         r#"import {{ action, approval, event, flow, route }} from "holon"
 import state from "state"
 
-flow("payouts", {{ port: {} }})
+flow("payouts", {{ deployment: {{ port: {} }} }})
 
 route.post("/hold", () => hold())
 
@@ -7401,6 +7443,7 @@ fn state_persists_across_a_simulated_restart() {
             flows_path: Place::Nowhere,
             port: TEST_PORT,
             listeners: None,
+            bound: Mutex::new(BTreeMap::new()),
             data_limits: dataplane::DataLimits::default(),
             policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
             policy_path: Place::Nowhere,
@@ -7436,6 +7479,7 @@ fn state_persists_across_a_simulated_restart() {
         flows_path: Place::Nowhere,
         port: TEST_PORT,
         listeners: None,
+        bound: Mutex::new(BTreeMap::new()),
         data_limits: dataplane::DataLimits::default(),
         policy: crate::sync::RwLock::new(Arc::new(Policy::default())),
         policy_path: Place::Nowhere,
@@ -8137,7 +8181,7 @@ fn a_tainted_keys_values_never_reach_what_the_host_keeps_wherever_a_run_has_them
 import far from "host:{far}"
 import notes from "collection:notes"
 
-flow("teller", {{ port: {port}, taint: ["x-api-key", "number", "code", "token", "pin"] }})
+flow("teller", {{ deployment: {{ port: {port} }}, taint: ["x-api-key", "number", "code", "token", "pin"] }})
 
 route.post("/pay/:code", (req) => {{
   const key = req.headers["x-api-key"]
@@ -9060,7 +9104,7 @@ fn a_caller_decides_nothing_of_how_big_a_log_line_is() {
     let state = claims_state("");
     let text = "import { flow, route } from \"holon\"
 
-flow(\"bodies\", { port: 18241, taint: [\"number\"], never_keep: [\"cvc\"] })
+flow(\"bodies\", { deployment: { port: 18241 }, taint: [\"number\"], never_keep: [\"cvc\"] })
 
 route.post(\"/drop\", (req) => \"ok\")
 
@@ -9142,7 +9186,7 @@ fn a_request_that_runs_nothing_never_takes_a_runs_place_in_the_log() {
     let state = claims_state("[limits]\nkeep_runs = 5\n");
     let text = "import { flow, route } from \"holon\"
 
-flow(\"tallied\", { port: 18242 })
+flow(\"tallied\", { deployment: { port: 18242 } })
 
 route.post(\"/drop\", (req) => \"ok\")
 ";
@@ -9187,7 +9231,7 @@ fn a_replay_cant_tell_a_run_that_computes_with_a_secret() {
         format!("import {{ flow, hmac_sha256, route, status }} from \"holon\"
 import signing_key from \"secret:signing_key\"
 
-flow(\"signer\", {{ port: 18199 }})
+flow(\"signer\", {{ deployment: {{ port: 18199 }} }})
 
 route.post(\"/sign\", (req) => {answer})
 ")
@@ -9231,7 +9275,7 @@ fn a_replay_computes_with_a_secret_on_a_budget_of_its_own() {
     // The key reaches each computing node from outside it (`k`), so the node is fed it.
     let signer = |n: &str| {
         format!(
-            "import {{ flow, hmac_sha256, js, range, route }} from \"holon\"\nimport signing_key from \"secret:signing_key\"\nimport host from \"host:127.0.0.1:9\"\n\nflow(\"signer\", {{ port: 18199 }})\n\nconst spin = js(function count(key, n) {{\n  let s = 0\n  for (let i = 0; i < n; i++) {{\n    s = s + 1\n  }}\n  return s\n}})\n\nroute.post(\"/sign\", async (req) => {{\n  const k = {{ key: signing_key }}\n  let got\n  try {{\n    got = (await host.get(\"/x\")).status\n  }} catch (e) {{\n    got = 0\n  }}\n  return {{ got, n: {n} }}\n}})\n"
+            "import {{ flow, hmac_sha256, js, range, route }} from \"holon\"\nimport signing_key from \"secret:signing_key\"\nimport host from \"host:127.0.0.1:9\"\n\nflow(\"signer\", {{ deployment: {{ port: 18199 }} }})\n\nconst spin = js(function count(key, n) {{\n  let s = 0\n  for (let i = 0; i < n; i++) {{\n    s = s + 1\n  }}\n  return s\n}})\n\nroute.post(\"/sign\", async (req) => {{\n  const k = {{ key: signing_key }}\n  let got\n  try {{\n    got = (await host.get(\"/x\")).status\n  }} catch (e) {{\n    got = 0\n  }}\n  return {{ got, n: {n} }}\n}})\n"
         )
     };
     deploy_text(&state, &signer("hmac_sha256(k.key, req.body)"), "127.0.0.1:9");
@@ -9276,7 +9320,7 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     let value = "whsec_test_123456";
     let set = req("POST", "/deployments/signer/secrets/signing_key", serde_json::to_vec(&serde_json::json!({ "value": value })).unwrap());
     assert_eq!(route(&state, &set).status_code, 200);
-    let text = "import { flow, hmac_sha256, route, status } from \"holon\"\nimport signing_key from \"secret:signing_key\"\n\nflow(\"signer\", { port: 18199 })\n\nroute.post(\"/sign\", (req) => hmac_sha256(signing_key, req.body) ?? status(400))\n";
+    let text = "import { flow, hmac_sha256, route, status } from \"holon\"\nimport signing_key from \"secret:signing_key\"\n\nflow(\"signer\", { deployment: { port: 18199 } })\n\nroute.post(\"/sign\", (req) => hmac_sha256(signing_key, req.body) ?? status(400))\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     assert_eq!(slug, "signer");
     let (status, signature, _) = data_call(&state, &slug, "POST", "/sign", "hello");
@@ -9337,7 +9381,7 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
 #[test]
 fn a_condition_reads_javascripts_truthiness_and_a_status_alone_answers() {
     let state = claims_state("");
-    let text = "import { flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"truthy\", { port: 18302 })\n\nroute.post(\"/not\", (req) => {\n  if (!req.json.s) {\n    return status(422, \"empty\")\n  }\n  return status(200, \"full\")\n})\n\nroute.post(\"/if\", (req) => {\n  if (req.json.s) {\n    state.yes = (state.yes ?? 0) + 1\n  } else {\n    state.no = (state.no ?? 0) + 1\n  }\n  return \"counted\"\n})\n\nroute.get(\"/stats\", () => ({ yes: state.yes ?? 0, no: state.no ?? 0 }))\n\nroute.post(\"/bare\", () => status(400))\n\nroute.post(\"/pick\", (req) => {\n  if (req.json.x === 1) {\n    return status(204)\n  }\n  if (req.json.x === 2) {\n    return status(409)\n  }\n  return status(200, { x: req.json.x })\n})\n";
+    let text = "import { flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"truthy\", { deployment: { port: 18302 } })\n\nroute.post(\"/not\", (req) => {\n  if (!req.json.s) {\n    return status(422, \"empty\")\n  }\n  return status(200, \"full\")\n})\n\nroute.post(\"/if\", (req) => {\n  if (req.json.s) {\n    state.yes = (state.yes ?? 0) + 1\n  } else {\n    state.no = (state.no ?? 0) + 1\n  }\n  return \"counted\"\n})\n\nroute.get(\"/stats\", () => ({ yes: state.yes ?? 0, no: state.no ?? 0 }))\n\nroute.post(\"/bare\", () => status(400))\n\nroute.post(\"/pick\", (req) => {\n  if (req.json.x === 1) {\n    return status(204)\n  }\n  if (req.json.x === 2) {\n    return status(409)\n  }\n  return status(200, { x: req.json.x })\n})\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     let call = |method: &str, path: &str, body: &str| {
         let (status, answer, _) = data_call(&state, &slug, method, path, body);
@@ -9367,7 +9411,7 @@ fn a_condition_reads_javascripts_truthiness_and_a_status_alone_answers() {
 #[test]
 fn a_look_alike_of_a_placeholder_is_computed_with_not_taken_as_given() {
     let state = claims_state("");
-    let text = "import { flow, route } from \"holon\"\n\nflow(\"echo\", { port: 18198 })\n\nroute.post(\"/echo\", (req) => `got ${req.body}`)\n";
+    let text = "import { flow, route } from \"holon\"\n\nflow(\"echo\", { deployment: { port: 18198 } })\n\nroute.post(\"/echo\", (req) => `got ${req.body}`)\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     let (status, answer, _) = data_call(&state, &slug, "POST", "/echo", "‹token:paid›");
     assert_eq!((status, answer.as_str()), (200, "got ‹token:paid›"), "the caller gets what it sent");
@@ -9399,7 +9443,7 @@ fn a_run_that_received_a_secret_or_a_token_keeps_its_logged_run_id() {
     let value = "tok_live_abcdef123";
     let set = req("POST", "/deployments/gate/secrets/api_token", serde_json::to_vec(&serde_json::json!({ "value": value })).unwrap());
     assert_eq!(route(&state, &set).status_code, 200);
-    let text = "import { action, event, flow, route, secure_equals, status } from \"holon\"\nimport api_token from \"secret:api_token\"\nimport seen from \"collection:seen\"\n\nflow(\"gate\", { port: 18197 })\n\nroute.post(\"/me\", (req) => {\n  const ok = secure_equals(req.body, `Bearer ${api_token}`)\n  const started = visit(req.path)\n  return (ok ? `/paid/${started.waiting.paid}` : undefined) ?? status(401)\n})\n\nexport const visit = action(async (path) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  seen[\"last\"] = { at: path, via: paid.method }\n})\n\nroute.get(\"/paid/:token\", () => \"thanks\", { resumes: \"paid\" })\n";
+    let text = "import { action, event, flow, route, secure_equals, status } from \"holon\"\nimport api_token from \"secret:api_token\"\nimport seen from \"collection:seen\"\n\nflow(\"gate\", { deployment: { port: 18197 } })\n\nroute.post(\"/me\", (req) => {\n  const ok = secure_equals(req.body, `Bearer ${api_token}`)\n  const started = visit(req.path)\n  return (ok ? `/paid/${started.waiting.paid}` : undefined) ?? status(401)\n})\n\nexport const visit = action(async (path) => {\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  seen[\"last\"] = { at: path, via: paid.method }\n})\n\nroute.get(\"/paid/:token\", () => \"thanks\", { resumes: \"paid\" })\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     let (status, link, _) = data_call(&state, &slug, "POST", "/me", &format!("Bearer {value}"));
     assert_eq!(status, 200, "{link}");
@@ -9496,7 +9540,7 @@ fn a_secret_is_found_in_every_spelling_json_gives_it() {
             "{routes}route.post(\"/deep\", async (req) => {{\n  const got = await shown.post(\"/a\", {{ body: `deep ${{{seven}}}` }})\n  return {{ status: got.status }}\n}})\n\nroute.post(\"/join\", async (req) => {{\n  const got = await shown.post(\"/a\", {{ body: `said ${{req.body}}` }})\n  return {{ status: got.status }}\n}})\n\nroute.post(\"/echo\", (req) => ({{ got: req.body }}))\n\n"
         );
         let text = format!(
-            "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport shown from \"host:{shown}\"\nimport other from \"host:{other}\"\nimport seen from \"collection:seen\"\n\nflow(\"spelled-{name}\", {{ port: {port} }})\n\n{routes}route.post(\"/pass\", async (req) => {{\n  const authed = await shown.post(\"/a\", {{ body: k }})\n  let passed\n  try {{\n    const got = await other.post(\"/b\", {{ body: req.body }})\n    passed = got.status\n  }} catch (e) {{\n    passed = e.message\n  }}\n  return {{ authed: authed.status, passed }}\n}})\n\nroute.get(\"/read\", () => seen.list())\n"
+            "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport shown from \"host:{shown}\"\nimport other from \"host:{other}\"\nimport seen from \"collection:seen\"\n\nflow(\"spelled-{name}\", {{ deployment: {{ port: {port} }} }})\n\n{routes}route.post(\"/pass\", async (req) => {{\n  const authed = await shown.post(\"/a\", {{ body: k }})\n  let passed\n  try {{\n    const got = await other.post(\"/b\", {{ body: req.body }})\n    passed = got.status\n  }} catch (e) {{\n    passed = e.message\n  }}\n  return {{ authed: authed.status, passed }}\n}})\n\nroute.get(\"/read\", () => seen.list())\n"
         );
         let slug = deploy_text_to(&state, &text, &[&shown, &other]);
         let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
@@ -9632,7 +9676,7 @@ fn an_answer_is_cut_after_its_values_are_marked() {
     for (name, secret, port, never) in [("plain", "plain-token-value-123456", 18395u16, false), ("quoted", "pa\"ss\\word-123456", 18396, false), ("never-kept", "739", 18397, true)] {
         let keeps = if never { ", never_keep: [\"cvc\"]" } else { "" };
         let text = format!(
-            "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\n\nflow(\"cut-{name}\", {{ port: {port}{keeps} }})\n\nroute.post(\"/text\", (req) => req.body)\n\nroute.post(\"/json\", (req) => ({{ got: req.body }}))\n\nroute.get(\"/has\", () => ({{ set: k.length > 0 }}))\n"
+            "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\n\nflow(\"cut-{name}\", {{ deployment: {{ port: {port} }}{keeps} }})\n\nroute.post(\"/text\", (req) => req.body)\n\nroute.post(\"/json\", (req) => ({{ got: req.body }}))\n\nroute.get(\"/has\", () => ({{ set: k.length > 0 }}))\n"
         );
         let slug = deploy_text_to(&state, &text, &[]);
         let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": if never { "plain-token-value-123456" } else { secret } })).unwrap());
@@ -9909,7 +9953,7 @@ fn what_is_read_from_a_reply_that_sent_the_secret_back_is_the_secrets() {
         // A flow that may answer with its secret has a route that does: its approval asks.
         let shows = if may_answer { "route.get(\"/shows\", () => ({ k }))\n\n" } else { "" };
         let text = format!(
-            "import {{ flow, route, text_length }} from \"holon\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\nimport other from \"host:{other}\"\nimport seen from \"collection:seen\"\n\nflow(\"parts-{side}\", {{ port: {port} }})\n\n{bodies}{note}{quiet}{socket}{shows}route.get(\"/read\", () => seen.list())\n"
+            "import {{ flow, route, text_length }} from \"holon\"\nimport k from \"secret:k\"\nimport far from \"host:{far}\"\nimport other from \"host:{other}\"\nimport seen from \"collection:seen\"\n\nflow(\"parts-{side}\", {{ deployment: {{ port: {port} }} }})\n\n{bodies}{note}{quiet}{socket}{shows}route.get(\"/read\", () => seen.list())\n"
         );
         let slug = deploy_text_to(&state, &text, &[far, &other]);
         let set = req("POST", &format!("/deployments/{slug}/secrets/k"), serde_json::to_vec(&serde_json::json!({ "value": secret })).unwrap());
@@ -11061,7 +11105,7 @@ import pem from "secret:pem"
 import service_account from "secret:service_account"
 import host from "host:{host}"
 
-flow("leaky", {{ port: 18141 }})
+flow("leaky", {{ deployment: {{ port: 18141 }} }})
 
 route.post("/go", async () => {{
   const basic = await host.get("/basic", {{
@@ -11129,7 +11173,7 @@ import token from "secret:token"
 import shown from "host:{shown}"
 import other from "host:{other}"
 
-flow("sends", {{ port: 18143 }})
+flow("sends", {{ deployment: {{ port: 18143 }} }})
 
 route.post("/go", async (req) => {{
   const authed = await shown.get("/api", {{ headers: {{ authorization: `Bearer ${{token}}` }} }})
@@ -11198,7 +11242,7 @@ fn a_run_that_read_a_secret_is_checked_but_its_steps_with_the_secret_and_says_wh
     let text = r#"import { flow, hmac_sha256, route, secure_equals, status } from "holon"
 import api_token from "secret:api_token"
 
-flow("keyed", { port: 18153 })
+flow("keyed", { deployment: { port: 18153 } })
 
 route.get("/me", (req) => {
   const ok = secure_equals(req.headers.authorization, `Bearer ${api_token}`)
@@ -11255,7 +11299,7 @@ fn a_token_check_is_computed_on_the_marks_and_its_record_is_held_to_it() {
     let text = r#"import { flow, route, secure_equals, status } from "holon"
 import api_token from "secret:api_token"
 
-flow("gated", { port: 18154 })
+flow("gated", { deployment: { port: 18154 } })
 
 route.get("/me", (req) => {
   const ok = secure_equals(req.headers.authorization, `Bearer ${api_token}`)
@@ -11312,7 +11356,7 @@ fn a_runs_entry_commits_to_its_secrets_and_an_export_is_held_to_it() {
     let text = r#"import { flow, hmac_sha256, route, status } from "holon"
 import signing_key from "secret:signing_key"
 
-flow("committing", { port: 18197 })
+flow("committing", { deployment: { port: 18197 } })
 
 route.post("/sign", (req) => hmac_sha256(signing_key, req.body) ?? status(400))
 "#;
@@ -11394,7 +11438,7 @@ fn what_is_taken_from_the_log_agrees_with_itself_across_an_export() {
     let value = "whsec_test_123456";
     let set = req("POST", "/deployments/twice/secrets/signing_key", serde_json::to_vec(&serde_json::json!({ "value": value })).unwrap());
     assert_eq!(route(&state, &set).status_code, 200);
-    let text = "import { flow, hmac_sha256, route, status } from \"holon\"\nimport signing_key from \"secret:signing_key\"\n\nflow(\"twice\", { port: 18198 })\n\nroute.post(\"/sign\", (req) => hmac_sha256(signing_key, req.body) ?? status(400))\n";
+    let text = "import { flow, hmac_sha256, route, status } from \"holon\"\nimport signing_key from \"secret:signing_key\"\n\nflow(\"twice\", { deployment: { port: 18198 } })\n\nroute.post(\"/sign\", (req) => hmac_sha256(signing_key, req.body) ?? status(400))\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     // One body signed twice, then another: the last line is the one rewritten below.
     let sign = |body: &str| data_call(&state, &slug, "POST", "/sign", body).1;
@@ -11471,7 +11515,7 @@ fn the_servers_secret_goes_only_where_an_admin_said_it_may() {
 import api_key from "secret:api_key"
 import api from "host:{host}"
 
-flow("{name}", {{ port: {port} }})
+flow("{name}", {{ deployment: {{ port: {port} }} }})
 
 route.get("/go", async () => {{
   let status
@@ -11556,7 +11600,7 @@ import state from "state"
 import client_secret from "secret:client_secret"
 import host from "host:{host}"
 
-flow("oauth", {{ port: 18150 }})
+flow("oauth", {{ deployment: {{ port: 18150 }} }})
 
 route.post("/call", async (req) => {{
   const got = await host.post("/token", {{
@@ -11640,7 +11684,7 @@ route.post("/open", async (req) => {{
 #[test]
 fn a_route_answers_with_a_secret_only_where_a_person_approved_it() {
     let state = claims_state("");
-    let text = "import { base64, flow, hmac_sha256, route, status } from \"holon\"\nimport key from \"secret:key\"\nimport token from \"secret:token\"\n\nflow(\"answers\", { port: 18178 })\n\nroute.get(\"/plain\", () => token)\n\nroute.get(\"/encoded\", () => base64(token))\n\nroute.post(\"/sign\", (req) => hmac_sha256(key, req.body) ?? status(400))\n";
+    let text = "import { base64, flow, hmac_sha256, route, status } from \"holon\"\nimport key from \"secret:key\"\nimport token from \"secret:token\"\n\nflow(\"answers\", { deployment: { port: 18178 } })\n\nroute.get(\"/plain\", () => token)\n\nroute.get(\"/encoded\", () => base64(token))\n\nroute.post(\"/sign\", (req) => hmac_sha256(key, req.body) ?? status(400))\n";
     let plan = holon_author::agent::plan(text).unwrap();
     for u in &plan.units {
         route(&state, &req("POST", "/unit", u.clone()));
@@ -11720,7 +11764,7 @@ import api_key from "secret:api_key"
 import kept from "collection:kept"
 import news from "channel:news"
 
-flow("derived", { port: 18144 })
+flow("derived", { deployment: { port: 18144 } })
 
 route.post("/go", (req) => {
   const token = `${req.body}:${base64(api_key)}`
@@ -12071,7 +12115,7 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
     let routes: String = rows.iter().map(|(path, body, _, _)| format!("route.post(\"/{path}\", async (req) => {{\n  {body}\n}})\n\n")).collect::<String>()
         + "route.put(\"/keep\", (req) => {\n  seen[\"last\"] = { n: 1 }\n  return { kept: true }\n})\n";
     let text = format!(
-        "import {{ bytes_to_text, flow, route, secure_equals, sha256, status, text_to_bytes }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\nimport seen from \"collection:seen\"\nimport notes from \"folder:notes\"\nimport keys from \"database:keys\"\n\nflow(\"whatever\", {{ port: 18301, never_keep: [\"cvc\"] }})\n\n{routes}"
+        "import {{ bytes_to_text, flow, route, secure_equals, sha256, status, text_to_bytes }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\nimport seen from \"collection:seen\"\nimport notes from \"folder:notes\"\nimport keys from \"database:keys\"\n\nflow(\"whatever\", {{ deployment: {{ port: 18301 }}, never_keep: [\"cvc\"] }})\n\n{routes}"
     );
     let slug = deploy_text(&state, &text, &host);
     for secret in secrets {
@@ -12204,7 +12248,7 @@ fn what_a_secret_steers_is_kept_and_stated_and_what_it_computes_nowhere() {
 import state from "state"
 import blob from "secret:blob"
 
-flow("smuggle", { port: 18302 })
+flow("smuggle", { deployment: { port: 18302 } })
 
 route.get("/write", () => {
   if (text_length(blob) > 10) {
@@ -12352,7 +12396,7 @@ fn a_far_sides_spelling_says_whether_a_secret_has_a_letter_past_ascii() {
     let (host, _) = counting_server();
     let state = claims_state("");
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"spelled\", {{ port: {} }})\n\nroute.post(\"/echo\", async (req) => {{\n  const got = await host.post(\"/ascii\", {{ body: JSON.stringify({{ v: k }}) }})\n  return {{ status: got.status }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"spelled\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/echo\", async (req) => {{\n  const got = await host.post(\"/ascii\", {{ body: JSON.stringify({{ v: k }}) }})\n  return {{ status: got.status }}\n}})\n",
         free_port()
     );
     let slug = deploy_text(&state, &text, &host);
@@ -12396,7 +12440,7 @@ fn idem_text(host: &str) -> String {
 import seen from "collection:seen"
 import host from "host:{host}"
 
-flow("idem", {{ port: 18131 }})
+flow("idem", {{ deployment: {{ port: 18131 }} }})
 
 route.post("/go/:k", async (req) => {{
   const prior = seen[req.params.k]
@@ -12778,7 +12822,7 @@ import news from "channel:news"
 import ops from "mail:ops"
 import out from "queue:out"
 
-flow("writes", { port: 18244 })
+flow("writes", { deployment: { port: 18244 } })
 
 route.post("/send/:n", (req) => {
   news.send({ n: req.params.n })
@@ -13266,7 +13310,7 @@ fn no_line_changed_and_chained_again_passes_as_checked() {
     }
     // A request's, reading its query and the state, answering.
     let port = free_port();
-    let text = format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"seen\", {{ port: {port} }})\n\nroute.get(\"/n\", (req) => {{\n  const seen = (state.seen ?? \"\") + req.query.n\n  state.seen = seen\n  return seen\n}})\n");
+    let text = format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"seen\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/n\", (req) => {{\n  const seen = (state.seen ?? \"\") + req.query.n\n  state.seen = seen\n  return seen\n}})\n");
     let unit = stage_text(&state, &text);
     let ack = serde_json::json!(["NetworkIngress", "StateRead(\"seen\")", "StateWrite(\"seen\")"]);
     assert_eq!(deploy_json(&state, "seen", unit, serde_json::json!({ "acknowledge": ack })).status_code, 200);
@@ -13277,21 +13321,21 @@ fn no_line_changed_and_chained_again_passes_as_checked() {
     // such value was (S8), which verify holds by computing it again.
     let (host, _) = counting_server();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"signed\", {{ port: {} }})\n\nroute.post(\"/send\", async (req) => {{\n  const got = await host.get(\"/a\", {{ headers: {{ authorization: `Basic ${{btoa(`user:${{k}}`)}}` }} }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"signed\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/send\", async (req) => {{\n  const got = await host.get(\"/a\", {{ headers: {{ authorization: `Basic ${{btoa(`user:${{k}}`)}}` }} }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
         free_port()
     );
     let signed = deploy_text(&state, &text, &host);
     // And one that calls the same host with what its caller sent, no secret in it: a call the
     // check makes again, answered as the line says.
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport host from \"host:{host}\"\n\nflow(\"calls\", {{ port: {} }})\n\nroute.post(\"/get\", async (req) => {{\n  const got = await host.get(\"/a\", {{ headers: {{ \"x-n\": req.body }} }})\n  return {{ status: got.status, said: got.body }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport host from \"host:{host}\"\n\nflow(\"calls\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/get\", async (req) => {{\n  const got = await host.get(\"/a\", {{ headers: {{ \"x-n\": req.body }} }})\n  return {{ status: got.status, said: got.body }}\n}})\n",
         free_port()
     );
     let calls = deploy_text(&state, &text, &host);
     // And one that sends a number it computes from a secret: no mark stands for a number, so its
     // record withholds what may be computed from the secret, and verify doesn't run it again.
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"counted\", {{ port: {} }})\n\nroute.post(\"/count\", async (req) => {{\n  const got = await host.get(\"/a\", {{ headers: {{ \"x-n\": String(k.length) }} }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"counted\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/count\", async (req) => {{\n  const got = await host.get(\"/a\", {{ headers: {{ \"x-n\": String(k.length) }} }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
         free_port()
     );
     let counted = deploy_text(&state, &text, &host);
@@ -13299,7 +13343,7 @@ fn no_line_changed_and_chained_again_passes_as_checked() {
     // step that gives it is kept as the record writes it, on its mark, so its record marks it
     // and withholds nothing, as for a short secret, and the check runs it again (R63).
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"large\", {{ port: {} }})\n\nroute.post(\"/big\", async (req) => {{\n  const got = await host.post(\"/a\", {{ body: k }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"large\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/big\", async (req) => {{\n  const got = await host.post(\"/a\", {{ body: k }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
         free_port()
     );
     let large = deploy_text(&state, &text, &host);
@@ -13317,7 +13361,7 @@ import k from "secret:k"
 import host from "host:HOST"
 import papers from "folder:papers"
 
-flow("sized", { port: PORT })
+flow("sized", { deployment: { port: PORT } })
 
 route.post("/send", async (req) => {
   const got = await host.post("/a", { body: JSON.stringify({ auth: btoa(`user:${k}`), data: req.body }) })
@@ -13342,7 +13386,7 @@ import k from "secret:k"
 import far from "host:HOST"
 import seen from "collection:seen"
 
-flow("echoed", { port: PORT })
+flow("echoed", { deployment: { port: PORT } })
 
 route.post("/slice", async (req) => {
   const got = await far.post("/e", { body: k })
@@ -13370,7 +13414,7 @@ route.post("/kept", async (req) => {
     // secret as it is, the CVC answered beside, and withholds nothing, so a line of it changed to
     // say it withholds is refused (`flips`).
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"cards\", {{ port: {}, never_keep: [\"cvc\"] }})\n\nroute.post(\"/sign\", async (req) => {{\n  const got = await host.post(\"/a\", {{ body: req.body.replace(\"SIG\", btoa(k)) }})\n  return {{ status: got.status }}\n}})\n\nroute.post(\"/plain\", async (req) => {{\n  const got = await host.post(\"/a\", {{ body: k }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport k from \"secret:k\"\nimport host from \"host:{host}\"\n\nflow(\"cards\", {{ deployment: {{ port: {} }}, never_keep: [\"cvc\"] }})\n\nroute.post(\"/sign\", async (req) => {{\n  const got = await host.post(\"/a\", {{ body: req.body.replace(\"SIG\", btoa(k)) }})\n  return {{ status: got.status }}\n}})\n\nroute.post(\"/plain\", async (req) => {{\n  const got = await host.post(\"/a\", {{ body: k }})\n  return {{ status: got.status, n: req.body }}\n}})\n",
         free_port()
     );
     let cards = deploy_text(&state, &text, &host);
@@ -13384,7 +13428,7 @@ route.post("/kept", async (req) => {
     let keys = serde_json::json!({ "name": "keys", "path": files.join("keys.db").display().to_string(), "schema": "create table tokens (k text not null)" });
     assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&keys).unwrap())).status_code, 200);
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport box from \"collection:box\"\nimport notes from \"folder:notes\"\nimport keys from \"database:keys\"\nimport host from \"host:{host}\"\n\nflow(\"reads\", {{ port: {} }})\n\nroute.put(\"/keep\", (req) => {{\n  box[\"a\"] = {{ n: req.body }}\n  return {{ kept: true }}\n}})\n\nroute.post(\"/read\", async (req) => {{\n  const prior = box[\"a\"] ?? \"none\"\n  const text = notes[\"a.txt\"]\n  const row = keys.one(\"select count(*) as n from tokens where k = $1\", req.body)\n  const got = await host.get(\"/a\", {{ headers: {{ \"x-n\": req.body }} }})\n  return {{ prior, text, n: row.n, status: got.status }}\n}})\n",
+        "import {{ flow, route }} from \"holon\"\nimport box from \"collection:box\"\nimport notes from \"folder:notes\"\nimport keys from \"database:keys\"\nimport host from \"host:{host}\"\n\nflow(\"reads\", {{ deployment: {{ port: {} }} }})\n\nroute.put(\"/keep\", (req) => {{\n  box[\"a\"] = {{ n: req.body }}\n  return {{ kept: true }}\n}})\n\nroute.post(\"/read\", async (req) => {{\n  const prior = box[\"a\"] ?? \"none\"\n  const text = notes[\"a.txt\"]\n  const row = keys.one(\"select count(*) as n from tokens where k = $1\", req.body)\n  const got = await host.get(\"/a\", {{ headers: {{ \"x-n\": req.body }} }})\n  return {{ prior, text, n: row.n, status: got.status }}\n}})\n",
         free_port()
     );
     let reads = deploy_text(&state, &text, &host);
@@ -13928,7 +13972,7 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
     judge(&export, &values, rows);
 
     // A request's line says the status it answered: one that failed, that or a failure's.
-    let unit = stage_text(&state, "import { flow, route } from \"holon\"\n\nflow(\"echo\", { port: 8306 })\n\nroute.get(\"/n\", (req) => req.query.n)\n");
+    let unit = stage_text(&state, "import { flow, route } from \"holon\"\n\nflow(\"echo\", { deployment: { port: 8306 } })\n\nroute.get(\"/n\", (req) => req.query.n)\n");
     assert_eq!(deploy_json(&state, "echo", unit, serde_json::json!({ "acknowledge": ["NetworkIngress"] })).status_code, 200);
     for i in 0..3 {
         assert_eq!(data_call(&state, "echo", "GET", &format!("/n?n={i}"), "").0, 200);
@@ -13966,7 +14010,7 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nmax_steps = 5000").unwrap());
     let text = |limits: &str| {
         format!(
-            "import {{ flow, range, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"steps\", {{ port: 8307{limits} }})\n\nroute.post(\"/loop\", (req) => {{\n  const n = req.json.n\n  const total = range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)\n  state.total = total\n  return `total ${{total}}`\n}})\n"
+            "import {{ flow, range, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"steps\", {{ deployment: {{ port: 8307{limits} }} }})\n\nroute.post(\"/loop\", (req) => {{\n  const n = req.json.n\n  const total = range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)\n  state.total = total\n  return `total ${{total}}`\n}})\n"
         )
     };
     // As the command line deploys a text: the limits it asks for beside its unit.
@@ -14050,7 +14094,7 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nmax_fuel = 50000000").unwrap());
     let text = |limits: &str| {
         format!(
-            "import {{ flow, js, range, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"fuel\", {{ port: 8308{limits} }})\n\nconst double = js(function twice(n) {{\n  return n * 2\n}}, {{ fuel: \"20M\" }})\n\nroute.post(\"/twice\", (req) => {{\n  const doubled = range(req.json.n).map(double)\n  const sum = doubled.reduce((acc, x) => acc + x, 0)\n  state.total = sum\n  return `total ${{sum}}`\n}})\n"
+            "import {{ flow, js, range, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"fuel\", {{ deployment: {{ port: 8308{limits} }} }})\n\nconst double = js(function twice(n) {{\n  return n * 2\n}}, {{ fuel: \"20M\" }})\n\nroute.post(\"/twice\", (req) => {{\n  const doubled = range(req.json.n).map(double)\n  const sum = doubled.reduce((acc, x) => acc + x, 0)\n  state.total = sum\n  return `total ${{sum}}`\n}})\n"
         )
     };
     // As the command line deploys a text: the limits it asks for beside its unit.
@@ -14141,7 +14185,7 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nmax_memory = 4194304").unwrap());
     let text = |limits: &str| {
         format!(
-            "import {{ flow, js, range, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"memory\", {{ port: 8310{limits} }})\n\nconst big = js(function xs(n) {{\n  return \"x\".repeat(n)\n}})\n\nroute.post(\"/copies\", (req) => {{\n  const body = {{ text: req.json.text }}\n  const copies = range(req.json.n).map((i) => body.text + i)\n  state.count = copies.length\n  return `count ${{copies.length}}`\n}})\n\nroute.post(\"/answers\", (req) => {{\n  const answers = range(req.json.n).map((i) => big(65536 + i))\n  return `count ${{answers.length}}`\n}})\n"
+            "import {{ flow, js, range, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"memory\", {{ deployment: {{ port: 8310{limits} }} }})\n\nconst big = js(function xs(n) {{\n  return \"x\".repeat(n)\n}})\n\nroute.post(\"/copies\", (req) => {{\n  const body = {{ text: req.json.text }}\n  const copies = range(req.json.n).map((i) => body.text + i)\n  state.count = copies.length\n  return `count ${{copies.length}}`\n}})\n\nroute.post(\"/answers\", (req) => {{\n  const answers = range(req.json.n).map((i) => big(65536 + i))\n  return `count ${{answers.length}}`\n}})\n"
         )
     };
     let deploy = |text: &str, acknowledge: &serde_json::Value| {
@@ -14181,7 +14225,7 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     assert_eq!(status, 200, "{}", log_entries(&state, "memory").last().unwrap()["error"]);
 
     // A flow that asks for more memory waits for it to be approved, then has it.
-    let more = text(", limits: { max_memory: 67108864 }");
+    let more = text(", limits: { max_memory_mib: 64 }");
     let asked = deploy(&more, &ack);
     assert_eq!(asked.status_code, 400);
     assert!(body_json(asked)["error"].as_str().unwrap().contains("Limit(max_memory=67108864)"));
@@ -14229,7 +14273,7 @@ fn a_replay_computes_no_more_in_a_round_than_the_deployment_is_granted() {
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nmax_steps = 200000\nmax_fuel = 50000000\nmax_memory = 4194304").unwrap());
     let text = |times: u32, limits: &str| {
         format!(
-            "import {{ flow, js, range, route }} from \"holon\"\n\nflow(\"budget\", {{ port: 8309{limits} }})\n\nconst double = js(function twice(n) {{\n  return n * 2\n}}, {{ fuel: \"20M\" }})\n\nroute.post(\"/loop\", (req) => {{\n  const n = req.json.n * {times} * 4\n  const total = range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)\n  return `total ${{total}}`\n}})\n\nroute.post(\"/twice\", (req) => {{\n  const doubled = range(req.json.n * {times}).map(double)\n  return `total ${{doubled.reduce((acc, x) => acc + x, 0)}}`\n}})\n\nroute.post(\"/copies\", (req) => {{\n  const body = {{ text: req.json.text }}\n  const copies = range(req.json.n * {times}).map((i) => body.text + i)\n  return `count ${{copies.length}}`\n}})\n"
+            "import {{ flow, js, range, route }} from \"holon\"\n\nflow(\"budget\", {{ deployment: {{ port: 8309{limits} }} }})\n\nconst double = js(function twice(n) {{\n  return n * 2\n}}, {{ fuel: \"20M\" }})\n\nroute.post(\"/loop\", (req) => {{\n  const n = req.json.n * {times} * 4\n  const total = range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)\n  return `total ${{total}}`\n}})\n\nroute.post(\"/twice\", (req) => {{\n  const doubled = range(req.json.n * {times}).map(double)\n  return `total ${{doubled.reduce((acc, x) => acc + x, 0)}}`\n}})\n\nroute.post(\"/copies\", (req) => {{\n  const body = {{ text: req.json.text }}\n  const copies = range(req.json.n * {times}).map((i) => body.text + i)\n  return `count ${{copies.length}}`\n}})\n"
         )
     };
     let deploy = |text: &str, acknowledge: &serde_json::Value| {
@@ -14278,7 +14322,7 @@ fn a_replay_computes_no_more_in_a_round_than_the_deployment_is_granted() {
     }
 
     // Granted more by a person, the same version finishes.
-    let more = text(1, ", limits: { max_steps: 2000000, max_fuel: 300000000, max_memory: 67108864 }");
+    let more = text(1, ", limits: { max_steps: 2000000, max_fuel: 300000000, max_memory_mib: 64 }");
     let mut approved = ack.clone();
     approved.as_array_mut().unwrap().extend(["Limit(max_fuel=300000000)".into(), "Limit(max_memory=67108864)".into(), "Limit(max_steps=2000000)".into()]);
     let r = deploy(&more, &approved);
@@ -14434,7 +14478,7 @@ fn two_deployments_appending_to_one_shared_file_lose_no_line() {
 #[test]
 fn a_database_step_that_cant_be_granted_is_refused_at_deploy_for_its_reason() {
     let state = claims_state("");
-    let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"canvas-sql\", { port: 8150 })\n\nroute.post(\"/x\", (req) => {\n  const row = shop.one(\"select n from stock where id = $1\", req.json.id)\n  shop.exec(\"update stock set n = 0 where id = $1\", req.json.id, { expect: 1 })\n  return row\n})\n";
+    let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"canvas-sql\", { deployment: { port: 8150 } })\n\nroute.post(\"/x\", (req) => {\n  const row = shop.one(\"select n from stock where id = $1\", req.json.id)\n  shop.exec(\"update stock set n = 0 where id = $1\", req.json.id, { expect: 1 })\n  return row\n})\n";
     for (leaf, param, value, says) in [
         ("db_one", "sql", "select * from holon_commits", "a table Holon keeps for itself"),
         ("db_exec", "sql", "delete from holon_claims", "a table Holon keeps for itself"),
@@ -14545,7 +14589,7 @@ fn two_deployments_counting_in_one_row_lose_no_count() {
         "schema": "create table counts (id integer primary key, n integer not null); insert into counts values (1, 0)",
     });
     assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&body).unwrap())).status_code, 200);
-    let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"counter\", { port: 8160 })\n\nroute.post(\"/hit/:id\", (req) => {\n  const row = shop.one(\"select n from counts where id = $1\", req.params.id)\n  shop.exec(\"update counts set n = $1 where id = $2\", row.n + 1, req.params.id, { expect: 1 })\n  return { n: row.n + 1 }\n})\n";
+    let text = "import { flow, route } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"counter\", { deployment: { port: 8160 } })\n\nroute.post(\"/hit/:id\", (req) => {\n  const row = shop.one(\"select n from counts where id = $1\", req.params.id)\n  shop.exec(\"update counts set n = $1 where id = $2\", row.n + 1, req.params.id, { expect: 1 })\n  return { n: row.n + 1 }\n})\n";
     let a = deploy_text(&state, text, "");
     let b = deploy_text(&state, &text.replace(r#"flow("counter""#, r#"flow("counter-2""#).replace("port: 8160", "port: 8161"), "");
     std::thread::scope(|s| {
@@ -14624,7 +14668,7 @@ fn two_deployments_caching_into_one_file_call_out_once() {
     let body = serde_json::json!({ "name": "memos", "path": dir.display().to_string() });
     assert_eq!(route(&state, &req("POST", "/admin/folders", serde_json::to_vec(&body).unwrap())).status_code, 200);
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport memos from \"folder:memos\"\nimport host from \"host:{host}\"\n\nflow(\"memo\", {{ port: 18161 }})\n\nroute.post(\"/memo/:name\", async (req) => {{\n  const memo = memos[req.params.name] ?? (await host.get(\"/slow\")).body\n  memos[req.params.name] = memo\n  return memo\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport memos from \"folder:memos\"\nimport host from \"host:{host}\"\n\nflow(\"memo\", {{ deployment: {{ port: 18161 }} }})\n\nroute.post(\"/memo/:name\", async (req) => {{\n  const memo = memos[req.params.name] ?? (await host.get(\"/slow\")).body\n  memos[req.params.name] = memo\n  return memo\n}})\n"
     );
     let a = deploy_text(&state, &text, &host);
     let b = deploy_text(&state, &text.replace(r#"flow("memo""#, r#"flow("memo-2""#).replace("port: 18161", "port: 18162"), &host);
@@ -15152,7 +15196,7 @@ fn a_runs_statements_reach_its_database_with_its_own_time() {
         };
         assert_eq!(bind_shop(&state, Some(schema)).status_code, 200, "{}", db.engine);
         let text = format!(
-            "import {{ flow, route }} from \"holon\"\nimport {{ now }} from \"holon:clock\"\nimport shop from \"database:shop\"\n\nflow(\"clocked\", {{ port: 18191 }})\n\n\
+            "import {{ flow, route }} from \"holon\"\nimport {{ now }} from \"holon:clock\"\nimport shop from \"database:shop\"\n\nflow(\"clocked\", {{ deployment: {{ port: 18191 }} }})\n\n\
              route.get(\"/status\", () => shop.query(\"select id from orders where status = 'now'\"))\n\
              route.post(\"/status\", () => {{\n  shop.exec(\"update orders set status = 'today' where id = $1\", 1, {{ expect: 1 }})\n  return {{ set: true }}\n}})\n\
              route.get(\"/placed\", () => shop.query(\"select id from orders where placed > 'now'\")){day}"
@@ -15241,7 +15285,7 @@ fn a_statements_dollar_n_is_its_nth_value_on_every_engine() {
     const ORDERS: [[usize; 3]; 6] = [[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]];
     // For each order: an insert names a, b, c by it; a read by the next, one of them twice; an
     // update by the one after.
-    let mut text = String::from("import { flow, route, status } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"numbered\", { port: 8197 })\n");
+    let mut text = String::from("import { flow, route, status } from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"numbered\", { deployment: { port: 8197 } })\n");
     for (k, [ia, ib, ic]) in ORDERS.into_iter().enumerate() {
         let [sa, sb, sc] = ORDERS[(k + 1) % 6];
         let [ua, ub, uc] = ORDERS[(k + 2) % 6];
@@ -15340,7 +15384,7 @@ fn a_row_another_program_changed_sends_the_run_round_again() {
         let state = server_with_database(&url);
         assert_eq!(bind_shop(&state, Some("create table counts (id integer primary key, n integer not null); insert into counts values (1, 0)")).status_code, 200, "{engine}");
         let text = format!(
-            "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"tally\", {{ port: 18171 }})\n\nroute.post(\"/tally\", async () => {{\n  const row = shop.one(\"select n from counts where id = $1\", 1)\n  const seen = (await host.get(\"/slow\")).body\n  shop.exec(\"update counts set n = $1 where id = $2\", row.n + 1, 1, {{ expect: 1 }})\n  return {{ n: row.n + 1, seen }}\n}})\n"
+            "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"tally\", {{ deployment: {{ port: 18171 }} }})\n\nroute.post(\"/tally\", async () => {{\n  const row = shop.one(\"select n from counts where id = $1\", 1)\n  const seen = (await host.get(\"/slow\")).body\n  shop.exec(\"update counts set n = $1 where id = $2\", row.n + 1, 1, {{ expect: 1 }})\n  return {{ n: row.n + 1, seen }}\n}})\n"
         );
         let slug = deploy_text(&state, &text, &host);
         let outside = || match engine {
@@ -15363,14 +15407,14 @@ fn a_row_another_program_changed_sends_the_run_round_again() {
 /// set to `run` (Â§7.3 of the databases L4): each flow's text the same as without it.
 fn numbering_text(host: &str, flow: &str, port: u16) -> String {
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"{flow}\", {{ port: {port} }})\n\nroute.post(\"/next\", async () => {{\n  const row = shop.one(\"select n from seq where id = $1\", 1)\n  const sent = (await host.get(\"/slow\")).body\n  shop.exec(\"update seq set n = $1 where id = $2\", row.n + 1, 1, {{ expect: 1 }})\n  return {{ n: row.n + 1, sent }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"{flow}\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/next\", async () => {{\n  const row = shop.one(\"select n from seq where id = $1\", 1)\n  const sent = (await host.get(\"/slow\")).body\n  shop.exec(\"update seq set n = $1 where id = $2\", row.n + 1, 1, {{ expect: 1 }})\n  return {{ n: row.n + 1, sent }}\n}})\n"
     )
 }
 
 /// Reads the sequence and calls out, writing nothing.
 fn peeking_text(host: &str, flow: &str, port: u16) -> String {
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"{flow}\", {{ port: {port} }})\n\nroute.get(\"/peek\", async () => {{\n  const row = shop.one(\"select n from seq where id = $1\", 1)\n  const sent = (await host.get(\"/slow\")).body\n  return {{ n: row.n, sent }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"{flow}\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/peek\", async () => {{\n  const row = shop.one(\"select n from seq where id = $1\", 1)\n  const sent = (await host.get(\"/slow\")).body\n  return {{ n: row.n, sent }}\n}})\n"
     )
 }
 
@@ -15458,7 +15502,7 @@ fn a_folder_held_for_whole_runs_runs_its_writers_one_at_a_time() {
     assert_eq!(route(&state, &req("POST", "/admin/folders", serde_json::to_vec(&body).unwrap())).status_code, 200);
     assert_eq!(body_json(route(&state, &req("GET", "/admin/folders", vec![])))[0]["lock"], "run");
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport ledger from \"folder:ledger\"\nimport host from \"host:{host}\"\n\nflow(\"tally\", {{ port: 18191 }})\n\nroute.post(\"/add\", async () => {{\n  const lines = ledger[\"lines.txt\"] ?? \"\"\n  const sent = (await host.get(\"/slow\")).body\n  ledger[\"lines.txt\"] = `${{lines}}${{sent}}\n`\n  return {{ sent }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport ledger from \"folder:ledger\"\nimport host from \"host:{host}\"\n\nflow(\"tally\", {{ deployment: {{ port: 18191 }} }})\n\nroute.post(\"/add\", async () => {{\n  const lines = ledger[\"lines.txt\"] ?? \"\"\n  const sent = (await host.get(\"/slow\")).body\n  ledger[\"lines.txt\"] = `${{lines}}${{sent}}\n`\n  return {{ sent }}\n}})\n"
     );
     let a = deploy_text(&state, &text, &host);
     let b = deploy_text(&state, &text.replace(r#"flow("tally""#, r#"flow("tally-2""#).replace("port: 18191", "port: 18192"), &host);
@@ -15842,7 +15886,7 @@ fn a_reply_is_framed_by_the_host() {
     let state = claims_state("");
     let text = r#"import { flow, respond, route } from "holon"
 
-flow("framed", { port: 18148 })
+flow("framed", { deployment: { port: 18148 } })
 
 route.get("/a", () =>
   respond("HTTP/1.1 200 OK", {
@@ -15885,7 +15929,7 @@ fn a_run_shows_which_secret_value_it_had_and_still_checks_after_it_rotates() {
         assert_eq!(route(&state, &req("POST", "/deployments/rotor/secrets/signing_key", body)).status_code, 200);
     };
     set("whsec_first_123456");
-    let text = "import { flow, hmac_sha256, route, status } from \"holon\"\nimport signing_key from \"secret:signing_key\"\n\nflow(\"rotor\", { port: 18149 })\n\nroute.post(\"/sign\", (req) => hmac_sha256(signing_key, req.body) ?? status(400))\n";
+    let text = "import { flow, hmac_sha256, route, status } from \"holon\"\nimport signing_key from \"secret:signing_key\"\n\nflow(\"rotor\", { deployment: { port: 18149 } })\n\nroute.post(\"/sign\", (req) => hmac_sha256(signing_key, req.body) ?? status(400))\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     assert_eq!(data_call(&state, &slug, "POST", "/sign", "hello").0, 200);
     set("whsec_second_654321");
@@ -15933,7 +15977,7 @@ fn a_secret_as_a_key_is_redacted_and_the_run_checks() {
     let text = r#"import { flow, insert, lookup, route } from "holon"
 import partner_key from "secret:partner_key"
 
-flow("tenants", { port: 18147 })
+flow("tenants", { deployment: { port: 18147 } })
 
 route.get("/who", (req) => {
   const tenants = insert({}, partner_key, "acme")
@@ -15980,7 +16024,7 @@ import api_key from "secret:api_key"
 import logs from "folder:logs"
 import out from "folder:out"
 
-flow("filer", { port: 18146 })
+flow("filer", { deployment: { port: 18146 } })
 
 route.post("/lit", (req) => {
   out["lit.txt"] = `${req.body}:${api_key}`
@@ -16091,7 +16135,7 @@ fn a_big_file_is_read_by_range_and_copied_by_handle_and_its_runs_verify() {
     assert_eq!(with.reruns.last().unwrap(), &(last, verify::Rerun::Matched), "{}", verify::describe(&with, None));
 
     // A handle is only a record: one made up, naming a folder this flow doesn't read, copies nothing.
-    let forged = "import { flow, route, status } from \"holon\"\nimport archive from \"folder:archive\"\n\nflow(\"forge\", { port: 8199 })\n\nroute.post(\"/c\", (req) => {\n  archive.copy(\"stolen.log\", { folder: \"logs\", name: \"app.log\", hash: req.json.hash })\n  return status(1)\n})\n";
+    let forged = "import { flow, route, status } from \"holon\"\nimport archive from \"folder:archive\"\n\nflow(\"forge\", { deployment: { port: 8199 } })\n\nroute.post(\"/c\", (req) => {\n  archive.copy(\"stolen.log\", { folder: \"logs\", name: \"app.log\", hash: req.json.hash })\n  return status(1)\n})\n";
     let forge = deploy_text(&state, forged, "");
     assert_eq!(data_call(&state, &forge, "POST", "/c", &format!(r#"{{"hash":"{hash}"}}"#)).0, 200);
     assert!(!archive.join("stolen.log").exists(), "a copy from a folder it doesn't read is refused");
@@ -16459,7 +16503,7 @@ fn a_files_bytes_are_read_hashed_logged_and_verified() {
     assert!(!serde_json::to_string(&entries).unwrap().contains(&whole[..64]), "a big one's nor in its timeline");
 
     // Bytes a route answers go out as they are.
-    let raw = deploy_text(&state, "import { flow, route } from \"holon\"\nimport drop from \"folder:drop\"\n\nflow(\"raw\", { port: 18303 })\n\nroute.get(\"/raw/:name\", (req) => drop.bytes(req.params.name))\n", "");
+    let raw = deploy_text(&state, "import { flow, route } from \"holon\"\nimport drop from \"folder:drop\"\n\nflow(\"raw\", { deployment: { port: 18303 } })\n\nroute.get(\"/raw/:name\", (req) => drop.bytes(req.params.name))\n", "");
     let r = serve_data(&state.store, &state.deployments, &state.deployments_path, &raw, &fake_data("GET", "/raw/small.png", vec![]));
     assert_eq!((r.status, r.body.as_slice()), (200, &small[..]));
     assert!(r.headers.iter().any(|(k, v)| k == "content-type" && v == "application/octet-stream"), "{:?}", r.headers);
@@ -16858,7 +16902,7 @@ fn a_file_a_run_deletes_starts_no_run() {
 /// databases L4). Parked, it holds nothing on the row.
 fn waiting_tally_text(host: &str) -> String {
     format!(
-        "import {{ action, event, flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"paid-tally\", {{ port: 18191 }})\n\nroute.post(\"/hold\", () => {{\n  const started = tally()\n  return {{ token: started.waiting.paid }}\n}})\n\nexport const tally = action(async () => {{\n  const row = shop.one(\"select n from counts where id = $1\", 1)\n  const asked = (await host.get(\"/fast\")).body\n  const paid = await event(\"paid\", {{ expires: \"1h\" }})\n  const later = (await host.get(\"/slow\", {{\n    headers: {{ \"x-paid\": JSON.stringify(paid.body), \"x-asked\": asked }},\n  }})).body\n  shop.exec(\"update counts set n = $1, note = $2 where id = $3\", row.n + 1, later, 1, {{ expect: 1 }})\n}})\n\nroute.get(\"/paid/:token\", () => \"ok\", {{ resumes: \"paid\" }})\n"
+        "import {{ action, event, flow, route }} from \"holon\"\nimport shop from \"database:shop\"\nimport host from \"host:{host}\"\n\nflow(\"paid-tally\", {{ deployment: {{ port: 18191 }} }})\n\nroute.post(\"/hold\", () => {{\n  const started = tally()\n  return {{ token: started.waiting.paid }}\n}})\n\nexport const tally = action(async () => {{\n  const row = shop.one(\"select n from counts where id = $1\", 1)\n  const asked = (await host.get(\"/fast\")).body\n  const paid = await event(\"paid\", {{ expires: \"1h\" }})\n  const later = (await host.get(\"/slow\", {{\n    headers: {{ \"x-paid\": JSON.stringify(paid.body), \"x-asked\": asked }},\n  }})).body\n  shop.exec(\"update counts set n = $1, note = $2 where id = $3\", row.n + 1, later, 1, {{ expect: 1 }})\n}})\n\nroute.get(\"/paid/:token\", () => \"ok\", {{ resumes: \"paid\" }})\n"
     )
 }
 
@@ -16944,7 +16988,7 @@ fn a_resumed_run_whose_file_changed_runs_again_from_its_last_wait() {
     let body = serde_json::json!({ "name": "ledger", "path": dir.display().to_string(), "access": "read-write" });
     assert_eq!(route(&state, &req("POST", "/admin/folders", serde_json::to_vec(&body).unwrap())).status_code, 200);
     let text = format!(
-        "import {{ action, event, flow, route }} from \"holon\"\nimport ledger from \"folder:ledger\"\nimport host from \"host:{host}\"\n\nflow(\"paid-lines\", {{ port: 18192 }})\n\nroute.post(\"/hold\", () => {{\n  const started = append()\n  return {{ token: started.waiting.paid }}\n}})\n\nexport const append = action(async () => {{\n  const before = ledger[\"lines.txt\"] ?? \"\"\n  const paid = await event(\"paid\", {{ expires: \"1h\" }})\n  const later = (await host.get(\"/slow\", {{\n    headers: {{ \"x-paid\": JSON.stringify(paid.body) }},\n  }})).body\n  ledger[\"lines.txt\"] = `${{before}}${{later}}\n`\n}})\n\nroute.get(\"/paid/:token\", () => \"ok\", {{ resumes: \"paid\" }})\n"
+        "import {{ action, event, flow, route }} from \"holon\"\nimport ledger from \"folder:ledger\"\nimport host from \"host:{host}\"\n\nflow(\"paid-lines\", {{ deployment: {{ port: 18192 }} }})\n\nroute.post(\"/hold\", () => {{\n  const started = append()\n  return {{ token: started.waiting.paid }}\n}})\n\nexport const append = action(async () => {{\n  const before = ledger[\"lines.txt\"] ?? \"\"\n  const paid = await event(\"paid\", {{ expires: \"1h\" }})\n  const later = (await host.get(\"/slow\", {{\n    headers: {{ \"x-paid\": JSON.stringify(paid.body) }},\n  }})).body\n  ledger[\"lines.txt\"] = `${{before}}${{later}}\n`\n}})\n\nroute.get(\"/paid/:token\", () => \"ok\", {{ resumes: \"paid\" }})\n"
     );
     let slug = deploy_text(&state, &text, &host);
     let (status, held, _) = data_call(&state, &slug, "POST", "/hold", "");
@@ -17332,7 +17376,7 @@ fn a_sample_whose_wait_runs_out_does_nothing_its_answer_would() {
     let input = json(r#"{"id":"p1","order":"o-1","item":"tea","amount":5000,"iban":"DE89370400440532013000","by":"sam@acme.com","account":1,"title":"Hello","brief":"A short note","product":"BTC-USD","price":"100","size":"1","side":"buy"}"#);
     let (mut cases, mut failures) = (Vec::new(), Vec::new());
     // A step after a wait that uses nothing of it: made in both endings (`both` below).
-    const NOTHING_OF_IT: &str = "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"after-it\", { port: 18209 })\n\nroute.post(\"/start\", (req) => {\n  const started = job(req.json)\n  return started.waiting.go\n})\n\nroute.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const job = action(async (asked) => {\n  const go = await event(\"go\", { expires: \"1h\" })\n  updates.send({ done: asked.id })\n  return go.method\n})\n";
+    const NOTHING_OF_IT: &str = "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"after-it\", { deployment: { port: 18209 } })\n\nroute.post(\"/start\", (req) => {\n  const started = job(req.json)\n  return started.waiting.go\n})\n\nroute.post(\"/go/:token\", () => \"ok\", { resumes: \"go\" })\n\nexport const job = action(async (asked) => {\n  const go = await event(\"go\", { expires: \"1h\" })\n  updates.send({ done: asked.id })\n  return go.method\n})\n";
     struct Text {
         name: &'static str,
         text: &'static str,
@@ -17603,7 +17647,7 @@ fn remittance_mail_settles_invoices_from_authenticated_mail_and_moves_each_messa
     assert!(report.ok() && report.reruns.iter().all(|(_, r)| *r == verify::Rerun::Matched), "{}", verify::describe(&report, None));
 
     // Another deployment can't listen to that mailbox.
-    let other = text.replace("flow(\"remittance-mail\", { port: 8188 })", "flow(\"remittance-copy\", { port: 8189 })");
+    let other = text.replace("flow(\"remittance-mail\", { deployment: { port: 8188 } })", "flow(\"remittance-copy\", { deployment: { port: 8189 } })");
     let plan = holon_author::agent::plan(&other).unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -17677,7 +17721,7 @@ fn a_mailbox_holds_no_other_and_a_message_that_cuts_its_look_off_is_read_twice()
 
     // A mailbox whose server doesn't answer holds no other.
     put("r1");
-    let quiet = text.replace("import remit from \"mail:remit\"", "import silent from \"mail:silent\"").replace("on.mail(remit,", "on.mail(silent,").replace("flow(\"remittance-mail\", { port: 8188 })", "flow(\"remittance-silent\", { port: 8189 })");
+    let quiet = text.replace("import remit from \"mail:remit\"", "import silent from \"mail:silent\"").replace("on.mail(remit,", "on.mail(silent,").replace("flow(\"remittance-mail\", { deployment: { port: 8188 } })", "flow(\"remittance-silent\", { deployment: { port: 8189 } })");
     let silent_slug = deploy_text(&state, &quiet, "");
     let mut first = inbox::tick(&state.store, &state.deployments, &state.deployments_path, &mut looks, true);
     let at = |slug: &str, mail: &str| (slug.to_string(), mail.to_string());
@@ -18700,7 +18744,7 @@ fn payout_events_runs_each_message_once_and_sends_a_failed_payouts_retry_to_its_
 fn a_record_literal_freezes_its_keys_sorted_as_the_editor_does() {
     let v: serde_json::Value = serde_json::from_str(r#"{"k":1,"done":false}"#).unwrap();
     assert_eq!(v.to_string(), r#"{"done":false,"k":1}"#, "serde_json keeps keys as written here: a dependency turned on preserve_order");
-    let text = "import { flow, route } from \"holon\"\n\nflow(\"keys\", { port: 18199 })\n\nroute.get(\"/k\", (req) => req.json ?? { k: 1, done: false })\n";
+    let text = "import { flow, route } from \"holon\"\n\nflow(\"keys\", { deployment: { port: 18199 } })\n\nroute.get(\"/k\", (req) => req.json ?? { k: 1, done: false })\n";
     let unit = |t: &str| holon_author::agent::plan(t).unwrap_or_else(|e| panic!("{e}")).unit;
     assert_eq!(unit(text), unit(&text.replace("k: 1, done: false", "done: false, k: 1")), "one record, written in either order, is one unit");
 }
@@ -18813,7 +18857,7 @@ fn a_document_that_changed_before_its_commit_runs_again() {
     assert_eq!(bind_notes(&state).status_code, 200);
     db.notes().insert_one(mongodb::bson::doc! { "_id": "n1", "owner": "ada", "text": "first", "edits": 0 }).run().unwrap();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport notes from \"database:notes\"\nimport host from \"host:{host}\"\n\nflow(\"stamp\", {{ port: 18171 }})\n\nroute.post(\"/stamp/:id\", async (req) => {{\n  const note = notes.find_one(\"notes\", {{ _id: req.params.id }})\n  const r = await host.get(\"/slow\")\n  notes.update(\n    \"notes\",\n    {{ _id: note._id }},\n    {{ \"$set\": {{ text: `${{note.text}} (${{r.body}})` }} }},\n    {{ expect: 1 }},\n  )\n  return {{ was: note.text }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport notes from \"database:notes\"\nimport host from \"host:{host}\"\n\nflow(\"stamp\", {{ deployment: {{ port: 18171 }} }})\n\nroute.post(\"/stamp/:id\", async (req) => {{\n  const note = notes.find_one(\"notes\", {{ _id: req.params.id }})\n  const r = await host.get(\"/slow\")\n  notes.update(\n    \"notes\",\n    {{ _id: note._id }},\n    {{ \"$set\": {{ text: `${{note.text}} (${{r.body}})` }} }},\n    {{ expect: 1 }},\n  )\n  return {{ was: note.text }}\n}})\n"
     );
     let slug = deploy_text(&state, &text, &host);
     let (outside, _) = second_while_first_is_out(&gate, || data_call(&state, &slug, "POST", "/stamp/n1", ""), || {
@@ -18843,7 +18887,7 @@ fn two_servers_hold_one_document_through_mongodb() {
     }
     db.notes().insert_one(mongodb::bson::doc! { "_id": "n1", "paid": false }).run().unwrap();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport notes from \"database:notes\"\nimport host from \"host:{host}\"\n\nflow(\"pay-note\", {{ port: 18172 }})\n\nroute.post(\"/pay/:id\", async (req) => {{\n  const note = notes.find_one(\"notes\", {{ _id: req.params.id, paid: false }})\n  const r = await host.get(`/slow?note=${{note._id}}`)\n  notes.update(\"notes\", {{ _id: note._id }}, {{ \"$set\": {{ paid: true, by: r.body }} }}, {{ expect: 1 }})\n  return {{ paid: note._id }}\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport notes from \"database:notes\"\nimport host from \"host:{host}\"\n\nflow(\"pay-note\", {{ deployment: {{ port: 18172 }} }})\n\nroute.post(\"/pay/:id\", async (req) => {{\n  const note = notes.find_one(\"notes\", {{ _id: req.params.id, paid: false }})\n  const r = await host.get(`/slow?note=${{note._id}}`)\n  notes.update(\"notes\", {{ _id: note._id }}, {{ \"$set\": {{ paid: true, by: r.body }} }}, {{ expect: 1 }})\n  return {{ paid: note._id }}\n}})\n"
     );
     let slugs = [deploy_text(&servers[0], &text, &host), deploy_text(&servers[1], &text, &host)];
     let (first, second) = second_waits_for_first(&servers[1], &gate, || data_call(&servers[0], &slugs[0], "POST", "/pay/n1", ""), || data_call(&servers[1], &slugs[1], "POST", "/pay/n1", ""));
@@ -18931,7 +18975,7 @@ fn a_channel_streams_each_runs_packs_to_its_subscribers() {
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true").unwrap());
     let port = free_port();
     let text = format!(
-        "import {{ flow, route, status }} from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"board\", {{ port: {port} }})\n\nroute.post(\"/t\", (req) => {{\n  updates.send({{ new: req.json.title }})\n  return status(201, {{ ok: true }})\n}})\n\nroute.get(\"/live\", () => updates.subscribe())\n\nroute.get(\"/all\", () => updates.subscribe({{ from: \"kept\" }}))\n"
+        "import {{ flow, route, status }} from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"board\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/t\", (req) => {{\n  updates.send({{ new: req.json.title }})\n  return status(201, {{ ok: true }})\n}})\n\nroute.get(\"/live\", () => updates.subscribe())\n\nroute.get(\"/all\", () => updates.subscribe({{ from: \"kept\" }}))\n"
     );
     let slug = deploy_text(&state, &text, "x");
     sync_listeners(&state);
@@ -19003,7 +19047,7 @@ allow_plain_http = true
 allow_private_addresses = true").unwrap());
     let port = free_port();
     let text = format!(
-        "import {{ action, event, flow, route }} from \"holon\"\nimport orders from \"channel:orders\"\n\nflow(\"orders\", {{ port: {port} }})\n\nroute.post(\"/orders\", (req) => {{\n  const started = payment(req.json)\n  return `/paid/${{started.waiting.paid}}`\n}})\n\nexport const payment = action(async (order) => {{\n  orders.send({{ item: order.item, status: \"waiting\" }})\n  const paid = await event(\"paid\", {{ expires: \"1d\" }})\n  orders.send({{ item: order.item, status: \"paid\", via: paid.method }})\n}})\n\nroute.get(\"/paid/:token\", () => \"thanks\", {{ resumes: \"paid\" }})\n"
+        "import {{ action, event, flow, route }} from \"holon\"\nimport orders from \"channel:orders\"\n\nflow(\"orders\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/orders\", (req) => {{\n  const started = payment(req.json)\n  return `/paid/${{started.waiting.paid}}`\n}})\n\nexport const payment = action(async (order) => {{\n  orders.send({{ item: order.item, status: \"waiting\" }})\n  const paid = await event(\"paid\", {{ expires: \"1d\" }})\n  orders.send({{ item: order.item, status: \"paid\", via: paid.method }})\n}})\n\nroute.get(\"/paid/:token\", () => \"thanks\", {{ resumes: \"paid\" }})\n"
     );
     let slug = deploy_text(&state, &text, "x");
     sync_listeners(&state);
@@ -19062,7 +19106,7 @@ fn a_runs_sends_are_held_to_the_grant_and_the_secrets_whether_it_finishes_or_par
   narrowed.send({ item: order.item })"#;
     let head = |name: &str, port: u16| {
         format!(
-            "import {{ action, base64, event, flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\n{}\n\nflow(\"{name}\", {{ port: {port} }})\n",
+            "import {{ action, base64, event, flow, route }} from \"holon\"\nimport api_key from \"secret:api_key\"\n{}\n\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n",
             rows.map(|r| format!("import {r} from \"channel:{r}\"")).join("\n")
         )
     };
@@ -19141,7 +19185,7 @@ fn a_streamed_reply_forwards_the_upstream_as_it_arrives() {
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true").unwrap());
     let port = free_port();
     let text = format!(
-        "import {{ flow, respond, route }} from \"holon\"\nimport said from \"collection:said\"\nimport host from \"host:{host}\"\n\nflow(\"chat\", {{ port: {port} }})\n\nroute.post(\"/ask\", async (req) => {{\n  const sent = await host.post(\"/v1\", {{ body: req.json, stream: true }})\n  said[\"last\"] = sent.body\n  return respond(sent.body, {{ stream: true }})\n}})\n"
+        "import {{ flow, respond, route }} from \"holon\"\nimport said from \"collection:said\"\nimport host from \"host:{host}\"\n\nflow(\"chat\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/ask\", async (req) => {{\n  const sent = await host.post(\"/v1\", {{ body: req.json, stream: true }})\n  said[\"last\"] = sent.body\n  return respond(sent.body, {{ stream: true }})\n}})\n"
     );
     let slug = deploy_text(&state, &text, &host);
     sync_listeners(&state);
@@ -19191,7 +19235,7 @@ fn a_streamed_reply_whose_call_fails_answers_with_its_status() {
     state.listeners = Some(Mutex::new(BTreeMap::new()));
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true").unwrap());
     let port = free_port();
-    let text = format!("import {{ flow, respond, route }} from \"holon\"\nimport host from \"host:{host}\"\n\nflow(\"chat\", {{ port: {port} }})\n\nroute.post(\"/ask\", async (req) => {{\n  const sent = await host.post(\"/v1\", {{ body: req.json, stream: true }})\n  return respond(sent.body, {{ stream: true }})\n}})\n");
+    let text = format!("import {{ flow, respond, route }} from \"holon\"\nimport host from \"host:{host}\"\n\nflow(\"chat\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/ask\", async (req) => {{\n  const sent = await host.post(\"/v1\", {{ body: req.json, stream: true }})\n  return respond(sent.body, {{ stream: true }})\n}})\n");
     let slug = deploy_text(&state, &text, &host);
     sync_listeners(&state);
 
@@ -19229,7 +19273,7 @@ fn a_piped_call_sends_its_answer_to_the_channel_as_it_arrives() {
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true").unwrap());
     let port = free_port();
     let text = format!(
-        "import {{ flow, route, status }} from \"holon\"\nimport room from \"channel:room\"\nimport host from \"host:{host}\"\n\nflow(\"room\", {{ port: {port} }})\n\nroute.post(\"/ask\", (req) => {{\n  const sent = room.pipe(host.post(\"/v1\", {{ body: req.json }}))\n  room.send({{ said: sent.body }})\n  return status(202, {{ ok: true }})\n}})\n\nroute.get(\"/live\", () => room.subscribe())\n"
+        "import {{ flow, route, status }} from \"holon\"\nimport room from \"channel:room\"\nimport host from \"host:{host}\"\n\nflow(\"room\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/ask\", (req) => {{\n  const sent = room.pipe(host.post(\"/v1\", {{ body: req.json }}))\n  room.send({{ said: sent.body }})\n  return status(202, {{ ok: true }})\n}})\n\nroute.get(\"/live\", () => room.subscribe())\n"
     );
     deploy_text(&state, &text, &host);
     sync_listeners(&state);
@@ -19367,7 +19411,7 @@ fn the_deepest_route_a_server_runs_fits_a_runtimes_thread() {
         let top = state.store.clone().get(&below).unwrap().unwrap();
         let method = Unit { params: vec![Param::frozen("name", "method")], ..holon_core::interface_of("field").unwrap() };
         let route_unit = endpoint(&state, "GET", "/deep", vec![method, top], vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)], 0);
-        let server = stage(&state, &Unit { body: UnitBody::Composite { children: vec![route_unit], edges: vec![] }, params: vec![Param::frozen("declare", "server"), Param::frozen("port", "18144")], inputs: vec![], outputs: vec![] });
+        let server = stage(&state, &Unit { body: UnitBody::Composite { children: vec![route_unit], edges: vec![] }, params: vec![Param::frozen("declare", "server"), port_default("18144")], inputs: vec![], outputs: vec![] });
         let deployed = deploy_json(&state, "deep", server, serde_json::json!({ "acknowledge": ["NetworkIngress"] }));
         let status = deployed.status_code;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body_bytes(deployed)));
@@ -19395,7 +19439,7 @@ fn the_deepest_route_a_server_runs_fits_a_runtimes_thread() {
 fn a_value_nested_a_level_a_step_stops_at_the_bound_and_the_server_answers_on() {
     let text = r#"import { flow, range, route, status } from "holon"
 
-flow("deep", { port: 18145 })
+flow("deep", { deployment: { port: 18145 } })
 
 route.get("/deep/:n", (req) => range(Number(req.params.n)).reduce((acc, i) => [acc], 0) ?? status(422))
 
@@ -19751,7 +19795,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     // Started again: kept.
     let loaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
     for slug in ["c", "t"] {
-        let entry = crate::deploy::deployment_entry(slug, &loaded[slug]);
+        let entry = crate::deploy::deployment_entry(slug, &loaded[slug], None);
         assert_eq!((entry.holon.as_deref(), &entry.steps), (Some(ours), &leaves_of(if slug == "c" { COUNTER } else { TICKER })), "{slug}, started again");
     }
 
@@ -19771,7 +19815,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     let held = write(&before, "before");
     let loaded = load_settled(&Place::parse(&held), &state.store, &state.policy()).unwrap();
     let _ = std::fs::remove_file(&held);
-    let entry = serde_json::to_value(crate::deploy::deployment_entry("c", &loaded["c"])).unwrap();
+    let entry = serde_json::to_value(crate::deploy::deployment_entry("c", &loaded["c"], None)).unwrap();
     assert_eq!(entry["holon"], serde_json::Value::Null, "{entry}");
     assert!(crate::opscmd::detail_lines(&entry, &[]).contains(&"  built by   a Holon from before deployments noted their release (unknown)".to_string()));
 
@@ -19796,7 +19840,7 @@ fn a_versions_holon_release_and_its_kinds_of_step_are_kept_and_said() {
     assert_eq!(paused.life.status, Status::Paused);
     let why = paused.attention.as_deref().unwrap_or_default();
     assert!(why.starts_with(&format!("this server (Holon {ours}) doesn't run its unit, built by Holon 0.1.0-rc.1 (")) && why.contains("deploy it again"), "{why}");
-    let entry = crate::deploy::deployment_entry("c", paused);
+    let entry = crate::deploy::deployment_entry("c", paused, None);
     assert_eq!((entry.holon.as_deref(), &entry.steps), (Some("0.1.0-rc.1"), &leaves_of(COUNTER)), "paused");
     assert_eq!(listed(&state)["t"]["holon"], ours, "the other is as it was");
     let _ = std::fs::remove_file(&path);
@@ -19875,7 +19919,7 @@ fn a_strict_run_is_on_disk_before_its_answer_and_a_lazy_one_waits_for_the_syncer
     state.deployments_path = unique_temp_path("strict-sync").into();
     let slug = deploy_plain_text(
         &state,
-        "import { action, flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport docs from \"folder:docs\"\n\nflow(\"board\", { port: 8170 })\n\nroute.get(\"/health\", () => \"ok\")\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nexport const report = action(() => notes.list({ limit: 50 }), { log: \"lazy\" })\n\nexport const count = action(() => notes.list({ limit: 50 }))\n",
+        "import { action, flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport docs from \"folder:docs\"\n\nflow(\"board\", { deployment: { port: 8170 } })\n\nroute.get(\"/health\", () => \"ok\")\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nexport const report = action(() => notes.list({ limit: 50 }), { log: \"lazy\" })\n\nexport const count = action(() => notes.list({ limit: 50 }))\n",
     );
     let log = Arc::clone(&state.deployments.lock().unwrap()[&slug].log);
     let call = |method: &str, url: &str, body: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data(method, url, body.as_bytes().to_vec())).status;
@@ -19945,7 +19989,7 @@ fn a_run_whose_record_isnt_on_disk_is_never_answered_as_done_and_its_sends_wait(
     state.deployments_path = unique_temp_path("failed-sync").into();
     let slug = deploy_plain_text(
         &state,
-        "import { action, flow, route } from \"holon\"\nimport news from \"channel:news\"\n\nflow(\"board\", { port: 8172 })\n\nroute.post(\"/strict\", () => {\n  news.send({ by: \"a strict request\" })\n  return \"sent\"\n})\n\nroute.post(\"/lazy\", () => {\n  news.send({ by: \"a lazy request\" })\n  return \"sent\"\n}, { log: \"lazy\" })\n\nexport const strictly = action(() => {\n  news.send({ by: \"a strict action\" })\n  return \"sent\"\n})\n\nexport const lazily = action(() => {\n  news.send({ by: \"a lazy action\" })\n  return \"sent\"\n}, { log: \"lazy\" })\n",
+        "import { action, flow, route } from \"holon\"\nimport news from \"channel:news\"\n\nflow(\"board\", { deployment: { port: 8172 } })\n\nroute.post(\"/strict\", () => {\n  news.send({ by: \"a strict request\" })\n  return \"sent\"\n})\n\nroute.post(\"/lazy\", () => {\n  news.send({ by: \"a lazy request\" })\n  return \"sent\"\n}, { log: \"lazy\" })\n\nexport const strictly = action(() => {\n  news.send({ by: \"a strict action\" })\n  return \"sent\"\n})\n\nexport const lazily = action(() => {\n  news.send({ by: \"a lazy action\" })\n  return \"sent\"\n}, { log: \"lazy\" })\n",
     );
     let log = Arc::clone(&state.deployments.lock().unwrap()[&slug].log);
     let out = || -> Vec<String> { state.deployments.lock().unwrap()[&slug].channels.kept("news", true).iter().map(|p| p.json.clone()).collect() };
@@ -19990,7 +20034,7 @@ fn a_run_whose_record_isnt_on_disk_is_never_answered_as_done_and_its_sends_wait(
 
 /// A board with an unrecorded health check, an unrecorded action, one that fails unrecorded, and a
 /// strict write (docs/L4s/request-path-L4.md, C5).
-const UNRECORDED_BOARD: &str = "import { action, flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\nimport docs from \"folder:docs\"\n\nflow(\"board\", { port: 8171 })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/broken\", () => status(503, \"down\"), { log: \"unrecorded\" })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nexport const report = action(() => notes.list({ limit: 50 }), { log: \"unrecorded\" })\n";
+const UNRECORDED_BOARD: &str = "import { action, flow, route, status } from \"holon\"\nimport notes from \"collection:notes\"\nimport docs from \"folder:docs\"\n\nflow(\"board\", { deployment: { port: 8171 } })\n\nroute.get(\"/health\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/broken\", () => status(503, \"down\"), { log: \"unrecorded\" })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nexport const report = action(() => notes.list({ limit: 50 }), { log: \"unrecorded\" })\n";
 
 /// An unrecorded handler's runs leave no entry in the log, failed or not, and are counted in its
 /// tally instead (runs, failures, time, the last one, the last failure's time, status and error),
@@ -20104,7 +20148,7 @@ fn an_unrecorded_failure_is_kept_redacted_and_cut_short() {
     assert!(error.chars().count() <= 301 && error.ends_with('…'), "cut short: {} chars", error.chars().count());
     // An unrecorded action is counted and never logged; one with no answer is answered 404
     // (missing), which isn't a failure.
-    let failing = deploy_plain_text(&state, "import { action, flow } from \"holon\"\n\nflow(\"failing\", { port: 8173 })\n\nexport const check = action((input) => input.nowhere, { log: \"unrecorded\" })\n");
+    let failing = deploy_plain_text(&state, "import { action, flow } from \"holon\"\n\nflow(\"failing\", { deployment: { port: 8173 } })\n\nexport const check = action((input) => input.nowhere, { log: \"unrecorded\" })\n");
     let log = Arc::clone(&state.deployments.lock().unwrap()[&failing].log);
     let ran = run_action(&state.store, &state.deployments, &state.deployments_path, &failing, "check", Ok(Value::Record(BTreeMap::new())), None, None, None, &[]);
     assert_eq!((ran.status, ran.seq), (404, None), "no answer: missing, with no entry: {:?}", ran.error);
@@ -20127,7 +20171,7 @@ fn a_run_that_waits_parks_and_resumes_at_its_handlers_level() {
             r#"import {{ action, event, flow, route }} from "holon"
 import seen from "collection:seen"
 
-flow("hold-{level}", {{ port: {port} }})
+flow("hold-{level}", {{ deployment: {{ port: {port} }} }})
 
 route.post("/hold", (req) => {{
   const started = hold(req.method)
@@ -20186,7 +20230,7 @@ fn a_parked_action_run_waits_and_isnt_counted_as_failed() {
         format!(
             r#"import {{ action, event, flow, route }} from "holon"
 
-flow("parks-{level}", {{ port: {port} }})
+flow("parks-{level}", {{ deployment: {{ port: {port} }} }})
 
 export const hold = action(async () => {{
   const paid = await event("paid", {{ expires: "1h" }})
@@ -20237,7 +20281,7 @@ fn a_waiting_run_is_sealed_once_and_its_deployments_waiting_runs_keep_within_the
     state.deployments_path = unique_temp_path("waiting-bytes").into();
     let text = r#"import { action, event, flow, route } from "holon"
 
-flow("waits", { port: 18243 })
+flow("waits", { deployment: { port: 18243 } })
 
 export const hold = action(async (input) => {
   const a = await event("a", { expires: "1h" })
@@ -20338,7 +20382,7 @@ route.post("/b/:token", () => "ok", { resumes: "b" })
 #[test]
 fn a_waiting_unrecorded_run_doesnt_send_again_after_a_restart() {
     let state = test_state_at(unique_temp_path("waits-sent").into());
-    let text = "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"hold-sends\", { port: 18203 })\n\nroute.post(\"/hold\", (req) => {\n  const started = hold(req.method)\n  return { token: started.waiting.paid }\n}, { log: \"unrecorded\" })\n\nexport const hold = action(async (asked) => {\n  updates.send({ held: asked })\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  updates.send({ paid: paid.method })\n}, { log: \"unrecorded\" })\n\nroute.get(\"/paid/:token\", () => \"thanks\", { resumes: \"paid\" })\n";
+    let text = "import { action, event, flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"hold-sends\", { deployment: { port: 18203 } })\n\nroute.post(\"/hold\", (req) => {\n  const started = hold(req.method)\n  return { token: started.waiting.paid }\n}, { log: \"unrecorded\" })\n\nexport const hold = action(async (asked) => {\n  updates.send({ held: asked })\n  const paid = await event(\"paid\", { expires: \"1h\" })\n  updates.send({ paid: paid.method })\n}, { log: \"unrecorded\" })\n\nroute.get(\"/paid/:token\", () => \"thanks\", { resumes: \"paid\" })\n";
     let slug = deploy_plain_text(&state, text);
     let subscribe = |state: &AppState| {
         let table = state.deployments.lock().unwrap();
@@ -20377,7 +20421,7 @@ fn a_waiting_unrecorded_run_doesnt_send_again_after_a_restart() {
 fn a_runs_packs_go_out_once_its_record_is_on_disk() {
     let mut state = test_state();
     state.deployments_path = unique_temp_path("packs-on-disk").into();
-    let text = "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"sends-lightly\", { port: 18204 })\n\nroute.post(\"/fast\", (req) => {\n  updates.send({ fast: req.method })\n  return \"ok\"\n}, { log: \"lazy\" })\n\nroute.post(\"/sure\", (req) => {\n  updates.send({ sure: req.method })\n  return \"ok\"\n})\n";
+    let text = "import { flow, route } from \"holon\"\nimport updates from \"channel:updates\"\n\nflow(\"sends-lightly\", { deployment: { port: 18204 } })\n\nroute.post(\"/fast\", (req) => {\n  updates.send({ fast: req.method })\n  return \"ok\"\n}, { log: \"lazy\" })\n\nroute.post(\"/sure\", (req) => {\n  updates.send({ sure: req.method })\n  return \"ok\"\n})\n";
     let slug = deploy_plain_text(&state, text);
     let mut sub = {
         let table = state.deployments.lock().unwrap();
@@ -20410,7 +20454,7 @@ fn a_runs_packs_go_out_once_its_record_is_on_disk() {
 fn an_unrecorded_handler_that_writes_and_sends_runs_as_written() {
     let mut state = test_state();
     state.deployments_path = unique_temp_path("unrecorded-writes").into();
-    let text = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport updates from \"channel:updates\"\n\nflow(\"quiet-notes\", { port: 8174 })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  updates.send({ id: req.json.id })\n  return \"saved\"\n}, { log: \"unrecorded\" })\n\nroute.get(\"/notes/:id\", (req) => ({ text: notes[req.params.id] }))\n";
+    let text = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport updates from \"channel:updates\"\n\nflow(\"quiet-notes\", { deployment: { port: 8174 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  updates.send({ id: req.json.id })\n  return \"saved\"\n}, { log: \"unrecorded\" })\n\nroute.get(\"/notes/:id\", (req) => ({ text: notes[req.params.id] }))\n";
     let plan = holon_author::agent::plan(text).unwrap();
     for u in &plan.units {
         assert_eq!(route(&state, &req("POST", "/unit", u.clone())).status_code, 200);
@@ -20445,7 +20489,7 @@ fn an_unrecorded_handler_that_writes_and_sends_runs_as_written() {
 fn what_an_unrecorded_writer_leaves_out_is_unchecked_not_a_break() {
     let mut state = test_state();
     state.deployments_path = unique_temp_path("unrecorded-verify").into();
-    let text = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport updates from \"channel:updates\"\n\nflow(\"light-verify\", { port: 8176 })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.post(\"/quiet\", (req) => {\n  notes[req.json.id] = req.json.text\n  updates.send({ id: req.json.id })\n  return \"saved\"\n}, { log: \"unrecorded\" })\n\nroute.get(\"/notes/:id\", (req) => ({ text: notes[req.params.id] }))\n";
+    let text = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport updates from \"channel:updates\"\n\nflow(\"light-verify\", { deployment: { port: 8176 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.post(\"/quiet\", (req) => {\n  notes[req.json.id] = req.json.text\n  updates.send({ id: req.json.id })\n  return \"saved\"\n}, { log: \"unrecorded\" })\n\nroute.get(\"/notes/:id\", (req) => ({ text: notes[req.params.id] }))\n";
     let slug = deploy_plain_text(&state, text);
     assert_eq!(data_call(&state, &slug, "POST", "/notes", r#"{"id":"a","text":"hi"}"#).0, 200);
     assert_eq!(data_call(&state, &slug, "POST", "/quiet", r#"{"id":"b","text":"shh"}"#).0, 200);
@@ -20510,7 +20554,7 @@ fn what_an_unrecorded_writer_leaves_out_is_unchecked_not_a_break() {
 fn what_a_lost_lazy_record_moved_is_unchecked_not_a_break() {
     let mut state = test_state();
     state.deployments_path = unique_temp_path("lazy-verify").into();
-    let text = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport seen from \"collection:seen\"\n\nflow(\"lazy-verify\", { port: 18205 })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.post(\"/seen\", (req) => {\n  seen[req.json.id] = req.json.by\n  return \"ok\"\n}, { log: \"lazy\" })\n";
+    let text = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport seen from \"collection:seen\"\n\nflow(\"lazy-verify\", { deployment: { port: 18205 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.post(\"/seen\", (req) => {\n  seen[req.json.id] = req.json.by\n  return \"ok\"\n}, { log: \"lazy\" })\n";
     let slug = deploy_plain_text(&state, text);
     assert_eq!(data_call(&state, &slug, "POST", "/notes", r#"{"id":"a","text":"hi"}"#).0, 200);
     assert_eq!(data_call(&state, &slug, "POST", "/seen", r#"{"id":"a","by":"sam"}"#).0, 200);
@@ -20566,7 +20610,7 @@ fn a_run_writes_only_its_state_head_and_only_when_it_changed_the_state() {
     let mut state = test_state();
     state.deployments_path = unique_temp_path("persist-on-change").into();
     let counter = deploy_plain_text(&state, include_str!("../../holon-author/samples/counter.holon.ts"));
-    let same = deploy_plain_text(&state, "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"same\", { port: 8199 })\n\nroute.post(\"/k\", () => {\n  state.k = \"x\"\n  return \"ok\"\n})\n");
+    let same = deploy_plain_text(&state, "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"same\", { deployment: { port: 8199 } })\n\nroute.post(\"/k\", () => {\n  state.k = \"x\"\n  return \"ok\"\n})\n");
     let call = |slug: &str, method: &str, url: &str| {
         assert_eq!(serve_data(&state.store, &state.deployments, &state.deployments_path, slug, &fake_data(method, url, vec![])).status, 200, "{method} {url}");
     };
@@ -20664,7 +20708,7 @@ fn a_flows_counts_read_the_same_after_a_restart_whatever_kind_of_run_counted_the
     state.deployments_path = unique_temp_path("counts-kept").into();
     let slug = deploy_plain_text(
         &state,
-        "import { every, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"counted\", { port: 18393 })\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.get(\"/quiet\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/down\", () => status(503, \"down\"))\n\nevery(\"1h\", () => {\n  state.ticks = (state.ticks ?? 0) + 1\n})\n",
+        "import { every, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"counted\", { deployment: { port: 18393 } })\n\nroute.get(\"/hi\", () => \"hi\")\n\nroute.get(\"/quiet\", () => \"ok\", { log: \"unrecorded\" })\n\nroute.get(\"/down\", () => status(503, \"down\"))\n\nevery(\"1h\", () => {\n  state.ticks = (state.ticks ?? 0) + 1\n})\n",
     );
     // What the listing and the sessions say of its counts.
     let counts = |state: &AppState| -> serde_json::Value {
@@ -20714,7 +20758,7 @@ fn a_run_that_fails_outside_a_try_is_counted_failed_whatever_kind_of_run_it_is()
     let state = test_state();
     let slug = deploy_plain_text(
         &state,
-        "import { action, every, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"failures\", { port: 18394 })\n\nroute.get(\"/caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nroute.get(\"/thrown\", () => {\n  state.n = 1\n  throw new Error(\"no\")\n})\n\nroute.get(\"/quiet-caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n}, { log: \"unrecorded\" })\n\nroute.get(\"/quiet-thrown\", () => {\n  state.n = 2\n  throw new Error(\"no\")\n}, { log: \"unrecorded\" })\n\nexport const caught = action(() => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nexport const thrown = action(() => {\n  state.n = 3\n  throw new Error(\"no\")\n})\n\nevery(\"1h\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    state.caught = e.message\n  }\n})\n\nevery(\"2h\", () => {\n  state.n = 4\n  throw new Error(\"no\")\n})\n",
+        "import { action, every, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"failures\", { deployment: { port: 18394 } })\n\nroute.get(\"/caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nroute.get(\"/thrown\", () => {\n  state.n = 1\n  throw new Error(\"no\")\n})\n\nroute.get(\"/quiet-caught\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n}, { log: \"unrecorded\" })\n\nroute.get(\"/quiet-thrown\", () => {\n  state.n = 2\n  throw new Error(\"no\")\n}, { log: \"unrecorded\" })\n\nexport const caught = action(() => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    return e.message\n  }\n})\n\nexport const thrown = action(() => {\n  state.n = 3\n  throw new Error(\"no\")\n})\n\nevery(\"1h\", () => {\n  try {\n    throw new Error(\"no\")\n  } catch (e) {\n    state.caught = e.message\n  }\n})\n\nevery(\"2h\", () => {\n  state.n = 4\n  throw new Error(\"no\")\n})\n",
     );
     // Its runs, its failures, and its session's requests and errors, as the listing and the
     // sessions show them.
@@ -20980,7 +21024,7 @@ fn the_store_keeps_the_values_it_read_within_a_budget() {
     let values = disk.values_dir();
     let mut state = test_state_with(SharedStore::on_disk(Box::new(disk), values));
     state.deployments_path = Place::Nowhere;
-    let slug = deploy_plain_text(&state, "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"c\", { port: 8302 })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n");
+    let slug = deploy_plain_text(&state, "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"c\", { deployment: { port: 8302 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n");
     let call = |method: &str, body: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data(method, "/notes", body.as_bytes().to_vec()));
     assert_eq!(call("POST", r#"{"id":"a","text":"hi"}"#).status, 200);
     let first = call("GET", "");
@@ -21150,7 +21194,7 @@ fn a_servers_clock_ticks_on_its_period_beside_its_routes_and_verifies() {
     let mut state = claims_state("");
     let path = unique_temp_path("clock-blocks");
     state.deployments_path = path.clone().into();
-    let text = "import { every, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"ticks\", { port: 18257 })\n\nevery(\"2s\", () => {\n  state.n = (state.n ?? 0) + 1\n})\n\nroute.get(\"/n\", () => state.n ?? 0)\n";
+    let text = "import { every, flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"ticks\", { deployment: { port: 18257 } })\n\nevery(\"2s\", () => {\n  state.n = (state.n ?? 0) + 1\n})\n\nroute.get(\"/n\", () => state.n ?? 0)\n";
     let slug = deploy_text(&state, text, "127.0.0.1:9");
     let triggers = state.deployments.lock().unwrap()[&slug].triggers.clone();
     assert_eq!(triggers, ["Http :18257", "every 2s"]);
@@ -21210,7 +21254,7 @@ fn a_servers_clock_ticks_on_its_period_beside_its_routes_and_verifies() {
 // ── flow calls (docs/L4s/triggers-L4.md §9, slice 6) ─────────────────────────────────────────────
 
 const BILLING: &str = "import { action, flow } from \"holon\"\nimport state from \"state\"\nimport charges from \"collection:charges\"\n\nflow(\"billing\")\n\nexport const charge = action((input) => {\n  charges[input.id] = input\n  return { ok: true, total: input.amount * 2 }\n})\n\nexport const reset = action(() => {\n  state.resets = (state.resets ?? 0) + 1\n})\n";
-const SHOP: &str = "import { flow, route, status } from \"holon\"\nimport { charge, reset } from \"flow:billing\"\n\nflow(\"shop\", { port: 18311 })\n\nroute.post(\"/orders\", async (req) => {\n  const charged = await charge({ id: req.json.id, amount: req.json.total })\n  return charged\n})\n\nroute.post(\"/reset\", async () => {\n  await reset()\n  return status(204)\n})\n";
+const SHOP: &str = "import { flow, route, status } from \"holon\"\nimport { charge, reset } from \"flow:billing\"\n\nflow(\"shop\", { deployment: { port: 18311 } })\n\nroute.post(\"/orders\", async (req) => {\n  const charged = await charge({ id: req.json.id, amount: req.json.total })\n  return charged\n})\n\nroute.post(\"/reset\", async () => {\n  await reset()\n  return status(204)\n})\n";
 
 fn order(state: &AppState, id: &str, total: f64) -> serde_json::Value {
     let (status, body, _) = data_call(state, "shop", "POST", "/orders", &format!("{{\"id\":\"{id}\",\"total\":{total}}}"));
@@ -21321,7 +21365,7 @@ fn what_arrives_is_parsed_only_where_its_handler_reads_it() {
     state.listeners = Some(Mutex::new(BTreeMap::new()));
     let port = free_port();
     let text = format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"parses\", {{ port: {port} }})\n\nroute.post(\"/plain\", (req) => {{\n  ++state.p\n  return \"ok\"\n}})\n\nroute.post(\"/reads\", (req) => {{\n  const n = req.json ?? \"none\"\n  return \"ok\"\n}})\n\nroute.websocket(\"/plain\", {{\n  message: (m) => {{\n    ++state.m\n    return \"ok\"\n  }},\n}})\n\nroute.websocket(\"/reads\", {{\n  message: (m) => {{\n    const n = m.json ?? \"none\"\n    return \"ok\"\n  }},\n}})\n"
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"parses\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/plain\", (req) => {{\n  ++state.p\n  return \"ok\"\n}})\n\nroute.post(\"/reads\", (req) => {{\n  const n = req.json ?? \"none\"\n  return \"ok\"\n}})\n\nroute.websocket(\"/plain\", {{\n  message: (m) => {{\n    ++state.m\n    return \"ok\"\n  }},\n}})\n\nroute.websocket(\"/reads\", {{\n  message: (m) => {{\n    const n = m.json ?? \"none\"\n    return \"ok\"\n  }},\n}})\n"
     );
     let slug = deploy_plain_text(&state, &text);
     sync_listeners(&state);
@@ -21370,7 +21414,7 @@ fn an_action_that_fails_fails_whoever_awaited_it() {
     );
     deploy_text(
         &state,
-        "import { flow, route } from \"holon\"\nimport { pay, nothing } from \"flow:payments\"\n\nflow(\"till\", { port: 18321 })\n\nroute.post(\"/awaited\", async (req) => {\n  const paid = await pay(req.json)\n  return paid\n})\n\nroute.post(\"/caught\", async (req) => {\n  try {\n    const paid = await pay(req.json)\n    return paid.answer\n  } catch (e) {\n    return `${e.name}: ${e.message}`\n  }\n})\n\nroute.post(\"/started\", (req) => {\n  const h = pay(req.json)\n  return \"started\"\n})\n\nroute.post(\"/nothing\", async (req) => {\n  const got = await nothing(req.json)\n  return got\n})\n\nroute.post(\"/twice\", async (req) => {\n  const got = await pay(req.json) ?? await pay({ text: \"2\" })\n  return got\n})\n",
+        "import { flow, route } from \"holon\"\nimport { pay, nothing } from \"flow:payments\"\n\nflow(\"till\", { deployment: { port: 18321 } })\n\nroute.post(\"/awaited\", async (req) => {\n  const paid = await pay(req.json)\n  return paid\n})\n\nroute.post(\"/caught\", async (req) => {\n  try {\n    const paid = await pay(req.json)\n    return paid.answer\n  } catch (e) {\n    return `${e.name}: ${e.message}`\n  }\n})\n\nroute.post(\"/started\", (req) => {\n  const h = pay(req.json)\n  return \"started\"\n})\n\nroute.post(\"/nothing\", async (req) => {\n  const got = await nothing(req.json)\n  return got\n})\n\nroute.post(\"/twice\", async (req) => {\n  const got = await pay(req.json) ?? await pay({ text: \"2\" })\n  return got\n})\n",
         "127.0.0.1:9",
     );
     let bad = r#"{"text":"{bad"}"#;
@@ -21506,7 +21550,7 @@ fn a_flow_call_sends_and_hands_back_data_only() {
     };
     // A flow of actions only listens on no port.
     let server = |children: Vec<Hash>, port: Option<&str>| {
-        let params = std::iter::once(frozen("declare", "server")).chain(port.map(|p| frozen("port", p))).collect();
+        let params = std::iter::once(frozen("declare", "server")).chain(port.map(port_default)).collect();
         stage(&state, &Unit { body: UnitBody::Composite { children, edges: vec![] }, params, inputs: vec![], outputs: vec![] })
     };
 
@@ -21704,7 +21748,7 @@ fn request_throughput() {
 /// measured).
 const CRUNCH: &str = r#"import { flow, route } from "holon"
 
-flow("crunch", { port: 8311 })
+flow("crunch", { deployment: { port: 8311 } })
 
 route.post("/stats", (req) => {
   const xs = req.json.xs
@@ -21736,8 +21780,8 @@ fn profile_one_route() {
     let which = std::env::var("HOLON_PROFILE").unwrap_or_else(|_| "hello".into());
     let (text, method, url, body) = match which.as_str() {
         "crunch" => (CRUNCH, "POST", "/stats", ""),
-        "notes" => ("import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"p\", { port: 8301 })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n", "GET", "/notes", ""),
-        _ => ("import { flow, route } from \"holon\"\n\nflow(\"p\", { port: 8301 })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.name}`, { log: \"unrecorded\" })\n", "GET", "/hello/Ada", ""),
+        "notes" => ("import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"p\", { deployment: { port: 8301 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n\nroute.get(\"/notes\", () => notes.list({ limit: 50 }), { log: \"lazy\" })\n", "GET", "/notes", ""),
+        _ => ("import { flow, route } from \"holon\"\n\nflow(\"p\", { deployment: { port: 8301 } })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.name}`, { log: \"unrecorded\" })\n", "GET", "/hello/Ada", ""),
     };
     let slug = deploy_plain_text(&state, text);
     // A list of numbers to crunch, `HOLON_PROFILE_ITEMS` long (1,000 by default).
@@ -21829,7 +21873,7 @@ fn the_server_records_what_its_golden_record_holds() {
         deployed.push(slug.clone());
         let (routes, actions) = {
             let table = state.deployments.lock().unwrap();
-            let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
+            let server = table[&slug].server.clone().unwrap_or_else(|| holon_core::Server { port: None, taint: vec![], never_keep: vec![], tags: vec![], deployment: None, routes: vec![], clocks: vec![], files: vec![], mails: vec![], feeds: vec![], queues: vec![], websockets: vec![], actions: vec![] });
             (server.routes.iter().map(|r| (r.method.clone(), r.path.clone())).collect::<Vec<_>>(), server.actions.iter().map(|a| a.name.clone()).collect::<Vec<_>>())
         };
         // Sent in a fixed order, by method and path, then by name: the unit stores its routes in
@@ -22191,6 +22235,8 @@ fn behind_a_trusted_proxy_each_client_has_its_own_places_and_tries() {
 fn a_change_the_deployments_file_didnt_take_is_never_answered_as_done() {
     // Every caller, as "file function": those that answer for a change, reading the result...
     const ANSWER: &[&str] = &[
+        "deploy.rs deploy",
+        // A settings change, which puts in no version, and a deploy.
         "deploy.rs deploy",
         "deploy.rs handle_delete_deployment",
         "deploy.rs handle_lifecycle",

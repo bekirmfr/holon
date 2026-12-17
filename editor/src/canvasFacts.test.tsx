@@ -120,7 +120,7 @@ async function opened() {
     const facts = useCanvasFacts<Facts>(
       true,
       ofs.get(tab)!,
-      () => compiler.requestFacts<Facts>(() => ({ tab }), "8101", [[], [], []], () => answerOf(tab), { by: "graph facts" }),
+      () => compiler.requestFacts<Facts>(() => ({ tab }), "8101", [[], [], [], undefined], () => answerOf(tab), { by: "graph facts" }),
       (f) => took.push(f.tab!),
       (e) => ({ derived: { serverHash: null, errors: [WORDS.failedGraph(compiler.stoppedSaid(e))] }, failed: e }),
     );

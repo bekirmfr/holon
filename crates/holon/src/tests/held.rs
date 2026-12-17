@@ -25,7 +25,7 @@ fn flow(name: &str) -> String {
 }
 
 fn flow_on(name: &str, port: u16) -> String {
-    format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"{name}\", {{ port: {port} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n")
+    format!("import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"{name}\", {{ deployment: {{ port: {port} }} }})\n\nroute.get(\"/hit\", () => `hit ${{++state.hits}}`)\n")
 }
 
 /// The store at `dir`, opened anew as a server starting opens it: nothing read before is held.
@@ -131,9 +131,9 @@ fn its_files(state: &AppState, slug: &str) -> BTreeMap<PathBuf, Vec<u8>> {
 /// A kind of damage to what is one deployment's own: what it is, how it is done (the server's
 /// folder, the deployment's name), the file or folder its message must name, whether its name
 /// deploys again once it is removed (not while the store's own file of its unit is damaged: that
-/// file is the store's to repair, whoever is deployed), and whether its unit still reads (its port
-/// is then kept for it).
-type Damage = (&'static str, fn(&AppState, &str, &str) -> String, bool, bool);
+/// file is the store's to repair, whoever is deployed). Its port is kept for it whatever the damage:
+/// it is its record's.
+type Damage = (&'static str, fn(&AppState, &str, &str) -> String, bool);
 
 /// A deploy of `text`, as it is answered: its units put in the store first if `staged` (not for a
 /// deploy over a held deployment: putting its very unit back would mend the store under it).
@@ -181,32 +181,32 @@ const DAMAGES: &[Damage] = &[
     ("its record isn't one the server reads", |state, _, slug| {
         change_record(state, slug, |r| r["sessions"] = "not a list".into());
         deployments_file(state)
-    }, true, true),
+    }, true),
     ("its record names its unit by no hash", |state, _, slug| {
         change_record(state, slug, |r| r["unit"] = "not-hex".into());
         deployments_file(state)
-    }, true, false),
+    }, true),
     ("its record names a unit the store doesn't have", |state, _, slug| {
         change_record(state, slug, |r| r["unit"] = "ab".repeat(32).into());
         store_folder(state)
-    }, true, false),
+    }, true),
     ("its unit's file is gone from the store", |state, dir, slug| {
         std::fs::remove_file(unit_file(dir, state, slug)).unwrap();
         store_folder(state)
-    }, true, false),
+    }, true),
     ("its unit's file is damaged", |state, dir, slug| {
         std::fs::write(unit_file(dir, state, slug), b"damaged").unwrap();
         store_folder(state)
-    }, false, false),
+    }, false),
     ("its state head doesn't open", |state, _, slug| {
         std::fs::write(head_file(state, slug), b"damaged").unwrap();
         head_file(state, slug).display().to_string()
-    }, true, true),
+    }, true),
     // The one found: the snapshot swept, the head left naming it.
     ("its state head names a state the store doesn't have", |state, _, slug| {
         persist::write_state_head(&head_file(state, slug), &"cd".repeat(32)).unwrap();
         head_file(state, slug).display().to_string()
-    }, true, true),
+    }, true),
     ("a value of its state is gone from the store", |state, _, slug| {
         let hash = {
             let table = state.deployments.lock().unwrap();
@@ -215,21 +215,21 @@ const DAMAGES: &[Damage] = &[
         };
         std::fs::remove_file(state.store.2.dir().unwrap().join(crate::at_rest::keys().name(&hash))).unwrap();
         head_file(state, slug).display().to_string()
-    }, true, true),
+    }, true),
     ("its events can't be read", |state, _, slug| {
         let events = log_file(state, slug).with_extension("events.jsonl");
         unreadable(&events);
         events.display().to_string()
-    }, true, true),
+    }, true),
     ("its run log can't be read", |state, _, slug| {
         unreadable(&log_file(state, slug));
         log_file(state, slug).display().to_string()
-    }, true, true),
+    }, true),
     // What its message names is the key file, in whatever words: not the file the line is in.
     ("a line of its events is under a key the key file doesn't have", |state, _, slug| {
         events_under_a_key_missing(state, slug, false);
         "saved with a key".to_string()
-    }, true, true),
+    }, true),
     ("a line of its run log is under a key the key file doesn't have", |state, _, slug| {
         use std::io::Write;
         let (seq, head) = {
@@ -239,7 +239,7 @@ const DAMAGES: &[Damage] = &[
         let line = crate::at_rest::testing::line_of_missing_key(Some((seq, &head))) + "\n";
         std::fs::OpenOptions::new().append(true).open(log_file(state, slug)).unwrap().write_all(line.as_bytes()).unwrap();
         "saved with a key".to_string()
-    }, true, true),
+    }, true),
     // The server's own key rotated after the key file was copied: its state head, its snapshot
     // and each value of it are whole, under a version of that key the key file doesn't have. A
     // value in the store is the store's, whoever is deployed: the same name deployed again comes
@@ -247,12 +247,12 @@ const DAMAGES: &[Damage] = &[
     ("its state head is under a server key the key file doesn't have", |state, _, slug| {
         std::fs::write(head_file(state, slug), crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
         "saved with a key".to_string()
-    }, true, true),
+    }, true),
     ("its saved state is under a server key the key file doesn't have", |state, _, slug| {
         let named = persist::read_state_head(&head_file(state, slug)).unwrap().unwrap();
         under_a_key_missing(state, &parse_hash(&named).unwrap());
         "saved with a key".to_string()
-    }, false, true),
+    }, false),
     ("a value of its state is under a server key the key file doesn't have", |state, _, slug| {
         let hash = {
             let table = state.deployments.lock().unwrap();
@@ -261,7 +261,7 @@ const DAMAGES: &[Damage] = &[
         };
         under_a_key_missing(state, &hash);
         "saved with a key".to_string()
-    }, false, true),
+    }, false),
     // The same value packed by a sweep after the rotation: the pack doesn't open as the store
     // does, and the store can't say which value it held. Still the key file's to mend.
     ("a value of its state is in a pack under a server key the key file doesn't have", |state, _, slug| {
@@ -272,18 +272,18 @@ const DAMAGES: &[Damage] = &[
         };
         packed_under_a_key_missing(state, &hash);
         "saved with a key".to_string()
-    }, false, true),
+    }, false),
     ("its unit's file is under a server key the key file doesn't have", |state, dir, slug| {
         std::fs::write(unit_file(dir, state, slug), crate::at_rest::testing::file_of_missing_key(crate::at_rest::SERVER)).unwrap();
         "saved with a key".to_string()
-    }, false, false),
+    }, false),
     // Its older runs, sealed as one file: whole, under a version of its own key that is missing.
     ("a sealed segment of its run log is under a key the key file doesn't have", |state, _, slug| {
         let sealed = log_file(state, slug).with_extension("sealed");
         std::fs::create_dir_all(&sealed).unwrap();
         std::fs::write(sealed.join("0-0.jsonl.gz"), crate::at_rest::testing::file_of_missing_key(&crate::at_rest::deployment(slug))).unwrap();
         "saved with a key".to_string()
-    }, true, true),
+    }, true),
 ];
 
 /// A kind of file that is a deployment's own: what it is, where it is, and words only the
@@ -323,7 +323,7 @@ const COSTS: &[Cost] = &[
 #[test]
 fn one_deployments_damaged_files_hold_it_and_no_other() {
     let costs_said = std::cell::RefCell::new(BTreeSet::new());
-    for (what, damage, deploys_again, unit_reads) in DAMAGES {
+    for (what, damage, deploys_again) in DAMAGES {
         let dir = unique_temp_path("held");
         let mut state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
         let text = flow("broken");
@@ -418,15 +418,11 @@ fn one_deployments_damaged_files_hold_it_and_no_other() {
         state.deployments.lock().unwrap().get_mut("broken").unwrap().held.as_mut().unwrap().removing = false;
         persist_deployments(&state.deployments_path, &state.deployments, None).unwrap();
         held_refusal(deploy_answer(&state, &text, false), "a deploy over it");
-        // Its port is its own while its unit says which: no other deployment is given it.
+        // Its port is its own, its record's whatever is damaged: no other deployment is given it.
         // (Another unit than its own: staging its very unit again would put it back in the store.)
         let taken = deploy_answer(&state, &flow_on("taker", port("broken")).replace("/hit", "/taken"), true).status_code;
-        assert_eq!(state.deployments.lock().unwrap()["broken"].held.as_ref().unwrap().port, unit_reads.then(|| port("broken")), "{what}");
-        assert_eq!(taken, if *unit_reads { 409 } else { 200 }, "{what}: another deployment on its port");
-        if taken == 200 {
-            assert_eq!(route(&state, &req("POST", "/deployments/taker/stop", b"{}".to_vec())).status_code, 200, "{what}");
-            assert_eq!(route(&state, &req("DELETE", "/deployments/taker", vec![])).status_code, 200, "{what}");
-        }
+        assert_eq!(state.deployments.lock().unwrap()["broken"].port, Some(port("broken")), "{what}");
+        assert_eq!(taken, 409, "{what}: another deployment on its port");
         // Another deployed and removed beside it: saves of the file, each writing its record.
         assert_eq!(deploy_plain_text(&state, &flow("third")), "third", "{what}");
         assert_eq!(route(&state, &req("POST", "/deployments/third/stop", b"{}".to_vec())).status_code, 200, "{what}");
@@ -1337,17 +1333,28 @@ fn a_stored_value_under_a_key_missing_tells_whoever_asked_nothing_of_the_key() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **Guards:** a record is read with room for values nested as deep as one may be
-/// (`persist::read_record`, on `wire::with_room`), whatever thread starts the server.
+/// **Guards:** a record is read, and saved again, with room for values nested as deep as one may
+/// be (`persist::read_record` and `persist_deployments`, on `wire::with_room`), whatever thread
+/// starts the server.
 ///
 /// **Why:** the records are read from the file as generic JSON, each then made a record on its
-/// own. Made on the start's own thread (1 MB on Windows), a waiting run holding a value 256
-/// records deep would end the server past its stack: a crash where a hold belongs.
+/// own, and one that can't be is held and written back as the file had it. Made, copied, written
+/// or dropped on the start's own thread (1 MB on Windows), a waiting run holding a value 256
+/// records deep would end the server past its stack: a crash where a hold belongs. The save
+/// walked it there, within 35 KB of that megabyte, until a change of the record's frames took it
+/// past in one run of two.
+///
+/// The start here runs on a quarter of the main thread, 256 KB: loading and saving with the room
+/// take 138 KB of it, and either one walking the value on it takes about a megabyte, so a walk left
+/// outside the room fails this test on every run, not on a few kilobytes' luck. What it loaded is
+/// handed back and dropped on the test's own thread: the server keeps its table, and drops a held
+/// deployment's record only when it is removed or deployed again.
 ///
 /// **Break:** make the record on the calling thread (`serde_json::from_value` in `read_record`
-/// without `with_room`): this test's start, on a thread the main thread's size, overflows.
+/// without `with_room`), or copy or write the records there (`persist_deployments` without
+/// `with_room`): this test's start overflows.
 #[test]
-fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_of_the_main_one() {
+fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_and_saved_on_a_quarter_of_the_main_threads_stack() {
     let dir = unique_temp_path("held-deep");
     let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
     for name in ["other", "deep"] {
@@ -1362,17 +1369,19 @@ fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_o
     }
     change_record(&state, "deep", |r| r["parked"] = serde_json::json!([{ "inputs": [value.clone()] }]));
     let (path, store, policy) = (state.deployments_path.clone(), store_at(&dir), state.policy());
-    let held: Vec<(String, bool)> = std::thread::Builder::new()
-        .stack_size(1 << 20)
+    let shared = std::thread::Builder::new()
+        .stack_size(1 << 18)
         .spawn(move || {
             let loaded = load_settled(&path, &store, &policy).unwrap();
             let shared = Mutex::new(loaded);
             persist_deployments(&path, &shared, None).unwrap();
-            shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect::<Vec<_>>()
+            shared
         })
         .unwrap()
         .join()
         .expect("the start's thread ended");
+    let held: Vec<(String, bool)> = shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect();
+    drop(shared);
     assert_eq!(held, [("deep".to_string(), true), ("other".to_string(), false)]);
     let at = state.deployments_path.at().unwrap();
     let _ = std::fs::remove_file(at);

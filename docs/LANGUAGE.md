@@ -40,7 +40,7 @@ construct is tested by reading it to someone who has never seen Holon.
 ```ts
 import { flow, route } from "holon"
 
-flow("hello-api", { port: 8101 })
+flow("hello-api", { deployment: { port: 8101 } })
 
 route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
 ```
@@ -86,7 +86,7 @@ unit.
 | Its syntax | TypeScript's: a flow is a valid TypeScript module, read by a TypeScript parser (oxc's). The meanings that differ from JavaScript's are Holon's; where a JavaScript reader would be misled, the compiler refuses and says what to write instead | §1, §2, §6 |
 | What it is not | General-purpose. No loops, recursion, classes, generics, imports of code, or standard library growth | §2 |
 | The outside world | Imported by name: `import key from "secret:NAME"`, `import state from "state"`, `"collection:NAME"`, `"folder:NAME"`, `"database:NAME"`, `"channel:NAME"`, `"mail:NAME"`, `"feed:NAME"`, `"queue:NAME"`, `"host:HOST"`, `{ now } from "holon:clock"`, `{ random } from "holon:random"`, `{ charge } from "flow:SLUG"`; what started a run is its handler's parameter | §5.1, §5.4 |
-| Settings | `flow("name", { port, keep, limits, browsers, taint, never_keep, tags })`, once, after the imports | §5.1 |
+| Settings | `flow("name", { deployment, taint, never_keep, tags })`, once, after the imports | §5.1 |
 | Writes | Assignment: `state.key = v`, `notes[key] = v`, `delete notes[key]`, `reports[name] = text`. Method forms (`notes.put(k, v)`) when the write is a value to name | §5.4, §5.10 |
 | Bindings | `const name = expr`; a `let` given a new value is a new name; destructuring is a `field` per name | §5.2 |
 | Calls | `leaf(inputs…, { named… })`: positional arguments are inputs; a last record whose keys the unit takes names inputs and params. A method of a text or list is the leaf that does it | §5.3 |
@@ -205,7 +205,7 @@ the sample shows, how to try it) left out, and, where a subsection says so, some
 ```ts
 import { flow, route } from "holon"
 
-flow("hello-api", { port: 8101 })
+flow("hello-api", { deployment: { port: 8101 } })
 
 // Greets the name in the path.
 route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
@@ -222,7 +222,7 @@ comment is the text's, not the unit's.
 import { flow, route, status } from "holon"
 import notes from "collection:notes"
 
-flow("notes-api", { port: 8102 })
+flow("notes-api", { deployment: { port: 8102 } })
 
 route.get(
   "/notes",
@@ -305,7 +305,7 @@ import stripe_webhook_secret from "secret:stripe_webhook_secret"
 import hooks from "host:hooks.slack.com"
 import { now } from "holon:clock"
 
-flow("stripe-to-slack", { port: 8103 })
+flow("stripe-to-slack", { deployment: { port: 8103 } })
 
 route.post("/stripe", async (req) => {
   const verified = stripe.verify(req, stripe_webhook_secret, now)
@@ -339,7 +339,7 @@ import { flow, hmac_sha256, route, secure_equals, status } from "holon"
 import api_token from "secret:api_token"
 import receipt_key from "secret:receipt_key" with { optional: "true" }
 
-flow("guarded-api", { port: 8109 })
+flow("guarded-api", { deployment: { port: 8109 } })
 
 route.get("/me", (req) => {
   const ok = secure_equals(req.headers.authorization, `Bearer ${api_token}`)
@@ -365,7 +365,7 @@ import receipt_key from "secret:receipt_key" with { optional: "true" }
 import posts from "collection:posts"
 import { now } from "holon:clock"
 
-flow("slugs", { port: 8110 })
+flow("slugs", { deployment: { port: 8110 } })
 
 function slugify(text) {
   const slug = text.toLowerCase().split(" ").join("-")
@@ -436,7 +436,7 @@ import { action, event, flow, route } from "holon"
 import state from "state"
 import orders from "channel:orders"
 
-flow("approval", { port: 8105 })
+flow("approval", { deployment: { port: 8105 } })
 
 route.post("/orders", (req) => {
   const started = payment(req.json)
@@ -614,7 +614,7 @@ first pack again, the same, and it isn't sent twice. Channels are §5.4 and the 
 import { flow, route } from "holon"
 import httpbin from "host:httpbin.org"
 
-flow("fetch-json", { port: 8106 })
+flow("fetch-json", { deployment: { port: 8106 } })
 
 route.get("/slideshow", async () => {
   const page = await httpbin.get("/json")
@@ -626,7 +626,7 @@ route.get("/slideshow", async () => {
 import { base64, flow, hmac_sha256, route, status } from "holon"
 import signing_key from "secret:signing_key"
 
-flow("sign-payload", { port: 8107 })
+flow("sign-payload", { deployment: { port: 8107 } })
 
 route.post("/sign", (req) => {
   return (
@@ -639,7 +639,7 @@ route.post("/sign", (req) => {
 import { flow, route, status } from "holon"
 import likes from "collection:likes"
 
-flow("likes", { port: 8108 })
+flow("likes", { deployment: { port: 8108 } })
 
 route.post("/posts/:id/like", (req) => {
   const id = req.params.id
@@ -659,7 +659,7 @@ import witness_key from "secret:witness_key"
 import batches from "collection:batches"
 import { now } from "holon:clock"
 
-flow("witness", { port: 8130 })
+flow("witness", { deployment: { port: 8130 } })
 
 route.post("/heads", (req) => {
   const ok = secure_equals(req.headers.authorization, `Bearer ${witness_key}`)
@@ -685,7 +685,7 @@ import { flow, js, respond, route } from "holon"
 import inbox from "folder:inbox"
 import reports from "folder:reports"
 
-flow("inbox-report", { port: 8123 })
+flow("inbox-report", { deployment: { port: 8123 } })
 
 const summarize = js(function summarize(name, csv) {
   const lines = csv.split("\n").filter((line) => line.trim() !== "");
@@ -740,7 +740,7 @@ import { flow, route } from "holon"
 import archive from "folder:archive"
 import logs from "folder:logs"
 
-flow("log-archive", { port: 8124 })
+flow("log-archive", { deployment: { port: 8124 } })
 
 route.get("/logs/:name/tail", (req) => logs.lines(req.params.name, { from: -20, limit: 20 }))
 
@@ -918,7 +918,7 @@ for a copy by handle.
 import { flow, route, status } from "holon"
 import shop from "database:shop"
 
-flow("orders-api", { port: 8150 })
+flow("orders-api", { deployment: { port: 8150 } })
 
 route.post("/orders", (req) => {
   shop.exec(
@@ -972,7 +972,7 @@ import { flow, route, status } from "holon"
 import shop from "database:shop"
 import httpbin from "host:httpbin.org"
 
-flow("refund-once", { port: 8151 })
+flow("refund-once", { deployment: { port: 8151 } })
 
 route.post("/refund/:id", async (req) => {
   const order = shop.one(
@@ -1017,7 +1017,7 @@ Two of the sample's routes:
 import { flow, route } from "holon"
 import notes from "database:notes"
 
-flow("atlas-notes", { port: 8154 })
+flow("atlas-notes", { deployment: { port: 8154 } })
 
 route.get("/notes/:owner/tagged/:tag", (req) =>
   notes.find(
@@ -1060,7 +1060,7 @@ import updates from "channel:updates"
 import { now } from "holon:clock"
 import { random } from "holon:random"
 
-flow("live-board", { port: 8126 })
+flow("live-board", { deployment: { port: 8126 } })
 
 route.post("/tickets", (req) => {
   const title = req.json.title
@@ -1116,7 +1116,7 @@ import { flow, route } from "holon"
 import people from "collection:people"
 import room from "channel:room"
 
-flow("room", { port: 8132 })
+flow("room", { deployment: { port: 8132 } })
 
 route.websocket("/room/:name", {
   open: (req) => {
@@ -1148,7 +1148,7 @@ messages run one at a time, in the order they came, and `close` runs once, after
 
 The host holds the connections, never a run: each run is over in milliseconds, and what outlives
 it is in the collection and the channel. A page from another site can't open one: its `Origin`
-must be the flow's own host or one `browsers` names. The limits `max_websockets`,
+must be the flow's own host or one its `allowed_origins` names. The limits `max_websockets`,
 `max_message_bytes` and `messages_per_second` (in its deploy settings) bound what the flow holds and what each
 connection sends; one past them is closed with the code that says why, and its `close` runs all
 the same. A websocket is a permission, `WebSocket("/room/:name")`, as the channel and the
@@ -1165,7 +1165,7 @@ import ticks from "channel:ticks"
 import prices from "feed:prices"
 import { now } from "holon:clock"
 
-flow("price-feed", { port: 8187 })
+flow("price-feed", { deployment: { port: 8187 } })
 
 // Each event, {"symbol": "ACME", "price": 10.5}: kept by its symbol, and told to the page.
 on.feed(prices, (e) => {
@@ -1206,7 +1206,7 @@ import ticker from "feed:ticker"
 import exchange from "host:api.exchange.coinbase.com"
 import { now } from "holon:clock"
 
-flow("trading-bot", { port: 8190 })
+flow("trading-bot", { deployment: { port: 8190 } })
 
 on.feed(
   ticker,
@@ -1270,7 +1270,7 @@ import watch from "collection:watch"
 import posts from "feed:posts"
 import { now } from "holon:clock"
 
-flow("bluesky-mentions", { port: 8192 })
+flow("bluesky-mentions", { deployment: { port: 8192 } })
 
 on.feed(
   posts,
@@ -1313,7 +1313,7 @@ import volumes from "collection:volumes"
 import trades from "feed:trades"
 import exchange from "host:api.exchange.coinbase.com"
 
-flow("trade-tape", { port: 8193 })
+flow("trade-tape", { deployment: { port: 8193 } })
 
 on.feed(trades, async (e) => {
   const trade = e.data
@@ -1358,7 +1358,7 @@ import payouts from "collection:payouts"
 import payout_events from "queue:payout_events"
 import payout_retries from "queue:payout_retries"
 
-flow("payout-events", { port: 8194 })
+flow("payout-events", { deployment: { port: 8194 } })
 
 on.queue(payout_events, (m) => {
   const payout = m.data.payout
@@ -1397,7 +1397,7 @@ import balances from "collection:balances"
 import ledger from "database:ledger"
 import entries from "feed:entries"
 
-flow("ledger-watch", { port: 8195 })
+flow("ledger-watch", { deployment: { port: 8195 } })
 
 on.feed(entries, (e) => {
   const entry = e.data
@@ -1523,7 +1523,7 @@ import state from "state"
 import ticks from "channel:ticks"
 import { now } from "holon:clock"
 
-flow("ticker", { port: 8156 })
+flow("ticker", { deployment: { port: 8156 } })
 
 every("2s", () => {
   const n = (state.ticks ?? 0) + 1
@@ -1566,7 +1566,7 @@ without it.
 import { action, flow, route } from "holon"
 import charges from "collection:charges"
 
-flow("billing", { port: 8158 })
+flow("billing", { deployment: { port: 8158 } })
 
 export const charge = action((input) => {
   charges[input.id] = { amount: input.amount, fee: 1 }
@@ -1585,7 +1585,7 @@ import { flow, route, status } from "holon"
 import orders from "collection:orders"
 import { charge, refund } from "flow:billing"
 
-flow("shop", { port: 8159 })
+flow("shop", { deployment: { port: 8159 } })
 
 route.post("/orders", async (req) => {
   const paid = await charge({ id: req.json.id, amount: req.json.amount })
@@ -1620,7 +1620,7 @@ import { flow, length, route, status } from "holon"
 import orders from "collection:orders"
 import state from "state"
 
-flow("intake", { port: 8178 })
+flow("intake", { deployment: { port: 8178 } })
 
 // An order's total, or a throw saying what is wrong with it.
 function total(order) {
@@ -1681,7 +1681,7 @@ From the `quote` sample: each line's function uses `tax` from the route around i
 ```ts
 import { flow, route } from "holon"
 
-flow("quote", { port: 8112 })
+flow("quote", { deployment: { port: 8112 } })
 
 route.post("/quote", (req) => {
   const tax = req.json.tax ?? 0
@@ -1719,9 +1719,10 @@ it reaches it as an input after the item (§5.9): `tax` here.
   `x * -1` (§5.6). No infinity, no NaN, since `const` refuses them.
 - **Texts:** `"…"` or `'…'` with JavaScript's escapes, and template literals, `` `Hello, ${name}` ``,
   whose `${…}` parts are any expression (§5.5).
-- **Durations** are texts where one is asked: `every("10s", …)`, `event("paid", { expires: "1d" })`,
-  a `_ms` or `_seconds` limit (`"50s"`, `"1m"`). A number with a unit, `s`, `m`, `h` or `d`,
-  lowered to a whole number of seconds (`"5m"` is `300`), or of milliseconds for a `_ms` limit.
+- **Durations** are texts where one is asked: `every("10s", …)`, `event("paid", { expires: "1d" })`.
+  A number with a unit, `s`, `m`, `h` or `d`, lowered to a whole number of seconds (`"5m"` is
+  `300`). A limit in the deployment block is a number in the unit its name ends in instead
+  (`run_budget_seconds: 60`).
   Anywhere else a duration is a number of seconds, written as one (`now + 86400`).
 - **Budgets:** a `js()` function's `fuel` and `memory` are a whole number (`1_000_000_000`) or a
   text with its scale (`"50M"`, `"2K"`, `"16MB"`).
@@ -1750,7 +1751,7 @@ import { now } from "holon:clock"
 import { random } from "holon:random"
 import { ACTION, … } from "flow:SLUG"
 
-flow("NAME", { port, keep, limits, browsers, taint, never_keep, tags })
+flow("NAME", { deployment: { port, keep, limits, allowed_origins }, taint, never_keep, tags })
 
 const NAME = LITERAL
 function NAME(input, input: type, …) { statements; return outputs }
@@ -1783,7 +1784,8 @@ An import names something the flow uses from outside a run; its source says what
 | `import ops from "mail:ops"` | a mail an admin bound to an SMTP server, a mailbox, or both | `mail_send{mail}`; `on.mail`'s trigger |
 | `import prices from "feed:prices"` | a feed an admin bound to a stream of server-sent events | `on.feed`'s trigger |
 | `import payouts from "queue:payouts"` | a queue an admin bound to an Amazon SQS queue | `queue_send{queue}`; `on.queue`'s trigger |
-| `import api from "host:api.example.com"` | a host the flow calls | `http_request{host}` and its kin |
+| `import api from "host:api.example.com"` | a host the flow calls, over HTTPS (written bare or `https://`) | `http_request{host}` and its kin |
+| `import meter from "host:http://192.168.1.20:8080"` | a host it calls over plain HTTP: the flow then needs plain HTTP to it, and, written as a private address (`localhost`, `192.168.…`), private addresses, both inferred and asked at deploy | the same, `scheme: http` |
 | `import { now } from "holon:clock"` | the time the run started | `clock()`; in a clock, the tick |
 | `import { random } from "holon:random"` | one random number for the run | `random()` |
 | `import { random_bytes } from "holon:random"` | the run's 32 random bytes | `random_bytes()` |
@@ -1802,17 +1804,64 @@ import is an unknown name, and the mistake says so. For now, a collection, folde
 channel is imported under its own name, and only a secret is optional.
 
 **Settings.** `flow(NAME, { … })` comes once, after the imports, its arguments literals. Its name is
-what the flow deploys as; its options are the deploy settings (`Settings`):
+what the flow deploys as; its options are its settings (`Settings`):
 
 | Option | Meaning |
 |---|---|
-| `port: 8102` | A flow with routes: the port its server answers on |
-| `keep: { runs: 500, days: 30 }` | How many runs the deployment's log keeps, and for how many days, the limits `keep_runs` and `keep_run_days`; either alone works |
-| `limits: { run_budget_ms: "1m", request_timeout_ms: "50s" }` | Any other limit of the deploy settings, by its name there (`docs/manual/reference/permissions.md`): a `_ms` or `_seconds` limit takes a duration as text or a whole number in its unit, the others a whole number. Below the host's default asks nobody; above it asks for approval, `Limit(run_budget_ms=60000)`, up to the host's ceiling. A `js()` function's fuel and memory are its own options, not a limit |
-| `browsers: ["https://app.example"]` | The web origins allowed to call the flow from a browser (CORS), or `"*"`; one may be written alone, `browsers: "*"` |
+| `deployment: { … }` | What the flow says of its deployments, below: each value a default, a limit's or `keep`'s with the least the flow needs too, and a reason |
+| `port`, `keep`, `limits`, `browsers` | Refused, all of a line's in one sentence that gives the settings to write, its own values moved into `deployment` (into the block the line already has, if it has one), `browsers` as `allowed_origins` and a limit under a name that ends in its unit, a whole number in it, its other settings kept, and checked first: `port and limits now go inside deployment: write { deployment: { port: 18963, limits: { max_requests: 7 } } }`. Each of keep's runs and days and each limit is moved on its own, beside what the block has; one written both inside the block and beside it is refused, at the one beside: `keep's runs inside deployment and beside it are one setting: keep the one you mean` |
 | `taint: ["x-api-key", "number"]` | Keys whose values the host keeps out of what it records of the flow's runs (a value shorter than a secret may be, which can't be told from ordinary text, and a true or false, are kept), each once, as written. They are a frozen `taint` param of its server unit, written only when there is one, so a version that drops a key is a different unit; a flow without handlers has no server and so none. The editor's deploy settings list them, beside the four every flow taints; a person's review of a version that drops one says so, and an agent's waits for a person, `Untaint("number")` |
 | `never_keep: ["cvc", "pin"]` | Keys whose values the host never keeps, guarded by where they stand, under their key, whatever their length; each once, as written, and none of them in `taint` too (`"cvc" is never kept, so it needn't be tainted too`, said where it is tainted). A tainted value is found once and then removed by its text wherever the run has it, which a short one can't be: a CVC `737` is also in an amount `1737`, so a tainted value under 6 characters is left as it is. A key never kept is replaced where it stands, at any length, by `‹never_keep:cvc›`: a record's field at any depth, a header's `[name, value]` pair, a JSON text's field at any depth (a body, a call's answer, a text the flow built, spliced over the value's own bytes, the rest of the text as it was), a query's or a form's `name=value`, either inside a JSON text's string too (a host's echo of the request); a value of 6 characters or more is removed by its text everywhere too, as a tainted one is. Nothing else is touched: the amount `1737` stays. A write or a send that holds the key in one of those places is refused, as a write of a secret is: state, a collection, a file, a database, a channel, a mail, a queue, a line of the flow's log, another flow's action; a request to a host is sent (sending the CVC to the payment processor is the point), and its record is redacted as the rest. In this stage, a flow with `never_keep` can't wait (`await event`, `await approval`: a waiting run is stored whole until it goes on, the value with it), said where it waits; and a value read out of its key into a plain value (`const c = req.json.cvc`) is followed no further, so `state.c = c` or `console.log(c)` keeps it. The value is in the server's memory while the run goes on. A frozen `never_keep` param of its server unit, written only when there is one; the editor's deploy settings list them under "never keeps", `holon check` says `it never keeps: cvc`, and an agent's version that drops one (or moves it back to `taint`) waits for a person, `KeepAgain("cvc")`; one that moves a key from `taint` here asks nothing |
 | `tags: ["payments"]` | The flow's tags, each lowercase letters, digits and `-`, 1 to 40 of them; kept sorted, once each. They are a frozen `tags` param of its server unit, written only when there is one, so an untagged flow's hash is as it was, and a version that adds a tag is a different unit. Each is an item of its manifest, `Tag("payments")`, which a person approves and the policy never grants: a binding on the tag (`holon bind editor --to bob --tag payments`) covers every flow deployed with it, while it is |
+
+**The deployment block.** A flow is a class and each deployment of it an instance: the values a
+deployment runs with (its port, its limits, how long it keeps runs, the pages that may call it) are
+the deployment's, set by whoever deploys it and changed in its settings (`holon settings`, the
+editor's Settings). The flow says what they start from, what it can't run below, and why:
+
+```ts
+flow("bank-sync", {
+  deployment: {
+    port: 8080,
+    keep: { runs: 500, days: { min: 90, reason: "invoices are disputed for three months" } },
+    limits: {
+      max_request_mib: 5,
+      request_timeout_seconds: { default: 45, min: 30, reason: "the bank answers in up to 25 s" },
+    },
+    allowed_origins: ["https://app.example"],
+  },
+  taint: ["x-api-key"],
+})
+```
+
+| Key | Meaning |
+|---|---|
+| `port` | A flow with routes: the port a first deploy answers on, 1 to 65535 |
+| `keep: { runs, days }` | How many runs the deployment's log keeps, and for how many days (the limits `keep_runs` and `keep_run_days`), each 1 or more; either alone works |
+| `limits: { … }` | Any other limit (`docs/manual/reference/permissions.md`), under a name that ends in its unit, a whole number in it: lengths of time in `_ms`, `_seconds` or `_minutes`, sizes in `_bytes`, `_kib`, `_mib` or `_gib`, a count as the host names it (`max_requests`). A limit takes the host's unit and the larger ones (`max_await_seconds` or `max_await_minutes`, never `_ms`); `max_memory` takes one (`max_memory_mib`). Text such as `"1m"` is refused (a minute or a month?); `_` groups digits (`1_000_000`). One limit written twice, in two units, is a mistake. Above the host's default asks for approval, `Limit(request_timeout_ms=45000)`, up to its ceiling. A `js()` function's fuel and memory are its own options |
+| `allowed_origins` | The web pages whose scripts may call its routes (CORS): origins, or `"*"`; one may be written alone |
+
+Each value is a **default**, bare (`max_request_mib: 5`) or `{ default, min, reason }`, each part
+optional but one of the first two:
+
+- **`default`** is what a first deploy starts from, shown with its reason to the person approving
+  it, who keeps or changes it. A later version never changes a deployment's value: a changed
+  default shows in its review.
+- **`min`**, on a limit or `keep` only, is **the least the flow needs**: a deployment below it is refused, on every
+  path (a first deploy, a new version, a settings change, a limit lowered, a restore), and a host
+  whose ceiling falls below it refuses the deploy, or pauses the deployment when its policy is
+  reloaded so. A value other than the default, above or below, goes ahead, said where it is
+  deployed or shown, as every path says it. A `min` grants nothing: a raise up to it
+  is approved by a person as any raise is. A `min` without a default is where a first deploy
+  starts. A default below its `min` is a mistake; `max` isn't taken (only the least is said).
+- **`reason`** is one line of 1 to 200 characters, the author's, shown quoted beside the value.
+
+The block is kept as written, in the host's names and units with the unit each limit was written
+in, as a frozen `deployment` param of its server unit, written whenever it says more than the
+port: so a version that changes a default, a `min` or a reason is another unit, every path can say
+where a deployment differs from it, and `holon fmt` gives back the unit the author chose. Its
+defaults are the document's `port`, `requirements` and `browsers` too, which a first deploy reads.
+A block of the port alone is kept as the port, as a canvas keeps it.
 
 **Handlers start runs.** A flow has one or more, each a call at the top level whose function is
 the handler and whose options come last; each is everything tied to its trigger (§5.11), and a
@@ -1908,7 +1957,7 @@ import { action, flow, route } from "holon"
 import notes from "collection:notes"
 import seen from "collection:seen"
 
-flow("status-board", { port: 8170 })
+flow("status-board", { deployment: { port: 8170 } })
 
 route.get("/health", () => "ok", { log: "unrecorded" })
 
@@ -1984,7 +2033,7 @@ first line, as its ports are named by its parameters (§5.8).
 import { flow, route } from "holon"
 import state from "state"
 
-flow("fees", { port: 8210 })
+flow("fees", { deployment: { port: 8210 } })
 
 route.post("/fee", (req) => {
   const { amount, tier = "basic" } = req.json
@@ -2489,7 +2538,7 @@ import { flow, js, route, status } from "holon"
 import words from "collection:words"
 import { now } from "holon:clock"
 
-flow("nearest", { port: 8117 })
+flow("nearest", { deployment: { port: 8117 } })
 
 const closest = js(function closest(word, candidates) {
   const dist = (a, b) => {
@@ -2745,7 +2794,7 @@ every sink placed in it:
   import visits from "collection:visits"
   import { now } from "holon:clock"
 
-  flow("counter", { port: 8155 })
+  flow("counter", { deployment: { port: 8155 } })
 
   route.get("/hit", () => {
     const hits = (state.hits ?? 0) + 1
@@ -2918,7 +2967,7 @@ A choice of one value by another (an operator, an event's type, a command) is `s
 ```ts
 import { flow, route, status } from "holon"
 
-flow("calc", { port: 8116 })
+flow("calc", { deployment: { port: 8116 } })
 
 route.post("/calc", (req) => {
   const a = req.json.a
@@ -3121,7 +3170,7 @@ words; in a try, `catch (e)` reads them:
 import { flow, route, status } from "holon"
 import rates from "host:rates.example.com"
 
-flow("rates", { port: 8190 })
+flow("rates", { deployment: { port: 8190 } })
 
 route.get("/rate", async () => {
   try {
@@ -3170,7 +3219,7 @@ import { base64, flow, route } from "holon"
 import state from "state"
 import password from "secret:password"
 
-flow("enc", { port: 18998 })
+flow("enc", { deployment: { port: 18998 } })
 
 route.get("/encoded", () => {
   ++state.calls // kept: above the step

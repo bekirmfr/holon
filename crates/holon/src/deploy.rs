@@ -31,6 +31,78 @@ pub(crate) fn derives_state(mut caps: impl Iterator<Item = Capability>) -> bool 
 /// `Ingress` for a unit that takes requests some other way, plus `Clock` for a flow on an
 /// interval (`clock` is false for a server, whose clocks are its own). Deploy and reload both
 /// derive it here.
+/// Why a version with routes (or a websocket) is refused when neither its deployment nor its flow
+/// gives a port: one its text compiled from always gives one (a flow line's `deployment: { port }`).
+pub(crate) const NO_PORT: &str = "its routes have no port: its flow line gives them one, deployment: { port: 8080 }";
+
+/// Which of `holding` (each deployment and its port, by its name) other than `slug` holds `port`:
+/// a port is one deployment's, a held one's too. The one check of it, asked on every way a
+/// deployment takes a port, under the lock that change holds: a first deploy, a version (one that
+/// takes routes on among them), a restore, all in [`deploy`]; and a start, which answers on it once
+/// (`listeners::sync_listeners`).
+pub(crate) fn port_holder<'a>(holding: impl IntoIterator<Item = (&'a str, Option<u16>)>, slug: &str, port: Option<u16>) -> Option<&'a str> {
+    let port = port?;
+    holding.into_iter().find(|(other, held)| *other != slug && *held == Some(port)).map(|(other, _)| other)
+}
+
+/// Why `port` isn't `slug`'s to take: `other` holds it.
+pub(crate) fn port_taken(port: u16, other: &str) -> String {
+    format!("port {port} is already served by deployment {other:?}")
+}
+
+/// Why `port` can't be opened, the cause in plain words, then what to do (the owner's sentence):
+/// the system's own words only for a cause it can't name.
+pub(crate) fn port_cant_open(port: u16, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::AddrInUse => format!("port {port} is in use by another program on this machine: choose another port, or stop that program"),
+        std::io::ErrorKind::PermissionDenied => format!("this server isn't allowed to open port {port} (the system keeps it): choose another port"),
+        _ => format!("port {port} can't be opened ({e}): choose another port"),
+    }
+}
+
+/// The port a deploy or a settings change takes, tried where this server listens (`--data-host`,
+/// as `dataplane::start_listener` binds): `None` where there is nothing to try (no port, one its
+/// listener is on already, or a server that doesn't listen: the tests'), else the socket, which
+/// the listener is then started on (`AppState::bound`), or why it can't be opened. A port that
+/// can't be used is refused, whoever holds it: another deployment (`port_holder`), or another
+/// program.
+fn port_tried(state: &AppState, slug: &str, port: Option<u16>) -> Result<Option<(u16, std::net::TcpListener)>, String> {
+    let (Some(listeners), Some(port)) = (&state.listeners, port) else { return Ok(None) };
+    if listeners.lock().unwrap().get(slug).is_some_and(|(on, _)| *on == port) {
+        return Ok(None);
+    }
+    std::net::TcpListener::bind((state.data_limits.host, port)).map(|s| Some((port, s))).map_err(|e| port_cant_open(port, &e))
+}
+
+/// Why `slug`, loaded with routes, answers on none: its record keeps no port (one written by a
+/// Holon from before a deployment kept its port). Its `listen_error`, whole: the flow, the plain
+/// cause, then what to do; every place that shows a deployment shows it as it is.
+pub(crate) fn no_port_kept(slug: &str) -> String {
+    format!("{slug} was deployed by an older Holon, which kept no port for it, so its routes answer nothing: give it one with holon settings {slug} --port N, or in its Settings, or deploy it again to take its flow's default")
+}
+
+/// Why `slug` answers on no port though it has one (`why`: another deployment holds it, or the
+/// system refused it), and what to do. Its `listen_error`, whole, as every place shows it: no
+/// place adds a cause of its own.
+pub(crate) fn not_listening(slug: &str, why: &str) -> String {
+    format!("{why}: give {slug} another port with holon settings {slug} --port N, or in its Settings, or free that one")
+}
+
+/// Why a port can't be given: 0 is none.
+pub(crate) const PORT_ZERO: &str = "port 0 is no port: give one from 1 to 65535";
+
+/// Why `slug` can't be given a port: its version has no routes to answer on it.
+fn no_routes(slug: &str) -> String {
+    format!("{slug:?} has no routes: it answers on no port")
+}
+
+/// The port a version `server` answers on, deployed over a deployment holding `kept`: the
+/// deployment's, never its unit's (`Deployment::port`); a first deploy, or the first version with
+/// routes, takes its flow's default (its block's `port`).
+pub(crate) fn port_for(kept: Option<u16>, server: &Server) -> Option<u16> {
+    kept.or_else(|| crate::floors::block(Some(server)).and_then(|d| d.port()).and_then(|p| u16::try_from(p).ok()).filter(|&p| p >= 1))
+}
+
 pub(crate) fn trigger_labels(s: &Server) -> Vec<String> {
     let mut triggers = Vec::new();
     triggers.extend(s.port.map(|port| format!("Http :{port}")));
@@ -108,8 +180,15 @@ struct Previous {
     handlers: BTreeMap<String, Hash>,
     /// And each one's log level, as its code says it.
     logs: BTreeMap<String, holon_core::LogLevel>,
-    /// The port its routes answer on.
+    /// Its port, the deployment's (`Deployment::port`), kept by every version.
     port: Option<u16>,
+    /// The port its routes answer on now: none while its version has none.
+    served: Option<u16>,
+    /// What was asked for it beyond its graph (`Deployment::asked`): what a deploy that doesn't
+    /// say it keeps.
+    asked: Requirements,
+    /// The saved flows its version places.
+    uses: Option<Vec<HolonUse>>,
 }
 
 fn previous_of(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) -> Previous {
@@ -125,7 +204,10 @@ fn previous_of(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) ->
             never_keep: d.server.as_ref().map(|s| s.never_keep.clone()).unwrap_or_default(),
             handlers: d.server.iter().flat_map(|s| s.handlers()).map(|(label, _, h)| (label, h)).collect(),
             logs: d.server.iter().flat_map(|s| s.handlers()).map(|(label, log, _)| (label, log)).collect(),
-            port: d.server.as_ref().and_then(|s| s.port),
+            port: d.port,
+            served: d.server.as_ref().and_then(|s| s.port),
+            asked: d.asked.clone(),
+            uses: d.uses.clone(),
         },
         None => Previous::default(),
     }
@@ -144,9 +226,30 @@ impl Previous {
                     && self.versions == d.versions.len()
                     && self.grant.as_ref() == Some(&d.grant)
                     && (self.agents_deploy_at_once, self.agents_propose_off) == (d.agents_deploy_at_once, d.agents_propose_off)
+                    && (&self.asked, &self.browsers) == (&d.asked, &d.browsers)
+                    && self.port == d.port
             }
         }
     }
+
+    /// What a deploy of `body` asks beyond its unit, the web pages it answers and the saved flows
+    /// it places: `body`'s where it says them, else as the deployment has them (a first deploy:
+    /// none). The deployment's values, so a deploy that doesn't say them (the terminal's,
+    /// `holon deploy`'s, an agent's, a restore) never takes back what someone set
+    /// (docs/L4s/one-deploy-plan.md, D2).
+    fn asked_by(&self, body: &DeployRequestBody) -> (Requirements, Vec<String>, Option<Vec<HolonUse>>) {
+        (
+            body.requirements.clone().unwrap_or_else(|| self.asked.clone()),
+            body.browsers.clone().unwrap_or_else(|| self.browsers.clone()),
+            body.uses.clone().or_else(|| self.uses.clone()),
+        )
+    }
+}
+
+/// Where a deploy's `asked` came from, for what it says of one that doesn't fit the version: the
+/// deploy's own, or the deployment's settings, kept.
+fn whose(body: &DeployRequestBody) -> &'static str {
+    if body.requirements.is_some() { "" } else { " (as this deployment's settings say)" }
 }
 
 /// A held deploy's two ends: it says it is there, then waits to be let go.
@@ -343,7 +446,7 @@ pub(crate) fn handle_post_deploy(
         Ok(b) => b,
         Err(r) => return r,
     };
-    deploy(state, body, by, who, None)
+    deploy(state, body, by, who, Kind::Deploy)
 }
 
 /// What a deploy (`deploying`) or its preview is refused for without its text compiled: a slug
@@ -381,7 +484,7 @@ fn refused_before_compiling(state: &AppState, body: &DeployRequestBody, who: &Ca
     if let Err(e) = crate::flows::check_uses(body.uses.as_deref()) {
         return Some(err(400, e));
     }
-    if let Some(bad) = body.browsers.iter().find(|o| !crate::listeners::is_origin_or_any(o)) {
+    if let Some(bad) = body.browsers.iter().flatten().find(|o| !crate::listeners::is_origin_or_any(o)) {
         return Some(err(400, format!("browsers: {bad:?} isn't an origin (https://example.com) or *")));
     }
     None
@@ -445,15 +548,15 @@ pub(crate) fn compiled(store: &SharedStore, mut body: DeployRequestBody) -> Resu
             ),
         ));
     }
-    let said: BTreeSet<&str> = plan.browsers.as_deref().unwrap_or_default().split_whitespace().collect();
-    // The text alone says them: a body that doesn't repeat them takes the text's.
-    if body.browsers.is_empty() {
-        body.browsers = said.iter().map(|s| s.to_string()).collect();
-    }
-    let asked: BTreeSet<&str> = body.browsers.iter().map(String::as_str).collect();
-    if said != asked {
-        let line = |set: &BTreeSet<&str>| if set.is_empty() { "none".to_string() } else { set.iter().copied().collect::<Vec<_>>().join(" ") };
-        return Err(err(400, format!("the text's browsers line ({}) isn't the browsers sent ({}): a person reads the text", line(&said), line(&asked))));
+    // Sites not sent are the deployment's as they are, not the text's to say
+    // (docs/L4s/one-deploy-plan.md); sent, they are the text's line, as a person reads it there.
+    if let Some(sent) = &body.browsers {
+        let said: BTreeSet<&str> = plan.browsers.as_deref().unwrap_or_default().split_whitespace().collect();
+        let asked: BTreeSet<&str> = sent.iter().map(String::as_str).collect();
+        if said != asked {
+            let line = |set: &BTreeSet<&str>| if set.is_empty() { "none".to_string() } else { set.iter().copied().collect::<Vec<_>>().join(" ") };
+            return Err(err(400, format!("the text's browsers line ({}) isn't the browsers sent ({}): a person reads the text", line(&said), line(&asked))));
+        }
     }
     if let Some(layout) = &body.layout {
         holon_author::kept_layout::check(layout).map_err(|why| err(400, why))?;
@@ -465,11 +568,27 @@ pub(crate) fn compiled(store: &SharedStore, mut body: DeployRequestBody) -> Resu
     Ok(body)
 }
 
-/// Deploy `body` (`POST /deploy`'s, or a restore's: `restored_from` names the version it deploys
-/// again). Every deploy is a new version, kept for good. One by `who`, who doesn't approve what a
-/// deploy needs (an agent), that needs a person's approval is kept as a proposal instead
-/// (proposals.rs).
-fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Caller, restored_from: Option<u32>) -> Response {
+/// What a call of [`deploy`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A new version (`POST /deploy`).
+    Deploy,
+    /// An older version's code deployed again, as a new version.
+    Restore(u32),
+    /// The deployment's settings changed under the version it runs (`POST …/settings`): no new
+    /// version, but checked, approved and proposed as a deploy is, by the same code.
+    Settings,
+}
+
+/// Deploy `body` (`POST /deploy`'s, a restore's, or a settings change's, `kind`). Every deploy and
+/// restore is a new version, kept for good; a settings change changes the deployment in place. One
+/// by `who`, who doesn't approve what a deploy needs (an agent), that needs a person's approval is
+/// kept as a proposal instead (proposals.rs).
+fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Caller, kind: Kind) -> Response {
+    let restored_from = match kind {
+        Kind::Restore(n) => Some(n),
+        Kind::Deploy | Kind::Settings => None,
+    };
     let (store, deployments, deployments_path, secrets, folders, activity) = (&state.store, &state.deployments, &state.deployments_path, &state.secrets, &state.folders, &state.activity);
     let policy = &*state.policy();
     if !is_valid_slug(&body.slug) {
@@ -496,7 +615,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     if let Err(e) = crate::flows::check_uses(body.uses.as_deref()) {
         return err(400, e);
     }
-    if let Some(bad) = body.browsers.iter().find(|o| !crate::listeners::is_origin_or_any(o)) {
+    if let Some(bad) = body.browsers.iter().flatten().find(|o| !crate::listeners::is_origin_or_any(o)) {
         return err(400, format!("browsers: {bad:?} isn't an origin (https://example.com) or *"));
     }
     let Some(unit_hash) = parse_hash(&body.unit) else {
@@ -545,42 +664,63 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     if let Some(why) = holon_core::unclassified(root_unit, &resolver) {
         return err(400, why);
     }
+    let previous = previous_of(deployments, &body.slug);
+    // It answers on the deployment's port, kept from version to version, or the one this asks; a
+    // first deploy, or the first version with routes, takes its flow's default.
+    if body.port == Some(0) {
+        return err(400, PORT_ZERO);
+    }
+    let server = {
+        let port = port_for(body.port.or(previous.port), &server);
+        serve_on(server, port)
+    };
+    if server.port.is_none() && (!server.routes.is_empty() || !server.websockets.is_empty()) {
+        return err(400, NO_PORT);
+    }
+    if body.port.is_some() && server.port.is_none() {
+        return err(400, no_routes(&body.slug));
+    }
+    let (mut asked, browsers, uses) = previous.asked_by(&body);
+    // A version whose flow's floor is above what the deployment's settings give asks for the raise
+    // (floors.rs); a deploy that says its settings is held to them.
+    let raised = if body.requirements.is_none() { crate::floors::raise(&mut asked, Some(&server), policy) } else { Vec::new() };
+    let whose = whose(&body);
     let caps = holon_core::deployed_capabilities(root_unit, &resolver);
     let arrivals = Arc::new(arrivals::Watch::open(deployments_path, &body.slug, &caps, holon_core::file_triggers(root_unit, &resolver)));
     // What starts its clocks' runs is never optional, beside routes too (the manifest names one
     // trigger, `NetworkIngress`, then).
-    if !server.clocks.is_empty() && body.requirements.optional.contains("Clock") {
-        return err(400, "Clock starts this flow's clocks (its `every` handlers): it can't be optional");
+    if !server.clocks.is_empty() && asked.optional.contains("Clock") {
+        return err(400, format!("Clock starts this flow's clocks (its `every` handlers): it can't be optional{whose}"));
     }
     // Nor is what starts its file handlers' runs.
     for f in &server.files {
         let named = format!("FileArrival({:?})", f.trigger.folder);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", f.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", f.label));
         }
     }
     for m in &server.mails {
         let named = format!("MailArrival({:?})", m.mail);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", m.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", m.label));
         }
     }
     for f in &server.feeds {
         let named = format!("FeedEvent({:?})", f.feed);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", f.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", f.label));
         }
     }
     for q in &server.queues {
         let named = format!("QueueMessage({:?})", q.queue);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", q.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", q.label));
         }
     }
     for w in &server.websockets {
         let named = format!("WebSocket({:?})", w.path);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} opens this flow's WebSocket {}: it can't be optional", w.path));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} opens this flow's WebSocket {}: it can't be optional{whose}", w.path));
         }
     }
     // A flow that never keeps a key doesn't wait, for now: a waiting run is stored whole until it
@@ -591,14 +731,14 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         return err(400, format!("a flow that never keeps {key:?} can't wait yet: a waiting run is stored whole until it goes on, and what it holds under the key would be stored with it"));
     }
     // Agents may run only actions it has.
-    if let Some(name) = body.requirements.agents.iter().find(|n| server.action(n).is_none()) {
-        return err(400, format!("agents may run {name:?}, but it has no action {name:?}"));
+    if let Some(name) = asked.agents.iter().find(|n| server.action(n).is_none()) {
+        return err(400, format!("agents may run {name:?}{whose}, but it has no action {name:?}"));
     }
     // Nor its actions'.
     for a in &server.actions {
         let named = format!("Action({:?})", a.name);
-        if body.requirements.optional.contains(&named) {
-            return err(400, format!("{named} starts this flow's {}: it can't be optional", a.label));
+        if asked.optional.contains(&named) {
+            return err(400, format!("{named} starts this flow's {}: it can't be optional{whose}", a.label));
         }
     }
 
@@ -606,11 +746,16 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     // what its author declares; policy refuses what it never grants, grants what it grants
     // without asking, and everything else must be acknowledged. A redeploy asks only for what
     // the previous grant didn't already cover.
-    let manifest = Manifest::new(caps.iter(), body.requirements.clone().of_unit(root_unit, &resolver));
+    let manifest = Manifest::new(caps.iter(), asked.clone().of_unit(root_unit, &resolver));
     // Two waits named alike (a canvas can build them; the language refuses them): the second
     // would take the first's decision, never asking what a review shows it asks.
     if let Some(why) = holon_core::approval::named_apart(manifest.items().iter().map(String::as_str)) {
         return err(400, why);
+    }
+    // Below a floor of its flow, on every path (floors.rs): what runs would get, all it asks
+    // granted, under this host's ceilings.
+    if let Some(why) = crate::floors::short(Some(&server), &Grant::for_manifest(&manifest, 0, "floors"), policy) {
+        return err(400, format!("this deployment is below what its flow needs: {why}{whose}"));
     }
     let seen = Arc::new(folders::Scoped::new(Arc::clone(folders), &body.slug));
     if let Some(why) = policy
@@ -626,7 +771,6 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     if let Some(refused) = deployments.lock().unwrap().get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
         return refused;
     }
-    let previous = previous_of(deployments, &body.slug);
     // What it runs of other flows that whoever deploys it may not run: a person who approves is
     // refused it, and what someone proposes waits for someone who may run it.
     let borrowed = borrowed(deployments, &manifest.items(), &body.slug, who, DEPLOYS_IT);
@@ -635,12 +779,16 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     }
     let (mut needed, withheld) = approval_needed(policy, &manifest, &previous, Some(&server), &body.slug, unit_hash, &resolver, !approves);
     if !approves {
-        needed.extend(browsers_added(&body.browsers, &previous.browsers));
+        needed.extend(browsers_added(&browsers, &previous.browsers));
         needed.extend(untainted(&server.taint, &server.never_keep, &previous.taint));
         needed.extend(kept_again(&server.never_keep, &previous.never_keep));
         needed.extend(borrowed.into_iter().map(|(item, _)| item));
     }
-    let missing: Vec<String> = needed.into_iter().filter(|item| !body.acknowledge.contains(item)).collect();
+    // What it approves is what it needed approving: an item acknowledged that the grant already
+    // covered asks nothing anew (so it doesn't raise a limit the host lowered, below), whichever
+    // path sent it, all it may do or only what the preview named (docs/L4s/one-deploy-plan.md).
+    let approved: BTreeSet<&String> = body.acknowledge.iter().filter(|item| needed.contains(*item)).collect();
+    let missing: Vec<String> = needed.iter().filter(|item| !approved.contains(item)).cloned().collect();
     // An agent approves nothing: each version it deploys waits for a person, as a proposal, what
     // it asks for or not, unless the host takes none; so does a service's that doesn't approve.
     // A person who may approve its deploys may let a deployed flow's take theirs at once (its
@@ -659,7 +807,8 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 ),
             );
         }
-        return crate::proposals::propose(state, &body, missing, who);
+        let settings = (kind == Kind::Settings).then(|| crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone(), port: body.port });
+        return crate::proposals::propose(state, &body, missing, who, settings);
     }
     if !missing.is_empty() {
         return err(
@@ -670,7 +819,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             ),
         );
     }
-    let mut grant = Grant::for_manifest(&manifest, epoch_now(), "deploy");
+    let mut grant = Grant::for_manifest(&manifest, epoch_now(), if kind == Kind::Settings { "settings" } else { "deploy" });
     if !withheld.is_empty() {
         grant.items.retain(|item| !withheld.contains(item));
         let named = withheld.iter().cloned().collect::<Vec<_>>().join(", ");
@@ -678,14 +827,30 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         grant.revoked = withheld;
     }
     // Limits the host lowered stay lowered: a new version doesn't undo the host's choice, unless
-    // the deploy asks for that limit anew and a person approves it.
+    // the deploy asks for that limit anew and a person approves it; or a person who approves its
+    // deploys sets that limit in its settings (a settings change says what the limit is now, a
+    // higher one asked of no one when the host grants it without asking).
+    let set_anew = |name: &str| kind == Kind::Settings && approves && asked.limits.get(name) != previous.asked.limits.get(name);
     if let Some(previous) = &previous.grant {
         grant.lowered = previous
             .lowered
             .iter()
-            .filter(|(name, _)| !body.acknowledge.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
+            .filter(|(name, _)| !set_anew(name) && !approved.iter().any(|item| item.starts_with(&format!("Limit({name}="))))
             .map(|(name, n)| (name.clone(), *n))
             .collect();
+    }
+    // Nor below a floor of the version's flow: the grant covers the floor (it was checked above),
+    // so a lowering under it goes up to it, granting nothing.
+    for f in crate::floors::of(Some(&server)) {
+        if let Some(l) = grant.lowered.get_mut(&f.limit)
+            && *l < f.min
+        {
+            grant.changes.push(crate::permissions::GrantChange { at: grant.granted_at, change: format!("lowered {} raised to {}, the least its flow needs", holon_author::deployment::label(&f.limit), holon_author::deployment::show(&f.limit, f.unit.as_deref(), f.min)) });
+            *l = f.min;
+        }
+    }
+    if !raised.is_empty() {
+        grant.changes.extend(raised.iter().map(|r| crate::permissions::GrantChange { at: grant.granted_at, change: r.clone() }));
     }
     let permit = Arc::new(Permit::new(unit_hash, &grant, policy).never_keeping(Some(&server)));
     if let Some(why) = durable::refuses_waits(root_unit, &resolver, &permit) {
@@ -733,16 +898,67 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if let Some(refused) = deployments.get(&body.slug).and_then(|dep| dep.held_refusal(&body.slug, "deploy over")) {
             return refused;
         }
+        // A port is one deployment's, a deploy's or a settings change's alike; one held serves
+        // nothing now, and keeps its port for when it is fixed.
+        if let Some(other) = port_holder(deployments.iter().map(|(s, d)| (s.as_str(), d.port)), &body.slug, server.port) {
+            return err(409, port_taken(server.port.unwrap_or_default(), other));
+        }
+        // And one no other program holds: tried here, under the lock, the socket kept for its
+        // listener. A settings change tries the port it moves to; a deploy, a restore and an
+        // approved proposal the port it will answer on, unless it answers there already. Refused,
+        // nothing is committed, and the socket goes with this call.
+        let tried = match port_tried(state, &body.slug, if kind == Kind::Settings { body.port.and(server.port) } else { server.port }) {
+            Ok(tried) => tried,
+            Err(why) => return err(409, why),
+        };
+        let bound = &state.bound;
+        // A settings change: the deployment as it was, its grant and settings as now asked, said on
+        // its timeline. No new version: its code is the same.
+        if kind == Kind::Settings {
+            let Some(dep) = deployments.get_mut(&body.slug) else { return err(404, format!("no deployment {:?}", body.slug)) };
+            // Whether it keeps running when what it needs isn't granted is a person's, as it was.
+            grant.keep_running = dep.grant.keep_running;
+            (grant.paused, grant.paused_full) = (dep.grant.paused, dep.grant.paused_full);
+            let actions: Vec<String> = server.actions.iter().map(|a| a.name.clone()).collect();
+            let said = settings_said((&dep.asked, &dep.browsers, dep.port), (&asked, &browsers, server.port.or(dep.port)), &actions);
+            let settings = crate::proposals::AskedSettings { requirements: asked.clone(), browsers: browsers.clone(), port: body.port };
+            dep.grant = grant;
+            dep.asked = asked;
+            dep.browsers = browsers;
+            // Its port, where this asks one: the listener moves to it (`sync_listeners`, after),
+            // on the socket tried above; a stopped one listens on nothing, so lets it go.
+            if body.port.is_some() {
+                dep.port = server.port;
+                if let Some(s) = dep.server.as_mut() {
+                    s.port = server.port;
+                }
+            }
+            if let Some((port, socket)) = tried
+                && dep.life.status != crate::lifecycle::Status::Stopped
+            {
+                state.bound.lock().unwrap().insert(body.slug.clone(), (port, socket));
+            }
+            // Checked again under its new grant, as a grant change is (grants.rs): why it can't
+            // run, if it can't (a limit lowered and now set anew no longer says so), paused or
+            // resumed where the grant decides it, and its permit.
+            crate::grants::recheck(dep, &caps, policy, epoch_now());
+            if let Some(said) = said {
+                let seq = dep.log.next_seq();
+                dep.events.push("settings", said, by, seq, crate::events::Detail { note: note.clone(), ..Default::default() });
+            }
+            let entry = deployment_entry(&body.slug, dep, Some(policy));
+            drop(deployments);
+            if approves {
+                state.proposals.approved(&body.slug, &to_hex(&unit_hash), Some(&settings), by);
+            }
+            if let Err(e) = persist_deployments(deployments_path, &state.deployments, Some(body.slug.as_str())) {
+                return err(500, format!("{:?}'s settings are changed, but {e}: after a restart they are as they were before", body.slug));
+            }
+            return Response::json(&entry);
+        }
         // Two deploys at once of slugs alike but for case both passed the look above.
         if let Some((code, why)) = new_slug_refusal(deployments.keys(), &body.slug) {
             return err(code, why);
-        }
-        if let Some((other, _)) = deployments
-            .iter()
-            // One held serves nothing now, and keeps its port for when it is fixed.
-            .find(|(other, d)| **other != body.slug && server.port.is_some() && d.server.as_ref().map_or(d.held.as_ref().and_then(|h| h.port), |o| o.port) == server.port)
-        {
-            return err(409, format!("port {} is already served by deployment {other:?}", server.port.unwrap_or_default()));
         }
         // A redeploy keeps the slug's state: shipping a fix must never wipe the data the
         // previous version wrote. The *same* `Arc` is carried over (not a copy), so a fire still
@@ -852,11 +1068,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
             deployed_at: Some(now_secs),
             by: by.map(String::from),
             restored_from,
-            request: Some(VersionRequest {
-                requirements: body.requirements.clone(),
-                uses: body.uses.clone(),
-                browsers: body.browsers.clone(),
-            }),
+            request: Some(VersionRequest { requirements: asked.clone(), uses: uses.clone(), browsers: browsers.clone() }),
             text_ref,
             layout_ref,
             state_at_deploy,
@@ -896,6 +1108,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 clock_due: vec![SystemTime::now(); server.clocks.len()],
                 history: Vec::new(),
                 state,
+                port: server.port.or(previous.port),
                 server: Some(server),
                 trigger_count: 0,
                 error_count: 0,
@@ -904,8 +1117,9 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 kinds_of_steps,
                 deployed_at: SystemTime::now(),
                 deployed_by: by.map(String::from),
-                uses: body.uses.clone(),
-                browsers: body.browsers.clone(),
+                uses,
+                browsers,
+                asked,
                 life,
                 log,
                 channels,
@@ -919,6 +1133,10 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 start_record: None,
             },
         );
+        // Its listener starts on the socket tried above (`sync_listeners`, after).
+        if let Some((port, socket)) = tried {
+            bound.lock().unwrap().insert(body.slug.clone(), (port, socket));
+        }
     }
     let saved = persist_deployments(deployments_path, deployments, Some(body.slug.as_str()));
     // A binding on a tag covers it from now on as this version is tagged.
@@ -928,7 +1146,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
     activity.record_noted(if restored_from.is_some() { "restored" } else { "deployed" }, &body.slug, by, note.as_deref());
     // A person's deploy of a version proposed approves the proposal.
     if approves {
-        state.proposals.approved(&body.slug, &to_hex(&unit_hash), by);
+        state.proposals.approved(&body.slug, &to_hex(&unit_hash), None, by);
     }
     if let Err(e) = saved {
         return err(500, format!("{:?} is deployed, but {e}: after a restart it is as it was before", body.slug));
@@ -992,6 +1210,56 @@ pub(crate) fn borrowed(deployments: &Mutex<BTreeMap<String, Deployment>>, items:
         .collect()
 }
 
+/// `slug`'s settings changed to `requirements`, `browsers` and `port`, each where sent (the rest as
+/// they are), approving `acknowledge` (`POST /deployments/{slug}/settings`): the deploy of the version it
+/// runs now, under those settings, as [`deploy`] works one out, policy, approvals and proposals
+/// alike, but no new version. An agent's, or one by someone who doesn't approve its deploys, that
+/// asks for more waits for a person, as a proposal of the settings.
+pub(crate) fn change_settings(
+    state: &AppState,
+    slug: &str,
+    (requirements, browsers, port): (Option<Requirements>, Option<Vec<String>>, Option<u16>),
+    acknowledge: Vec<String>,
+    why: Option<String>,
+    who: &Caller,
+) -> Response {
+    // The text and layout of the version it runs, for a proposal's reviewer: its code, as it is.
+    let Some((unit, version)) = state.deployments.lock().unwrap().get(slug).map(|d| (to_hex(&d.unit), d.versions.last().cloned())) else {
+        return err(404, format!("no deployment {slug:?}"));
+    };
+    let text = version.as_ref().and_then(|v| version_text(&state.store, v));
+    let layout = version.as_ref().and_then(|v| version_layout(&state.store, v));
+    let body = DeployRequestBody { slug: slug.into(), unit, acknowledge, text, layout, requirements, uses: None, browsers, port, why, note: None };
+    deploy(state, body, who.name.as_deref(), who, Kind::Settings)
+}
+
+/// What a settings change changed, in words, for the deployment's timeline: none when nothing did.
+/// Each side: what it asks, the pages it answers, its port; which of its `actions` agents may run
+/// said as every place says it (holon-author's `agents_changed`).
+fn settings_said(was: (&Requirements, &[String], Option<u16>), now: (&Requirements, &[String], Option<u16>), actions: &[String]) -> Option<String> {
+    let said = |(r, browsers, port): (&Requirements, &[String], Option<u16>)| {
+        let mut s: Vec<String> = r.limits.iter().map(|(k, v)| format!("{k} at {v}")).collect();
+        s.extend(r.plain_http.iter().map(|h| format!("plain HTTP to {h}")));
+        s.extend(r.private_addresses.then(|| "private addresses".to_string()));
+        s.extend(r.optional.iter().map(|o| format!("{o} optional")));
+        s.extend(r.agent_logs.then(|| "agents may read its logs".to_string()));
+        s.extend(browsers.iter().map(|b| format!("answers pages from {b}")));
+        s.extend(port.map(|p| format!("answers on port {p}")));
+        s
+    };
+    let (before, after) = (said(was), said(now));
+    let agents = holon_author::describe::agents_changed(&was.0.agents.iter().cloned().collect::<Vec<_>>(), &now.0.agents.iter().cloned().collect::<Vec<_>>(), actions);
+    let set: Vec<&String> = after.iter().filter(|s| !before.contains(s)).chain(&agents).collect();
+    let gone: Vec<&String> = before.iter().filter(|s| !after.contains(s)).collect();
+    let join = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+    match (set.is_empty(), gone.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(format!("settings: {}", join(&set))),
+        (true, false) => Some(format!("settings: no longer {}", join(&gone))),
+        (false, false) => Some(format!("settings: {}; no longer {}", join(&set), join(&gone))),
+    }
+}
+
 /// Its code beside the version deployed now, handler by handler, as dry-run rows in the group
 /// `code` (touches.rs): one added (`new`), one changed (its unit is another) and one removed
 /// (`gone`). None for a first deploy, all of whose code is new, nor for a handler as it is.
@@ -1030,8 +1298,9 @@ fn may_approve(who: &Caller, slug: &str, deployed: bool, then: &[String]) -> boo
 
 /// Build the wire-facing summary of one deployment — shared by `GET /deployments` and
 /// `DELETE /deployments/<slug>`'s response, so the two never drift apart on what a
-/// deployment "is" from the outside.
-pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry {
+/// deployment "is" from the outside. Under the host's `policy`, it says where it differs from what
+/// its flow says of it (floors.rs); one being removed (`None`) says nothing of it.
+pub(crate) fn deployment_entry(slug: &str, dep: &Deployment, policy: Option<&Policy>) -> DeploymentEntry {
     DeploymentEntry {
         slug: slug.to_string(),
         unit: to_hex(&dep.unit),
@@ -1058,6 +1327,7 @@ pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry 
         deployed_by: dep.deployed_by.clone(),
         uses: dep.uses.clone(),
         browsers: dep.browsers.clone(),
+        requirements: dep.asked.clone(),
         attention: dep.attention.clone(),
         listen_error: dep.listen_error.clone(),
         waiting: dep.parked.len(),
@@ -1067,6 +1337,8 @@ pub(crate) fn deployment_entry(slug: &str, dep: &Deployment) -> DeploymentEntry 
         holon: dep.versions.last().filter(|v| v.unit == to_hex(&dep.unit)).and_then(|v| v.holon.clone()),
         steps: dep.kinds_of_steps.clone(),
         tags: dep.server.as_ref().map(|s| s.tags.clone()).unwrap_or_default(),
+        flow_deployment: crate::floors::block(dep.server.as_ref()),
+        differences: policy.map(|p| crate::floors::differences(dep.server.as_ref(), &dep.grant, &dep.browsers, p)).unwrap_or_default(),
     }
 }
 
@@ -1135,9 +1407,18 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
     let Some(root_unit) = resolver.resolve(&unit_hash) else {
         return Err(err(404, "no unit stored at that hash — stage or publish it first"));
     };
-    let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), body.requirements.clone().of_unit(root_unit, &resolver));
     let previous = previous_of(deployments, &body.slug);
-    let server = read_server(root_unit, &resolver).ok();
+    let server = read_server(root_unit, &resolver).ok().map(|s| {
+        let port = port_for(body.port.filter(|&p| p >= 1).or(previous.port), &s);
+        serve_on(s, port)
+    });
+    let (mut asked, browsers, _) = previous.asked_by(body);
+    let raised = if body.requirements.is_none() { crate::floors::raise(&mut asked, server.as_ref(), policy) } else { Vec::new() };
+    let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), asked.clone().of_unit(root_unit, &resolver));
+    // What runs would get, all it asks granted: below a floor of its flow, or other than one of its
+    // defaults (floors.rs).
+    let all_granted = Grant::for_manifest(&manifest, 0, "preview");
+    let (floor, differences) = (crate::floors::short(server.as_ref(), &all_granted, policy), crate::floors::differences(server.as_ref(), &all_granted, &browsers, policy));
     let (mut needs, withheld) = approval_needed(policy, &manifest, &previous, server.as_ref(), &body.slug, unit_hash, &resolver, proposes);
     let taint: Vec<String> = server.as_ref().map(|s| s.taint.clone()).unwrap_or_default();
     let never_keep: Vec<String> = server.as_ref().map(|s| s.never_keep.clone()).unwrap_or_default();
@@ -1155,7 +1436,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         })
         .collect();
     if proposes {
-        needs.extend(browsers_added(&body.browsers, &previous.browsers));
+        needs.extend(browsers_added(&browsers, &previous.browsers));
         needs.extend(untainted(&taint, &never_keep, &previous.taint));
         needs.extend(kept_again(&never_keep, &previous.never_keep));
         needs.extend(borrowed.iter().map(|(item, _)| item.clone()));
@@ -1191,10 +1472,10 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
     // Beside the version deployed now: none for a first deploy, all of which is new.
     let settings = match previous.unit {
         Some(_) => touches::settings(touches::Settings {
-            browsers: [&previous.browsers, &body.browsers],
+            browsers: [&previous.browsers, &browsers],
             taint: [&previous.taint, &taint],
             never_keep: [&previous.never_keep, &never_keep],
-            port: [previous.port, port],
+            port: [previous.served, port],
             logs: [&previous.logs, &logs],
         }),
         None => serde_json::json!([]),
@@ -1204,6 +1485,10 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         // this server is ready for it (touches.rs).
         "touches": touches,
         "settings": settings,
+        // What it asks beyond its unit, and the web pages it answers: the deploy's where it says
+        // them, else the deployment's as they are (a first deploy: none).
+        "asked": asked,
+        "browsers": browsers,
         "manifest": to_hex(&manifest.hash()),
         "items": items,
         "needs_approval": needs,
@@ -1221,7 +1506,12 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         "granted_now": previous.grant.as_ref().map(|g| &g.items),
         // Secrets it can run without that an agent's deploy leaves out, for a person to grant back.
         "withheld": withheld,
-        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or_else(|| policy.refuses(&manifest)).or_else(|| {
+        // Its flow's floors (floors.rs): the limits of the deployment's settings this version
+        // raises to one, for approval; and every value the deployment holds other than its flow's
+        // default, each with the line every path prints as it is.
+        "raised": raised,
+        "differences": differences,
+        "refused": holon_core::unclassified(root_unit, &resolver).or_else(|| holon_core::approval::named_apart(manifest.items().iter().map(String::as_str))).or(floor).or_else(|| policy.refuses(&manifest)).or_else(|| {
             let permit = Permit::new(unit_hash, &Grant::for_manifest(&manifest, 0, "preview"), policy);
             durable::refuses_waits(root_unit, &resolver, &permit)
         }).or_else(|| folders::Scoped::new(Arc::clone(folders), &body.slug).refuses(&manifest))
@@ -1720,9 +2010,9 @@ pub(crate) fn handle_get_permission_view(
 
 /// `GET /deployments` — every deployment `who` may view, its derived triggers, and its interval if
 /// clock-bound.
-pub(crate) fn handle_get_deployments(deployments: &Mutex<BTreeMap<String, Deployment>>, who: &Caller) -> Response {
+pub(crate) fn handle_get_deployments(deployments: &Mutex<BTreeMap<String, Deployment>>, who: &Caller, policy: &Policy) -> Response {
     let deployments = deployments.lock().unwrap();
-    let list = deployments.iter().filter(|(slug, _)| can(who, Action::FlowView, &Resource::Flow(slug)).is_ok()).map(|(slug, dep)| deployment_entry(slug, dep)).collect();
+    let list = deployments.iter().filter(|(slug, _)| can(who, Action::FlowView, &Resource::Flow(slug)).is_ok()).map(|(slug, dep)| deployment_entry(slug, dep, Some(policy))).collect();
     Response::json(&DeploymentsBody { deployments: list })
 }
 
@@ -1902,7 +2192,7 @@ pub(crate) fn handle_delete_deployment(
             if let Err(e) = persist_deployments(deployments_path, deployments, Some(slug)) {
                 return err(500, format!("{slug:?} is deleted, but {e}: after a restart it is deployed again"));
             }
-            let mut answer = serde_json::to_value(deployment_entry(slug, &dep)).unwrap_or_default();
+            let mut answer = serde_json::to_value(deployment_entry(slug, &dep, None)).unwrap_or_default();
             let data_folder = deployments_path.at().and_then(HostPath::parent);
             let records = records.map(|p| match data_folder.as_deref().and_then(|d| p.strip_prefix(d).ok()).filter(|_| !sees_data) {
                 Some(within) => within.display().to_string(),
@@ -2027,7 +2317,7 @@ fn remove_held(deployments: &Mutex<BTreeMap<String, Deployment>>, deployments_pa
         crate::failing::note_file(deployments_path, recorder::RUNS_UNREAD_AT_START, &log.display().to_string(), Ok(()));
     }
     drop(table);
-    let mut answer = serde_json::to_value(deployment_entry(slug, &removed)).unwrap_or_default();
+    let mut answer = serde_json::to_value(deployment_entry(slug, &removed, None)).unwrap_or_default();
     let data_folder = deployments_path.at().and_then(HostPath::parent);
     let moved = aside.filter(|p| p.exists()).map(|p| match data_folder.as_deref().and_then(|d| p.strip_prefix(d).ok()).filter(|_| !sees_data) {
         Some(within) => within.display().to_string(),
@@ -2821,7 +3111,7 @@ pub(crate) fn handle_post_restore(state: &AppState, slug: &str, request: &Reques
     let mut answer = serde_json::json!({ "slug": slug });
     if let Some((number, body)) = code {
         let deployed =
-            deploy(state, body, by, who, Some(number));
+            deploy(state, body, by, who, Kind::Restore(number));
         if !deployed.is_success() {
             return deployed;
         }
@@ -2968,24 +3258,18 @@ fn restore_plan(state: &AppState, slug: &str, point: Point, code: bool, with_sta
     let code = match version {
         None => None,
         Some(v) => {
-            let Some(asked) = v.request.clone() else {
-                return Err(err(
-                    409,
-                    format!(
-                        "version {} was deployed before Holon kept what a deploy asks (rc.29 or earlier), so it can't be restored as it was: open its canvas and deploy it again from the editor",
-                        v.number
-                    ),
-                ));
-            };
+            // Its code under the deployment's settings as they are now (requirements and browsers
+            // not said: kept), with the saved flows its canvas places (docs/L4s/one-deploy-plan.md).
             let body = DeployRequestBody {
                 slug: slug.to_string(),
                 unit: v.unit.clone(),
                 acknowledge: Vec::new(),
                 text: version_text(&state.store, &v),
                 layout: version_layout(&state.store, &v),
-                requirements: asked.requirements,
-                uses: asked.uses,
-                browsers: asked.browsers,
+                requirements: None,
+                uses: v.request.as_ref().and_then(|r| r.uses.clone()),
+                browsers: None,
+                port: None,
                 why: None,
                 note: None,
             };
@@ -3239,7 +3523,7 @@ pub(crate) fn handle_lifecycle(state: &AppState, slug: &str, action: &str, reque
         }
         // From here on the status is the person's choice, not the grant's.
         dep.grant.paused = false;
-        deployment_entry(slug, dep)
+        deployment_entry(slug, dep, Some(&state.policy()))
     };
     // Not saved, a pause or a stop doesn't hold past a restart: the caller is told.
     if let Err(e) = persist_deployments(&state.deployments_path, &state.deployments, Some(slug)) {

@@ -59,7 +59,7 @@ async function checks() {
   const formatting = new vscode.WorkspaceEdit();
   formatting.set(uri, edits);
   assert.ok(await vscode.workspace.applyEdit(formatting));
-  assert.equal(doc.getText(), 'import { flow, route } from "holon"\n\nflow("hello", { port: 8200 })\n\nroute.get("/hello/:name", (req) => `Hello, ${req.params.name}`)\n');
+  assert.equal(doc.getText(), 'import { flow, route } from "holon"\n\nflow("hello", { deployment: { port: 8200 } })\n\nroute.get("/hello/:name", (req) => `Hello, ${req.params.name}`)\n');
 }
 
 /** The sidebar: the saved flow is listed; opening it shows its text as TypeScript; its graph opens as

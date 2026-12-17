@@ -24,7 +24,7 @@ import payouts from "collection:payouts"
 import payout_events from "queue:payout_events"
 import payout_retries from "queue:payout_retries"
 
-flow("payout-events", { port: 8194 })
+flow("payout-events", { deployment: { port: 8194 } })
 
 // Each event, {"type": "payout.paid" | "payout.failed", "payout": {id, amount, currency, account}}:
 // the payout's status kept by its id, a failed one sent to be tried again.

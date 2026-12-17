@@ -103,8 +103,9 @@ export const BUTTONS = {
   remove: { route: "DELETE /deployments/{slug}", action: "flow.delete" },
   /** Revoke, or grant back, what its version was granted; keep it running. */
   grant: { route: "POST /deployments/{slug}/grant", action: "flow.approve-deploy" },
-  /** Its settings: a limit lowered, whether agents may propose its versions. */
-  settings: { route: "POST /deployments/{slug}/settings", action: "flow.deploy" },
+  /** Its settings changed in place: a limit lowered, whether agents may propose its versions. The
+   *  route asks for a proposal (what it may do is asked as a deploy asks it), its handler for these. */
+  settings: { route: "POST /deployments/{slug}/settings", action: "flow.deploy", inside: true },
   /** Go back to a point in its history: the route asks for a dry run, its handler for going back. */
   restore: { route: "POST /deployments/{slug}/restore", action: "flow.restore", inside: true },
   /** Save its runs and the units they ran, for `holon verify`: their steps and values, and the

@@ -9,7 +9,7 @@
 // answers gig #1, gig #2 and gig #3; a count of 2.5, -1 or 20000 answers 400.
 import { flow, range, route, status } from "holon"
 
-flow("tickets", { port: 8114 })
+flow("tickets", { deployment: { port: 8114 } })
 
 // Names count tickets for the event, numbered from 1.
 route.post("/tickets", (req) => {

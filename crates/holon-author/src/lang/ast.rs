@@ -55,16 +55,9 @@ pub struct Header {
 pub enum HeaderKind {
     /// `flow("name")`.
     Flow(String),
-    /// `flow("name", { port: 8080 })`.
-    Port(String),
-    /// `keep: { runs: 500, days: 30 }`: how many runs the deployment's log keeps, and for how many days
-    /// (the limits `keep_runs` and `keep_run_days`); either may be left out, not both.
-    Keep { runs: Option<u64>, days: Option<u64> },
-    /// `limits: { run_budget_ms: "60s" }`: a limit of the deploy settings (one of [`crate::LIMIT_NAMES`]),
-    /// in its unit (a `_ms` limit's duration in milliseconds, a `_seconds` one's in seconds).
-    Limit { name: String, value: u64 },
-    /// `browsers: ["https://app.example"]`: the origins whose pages may call the flow.
-    Browsers(Vec<String>),
+    /// `deployment: { port, keep, limits, allowed_origins }`: what the flow says of its
+    /// deployments, each value a default with an optional floor and reason (deployment.rs).
+    Deployment(Box<crate::deployment::Deployment>),
     /// `taint: ["x-api-key", "number"]`: the keys whose values the host never keeps of any of the
     /// flow's runs, wherever a run has them (a request, a message, a call, an answer).
     Taint(Vec<String>),

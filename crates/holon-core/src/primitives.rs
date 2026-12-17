@@ -2378,8 +2378,8 @@ pub(crate) fn flow_call_request(inputs: &[Option<Value>], params: &[Param], star
 const HTTP_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
 
 /// The request an `http_request` node makes, from its inputs (`path`, `headers`, `body`, each
-/// possibly absent) and its frozen `method` and `host`: `{method, url, headers, body}`, the URL
-/// always `https://<host><path>`. `None` when there is nothing valid to send: no path, a path
+/// possibly absent) and its frozen `method`, `host` and `scheme`: `{method, url, headers, body}`,
+/// the URL `https://<host><path>`, or `http://` for a `scheme` of `http`. `None` when there is nothing valid to send: no path, a path
 /// not starting with `/`, a bad method or host, headers that aren't a record of texts, a body
 /// with no text or JSON form, or an Effect anywhere in it. Absent headers are `{}`; an absent
 /// body is empty; a text body goes as is, anything else as JSON.
@@ -2387,6 +2387,7 @@ pub(crate) fn http_request(inputs: &[Option<Value>], params: &[Param]) -> Option
     let [Some(Value::Text(path)), headers, body] = inputs else { return None };
     let method = param(params, "method")?;
     let host = crate::kind::http_host(params)?;
+    let scheme = if crate::kind::http_plain(params)? { "http" } else { "https" };
     if !path.starts_with('/') || path.chars().any(|c| c.is_whitespace() || c.is_control()) || !HTTP_METHODS.contains(&method) {
         return None;
     }
@@ -2403,7 +2404,7 @@ pub(crate) fn http_request(inputs: &[Option<Value>], params: &[Param]) -> Option
     };
     Some(Value::Record(BTreeMap::from([
         ("method".to_string(), Value::Text(method.to_string())),
-        ("url".to_string(), Value::Text(format!("https://{host}{path}"))),
+        ("url".to_string(), Value::Text(format!("{scheme}://{host}{path}"))),
         ("headers".to_string(), Value::Record(headers)),
         ("body".to_string(), Value::Text(body)),
     ])))
@@ -3897,7 +3898,17 @@ mod tests {
         let body = Value::Record([("text".to_string(), txt("hi"))].into());
         let req = http_request(&[Some(txt("/services/x?y=1")), Some(headers.clone()), Some(body)], &params).unwrap();
         let Value::Record(r) = req else { panic!() };
-        assert_eq!(r["url"], txt("https://hooks.slack.com/services/x?y=1"), "always https, host lowercased");
+        assert_eq!(r["url"], txt("https://hooks.slack.com/services/x?y=1"), "https, host lowercased");
+        // Its scheme: none or empty is HTTPS, `http` plain HTTP (a host imported `http://`), and
+        // anything else nothing to send.
+        for (scheme, url) in [("", Some("https://a.com/")), ("http", Some("http://a.com/")), ("https", None), ("ftp", None)] {
+            let params = [p("method", "GET"), p("host", "a.com"), p("scheme", scheme)];
+            let sent = http_request(&[Some(txt("/")), None, None], &params).map(|r| match r {
+                Value::Record(r) => r["url"].clone(),
+                _ => panic!(),
+            });
+            assert_eq!(sent, url.map(txt), "{scheme:?}");
+        }
         assert_eq!(r["method"], txt("POST"));
         assert_eq!(r["headers"], headers);
         assert_eq!(r["body"], txt("{\"text\":\"hi\"}"), "a non-text body goes as JSON");

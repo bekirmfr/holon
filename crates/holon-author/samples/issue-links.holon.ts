@@ -10,7 +10,7 @@
 // and the short form bekirmfr/holon#7.
 import { flow, route } from "holon"
 
-flow("issue-links", { port: 8111 })
+flow("issue-links", { deployment: { port: 8111 } })
 
 // Builds each link from the owner, repo and number, and answers them as one record.
 route.get("/repos/:owner/:repo/issues/:number", (req) => {

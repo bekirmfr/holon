@@ -409,10 +409,10 @@ fn fixed(who: &Caller, action: Action, on: &Resource) -> Result<(), Refusal> {
         _ if agent && a_persons(action) => Err(Refusal(format!("{} may not do that: {AGENTS}", who.name.as_deref().unwrap_or_default()))),
         // The flow lets agents, as a person granted it.
         Resource::Action { slug, name, agents_may: false } if agent => Err(Refusal(format!(
-            "agents may not run {slug:?}'s action {name:?}: a person lets them, under \"agents may run\" in its deploy settings, and approves it"
+            "agents may not run {slug:?}'s action {name:?}: a person lets them, in its settings (`holon settings {slug} --agent {name}`, or the agents' settings tool, which asks a person), and approves it"
         ))),
         Resource::Logs { slug, agents_may: false } if agent => {
-            Err(Refusal(format!("agents may not read {slug:?}'s log lines: a person lets them, under \"agents may read its logs\" in its deploy settings")))
+            Err(Refusal(format!("agents may not read {slug:?}'s log lines: a person lets them, in its settings (`holon settings {slug} --agent-logs on`, or the agents' settings tool, which asks a person)")))
         }
         _ => Ok(()),
     }
@@ -697,7 +697,9 @@ pub(crate) static ROUTES: &[Route] = &[
     asks("POST", "/deployments/{slug}/pause", FlowLifecycle, On::Slug),
     asks("POST", "/deployments/{slug}/stop", FlowLifecycle, On::Slug),
     asks("POST", "/deployments/{slug}/request", RunCall, On::Slug),
-    asks("POST", "/deployments/{slug}/settings", FlowDeploy, On::Slug),
+    // As a deploy: what it may do and the pages it answers are asked as one, an agent's waiting as
+    // a proposal; what changes in place (agents' toggles, limits lowered) is a deployer's.
+    asks("POST", "/deployments/{slug}/settings", FlowPropose, On::Slug),
     // Its outputs, a run's values, only to whoever holds run.steps: to anyone else, left out (R57).
     asks("POST", "/deployments/{slug}/tick", FlowLifecycle, On::Slug),
     asks("DELETE", "/deployments/{slug}", FlowDelete, On::Slug),

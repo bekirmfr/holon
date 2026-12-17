@@ -28,6 +28,14 @@ import init, {
   held_step,
   always_tainted,
   is_taint_key,
+  deployment_says,
+  deployment_floor,
+  agents_changed,
+  asks_grouped,
+  settings_hold,
+  limit_label,
+  limit_changed,
+  limit_shown,
   family_params,
   compatible as wasm_compatible,
 } from "../wasm/holon_wasm.js";
@@ -380,6 +388,43 @@ export function describeItem(item: string): string {
 /** `item` in words, as `describeItem`, and beside a secret it reads, where the flow sends it:
  *  `sent` is the deploy preview's (secret → hosts), "read the secret "k", and send it to
  *  https://api.example.com". */
+/** What changes in which of a flow's `actions` agents may run, line by line as every place says
+ *  it (holon-author's `agents_changed`): a line by the action's name when one changes, one line
+ *  from what it was to what it is when more do ("all 123 of its actions except refund, void"). */
+export function agentsChanged(was: string[], now: string[], actions: string[]): string[] {
+  return agents_changed(was, now, actions);
+}
+
+/** What a change asks for, its `AgentRuns` items as one line when there are two or more
+ *  (holon-author's `asks_grouped`): each other item as it is. */
+export function asksGrouped(needs: string[]): string[] {
+  return asks_grouped(needs);
+}
+
+/** When a settings change holds, in the owner's three forms (holon-author's `settings_hold`):
+ *  `moved`, the port it moves to, if it does; `others`, whether anything else changes with it. */
+export function settingsHold(moved: number | undefined, others: boolean): string {
+  return settings_hold(moved, others);
+}
+
+/** `limit` (a host's name) as a person reads it: holon-author's one table (`LIMIT_LABELS`), so a
+ *  limit reads the same in the browser as in the server's sentences and the terminal. */
+export function limitLabel(limit: string): string {
+  return limit_label(limit);
+}
+
+/** A limit's change, as every place says it (holon-author's `limit_changed`):
+ *  `request timeout: 45 s → 1 min`. */
+/** A limit's value as a person reads it, in the largest unit it is whole in (holon-author's
+ *  `limit_shown`): `45 s`. */
+export function limitShown(limit: string, n: number): string {
+  return limit_shown(limit, n);
+}
+
+export function limitChanged(limit: string, was: number | undefined, now: number | undefined): string {
+  return limit_changed(limit, was, now);
+}
+
 export function describeItemSending(item: string, sent: Record<string, string[]> | undefined): string {
   return describe_item_sending(item, sent ?? null);
 }
@@ -433,4 +478,16 @@ export function permissionKind(
   const kind = permission_kind(item, optional ?? [], trigger ?? null) as "required" | "optional";
   if (kind === "optional") return { kind, why: "the flow runs without it: those calls are refused" };
   return { kind, why: item === trigger ? "it starts the flow's runs: without it the flow pauses" : "the flow needs it to work: without it the flow pauses" };
+}
+
+/** What a flow's deployment block (a document's `settings.deployment`, a deployment's
+ *  `flow_deployment`) says of `limit`, by the host's name: `default 45 s, at least 30 s: "…"`, and
+ *  its floor in the host's unit; null where it says nothing (holon-author's `Deployment::says`). */
+export function flowSays(block: unknown, limit: string): { says: string; min?: number } | null {
+  if (block === undefined || block === null) return null;
+  const text = JSON.stringify(block);
+  const says = deployment_says(text, limit);
+  if (says === undefined) return null;
+  const min = deployment_floor(text, limit);
+  return min === undefined ? { says } : { says, min };
 }

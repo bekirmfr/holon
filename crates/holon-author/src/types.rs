@@ -3,7 +3,7 @@
 //! beside a flow; the samples' folder keeps them as these write them, and the editor's tests run
 //! TypeScript's checker over every sample and every flow of the manual with them.
 
-use crate::{agent, LIMIT_NAMES};
+use crate::agent;
 
 /// The first line of a `holon.d.ts` Holon wrote: a file starting so is Holon's to write again.
 pub const MARK: &str = "// holon.d.ts: the types of what a flow imports, for TypeScript's own tools";
@@ -49,12 +49,11 @@ pub fn types() -> String {
         vocabulary.trim_end().to_string(),
         String::new(),
         "declare module \"holon\" {".into(),
-        "  /** The deploy settings' limits a flow may set: a whole number in its unit, a `_ms` or `_seconds` one a duration too. */".into(),
-        "  export interface Limits {".into(),
     ];
-    for name in LIMIT_NAMES.iter().filter(|n| !n.starts_with("keep_") && !n.starts_with("module_")) {
-        let ty = if name.ends_with("_ms") || name.ends_with("_seconds") { "number | Duration" } else { "number" };
-        out.push(format!("    {name}?: {ty}"));
+    out.push("  /** The limits a flow's deployment block sets, each under a name that ends in its unit (`request_timeout_seconds`), a whole number in it. */".into());
+    out.push("  export interface DeploymentLimits {".into());
+    for (name, _, _) in crate::deployment::written_names() {
+        out.push(format!("    {name}?: Setting"));
     }
     out.push("  }".into());
     // The vocabulary's own names win over a leaf's.

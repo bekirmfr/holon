@@ -76,7 +76,7 @@ const VOCABULARY: &[&str] = &["flow", "route", "every", "on", "action", "js", "r
 const KEYWORDS: &[(&str, &str)] = &[
     ("import", "`import notes from \"collection:notes\"`: names something the flow uses from outside a run, its source saying what: `\"holon\"` (the vocabulary and the leaves), `\"secret:NAME\"`, `\"state\"`, `\"collection:NAME\"`, `\"folder:NAME\"`, `\"database:NAME\"`, `\"channel:NAME\"`, `\"host:HOST\"`, `\"holon:clock\"`, `\"holon:random\"` or `\"flow:SLUG\"`. An import names; it grants nothing: what the flow may do is worked out from what it does with what it imports."),
     ("with", "`import key from \"secret:NAME\" with { optional: \"true\" }`: a secret the flow can run without; the parts that need it have no value when it isn't set."),
-    ("flow", "`flow(\"name\", { port: 8080 })`: what the flow is, once, after its imports: the name it deploys as, and its deploy settings (`port`, `keep`, `limits`, `browsers`, `taint`, `never_keep`, `tags`)."),
+    ("flow", "`flow(\"name\", { deployment: { port: 8080 } })`: what the flow is, once, after its imports: the name it deploys as, and its settings: `deployment` (its deployments' port, runs kept, limits and the web pages it answers, each a default, with a floor and a reason where it gives them), `taint`, `never_keep`, `tags`."),
     ("route", "`route.post(\"/path/:id\", (req) => answer, { resumes, log })`: answers requests on the flow's port, by `get`, `post`, `put`, `patch` or `delete`; `:id` in the path is read as `req.params.id`, and a last `*path` as `req.params.path`, the rest of the path (`/files/*path` answers `/files/a/b.css`, its `path` `a/b.css`). `req` names the request (any name; destructured, or left out when the route reads nothing of it); `async` goes on one that `await`s."),
     ("every", "`every(\"1h\", (now) => { … })`: a run every period, a whole number of seconds from `\"1s\"` to `\"366d\"`, one clock per period; `now` is the tick's time, left out when it isn't read."),
     ("on", "`on.file.created(inbox, (f) => { … }, { matching: \"*.csv\" })`: a run for each file new or changed in the folder `inbox` imports, once it stops changing; `on.file.deleted`, for each file removed. `f` is the file's handle. `on.mail(remit, (m) => { … })`: a run for each message that comes to the mailbox a mail is bound to. `on.feed(prices, (e) => { … })`: a run for each event a feed sends, one at a time. `on.queue(payouts, (m) => { … })`: a run for each message from a queue, deleted once its run is over."),
@@ -207,10 +207,7 @@ const METHOD_LEAVES: &[(&str, &str)] = &[
 /// A flow's setting or a handler's option, by the call it is in (`flow`, `route`, …) and its key.
 fn option(call: &str, key: &str) -> Option<&'static str> {
     Some(match (call, key) {
-        ("flow", "port") => "`port: 8102`: the port the flow's server answers its routes on.",
-        ("flow", "keep") => "`keep: { runs: 500, days: 30 }`: how many runs the deployment's log keeps, and for how many days; either alone works. Fewer than the host's default asks nobody; more asks for approval, up to the host's ceiling.",
-        ("flow", "limits") => "`limits: { run_budget_ms: \"1m\", request_timeout_ms: \"50s\", max_requests: 100 }`: any other limit of the deploy settings, by its name there. A `_ms` or `_seconds` limit takes a duration as text or a whole number in its unit, the others a whole number. Below the host's default asks nobody; above asks for approval, up to the host's ceiling.",
-        ("flow", "browsers") => "`browsers: [\"https://app.example\"]`: the web pages it answers from other sites (CORS), or `\"*\"` for any.",
+        ("flow", "deployment") => "`deployment: { port: 8080, keep: { runs: 500 }, limits: { request_timeout_seconds: { default: 45, min: 30, reason: \"the bank answers in up to 25 s\" } }, allowed_origins: [\"https://app.example\"] }`: what the flow says of its deployments. Each value is a default, where a first deploy starts; a limit, or `keep`'s runs or days, can give a floor too (`min`), which no deployment of it goes below, and a reason, shown beside it. A limit's name ends in its unit: `_ms`, `_seconds`, `_minutes`; `_bytes`, `_kib`, `_mib`, `_gib`. A deployment's own values are its settings (`holon settings`, its Settings tab): a person changes them there, not in the text.",
         ("flow", "tags") => "`tags: [\"payments\"]`: the flow's tags, lowercase letters, digits and `-`. Whoever is bound on a tag (`holon bind editor --to bob --tag payments`) acts on every flow deployed with it; a version that adds a tag asks for approval, and the review says who the tag lets in.",
         ("route" | "every" | "on" | "action", "log") => "`{ log: \"lazy\" }`: how the handler's runs are recorded: each a line of the deployment's log when left out (strict); `\"lazy\"`, recorded and on disk up to a second after the answer; `\"unrecorded\"`, only counted, which a person approves at deploy.",
         ("flow", "taint") => "`taint: [\"x-api-key\", \"number\"]`: keys whose values the host never keeps of any run, wherever the run has them: a request's header, query or path parameter or body, a WebSocket message, an action's input, a call's request or answer, the run's own answer, what it read or wrote. What the run is recorded with shows `‹taint:x-api-key›` in their place; `authorization`, `proxy-authorization`, `cookie` and `set-cookie` always are.",
@@ -882,7 +879,7 @@ impl Outline {
     }
 
     /// The call whose arguments the word at `k` is in, by its vocabulary, if it isn't inside a
-    /// function passed to it: `port` in `flow("f", { port: 8080 })` is in `flow`'s.
+    /// function passed to it: `port` in `flow("f", { deployment: { port: 8080 } })` is in `flow`'s.
     fn call_of(&self, code: &[&Lexeme], k: usize) -> Option<&'static str> {
         // Back to the `(` the word is inside, out through the records and lists it is in; an
         // arrow on the way with no `,` after it holds the word in its body.
@@ -1524,11 +1521,11 @@ mod tests {
     const LICENSE: &str = include_str!("../samples/license-check.holon.ts");
 
     /// Two routes that clash: it compiles, and is wrong as a whole.
-    const CLASH: &str = "// two of one route\nimport { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => \"one\")\nroute.get(\"/a\", () => \"two\")\n";
+    const CLASH: &str = "// two of one route\nimport { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => \"one\")\nroute.get(\"/a\", () => \"two\")\n";
     const CLASHES: &str = "GET /a clashes with GET /a";
     /// A text, and as fmt writes it.
-    const MESSY: &str = "import { flow, route } from \"holon\"\nflow(\"f\", { port: 8200 })\nroute.get(\"/a\",   ()   =>   \"ok\")";
-    const TIDY: &str = "import { flow, route } from \"holon\"\nflow(\"f\", { port: 8200 })\nroute.get(\"/a\", () => \"ok\")\n";
+    const MESSY: &str = "import { flow, route } from \"holon\"\nflow(\"f\", { deployment: { port: 8200 } })\nroute.get(\"/a\",   ()   =>   \"ok\")";
+    const TIDY: &str = "import { flow, route } from \"holon\"\nflow(\"f\", { deployment: { port: 8200 } })\nroute.get(\"/a\", () => \"ok\")\n";
 
     /// The position of the `nth` (from 0) occurrence of `needle` in `source`'s code (a `//`
     /// comment line isn't searched), plus `into` chars.
@@ -1554,14 +1551,14 @@ mod tests {
 
     #[test]
     fn a_mistake_has_its_span_and_the_words_check_uses() {
-        let m = mistakes("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n");
+        let m = mistakes("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n");
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].message, "unknown name \"nope\"");
         assert_eq!((m[0].span.start, m[0].span.end), (Pos { line: 5, col: 23 }, Pos { line: 5, col: 27 }));
         // Compiled, but what it derives to is wrong: said at the `flow(…)` call.
         let m = mistakes(CLASH);
         assert_eq!(m.iter().map(|m| m.message.as_str()).collect::<Vec<_>>(), [CLASHES], "once");
-        assert_eq!((m[0].span.start, m[0].span.end), (Pos { line: 4, col: 1 }, Pos { line: 4, col: 26 }), "at the flow(…) call");
+        assert_eq!((m[0].span.start, m[0].span.end), (Pos { line: 4, col: 1 }, Pos { line: 4, col: 42 }), "at the flow(…) call");
         // No flow(…) at all: said at the start.
         let m = mistakes("import { flow } from \"holon\"\n");
         assert_eq!((m.len(), m[0].span), (1, START), "{m:?}");
@@ -1587,7 +1584,7 @@ mod tests {
         assert!(says(SLUGS, "const title", 0).contains("binds a name"), "a keyword");
         assert!(says(SLUGS, "req) =>", 0).contains(".params"), "the request");
         assert!(hover(SLUGS, at(SLUGS, "req.json", 0, 4)).unwrap().text.contains(".json"), "a part of it");
-        assert!(says(SLUGS, "port:", 0).contains("the port the flow's server answers"), "a flow's setting");
+        assert!(says(SLUGS, "deployment:", 0).contains("what the flow says of its deployments"), "a flow's setting");
         let defined = at(SLUGS, "function slugify", 0, 0).line;
         assert_eq!(says(SLUGS, "slugify(req", 0), format!("```ts\nfunction slugify(text)\n```\nA function of this flow, defined on line {defined}: its output is `slug`."));
         assert!(says(SLUGS, "publish(title", 0).contains("its outputs are `put` and `receipt`"), "a function with two outputs");
@@ -1611,12 +1608,12 @@ mod tests {
         assert_eq!(hover(SLUGS, at(SLUGS, "\"-\"", 0, 1)), None, "inside a string");
         assert_eq!(hover(SLUGS, at(SLUGS, "published.receipt", 0, 10)), None, "a field of a value");
         // A handler's parameter, another flow's action, an option.
-        let handlers = "import { action, flow, on, route } from \"holon\"\nimport { charge } from \"flow:billing\"\nimport inbox from \"folder:inbox\"\n\nflow(\"h\", { port: 8200 })\n\non.file.created(inbox, (f) => {\n  inbox[f.name] = \"seen\"\n}, { matching: \"*.csv\" })\n\nexport const pay = action(async (input) => {\n  const paid = await charge(input)\n  return paid.answer\n})\n";
+        let handlers = "import { action, flow, on, route } from \"holon\"\nimport { charge } from \"flow:billing\"\nimport inbox from \"folder:inbox\"\n\nflow(\"h\", { deployment: { port: 8200 } })\n\non.file.created(inbox, (f) => {\n  inbox[f.name] = \"seen\"\n}, { matching: \"*.csv\" })\n\nexport const pay = action(async (input) => {\n  const paid = await charge(input)\n  return paid.answer\n})\n";
         assert!(says(handlers, "f)", 0).contains("the handle of the file"), "a file's handle");
         assert!(says(handlers, "input)", 0).contains("what the action was sent"), "an action's input");
         assert!(says(handlers, "charge(input", 0).contains("the action `charge` of the deployed flow `billing`"), "another flow's action");
         assert!(says(handlers, "matching", 0).contains("only the files whose names match"), "a handler's option");
-        let answered = "import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => {\n  return { log: 1 }\n}, { log: \"lazy\" })\n";
+        let answered = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => {\n  return { log: 1 }\n}, { log: \"lazy\" })\n";
         assert!(!says(answered, "log: 1", 0).contains("how the handler's runs are recorded"), "a key of what it answers isn't an option");
         assert!(says(answered, "log: \"", 0).contains("how the handler's runs are recorded"), "its option is");
         assert!(hover(handlers, at(handlers, "on.file.created", 0, 8)).unwrap().text.contains("a run for each file"), "on.file.created");
@@ -1642,7 +1639,7 @@ mod tests {
             let c = coloured(text);
             assert!(c.contains(&(word.to_string(), class)), "{word} as {class:?} in {c:?}");
         };
-        let text = "// hi\nimport { flow, lowercase, respond, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport { now } from \"holon:clock\"\n\nflow(\"hello-api\", { port: 8200 })\n\nroute.get(\"/hello/:name\", (req) => {\n  const greeting = `Hi, ${req.params.name}\\n`\n  notes[req.params.name] = now\n  return respond(lowercase(greeting), { status: 201 })\n})\n";
+        let text = "// hi\nimport { flow, lowercase, respond, route } from \"holon\"\nimport notes from \"collection:notes\"\nimport { now } from \"holon:clock\"\n\nflow(\"hello-api\", { deployment: { port: 8200 } })\n\nroute.get(\"/hello/:name\", (req) => {\n  const greeting = `Hi, ${req.params.name}\\n`\n  notes[req.params.name] = now\n  return respond(lowercase(greeting), { status: 201 })\n})\n";
         has(text, "// hi", Comment);
         has(text, "import", Keyword);
         has(text, "from", Keyword);
@@ -1733,7 +1730,7 @@ mod tests {
         let default = complete(&typed, at(&typed, "return de", 0, 9)).into_iter().find(|c| c.label == "default").map(|c| c.kind);
         assert_eq!(default, Some(Kind::Keyword), "a keyword, not the leaf named so, which can't be imported");
         // A js() function is the flow's; what its JavaScript binds isn't.
-        let js = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nconst page = js(function html(past) {\n  const inner = past\n  return inner\n})\n\nroute.get(\"/\", () => |)\n";
+        let js = "import { flow, js, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nconst page = js(function html(past) {\n  const inner = past\n  return inner\n})\n\nroute.get(\"/\", () => |)\n";
         let words = offered(js);
         assert!(words.contains(&"page".to_string()) && !words.contains(&"inner".to_string()) && !words.contains(&"html".to_string()), "{words:?}");
         // After a dot: the members of what is before it.
@@ -1744,9 +1741,9 @@ mod tests {
         assert_eq!(offered(&body("  return JSON.|")), ["parse", "stringify"]);
         assert_eq!(offered(&body("  return published.|")), Vec::<String>::new(), "a value's fields aren't known");
         assert_eq!(offered(&body("  return `${req.j|}`")), ["json"], "in a template's ${{…}}");
-        let state = "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { port: 8200 })\n\nroute.post(\"/a\", () => {\n  state.total = state.count\n  state.c| = 1\n})\n";
+        let state = "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.post(\"/a\", () => {\n  state.total = state.count\n  state.c| = 1\n})\n";
         assert_eq!(offered(state), ["count"], "the keys the text uses, not the one typed");
-        let outside = "import { flow, on, route } from \"holon\"\nimport inbox from \"folder:inbox\"\nimport shop from \"database:shop\"\nimport updates from \"channel:updates\"\nimport api from \"host:api.example.com\"\n\nflow(\"f\", { port: 8200 })\n\n";
+        let outside = "import { flow, on, route } from \"holon\"\nimport inbox from \"folder:inbox\"\nimport shop from \"database:shop\"\nimport updates from \"channel:updates\"\nimport api from \"host:api.example.com\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\n";
         assert_eq!(offered(&format!("{outside}route.p|")), ["post", "put", "patch"]);
         assert_eq!(offered(&format!("{outside}on.|")), ["file", "mail", "feed", "queue"]);
         assert_eq!(offered(&format!("{outside}on.file.|")), ["created", "deleted"]);
@@ -1760,13 +1757,13 @@ mod tests {
         assert_eq!(offered(&body("  return 1 // lo|")), Vec::<String>::new());
         assert_eq!(offered(&body("  return 1 /* lo|")), Vec::<String>::new());
         // A text cut off mid-statement still offers.
-        assert!(offered("import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/n\", () => no|").contains(&"notes".to_string()));
+        assert!(offered("import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/n\", () => no|").contains(&"notes".to_string()));
     }
 
     #[test]
     fn format_is_fmt() {
         assert_eq!(format(SLUGS).unwrap(), SLUGS);
         assert_eq!(format(MESSY).unwrap(), TIDY);
-        assert!(format("import { flow, route } from \"holon\"\n\nflow(\"f\", { port: 8200 })\n\nroute.get(\"/a\", () => nope)\n").unwrap_err().contains("5:23: unknown name"));
+        assert!(format("import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.get(\"/a\", () => nope)\n").unwrap_err().contains("5:23: unknown name"));
     }
 }

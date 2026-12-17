@@ -41,16 +41,31 @@ declare module "holon" {
    *  `*name` for the rest of the path, one segment or more (`/files/*path`). */
   export type Path = `/${string}`
 
+  /** A value of a flow's deployment block: a default, a first deploy's starting value; or the
+   *  default with a floor every deployment of the flow is held to (`min`, on a limit or `keep`)
+   *  and the author's reason, one line shown to the person approving; a default or a floor, or
+   *  both. */
+  export type Setting =
+    | number
+    | { default: number; min?: number; reason?: string }
+    | { default?: number; min: number; reason?: string }
+  /** What a flow says of its deployments: each value a default (a first deploy starts from it), a
+   *  limit or `keep` with a floor too (`min`: a deployment below it is refused). */
+  export interface Deployment {
+    /** The port its server answers on, for a flow with routes. */
+    port?: number | { default: number; reason?: string }
+    /** How many runs the deployment's log keeps, and for how many days. */
+    keep?: { runs?: Setting; days?: Setting }
+    /** Its limits, each under a name that ends in its unit: `request_timeout_seconds: 45`. */
+    limits?: DeploymentLimits
+    /** The web pages whose scripts may call its routes (CORS): origins, or `"*"`. */
+    allowed_origins?: string | string[] | { default: string | string[]; reason?: string }
+  }
+
   /** A flow's settings, the deploy settings. */
   export interface Settings {
-    /** The port its server answers on, for a flow with routes. */
-    port?: number
-    /** How many runs the deployment's log keeps, and for how many days. */
-    keep?: { runs?: number; days?: number }
-    /** Any other limit of the deploy settings; more than the host's default asks for approval. */
-    limits?: Limits
-    /** The web origins allowed to call the flow from a browser (CORS), or `"*"`. */
-    browsers?: string | string[]
+    /** What it says of its deployments: defaults, floors and reasons. */
+    deployment?: Deployment
     /** Keys whose values the host never keeps of any run, wherever the run has them: a request,
      *  a message, an input, a call's request or answer, its own answer, what it read or wrote.
      *  `authorization`, `proxy-authorization`, `cookie` and `set-cookie` always are. Each once;
@@ -514,45 +529,96 @@ declare module "holon:random" {
 declare module "flow:*"
 
 declare module "holon" {
-  /** The deploy settings' limits a flow may set: a whole number in its unit, a `_ms` or `_seconds` one a duration too. */
-  export interface Limits {
-    connect_timeout_ms?: number | Duration
-    request_timeout_ms?: number | Duration
-    claim_wait_ms?: number | Duration
-    commit_wait_ms?: number | Duration
-    run_budget_ms?: number | Duration
-    clock_run_budget_ms?: number | Duration
-    max_requests?: number
-    per_host_concurrency?: number
-    max_request_bytes?: number
-    max_response_bytes?: number
-    max_header_bytes?: number
-    max_redirects?: number
-    max_steps?: number
-    max_fuel?: number
-    max_memory?: number
-    max_await_seconds?: number | Duration
-    max_waiting_runs?: number
-    max_waiting_bytes?: number
-    max_concurrent_runs?: number
-    max_call_depth?: number
-    inline_file_bytes?: number
-    max_file_read_bytes?: number
-    max_file_write_bytes?: number
-    max_files_per_run?: number
-    max_served_bytes?: number
-    max_db_rows?: number
-    max_db_read_bytes?: number
-    db_statement_ms?: number | Duration
-    max_db_statements?: number
-    max_pack_bytes?: number
-    max_packs_per_run?: number
-    channel_keep?: number
-    channel_buffer?: number
-    max_subscribers?: number
-    max_websockets?: number
-    max_message_bytes?: number
-    messages_per_second?: number
+  /** The limits a flow's deployment block sets, each under a name that ends in its unit (`request_timeout_seconds`), a whole number in it. */
+  export interface DeploymentLimits {
+    connect_timeout_ms?: Setting
+    connect_timeout_seconds?: Setting
+    connect_timeout_minutes?: Setting
+    request_timeout_ms?: Setting
+    request_timeout_seconds?: Setting
+    request_timeout_minutes?: Setting
+    claim_wait_ms?: Setting
+    claim_wait_seconds?: Setting
+    claim_wait_minutes?: Setting
+    commit_wait_ms?: Setting
+    commit_wait_seconds?: Setting
+    commit_wait_minutes?: Setting
+    run_budget_ms?: Setting
+    run_budget_seconds?: Setting
+    run_budget_minutes?: Setting
+    clock_run_budget_ms?: Setting
+    clock_run_budget_seconds?: Setting
+    clock_run_budget_minutes?: Setting
+    max_requests?: Setting
+    per_host_concurrency?: Setting
+    max_request_bytes?: Setting
+    max_request_kib?: Setting
+    max_request_mib?: Setting
+    max_request_gib?: Setting
+    max_response_bytes?: Setting
+    max_response_kib?: Setting
+    max_response_mib?: Setting
+    max_response_gib?: Setting
+    max_header_bytes?: Setting
+    max_header_kib?: Setting
+    max_header_mib?: Setting
+    max_header_gib?: Setting
+    max_redirects?: Setting
+    max_steps?: Setting
+    max_fuel?: Setting
+    max_memory_bytes?: Setting
+    max_memory_kib?: Setting
+    max_memory_mib?: Setting
+    max_memory_gib?: Setting
+    max_await_seconds?: Setting
+    max_await_minutes?: Setting
+    max_waiting_runs?: Setting
+    max_waiting_bytes?: Setting
+    max_waiting_kib?: Setting
+    max_waiting_mib?: Setting
+    max_waiting_gib?: Setting
+    max_concurrent_runs?: Setting
+    max_call_depth?: Setting
+    inline_file_bytes?: Setting
+    inline_file_kib?: Setting
+    inline_file_mib?: Setting
+    inline_file_gib?: Setting
+    max_file_read_bytes?: Setting
+    max_file_read_kib?: Setting
+    max_file_read_mib?: Setting
+    max_file_read_gib?: Setting
+    max_file_write_bytes?: Setting
+    max_file_write_kib?: Setting
+    max_file_write_mib?: Setting
+    max_file_write_gib?: Setting
+    max_files_per_run?: Setting
+    max_served_bytes?: Setting
+    max_served_kib?: Setting
+    max_served_mib?: Setting
+    max_served_gib?: Setting
+    max_db_rows?: Setting
+    max_db_read_bytes?: Setting
+    max_db_read_kib?: Setting
+    max_db_read_mib?: Setting
+    max_db_read_gib?: Setting
+    db_statement_ms?: Setting
+    db_statement_seconds?: Setting
+    db_statement_minutes?: Setting
+    max_db_statements?: Setting
+    max_pack_bytes?: Setting
+    max_pack_kib?: Setting
+    max_pack_mib?: Setting
+    max_pack_gib?: Setting
+    max_packs_per_run?: Setting
+    channel_keep?: Setting
+    channel_buffer?: Setting
+    max_subscribers?: Setting
+    max_websockets?: Setting
+    max_message_bytes?: Setting
+    max_message_kib?: Setting
+    max_message_mib?: Setting
+    max_message_gib?: Setting
+    messages_per_second?: Setting
   }
 
   /**
@@ -1578,21 +1644,21 @@ declare module "holon" {
   export function fail(...args: any[]): any
 
   /**
-   * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: GET, host: example.com}`
+   * `http_request(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: GET, host: example.com, scheme}`
    *
-   * Calls the host set on the node (HTTPS) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
+   * Calls the host set on the node (HTTPS, or plain HTTP with scheme set to http, which the deployment then needs granted) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.
    */
   export function http_request(...args: any[]): any
 
   /**
-   * `http_upload(path: Text, headers: Record, file: Record, trigger: Any) -> out: Record, failed: Record  {method: PUT, host: example.com}`
+   * `http_upload(path: Text, headers: Record, file: Record, trigger: Any) -> out: Record, failed: Record  {method: PUT, host: example.com, scheme}`
    *
    * Calls the host set on the node like http_request, with the file a handle names as the body: the server streams its bytes from the folder (one the deployment reads), never through the flow, and fails the call if the file changed since the run read it.
    */
   export function http_upload(...args: any[]): any
 
   /**
-   * `http_stream(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: POST, host: example.com, pipe}`
+   * `http_stream(path: Text, headers: Record, body: Any, trigger: Any) -> out: Record, failed: Record  {method: POST, host: example.com, scheme, pipe}`
    *
    * Calls the host set on the node like http_request, and the server forwards the answer's body to the route's caller as it arrives (a 2xx answer; the reply is 200 with the answer's content type): a model's tokens, say, as they come. With pipe set to a channel's name, the pieces go to that channel's subscribers instead, as they arrive (a shared live transcript). The flow still gets the whole answer, as http_request's.
    */

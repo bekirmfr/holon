@@ -440,7 +440,7 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
         }
     }
     // The keys the flow taints, as its settings hold them: each taints it for every run.
-    let UnitSettings { tags, taint, never_keep } = settings;
+    let UnitSettings { tags, taint, never_keep, .. } = settings;
     if let Some(bad) = taint.iter().find(|k| !holon_core::is_taint_key(k)) {
         errors.push(format!("\"{bad}\" isn't a key to taint: a name of up to 128 characters, no spaces"));
     }
@@ -500,7 +500,10 @@ pub fn derive_server(nodes: &[Node], wires: &[Wire], store: &mut MapResolver, po
                 .chain(actions.iter().map(|a| &a.hash))
                 .map(|h| parse_hash(h).expect("hashes made here"))
                 .collect();
-            put(store, server_unit(hashes, port, settings)).ok().map(|h| to_hex(&h))
+            // Its port's default is its block's, as each of its defaults is (the deployment's own
+            // port is the host's): the port it listens on by default, and none without a route.
+            let block = crate::deployment::Deployment::with_port(settings.deployment, port.map(u64::from));
+            put(store, server_unit(hashes, UnitSettings { deployment: block.as_ref(), ..settings })).ok().map(|h| to_hex(&h))
         }
         _ => None,
     };

@@ -15,7 +15,7 @@
 //   and qty, indented by two spaces; a body without lines to /invoice    400
 import { flow, route, status } from "holon"
 
-flow("invoice", { port: 8175 })
+flow("invoice", { deployment: { port: 8175 } })
 
 // The invoice: defaults under the order, lines grouped by category, the dates it is issued and due.
 route.post("/invoice", (req) => {

@@ -76,6 +76,7 @@ describe("every list of what a flow may do", () => {
     "FlowCells.tsx": "a title's text: through saidAsText",
     "OverviewPage.tsx": "a secret chip of its own colour: through saidAsText",
     "useDeployFlow.ts": "a question's lines: through saidAsText",
+    "deploymentSettings.ts": "a settings change's question and lines: through saidAsText",
     "LibraryPage.tsx": "matches a search against the words; the list itself goes through Said",
     "HostPages.tsx": "the policy's one-line summary of what deploys without asking",
     "PolicyViews.tsx": "its words go into Said",
@@ -99,6 +100,6 @@ describe("every list of what a flow may do", () => {
     // And none is named that no longer calls them.
     expect(Object.keys(WORDS_ONLY).filter((f) => !calling.includes(f))).toEqual([]);
     // Those named for saidAsText use it.
-    for (const f of ["FlowCells.tsx", "OverviewPage.tsx", "useDeployFlow.ts", "useMarketplace.ts"]) expect(readFileSync(join(src, f), "utf8"), f).toContain("saidAsText(");
+    for (const f of ["FlowCells.tsx", "OverviewPage.tsx", "useDeployFlow.ts", "useMarketplace.ts", "deploymentSettings.ts"]) expect(readFileSync(join(src, f), "utf8"), f).toContain("saidAsText(");
   });
 });

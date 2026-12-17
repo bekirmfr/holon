@@ -293,6 +293,11 @@ function FlowRow({
               needs a deploy
             </span>
           )}
+          {deployed?.listen_error && (
+            <span className="hl-chip hl-chip--bad" title={deployed.listen_error}>
+              not answering
+            </span>
+          )}
           {dirty && <span className="hl-flow__waiting">unsaved changes</span>}
         </span>
       </td>

@@ -24,6 +24,7 @@ Everything is one program, `holon`. `holon help` lists the commands; `serve`, `e
 | [`holon decide`](#holon-decide) | approve, or decline with a reason, an approval a run waits at |
 | [`holon logs`](#holon-logs) | the lines a flow wrote with `console.log`, kept apart from its runs |
 | [`holon wait`](#holon-wait) | hold until a person decides a flow's proposal, and say how and why |
+| [`holon settings`](#holon-settings) | a deployment's settings: limits, what agents may run and read, its web pages |
 | [`holon grant`](#holon-grant) | what a deployment is granted; revoke, grant back, lower |
 | [`holon grants`](#holon-grants) | who holds what |
 | [`holon policy`](#holon-policy) | the host's policy, and reading it again |
@@ -109,7 +110,7 @@ $ holon check hello-api.holon.ts
 hello-api: 6 nodes, 6 wires
 a server on :8101
   GET /hello/:name
-unit 75b62699b6d9908c…
+unit 3a8f6171f4e6a41b…
 it may:
   receive requests
 ```
@@ -280,7 +281,7 @@ crumb going back to it; the line above the keys says what just happened.
 | 1 Overview | the page in a line, the last day's runs and failures, what is deployed (each with its version, its last day and its last run, and `v4 waits for you` when a version saved since waits), what waits for a person with what it would add (`+`), and what was done lately; read in one summary of the host. `C` checks every run log's chain now (as the sidebar's "check now" does): the runs read, and each run whose line was changed outside holon, enter opening it; and, under the check, whether every line of the activity list and the secrets' change history can be read |
 | 2 Approvals | in three parts, `tab` between them. Deploys: each version waiting for you, and beside it the one picked, reviewed as its deploy would be, with what it may do once approved (`+` the new), while it runs and the host policy it relies on; an agent's proposal says who proposed it and why, and deploys as proposed; enter approves it there (one asking for new permissions once `t` marks that you read them, as the web's review asks for its tick), `m` keeps a note with it, `v` replays it on the flow's last 20 runs, `d` declines a proposal (saying why), `→` reads the review, `]` `[` go to the next and the one before, `e` opens it in the editor. Runs waiting: the runs waiting at an approval, `a` or `d` decides yours. Access changes: what waits for a second person, `a` approves, `d` declines (or withdraws yours), saying why |
 | 3 Flows | every deployment and saved flow; enter opens its page, `e` its text; `/` filters them, `f` goes round all, live, waiting and paused; `del` deletes the saved flow picked, asked first (its deployment, if it has one, stays) |
-| 4 the open flow | its status (routes, what it may do and whether its grant covers it, what a version waiting would add, the secrets it reads), its runs (enter shows one over its text, with each statement's value; `/` filters them, `i` explains one, `F` follows the newest, `o` writes them to `<slug>-runs.json` for [`holon verify`](#holon-verify), `O` the picked one alone to `<slug>-run-N.json`; each run says who decided each approval it waited at, the secrets it was given (their version, never a value) and the hosts its requests took them to, what it read, where it is on record and whether a witness holds it; `L` opens its log lines), its logs (what its flow wrote with `console.log`, a line each, the newest picked as they come: `w` shows warnings and louder, then errors, `u` the picked line's run's lines up to its end, then its own, `F` pauses, enter steps through the run; [`holon logs`](#holon-logs) reads the same), its history, state (a collection a page of 100 at a time, `]` and `[`; `i` one item's history) and access (enter on a secret sets it: a value typed as dots, a `HOLON_SECRET_…` name the server reads, or a Vault field; `R` rolls it back to an earlier version, after a dry run), its settings (a limit lowered at once, raising one takes a new version; keep running when something it requires is revoked; whether agents may propose versions, and deploy them at once; its sessions, a stopped flow run again from one's state; removing it once stopped, its name typed, and its keys forgotten if asked), and its graph; its status says what it holds in memory and on disk, and how its feeds, queues and channels are; `g`, `p`, `x` run, pause or stop it |
+| 4 the open flow | its status (routes, what it may do and whether its grant covers it, what a version waiting would add, the secrets it reads), its runs (enter shows one over its text, with each statement's value; `/` filters them, `i` explains one, `F` follows the newest, `o` writes them to `<slug>-runs.json` for [`holon verify`](#holon-verify), `O` the picked one alone to `<slug>-run-N.json`; each run says who decided each approval it waited at, the secrets it was given (their version, never a value) and the hosts its requests took them to, what it read, where it is on record and whether a witness holds it; `L` opens its log lines), its logs (what its flow wrote with `console.log`, a line each, the newest picked as they come: `w` shows warnings and louder, then errors, `u` the picked line's run's lines up to its end, then its own, `F` pauses, enter steps through the run; [`holon logs`](#holon-logs) reads the same), its history, state (a collection a page of 100 at a time, `]` and `[`; `i` one item's history) and access (enter on a secret sets it: a value typed as dots, a `HOLON_SECRET_…` name the server reads, or a Vault field; `R` rolls it back to an earlier version, after a dry run), its settings (a limit lowered at once, raised as a change of its settings that you approve, new permissions once `t` marks that you read them; the actions agents may run, whether they read its log lines, its web pages; keep running when something it requires is revoked; whether agents may propose versions, and deploy them at once; its sessions, a stopped flow run again from one's state; removing it once stopped, its name typed, and its keys forgotten if asked), and its graph; its status says what it holds in memory and on disk, and how its feeds, queues and channels are; `g`, `p`, `x` run, pause or stop it |
 | 5 Editor | flows' text in tabs, coloured and checked as you type, with its problems below and, beside it, what it may do (`+` marks what deploying would add) and what the name at the cursor is; each tab's dot is its deployment's state, and the text's title says how it stands against what is live (`v3, live`, `changed from v3 *`). `⌂ Home` starts a draft or opens a sample, a tab closed lately or a flow on the server |
 | 6 Library | the samples, with what each shows and its `holon new` line; enter opens a copy, `/` filters them |
 | 7 Admin | people (invite, role, email, disable, a reset link, remove, and what each holds, by binding), the groups, the roles (defined with the actions they allow), the bindings (a role to someone or a group, on the host, a flow, flows with a tag or one approval point, until a date, as [`holon bind`](#holon-bind) takes them), the access history with its approval settings (a change that gives more, where that waits for people, waits in Approvals › Access changes), your own agents and services and their keys, API keys, the folders, databases, mail, feeds and queues flows use (bound with a line of the same flags as [`holon folder`](#holon-folder), [`holon database`](#holon-database), [`holon mail`](#holon-mail), [`holon feed`](#holon-feed) and [`holon queue`](#holon-queue), a folder also found by walking the server's folders), each with the deployments that use it and, in amber, what a waiting version would add, the server's secrets (set from a value, `env:` or `vault:`, kept to where they may go, with their history, rolled back after a dry run, removed; a value is never shown, and who reads each), the store's limits and backup (`[storage]`), the policy (its text, what flows get, the deployments it holds off; read again), and the server: the grants held, the sign-in provider, sweeping the store, the folder texts and the host. Each part shows to whoever may see it, with the keys they may use |
@@ -569,6 +570,51 @@ same way, for up to 45 seconds a call, or up to 600 when the request asks for pr
 
 ## Grants and policy
 
+### `holon settings`
+
+```
+holon settings <slug> [--json]
+holon settings <slug> [--limit NAME=N|default]… [--agents all|none|all-except A,B] [--agent ACTION]… [--no-agent ACTION]… [--agent-logs on|off]
+                      [--optional ITEM]… [--required ITEM]… [--browsers SITES] [--port N] [--approve] [--why TEXT]
+```
+
+A deployment's settings: its limits, which of its actions agents may run, whether agents may read
+its log lines, what it can run without, the web pages it answers, and the port its routes answer
+on. They are the deployment's,
+not the flow's: its text says what its first deploy starts from, and from then on every deploy
+keeps them, from the editor, `holon deploy` or an agent alike. The options change them on the
+version it runs, with no new version, as a deploy would ask it: what that needs approving makes
+it exit 1 and change nothing, unless `--approve` approves it, as you. Someone who doesn't approve
+its deploys (an agent, through `holon mcp`'s `settings`) proposes the change instead, for a person
+to approve in the editor's Approvals. A limit set here is no longer held to what `holon grant
+--lower` lowered it to. `--port` moves it to another port at once: it stops answering on the old
+one. A port another deployment holds is refused, and so is a port for a flow with no routes.
+`--agents all` lets agents run every action the version it runs has now, as if each were named
+with `--agent`: an action a later version adds stays off until you let it. `--agents none` takes
+them all back, and `--agents all-except refund,void` lets all but those (an action it doesn't have
+is refused there, so a misspelt one can't be let by mistake). It is made before `--agent` and
+`--no-agent`, which then change single actions. A change of more than one action is said as one
+line: `agents may run: none of its actions → all 12 of its actions except refund, void`. What its code needs (plain HTTP to a host its import writes `http://`,
+private addresses) follows from its code, and isn't set here.
+
+Each limit is listed by its plain label, with the name `--limit` takes it by. A flow whose text
+writes a `deployment` block says, beside each limit it names, what it says of it:
+`request timeout (request_timeout_ms): 35 s (the flow: default 45 s, at least 30 s: "the bank
+answers in up to 25 s")`. A change below the least the flow needs (its `min`) is refused with its
+reason. Where the deployment then holds a value other than its flow's default, above or below, it
+goes ahead and says so, as every way of deploying says it: `request timeout: the flow says 45 s
+("the bank answers in up to 25 s"); this deployment gives 35 s`. `holon settings` lists these under
+"where it differs from what its flow says". `holon deploy` says the same of a version: a limit
+raised to the least its flow needs, asked for approval, and each value the deployment holds other
+than its flow's default.
+
+```
+holon settings shop --limit run_budget_ms=3000 --agent reset --approve
+holon settings shop --agents all-except refund,void
+holon settings shop --browsers "https://shop.example https://admin.example"
+holon settings shop --port 8081
+```
+
 ### `holon grant`
 
 ```
@@ -580,8 +626,8 @@ What a deployment is granted, as its card's grant panel shows it: each item, tho
 since, the limits lowered, what its version asks for that the grant doesn't cover, and the last
 changes. Changed without a redeploy, the whole change or none of it: `--revoke` takes an item
 back (written as this prints it: `StateWrite("orders")`), `--grant` gives back one its version
-asks for, `--lower` holds a limit below what it was (raising one takes a deploy, which asks for
-approval). A grant that no longer covers the deployment pauses it until it does again, unless
+asks for, `--lower` holds a limit below what it was (raising one is [`holon settings`](#holon-settings),
+which asks for approval). A grant that no longer covers the deployment pauses it until it does again, unless
 `--keep-running`: then the calls it lacks fail. Editors and admins; a call of another flow's
 action (`RunsAction("billing/charge")`) is granted back only by someone who may run it, as its
 deploy is. See [Changing a grant](../guides/deploying.md#changing-a-grant).

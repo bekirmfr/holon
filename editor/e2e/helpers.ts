@@ -138,16 +138,21 @@ export async function openDeployPanel(page: Page) {
   }
 }
 
-/** Deploy the open flow through its deployment settings and the consent screen; its port
- *  moved up by `by` (the slot's SAMPLE_SHIFT, ports.mjs), and whatever else `set` sets in the
- *  panel. Answers the port it serves on (null for a flow without routes). */
-export async function deploy(page: Page, by = SAMPLE_SHIFT, set?: (settings: Locator) => Promise<void>): Promise<number | null> {
+/** Deploy the open flow through its deployment settings and the consent screen, and whatever
+ *  else `set` sets in the panel. A first deploy's port is the flow's moved up by `by` (the slot's
+ *  SAMPLE_SHIFT, ports.mjs); a deployment there already keeps its port, which the deploy that made
+ *  it moved (moving it again on every deploy would walk it up into other slots' ports). `{ at }`
+ *  sets the port outright, either way. Answers the port it serves on (null for a flow without
+ *  routes). */
+export async function deploy(page: Page, by: number | { at: number } = SAMPLE_SHIFT, set?: (settings: Locator) => Promise<void>): Promise<number | null> {
   await openDeployPanel(page);
   const settings = deploySettings(page);
   const portField = settings.getByRole("textbox").first();
   const given = Number(await portField.inputValue());
-  const port = Number.isInteger(given) && given > 0 ? given + by : null;
-  if (port) await portField.fill(String(port));
+  // The deployed pane's port field (DeploySettings.tsx) is the deployment's own.
+  const kept = await settings.getByTitle(/kept by every deploy/).isVisible();
+  const port = typeof by === "object" ? by.at : Number.isInteger(given) && given > 0 ? given + (kept ? 0 : by) : null;
+  if (port && port !== given) await portField.fill(String(port));
   if (set) await set(settings);
   const deployBtn = page.locator(".hl-canvas").getByRole("button", { name: /^(deploy|update)/ });
   // Enabled once the editor has read what the person may do (WAITS.read).

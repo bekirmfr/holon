@@ -496,50 +496,10 @@ pub(crate) fn is_metadata(ip: IpAddr) -> bool {
     }
 }
 
-/// Whether `ip` is somewhere a flow must not reach by default: this machine, its network, or a
-/// cloud metadata service (OWASP's SSRF list).
+/// Whether `ip` is somewhere a flow must not reach by default (core's `is_private_ip`, which a
+/// deploy also reads a host written as an address by, `hosts_needs`).
 pub(crate) fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local() // 169.254/16, cloud metadata included
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_multicast()
-                || a == 0
-                || (a == 100 && (64..128).contains(&b)) // 100.64/10, carrier-grade NAT
-                || (a == 192 && b == 0 && v4.octets()[2] == 0) // 192.0.0/24, protocol assignments
-                || (a == 198 && (b == 18 || b == 19)) // benchmarking
-                || a >= 240 // reserved
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_private(IpAddr::V4(v4));
-            }
-            let seg = v6.segments();
-            let v4_at = |hi: u16, lo: u16| IpAddr::V4(std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8));
-            // An IPv4 address carried inside one: private as it is. IPv4-compatible (::a.b.c.d,
-            // deprecated, but a stack may still route it), and 6to4 (2002:aabb:ccdd::/48).
-            if seg[..6] == [0, 0, 0, 0, 0, 0] && !v6.is_loopback() && !v6.is_unspecified() {
-                return is_private(v4_at(seg[6], seg[7]));
-            }
-            if seg[0] == 0x2002 && is_private(v4_at(seg[1], seg[2])) {
-                return true;
-            }
-            let first = seg[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00 // fc00::/7, unique local
-                || (first & 0xffc0) == 0xfe80 // fe80::/10, link-local
-                || seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0] // 64:ff9b::/96, NAT64: an IPv4 address behind it
-                || seg[..3] == [0x64, 0xff9b, 1] // 64:ff9b:1::/48, NAT64 for local use (RFC 8215)
-                || seg[..2] == [0x2001, 0] // 2001::/32, Teredo: an IPv4 client hidden in it, unknowable here
-                || seg[..2] == [0x2001, 0xdb8] // 2001:db8::/32, documentation: never a real host
-        }
-    }
+    holon_core::is_private_ip(ip)
 }
 
 /// Hosts a test answers itself: a host name looked up goes to a server of the test's on this

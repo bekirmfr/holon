@@ -847,7 +847,7 @@ export function requestKept<K>(canvasOf: () => unknown, text: string, direct: ()
 
 /** What a canvas declares (its server, what it would ask for, where its secrets go), worked out
  *  off the page's thread: App.tsx asks for a canvas too large to work out between two frames. */
-export function requestFacts<F>(docOf: () => unknown, port: string, args: [string[], string[], string[]], direct: () => F, opts: Asked = {}): Handle<F> {
+export function requestFacts<F>(docOf: () => unknown, port: string, args: [string[], string[], string[], string | undefined], direct: () => F, opts: Asked = {}): Handle<F> {
   if (!WORKERS) return asked<F>("heavy", { op: "facts", doc: "", port, args }, null, 0, direct, opts);
   let json: string;
   try {

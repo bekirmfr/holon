@@ -1,11 +1,16 @@
-// A flow's deploy settings, in the editor's bottom pane (its Settings tab, web-console-L4.md §5.4):
-// its port, and what it needs beyond its graph (limits and exceptions, which become part of its
-// manifest), its permissions and its secrets, for the version in the tab. They are saved and
-// deployed with it. The deployment is named after the flow, so there is no separate slug.
+// A flow's deploy settings, in the editor's bottom pane (its Settings tab, web-console-L4.md §5.4).
+// Two kinds (docs/L4s/one-deploy-plan.md): the flow's own, which its text says and a save keeps
+// (its port, taint, never_keep); and its deployment's (limits, the pages it answers, what it can
+// run without, what agents may run and read), which a first deploy starts from what the text says
+// and are the deployment's from then on: shown as it has them, changed here (the next deploy
+// carries the change, or apply sets it at once), kept by a deploy that doesn't change them. What
+// its code needs (plain HTTP, private addresses) is inferred from its imports, and shown. And its
+// secrets. The deployment is named after the flow, so there is no separate slug.
 
 import { useEffect, useState, type CSSProperties } from "react";
-import { alwaysTainted, manifestTrigger, neverKeepKeyProblem, taintKeyProblem } from "./holon";
+import { alwaysTainted, flowSays, manifestTrigger, neverKeepKeyProblem, taintKeyProblem } from "./holon";
 import { useDryRun, type DryRunReport } from "./DryRun";
+import { actionsOf, applySettings, deploymentSettings, differencesSaid, fieldOf, LIMITS, settingsKey, textSettings } from "./deploymentSettings";
 import { useDialog } from "./Dialog";
 import { useCan } from "./can";
 import {
@@ -17,6 +22,8 @@ import {
   previewSecretRollback,
   rollbackSecret,
   setSecret,
+  type DeploymentEntry,
+  type DeploymentSettings,
   type HostPolicy,
   type Requirements,
   type SecretHistory,
@@ -26,14 +33,15 @@ import {
 } from "./server";
 import { historyUnreadableSaid, Said } from "./SecretSaid";
 
-/** A flow's deploy settings, saved with it. `port` is for a flow with routes (unused without
- *  one). `requirements`: limits away from the host's defaults, and exceptions, which the host
- *  must grant. */
+/** A flow's settings as its text says them, saved with it. `port` is for a flow with routes
+ *  (unused without one). `requirements`: the limits its text says (`keep`, `limits`) and what its
+ *  imports say it can run without (`optional`), where a first deploy starts from. */
 export type FlowSettings = {
   port: string;
   requirements?: Requirements;
-  /** The web pages from other sites a flow with routes answers (CORS): `*`, or origins separated
-   *  by spaces or commas; blank for none (a browser then refuses them). */
+  /** The web pages from other sites its text says it answers (CORS): `*`, or origins separated
+   *  by spaces or commas; blank for none (a browser then refuses them). A first deploy starts
+   *  from them. */
   browsers?: string;
   /** Its tags, sorted, as its text writes them (`tags: ["payments"]`): part of the unit it
    *  deploys as, so a binding on one covers it. */
@@ -44,47 +52,13 @@ export type FlowSettings = {
   /** The keys whose values it never keeps (`never_keep: ["cvc"]`), guarded by where they stand,
    *  whatever their length, none of them tainted too: part of the unit it deploys as. */
   never_keep?: string[];
+  /** Its flow line's `deployment` block as the text compiles it (deployment.rs): its defaults,
+   *  which the fields above hold too, and its floors and reasons: part of the unit it deploys as. */
+  deployment?: unknown;
 };
 
 /** A flow's `browsers` setting as the list the server takes. */
 export const browsersOf = (settings: { browsers?: string }): string[] => (settings.browsers ?? "").split(/[\s,]+/).filter(Boolean);
-
-/** The limits a flow can ask for, with what a person reads for each (permissions.rs's names). */
-const LIMITS: [string, string][] = [
-  ["request_timeout_ms", "request timeout (ms)"],
-  ["connect_timeout_ms", "connect timeout (ms)"],
-  ["run_budget_ms", "run budget, request (ms)"],
-  ["clock_run_budget_ms", "run budget, clock (ms)"],
-  ["max_requests", "requests per run"],
-  ["per_host_concurrency", "concurrent per host"],
-  ["max_request_bytes", "request size (bytes)"],
-  ["max_response_bytes", "response size (bytes)"],
-  ["max_header_bytes", "header size (bytes)"],
-  ["max_redirects", "redirects"],
-  ["max_steps", "steps between outbound calls"],
-  ["max_fuel", "js instructions between outbound calls"],
-  ["max_memory", "memory held between outbound calls (bytes)"],
-  ["max_await_seconds", "longest wait (s)"],
-  ["max_waiting_runs", "runs waiting at once"],
-  ["max_waiting_bytes", "waiting runs, in all (bytes)"],
-  ["max_concurrent_runs", "runs answered at once"],
-  ["max_call_depth", "flows calling flows, deep"],
-  ["inline_file_bytes", "file read whole (bytes)"],
-  ["max_file_read_bytes", "file reads per run (bytes)"],
-  ["max_file_write_bytes", "file writes per run (bytes)"],
-  ["max_files_per_run", "files per run"],
-  ["max_served_bytes", "file a route answers with (bytes)"],
-  ["max_pack_bytes", "pack size (bytes)"],
-  ["max_packs_per_run", "packs per run"],
-  ["channel_keep", "packs a channel keeps"],
-  ["channel_buffer", "packs a subscriber may fall behind"],
-  ["max_subscribers", "subscribers per channel"],
-  ["max_websockets", "WebSocket connections open"],
-  ["max_message_bytes", "WebSocket message size (bytes)"],
-  ["messages_per_second", "WebSocket messages a second, each"],
-  ["keep_runs", "runs the log keeps"],
-  ["keep_run_days", "days the log keeps runs"],
-];
 
 /** `requirements` with `limit` set to `text` (blank: back to the host default). */
 export function withLimit(requirements: Requirements | undefined, limit: string, text: string): Requirements {
@@ -371,22 +345,22 @@ export function SecretRow({
  */
 function OptionalPermissions({
   capabilities,
-  settings,
-  setSettings,
+  requirements,
+  setRequirements,
   clocked,
   fileFolders,
   readOnly = false,
 }: {
   capabilities: string[];
-  settings: FlowSettings;
-  setSettings: (s: FlowSettings) => void;
+  requirements: Requirements;
+  setRequirements: (r: Requirements) => void;
   /** It has clocks (`every` nodes): the clock starts them, so it is never optional. */
   clocked: boolean;
   /** The folders its file handlers watch: a file there starts them, so that is never optional. */
   fileFolders: string[];
   readOnly?: boolean;
 }) {
-  const optional = settings.requirements?.optional ?? [];
+  const optional = requirements.optional ?? [];
   const trigger = manifestTrigger(capabilities);
   // An action is what starts its own runs: never optional either.
   const starts = (c: string) => c === trigger || (clocked && c === "Clock") || fileFolders.some((f) => c === `FileArrival(${JSON.stringify(f)})`) || c.startsWith("MailArrival(") || c.startsWith("Action(");
@@ -394,7 +368,7 @@ function OptionalPermissions({
   if (listed.length === 0) return null;
   const toggle = (item: string, on: boolean) => {
     const next = on ? [...optional, item] : optional.filter((x) => x !== item);
-    setSettings({ ...settings, requirements: { ...settings.requirements, optional: next.length > 0 ? next.sort() : undefined } });
+    setRequirements({ ...requirements, optional: next.length > 0 ? next.sort() : undefined });
   };
   return (
     <>
@@ -436,14 +410,14 @@ export function actionNames(capabilities: string[]): string[] {
  * for as `AgentRuns("reset")`, which a person approves; unticked, an agent is refused it. One
  * ticked that the flow no longer has is shown so it can be cleared (deploy refuses it).
  */
-function AgentsMayRun({ capabilities, settings, setSettings, readOnly = false }: { capabilities: string[]; settings: FlowSettings; setSettings: (s: FlowSettings) => void; readOnly?: boolean }) {
-  const agents = settings.requirements?.agents ?? [];
+function AgentsMayRun({ capabilities, requirements, setRequirements, readOnly = false }: { capabilities: string[]; requirements: Requirements; setRequirements: (r: Requirements) => void; readOnly?: boolean }) {
+  const agents = requirements.agents ?? [];
   const actions = actionNames(capabilities);
   const listed = [...new Set([...actions, ...agents])].sort();
   if (listed.length === 0) return null;
   const toggle = (name: string, on: boolean) => {
     const next = on ? [...agents, name] : agents.filter((x) => x !== name);
-    setSettings({ ...settings, requirements: { ...settings.requirements, agents: next.length > 0 ? next.sort() : undefined } });
+    setRequirements({ ...requirements, agents: next.length > 0 ? next.sort() : undefined });
   };
   return (
     <>
@@ -453,6 +427,18 @@ function AgentsMayRun({ capabilities, settings, setSettings, readOnly = false }:
       >
         agents may run
       </span>
+      {actions.length > 0 && !readOnly && (
+        // Every action the flow has now, ticked or unticked at once, as if each box were: an action
+        // a later version adds stays unticked (settingscmd.rs `AgentsAll`, the same rule).
+        <span style={{ gridColumn: "1 / -1", display: "flex", gap: 6 }}>
+          <button type="button" style={base} aria-label="tick all its actions" onClick={() => setRequirements({ ...requirements, agents: [...actions].sort() })}>
+            tick all
+          </button>
+          <button type="button" style={base} aria-label="untick all its actions" onClick={() => setRequirements({ ...requirements, agents: undefined })}>
+            untick all
+          </button>
+        </span>
+      )}
       {listed.map((name) => {
         const unused = !actions.includes(name);
         return (
@@ -474,8 +460,8 @@ function AgentsMayRun({ capabilities, settings, setSettings, readOnly = false }:
  * as `AgentReadsLogs`, which a person approves; unticked, an agent is refused them, and a person reads
  * them either way. Shown for a flow that writes lines, or one still asking, so it can be cleared.
  */
-function AgentsMayReadLogs({ capabilities, settings, setSettings, readOnly = false }: { capabilities: string[]; settings: FlowSettings; setSettings: (s: FlowSettings) => void; readOnly?: boolean }) {
-  const asked = settings.requirements?.agent_logs === true;
+function AgentsMayReadLogs({ capabilities, requirements, setRequirements, readOnly = false }: { capabilities: string[]; requirements: Requirements; setRequirements: (r: Requirements) => void; readOnly?: boolean }) {
+  const asked = requirements.agent_logs === true;
   const writes = capabilities.some((c) => c.startsWith("Log("));
   if (!writes && !asked) return null;
   return (
@@ -489,7 +475,7 @@ function AgentsMayReadLogs({ capabilities, settings, setSettings, readOnly = fal
           type="checkbox"
           aria-label="agents may read its logs"
           checked={asked}
-          onChange={(e) => setSettings({ ...settings, requirements: { ...settings.requirements, agent_logs: e.target.checked ? true : undefined } })}
+          onChange={(e) => setRequirements({ ...requirements, agent_logs: e.target.checked ? true : undefined })}
           disabled={readOnly}
           style={{ justifySelf: "start" }}
         />
@@ -605,14 +591,26 @@ function GroupHead({ label, open, onToggle, first = false }: {
   );
 }
 
+/** What a flow's code says it needs (core's `hosts_needs`, through the bridge): plain HTTP to
+ *  each host its imports write `http://`, and private addresses for one written as one. */
+export type CodeNeeds = { plain_http: string[]; private_addresses: boolean };
+export const NO_NEEDS: CodeNeeds = { plain_http: [], private_addresses: false };
+
 /**
  * The deploy settings: server, limits, network, permissions and secrets, each a group that folds.
  * `open`: whether they are shown (what the host allows and the secrets are read once they are).
+ * `deployment`: the flow's, when it has one: its settings are shown, and changed, as it has them;
+ * without one, `ask` (null: as the text says) is what its first deploy sends.
  */
 export function DeploySettings({
   open,
   settings,
   setSettings,
+  ask,
+  setAsk,
+  deployment,
+  onApplied,
+  needs = NO_NEEDS,
   slug,
   secretNames,
   capabilities,
@@ -623,6 +621,13 @@ export function DeploySettings({
   open: boolean;
   settings: FlowSettings;
   setSettings: (s: FlowSettings) => void;
+  /** The deployment's settings as changed here, not yet on it (tabs.ts `FlowMeta.ask`). */
+  ask: DeploymentSettings | null;
+  setAsk: (a: DeploymentSettings | null) => void;
+  deployment?: DeploymentEntry;
+  /** Its settings were changed on its deployment here: the deployments should be read again. */
+  onApplied?: () => void;
+  needs?: CodeNeeds;
   slug: string | null;
   secretNames: string[];
   capabilities: string[];
@@ -663,9 +668,43 @@ export function DeploySettings({
     });
   const [hideDefaults, setHideDefaults] = useState(false);
 
-  const req = settings.requirements;
+  // The deployment's settings: as it has them, or (none yet) as the text says, a first deploy's;
+  // and as changed here, which the next deploy carries.
+  const said = textSettings(settings);
+  const theirs = deployment ? deploymentSettings(deployment) : null;
+  const from = theirs ?? said;
+  const values = ask ?? from;
+  const changed = ask !== null && settingsKey(ask) !== settingsKey(from);
+  const setValues = (v: DeploymentSettings) => setAsk(settingsKey(v) === settingsKey(from) ? null : v);
+  const req: Requirements = values.requirements ?? {};
+  const setReq = (r: Requirements) => setValues({ ...values, requirements: r });
+  // The pages typed as typed (a comma mid-list stays), read as the list it makes.
+  const [pagesTyped, setPagesTyped] = useState<string | null>(null);
+  // The port typed as typed, taken once it is one (1 to 65535).
+  const [portTyped, setPortTyped] = useState<string | null>(null);
+  const can = useCan(slug);
+  const dialog = useDialog();
+  const [applyMsg, setApplyMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const apply = async () => {
+    if (!slug || !deployment || !theirs || !ask) return;
+    setApplyMsg(null);
+    try {
+      const outcome = await applySettings(slug, deployment.unit, theirs, ask, dialog, actionsOf(deployment));
+      if (!outcome) return;
+      setAsk(null);
+      setApplyMsg({ text: outcome, bad: false });
+      onApplied?.();
+    } catch (e) {
+      setApplyMsg({ text: e instanceof Error ? e.message : String(e), bad: true });
+    }
+  };
   const noPlainHttp = policy !== null && !policy.allow_plain_http;
-  const hasPlainHttp = (req?.plain_http ?? []).length > 0;
+  const noPrivate = policy !== null && !policy.allow_private_addresses;
+  const hasPlainHttp = needs.plain_http.length > 0;
+  // What the flow says of each limit (its deployment block): the deployed version's, else the
+  // text's, for a flow not deployed yet. Below a floor is refused on every path, and where the
+  // deployment differs from it is said as the server says it (floors.rs).
+  const block = deployment ? deployment.flow_deployment : settings.deployment;
 
   return (
     <div className="hl-settings">
@@ -673,6 +712,31 @@ export function DeploySettings({
         <input type="checkbox" checked={hideDefaults} onChange={(e) => setHideDefaults(e.target.checked)} />
         hide defaults
       </label>
+      <div role="note" aria-label="whose settings" style={{ fontSize: 11, color: "var(--muted)", margin: "0 0 6px", maxWidth: 560, whiteSpace: "normal" }}>
+        {deployment
+          ? `Its limits, the pages it answers and what agents may do are its deployment's: a deploy keeps them.${changed ? " Changed here, not on it yet: the next deploy carries the change, or apply it now." : ""}`
+          : "Its first deploy is set up with these, starting from what its text says; then they are its deployment's."}
+        {changed && deployment && !readOnly && (
+          <span style={{ display: "inline-flex", gap: 6, marginLeft: 8 }}>
+            <button style={base} onClick={apply} {...can.gate("settings", { title: "change them on the deployment now, under the version it runs" })}>
+              apply now…
+            </button>
+            <button style={base} onClick={() => setAsk(null)} title="back to the deployment's own">
+              undo
+            </button>
+          </span>
+        )}
+        {changed && !deployment && !readOnly && (
+          <button style={{ ...base, marginLeft: 8 }} onClick={() => setAsk(null)} title="back to what the text says">
+            as the text says
+          </button>
+        )}
+        {applyMsg && (
+          <div style={{ color: applyMsg.bad ? "var(--bad)" : "var(--muted)" }} role="status">
+            {applyMsg.text}
+          </div>
+        )}
+      </div>
       <div
         style={{
           display: "grid",
@@ -687,15 +751,39 @@ export function DeploySettings({
         <GroupHead label="server" open={openGroups.has("server")} onToggle={() => toggleGroup("server")} first />
         {openGroups.has("server") && (
           <>
-            <span title="the port a flow with routes (request nodes) answers on">port</span>
-            <input value={settings.port} onChange={(e) => setSettings({ ...settings, port: e.target.value })} disabled={readOnly} style={{ ...input, width: "100%" }} />
-            {(!hideDefaults || !!settings.browsers) && (
+            {deployment ? (
               <>
-                <span title="web pages on other sites that may call its routes (CORS): * for any, or origins like https://example.com">web pages from</span>
+                <span title="the port its routes answer on: the deployment's, kept by every deploy">port</span>
                 <input
-                  value={settings.browsers ?? ""}
+                  value={portTyped ?? (values.port === undefined ? "" : String(values.port))}
+                  placeholder="none: it has no routes"
+                  onChange={(e) => {
+                    setPortTyped(e.target.value);
+                    const n = Number(e.target.value);
+                    if (Number.isInteger(n) && n >= 1 && n <= 65535) setValues({ ...values, port: n });
+                  }}
+                  onBlur={() => setPortTyped(null)}
+                  disabled={readOnly}
+                  style={{ ...input, width: "100%" }}
+                />
+              </>
+            ) : (
+              <>
+                <span title="the port a flow with routes (request nodes) answers on: its first deploy's, then its deployment's">port</span>
+                <input value={settings.port} onChange={(e) => setSettings({ ...settings, port: e.target.value })} disabled={readOnly} style={{ ...input, width: "100%" }} />
+              </>
+            )}
+            {(!hideDefaults || (values.browsers ?? []).length > 0) && (
+              <>
+                <span title="web pages on other sites that may call its routes (CORS): * for any, or origins like https://example.com; the deployment's">web pages from</span>
+                <input
+                  value={pagesTyped ?? (values.browsers ?? []).join(", ")}
                   placeholder="none (* or https://site)"
-                  onChange={(e) => setSettings({ ...settings, browsers: e.target.value })}
+                  onChange={(e) => {
+                    setPagesTyped(e.target.value);
+                    setValues({ ...values, browsers: browsersOf({ browsers: e.target.value }) });
+                  }}
+                  onBlur={() => setPagesTyped(null)}
                   disabled={readOnly}
                   style={{ ...input, width: "100%" }}
                 />
@@ -714,22 +802,37 @@ export function DeploySettings({
         <GroupHead label="limits" open={openGroups.has("limits")} onToggle={() => toggleGroup("limits")} />
         {openGroups.has("limits") && (
           <>
-            {LIMITS.filter(([name]) => !hideDefaults || req?.limits?.[name] !== undefined).map(([name, label]) => (
-              <label key={name} style={{ display: "contents" }}>
-                <span>{label}</span>
-                <input
-                  value={req?.limits?.[name] ?? ""}
-                  placeholder={policy ? String(policy.defaults[name]) : ""}
-                  title={policy ? `default ${policy.defaults[name]}, ceiling ${policy.ceilings[name]}` : undefined}
-                  onChange={(e) => setSettings({ ...settings, requirements: withLimit(req, name, e.target.value) })}
-                  disabled={readOnly}
-                  style={{ ...input, width: "100%" }}
-                />
-              </label>
-            ))}
-            {hideDefaults && !Object.keys(req?.limits ?? {}).length && (
+            {LIMITS.filter(([name]) => !hideDefaults || req.limits?.[name] !== undefined || flowSays(block, name) !== null).map(([name]) => {
+              const flow = flowSays(block, name);
+              const label = fieldOf(name);
+              return (
+                <label key={name} style={{ display: "contents" }}>
+                  <span>{label}</span>
+                  <input
+                    value={req.limits?.[name] ?? ""}
+                    placeholder={policy ? String(policy.defaults[name]) : ""}
+                    title={policy ? `default ${policy.defaults[name]}, ceiling ${policy.ceilings[name]}` : undefined}
+                    onChange={(e) => setReq(withLimit(req, name, e.target.value))}
+                    disabled={readOnly}
+                    style={{ ...input, width: "100%" }}
+                  />
+                  {flow && (
+                    <span aria-label={`what the flow says of ${name}`} style={{ gridColumn: "2", fontSize: 11, color: "var(--muted)", whiteSpace: "normal" }}>
+                      the flow: {flow.says}
+                    </span>
+                  )}
+                </label>
+              );
+            })}
+            {hideDefaults && !Object.keys(req.limits ?? {}).length && (
               <span style={{ gridColumn: "1 / -1", color: "var(--faintest)", fontStyle: "italic" }}>none set</span>
             )}
+            {/* Where the deployment differs from what its flow says, as the server wrote it (floors.rs). */}
+            {differencesSaid(deployment).map((l) => (
+              <span key={l} role="note" aria-label="where it differs from what its flow says" style={{ gridColumn: "1 / -1", fontSize: 11, color: "var(--muted)", whiteSpace: "normal" }}>
+                {l}
+              </span>
+            ))}
           </>
         )}
         <GroupHead label="network" open={openGroups.has("network")} onToggle={() => toggleGroup("network")} />
@@ -737,37 +840,28 @@ export function DeploySettings({
           <>
             {(!hideDefaults || hasPlainHttp) && (
               <>
-                <span title="hosts it may call over plain HTTP; this host must allow plain HTTP at all">plain HTTP to</span>
-                <input
-                  value={(req?.plain_http ?? []).join(", ")}
-                  placeholder="none"
-                  autoComplete="off"
-                  disabled={readOnly || (noPlainHttp && !hasPlainHttp)}
-                  title={noPlainHttp ? "this host never grants plain HTTP" + (hasPlainHttp ? ": clear this to deploy" : "") : "comma-separated host[:port]"}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      requirements: { ...req, plain_http: e.target.value.split(",").map((h) => h.trim()).filter((h) => h !== "") },
-                    })
-                  }
-                  style={{ ...input, width: "100%", ...(noPlainHttp && hasPlainHttp ? { borderColor: "var(--bad)" } : {}) }}
-                />
+                <span title="hosts its imports write http://, called over plain HTTP; this host must allow plain HTTP at all">plain HTTP to</span>
+                <span style={{ color: hasPlainHttp ? (noPlainHttp ? "var(--bad)" : "var(--ink)") : "var(--faint)" }} aria-label="plain HTTP to">
+                  {hasPlainHttp ? needs.plain_http.join(", ") : "none: HTTPS only"}
+                  {hasPlainHttp && noPlainHttp ? " · this host never grants it" : ""}
+                </span>
               </>
             )}
-            {(!hideDefaults || req?.private_addresses) && (
+            {(!hideDefaults || needs.private_addresses) && (
               <>
                 <span title="this machine and its network: loopback, private and link-local addresses">private addresses</span>
-                <input
-                  type="checkbox"
-                  checked={req?.private_addresses ?? false}
-                  disabled={readOnly || (policy !== null && !policy.allow_private_addresses)}
-                  title={policy && !policy.allow_private_addresses ? "this host never grants private addresses" : undefined}
-                  onChange={(e) => setSettings({ ...settings, requirements: { ...req, private_addresses: e.target.checked } })}
-                  style={{ justifySelf: "start" }}
-                />
+                <span style={{ color: needs.private_addresses ? (noPrivate ? "var(--bad)" : "var(--ink)") : "var(--faint)" }} aria-label="private addresses">
+                  {needs.private_addresses ? "yes: it calls one by address" : "no"}
+                  {needs.private_addresses && noPrivate ? " · this host never grants them" : ""}
+                </span>
               </>
             )}
-            {hideDefaults && !hasPlainHttp && !req?.private_addresses && (
+            {!hideDefaults && (
+              <span style={{ gridColumn: "1 / -1", color: "var(--faintest)", whiteSpace: "normal", maxWidth: 540 }}>
+                From its code: an import written host:http://… is called over plain HTTP, and one written as localhost or a private address reaches private addresses.
+              </span>
+            )}
+            {hideDefaults && !hasPlainHttp && !needs.private_addresses && (
               <span style={{ gridColumn: "1 / -1", color: "var(--faintest)", fontStyle: "italic" }}>none set</span>
             )}
           </>
@@ -775,10 +869,10 @@ export function DeploySettings({
         <GroupHead label="permissions" open={openGroups.has("permissions")} onToggle={() => toggleGroup("permissions")} />
         {openGroups.has("permissions") && (
           <>
-            <OptionalPermissions capabilities={capabilities} settings={settings} setSettings={setSettings} clocked={clocks.length > 0} fileFolders={fileFolders} readOnly={readOnly} />
-            <AgentsMayRun capabilities={capabilities} settings={settings} setSettings={setSettings} readOnly={readOnly} />
-            <AgentsMayReadLogs capabilities={capabilities} settings={settings} setSettings={setSettings} readOnly={readOnly} />
-            {capabilities.length === 0 && !(settings.requirements?.optional?.length) && !(settings.requirements?.agents?.length) && !settings.requirements?.agent_logs && (
+            <OptionalPermissions capabilities={capabilities} requirements={req} setRequirements={setReq} clocked={clocks.length > 0} fileFolders={fileFolders} readOnly={readOnly} />
+            <AgentsMayRun capabilities={capabilities} requirements={req} setRequirements={setReq} readOnly={readOnly} />
+            <AgentsMayReadLogs capabilities={capabilities} requirements={req} setRequirements={setReq} readOnly={readOnly} />
+            {capabilities.length === 0 && !req.optional?.length && !req.agents?.length && !req.agent_logs && (
               <span style={{ gridColumn: "1 / -1", color: "var(--faintest)", fontStyle: "italic" }}>none</span>
             )}
           </>

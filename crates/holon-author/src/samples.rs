@@ -995,7 +995,7 @@ static SAMPLES: &[Sample] = &[
         secrets: &[],
         optional: &[],
         browsers: None,
-        try_it: "open http://127.0.0.1:8156/: a new tick shows every 2 seconds; curl http://127.0.0.1:8156/count answers how many so far; run reset from the editor's Try a request (or POST {\"to\": 0} to /trigger/ticker/reset on the holon server) to set it back, or from the deployed page; to let an agent run it (holon mcp's run tool), tick reset under agents may run in the editor's Settings, deploy and approve it",
+        try_it: "open http://127.0.0.1:8156/: a new tick shows every 2 seconds; curl http://127.0.0.1:8156/count answers how many so far; run reset from the editor's Try a request (or POST {\"to\": 0} to /trigger/ticker/reset on the holon server) to set it back, or from the deployed page; to let an agent run it (holon mcp's run tool), tick reset (or tick all) under agents may run in the editor's Settings and apply it, or run holon settings ticker --agents all --approve",
         text: include_str!("../samples/ticker.holon.ts"),
     },
     Sample {
@@ -1303,7 +1303,7 @@ mod tests {
 
     #[test]
     fn a_mistake_in_a_sample_names_it_and_the_line() {
-        let broken = Sample { text: "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { port: 8101 })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.nmae.x}${nope}`)\n", ..sample("hello-api").unwrap().clone() };
+        let broken = Sample { text: "import { flow, route } from \"holon\"\n\nflow(\"hello-api\", { deployment: { port: 8101 } })\n\nroute.get(\"/hello/:name\", (req) => `Hello, ${req.params.nmae.x}${nope}`)\n", ..sample("hello-api").unwrap().clone() };
         assert_eq!(build(&broken).unwrap_err(), r#"sample "hello-api": 5:66: unknown name "nope""#);
     }
 

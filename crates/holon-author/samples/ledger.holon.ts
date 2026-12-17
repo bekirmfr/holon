@@ -13,7 +13,7 @@ import { flow, route, status } from "holon"
 import balances from "collection:balances"
 import { now } from "holon:clock"
 
-flow("ledger", { port: 8131 })
+flow("ledger", { deployment: { port: 8131 } })
 
 // Adds the posted amount to the account's balance and answers it (400 without an amount).
 route.post("/accounts/:id", (req) => {

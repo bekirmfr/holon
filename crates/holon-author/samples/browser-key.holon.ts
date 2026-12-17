@@ -16,7 +16,7 @@
 import { flow, route } from "holon"
 import maps_browser_key from "secret:maps_browser_key"
 
-flow("browser-key", { port: 8163 })
+flow("browser-key", { deployment: { port: 8163 } })
 
 // Answers the page's configuration, the browser key in it.
 route.get("/config", () => ({ maps_key: maps_browser_key, version: 1 }))

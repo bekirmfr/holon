@@ -158,7 +158,7 @@ holon groups add payments bob dee
 holon bind payout-approver --group payments --flow payout
 ```
 
-A flow's text can **tag** it, `flow("payout", { port: 8153, tags: ["payments"] })`, and a role
+A flow's text can **tag** it, `flow("payout", { deployment: { port: 8153 }, tags: ["payments"] })`, and a role
 bound on the tag holds on every flow deployed with it, while it is: a version without the tag
 takes the flow out of the binding's reach, and deleting it does too.
 

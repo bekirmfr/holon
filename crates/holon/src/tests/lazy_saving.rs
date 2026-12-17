@@ -138,7 +138,7 @@ fn a_strict_run_never_stands_on_a_lazy_ones_writes() {
 
 fn flow_text(port: u16) -> String {
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"lazy-saving\", {{ port: {port} }})\n\nroute.post(\"/lazy\", () => `lazy ${{++state.lazy}}`, {{ log: \"lazy\" }})\n\nroute.post(\"/strict\", () => `strict ${{++state.strict}}`)\n"
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"lazy-saving\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/lazy\", () => `lazy ${{++state.lazy}}`, {{ log: \"lazy\" }})\n\nroute.post(\"/strict\", () => `strict ${{++state.strict}}`)\n"
     )
 }
 
@@ -237,7 +237,7 @@ fn every_place_that_starts_a_run_decides_how_it_saves() {
 
 fn lost_flow_text(port: u16) -> String {
     format!(
-        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport news from \"channel:news\"\n\nflow(\"lost-runs\", {{ port: {port} }})\n\nroute.post(\n  \"/lazy\",\n  () => {{\n    const n = ++state.n\n    news.send({{ n }})\n    return `lazy ${{n}}`\n  }},\n  {{ log: \"lazy\" }},\n)\n\nroute.post(\"/strict\", () => `strict ${{++state.n}}`)\n"
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\nimport news from \"channel:news\"\n\nflow(\"lost-runs\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\n  \"/lazy\",\n  () => {{\n    const n = ++state.n\n    news.send({{ n }})\n    return `lazy ${{n}}`\n  }},\n  {{ log: \"lazy\" }},\n)\n\nroute.post(\"/strict\", () => `strict ${{++state.n}}`)\n"
     )
 }
 
@@ -458,7 +458,7 @@ fn keeper_text(port: u16) -> String {
         "import news from \"channel:news\"",
         "import out from \"queue:out\"",
         "",
-        &format!("flow(\"keeper\", {{ port: {port} }})"),
+        &format!("flow(\"keeper\", {{ deployment: {{ port: {port} }} }})"),
         "",
         "route.post(",
         "  \"/lazy\",",
@@ -495,7 +495,7 @@ fn caller_text(port: u16) -> String {
         "import state from \"state\"",
         "import { bump } from \"flow:keeper\"",
         "",
-        &format!("flow(\"caller\", {{ port: {port} }})"),
+        &format!("flow(\"caller\", {{ deployment: {{ port: {port} }} }})"),
         "",
         "route.post(\"/call\", async () => {",
         "  state.calls = (state.calls ?? 0) + 1",
@@ -1040,7 +1040,7 @@ fn a_start_that_cant_write_the_lines_it_names_lost_holds_the_deployment() {
 /// than it read; `/inc` adds one lazily, `/strict` strictly.
 fn parks_text(port: u16) -> String {
     format!(
-        "import {{ action, event, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"parks\", {{ port: {port} }})\n\nroute.post(\"/inc\", () => `inc ${{++state.count}}`, {{ log: \"lazy\" }})\n\nroute.post(\"/strict\", () => `strict ${{++state.count}}`)\n\nexport const w = action(\n  async () => {{\n    const seen = state.count\n    const ok = await event(\"ok\", {{ expires: \"1h\" }})\n    state.count = seen + 1\n    return state.count\n  }},\n  {{ log: \"lazy\" }},\n)\n\nroute.post(\"/ok/:token\", () => \"resumed\", {{ resumes: \"ok\" }})\n"
+        "import {{ action, event, flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"parks\", {{ deployment: {{ port: {port} }} }})\n\nroute.post(\"/inc\", () => `inc ${{++state.count}}`, {{ log: \"lazy\" }})\n\nroute.post(\"/strict\", () => `strict ${{++state.count}}`)\n\nexport const w = action(\n  async () => {{\n    const seen = state.count\n    const ok = await event(\"ok\", {{ expires: \"1h\" }})\n    state.count = seen + 1\n    return state.count\n  }},\n  {{ log: \"lazy\" }},\n)\n\nroute.post(\"/ok/:token\", () => \"resumed\", {{ resumes: \"ok\" }})\n"
     )
 }
 

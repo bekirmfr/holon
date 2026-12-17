@@ -13,7 +13,7 @@
 import { flow, route } from "holon"
 import prices from "collection:prices"
 
-flow("basket", { port: 8113 })
+flow("basket", { deployment: { port: 8113 } })
 
 // Sets one item's price.
 route.put("/prices/:item", (req) => {

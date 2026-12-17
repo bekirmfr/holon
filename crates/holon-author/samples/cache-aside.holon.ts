@@ -12,7 +12,7 @@ import { flow, route } from "holon"
 import ids from "collection:ids"
 import httpbin from "host:httpbin.org"
 
-flow("cache-aside", { port: 8115 })
+flow("cache-aside", { deployment: { port: 8115 } })
 
 // A name's id from the collection, or a fresh one fetched only when it has none, then kept.
 route.get("/id/:name", async (req) => {

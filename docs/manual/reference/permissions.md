@@ -82,7 +82,7 @@ none of the flow's headers go along, and no body: they stay with the host they w
 A deployment runs within limits. Each has a default, which is granted without asking, and a
 ceiling, which can't be passed. A deployment that needs more than the default asks for
 `Limit(name=n)`, shown as "raise *name* to *n*", from the deploy settings' **needs**, or from the
-flow's own text: its `limits` (`flow("x", { limits: { run_budget_ms: "1m" } })`), or for the
+flow's own text: its `limits` (`flow("x", { deployment: { limits: { run_budget_minutes: 1 } } })`), or for the
 log's two, its `keep` ([the language](../language/reference.md#imports-and-settings)). The policy
 can change both columns
 ([Server configuration](server.md#the-policy)).

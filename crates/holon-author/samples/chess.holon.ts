@@ -70,7 +70,9 @@ import replies from "channel:replies"
 import generativelanguage from "host:generativelanguage.googleapis.com"
 import { now } from "holon:clock"
 
-flow("chess", { port: 8168, limits: { request_timeout_ms: "50s", run_budget_ms: "1m" } })
+flow("chess", {
+  deployment: { port: 8168, limits: { request_timeout_seconds: 50, run_budget_minutes: 1 } },
+})
 
 // The page: the board to play on (click a piece then its square, or drag it), with its files and
 // ranks, how the game ends and how it ended, the moves (each one opens the position after it),

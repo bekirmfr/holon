@@ -15,7 +15,7 @@
 import { flow, route } from "holon"
 import httpbin from "host:httpbin.org"
 
-flow("proposal", { port: 8184 })
+flow("proposal", { deployment: { port: 8184 } })
 
 // Asks httpbin for a uuid, and answers it as the id.
 route.get("/id", async () => {

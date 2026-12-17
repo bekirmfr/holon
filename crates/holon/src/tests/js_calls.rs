@@ -36,7 +36,7 @@ fn text(slug: &str, port: usize, body: &str, options: &str) -> String {
         r#"import {{ flow, js, route, status }} from "holon"
 import state from "state"
 
-flow("{slug}", {{ port: {port} }})
+flow("{slug}", {{ deployment: {{ port: {port} }} }})
 
 const f = js(function body(x) {{
   {body}
@@ -109,7 +109,7 @@ fn a_js_call_fed_a_secret_fails_with_its_failure_withheld() {
     let text = r#"import { flow, js, route } from "holon"
 import key from "secret:api_key"
 
-flow("js-secret", { port: 18666 })
+flow("js-secret", { deployment: { port: 18666 } })
 
 const f = js(function body(x) {
   throw new Error("refused " + x)

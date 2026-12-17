@@ -7,7 +7,7 @@
 import { flow, route } from "holon"
 import state from "state"
 
-flow("case-02-failed-try-keeps-function-write", { port: 9642 })
+flow("case-02-failed-try-keeps-function-write", { deployment: { port: 9642 } })
 
 function bump(x) {
   ++state.n

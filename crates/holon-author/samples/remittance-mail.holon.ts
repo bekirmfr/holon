@@ -26,7 +26,7 @@ import state from "state"
 import remittances from "collection:remittances"
 import remit from "mail:remit"
 
-flow("remittance-mail", { port: 8188 })
+flow("remittance-mail", { deployment: { port: 8188 } })
 
 // An invoice to be paid: its amount, and the domain of the customer it was sent to.
 route.post("/invoices", (req) => {

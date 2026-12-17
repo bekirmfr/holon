@@ -31,7 +31,7 @@ import demo_key from "secret:demo_key"
 import httpbin from "host:httpbin.dev"
 import postman_echo from "host:postman-echo.com"
 
-flow("echoed-key", { port: 8164 })
+flow("echoed-key", { deployment: { port: 8164 } })
 
 // Sends the key to httpbin.dev, which echoes the headers, then posts that echo to postman-echo.
 route.get("/echo", async () => {

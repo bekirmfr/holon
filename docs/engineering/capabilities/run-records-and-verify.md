@@ -72,7 +72,7 @@ loss; only a witnessed head, no longer found, tells it.
 
 A log keeps the newest `keep_runs` runs (default `DEFAULT_KEEP`, 500, or the host's
 `--keep-runs`), none older than `keep_run_days` when set: the flow's `keep` setting
-(`flow("rolling-log", { keep: { runs: 5, days: 1 } })`) or the deploy settings, approved past the
+(`flow("rolling-log", { deployment: { keep: { runs: 5, days: 1 } } })`) or the deploy settings, approved past the
 host's default, up to 20,000 runs and 3,650 days (`LogLimits::ceilings`). Cutting back keeps the
 newest lines byte for byte, so the chain still checks from the oldest kept, whose `prev` names one
 no longer there; the newest line is always kept, carrying the numbering and the chain on. A

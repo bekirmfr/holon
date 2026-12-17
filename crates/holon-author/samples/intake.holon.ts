@@ -24,7 +24,7 @@ import { flow, length, route, status } from "holon"
 import orders from "collection:orders"
 import state from "state"
 
-flow("intake", { port: 8178 })
+flow("intake", { deployment: { port: 8178 } })
 
 // An order's total, or a throw saying what is wrong with it.
 function total(order) {

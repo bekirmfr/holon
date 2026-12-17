@@ -6,6 +6,7 @@
 
 import type { ReactNode } from "react";
 import { itemParts } from "./holdings";
+import { limitLabel, limitShown } from "./holon";
 
 /** The things a flow reaches, each drawn: 24-unit strokes, as the nav's icons are (ui/Shell.tsx). */
 const THING = {
@@ -135,7 +136,9 @@ function limitPill(setting: string): Pill {
   if (name === "module_memory") return { thing: "chip", label: `js ${Math.round(Number(value) / (1024 * 1024))} MiB` };
   if (name === "keep_runs") return { thing: "history", label: `keeps ${value} runs` };
   if (name === "keep_run_days") return { thing: "history", label: `keeps ${value} days` };
-  return { thing: "gauge", label: `${name.replace(/_/g, " ")} ${value}`.trim() };
+  // By its plain label and its value in its unit, as every place names a limit (holon-author's table).
+  const n = Number(value);
+  return { thing: "gauge", label: value !== "" && Number.isSafeInteger(n) ? `${limitLabel(name)} ${limitShown(name, n)}` : `${limitLabel(name)} ${value}`.trim() };
 }
 
 /** A manifest item as a pill; one of a kind this editor doesn't know is the dot and the item as

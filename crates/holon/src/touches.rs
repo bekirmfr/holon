@@ -97,6 +97,9 @@ pub(crate) fn part(item: &str) -> (&'static str, &'static str, String, String) {
             // Memory said in MiB, as the approval says it.
             Some((limit, n)) => match n.parse::<u64>() {
                 Ok(bytes) if limit == holon_core::MEMORY_LIMIT => ("limits", "limit", limit.to_string(), format!("{} MiB", bytes / (1024 * 1024))),
+                // By its plain label, its value in its unit (holon-author's one table); a
+                // module's own budget, which a flow's settings don't set, by its name.
+                Ok(v) if !limit.starts_with("module_") => ("limits", "limit", holon_author::deployment::label(limit).to_string(), holon_author::describe::limit_shown(limit, v)),
                 _ => ("limits", "limit", limit.to_string(), n.to_string()),
             },
             None => ("limits", "limit", arg, String::new()),
@@ -302,7 +305,9 @@ pub(crate) struct Settings<'a> {
     pub(crate) taint: [&'a [String]; 2],
     /// The keys it never keeps (`never_keep`).
     pub(crate) never_keep: [&'a [String]; 2],
-    /// The port its routes answer on.
+    /// The port its routes answer on: the deployment's, kept by every version, so it changes only
+    /// as a version takes routes on or leaves them off (a version's default never moves it:
+    /// floors.rs `differences` says that one).
     pub(crate) port: [Option<u16>; 2],
     /// Each handler's log level, by its label, as its code says it.
     pub(crate) logs: [&'a BTreeMap<String, holon_core::LogLevel>; 2],

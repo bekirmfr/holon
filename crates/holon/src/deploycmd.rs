@@ -113,6 +113,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     };
     let needs = staged.needs.clone();
+    let floors = staged.floors.clone();
 
     if manifest && as_json {
         // The text it would deploy, beside the text deployed now (null when nothing is deployed as `slug`):
@@ -135,6 +136,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             "starts": starts,
             "needs_approval": needs,
             "asks": asks,
+            "floors": staged.floors,
             "granted_now": staged.granted_now,
             "items": staged.items,
             "withheld": staged.withheld,
@@ -182,6 +184,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         for cap in &needs {
             eprintln!("  - {}", agent::describe_sending(cap, &plan.sent));
         }
+        for line in &staged.floors {
+            eprintln!("  {line}");
+        }
         for line in steered_lines(&plan) {
             eprintln!("{line}");
         }
@@ -192,7 +197,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if let Some(note) = note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         staged.body["note"] = json!(note);
     }
-    match commit(&api, &plan, staged) {
+    match commit(&api, staged) {
         Err(e) => {
             eprintln!("holon deploy: {e}");
             return 1;
@@ -214,6 +219,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         for cap in &needs {
             println!("    - {}", agent::describe_sending(cap, &plan.sent));
         }
+    }
+    for line in &floors {
+        println!("  {line}");
     }
     for line in steered_lines(&plan) {
         println!("  {line}");
@@ -265,6 +273,10 @@ pub(crate) struct Staged {
     body: Value,
     /// What it asks for that isn't granted yet: a person approves these by deploying it.
     pub(crate) needs: Vec<String>,
+    /// What its flow's floors and defaults make of the deployment's settings (floors.rs): a limit
+    /// raised to a floor, asked among `needs`, and each value the deployment holds other than its
+    /// flow's default, as the server says it (`differences`).
+    pub(crate) floors: Vec<String>,
     /// What it touches (its secrets not set yet among them) and the settings that change, as the
     /// preview answered them (touches.rs).
     pub(crate) touches: Value,
@@ -274,6 +286,9 @@ pub(crate) struct Staged {
     pub(crate) granted_now: Option<Vec<String>>,
     pub(crate) items: Vec<String>,
     pub(crate) withheld: Vec<String>,
+    /// What it asks beyond its unit (limits, exceptions), as the preview answered it: the text's for
+    /// a first deploy, the deployment's as they are for a later one.
+    pub(crate) asked: Value,
     /// Whether whoever signed in approves what it asks for: not an agent, nor one who may propose
     /// but not approve, whose deploy acknowledges nothing (proposals.rs).
     pub(crate) approves: bool,
@@ -295,29 +310,11 @@ impl Staged {
     }
 }
 
-/// The body of a deploy of `text`, compiled here to `plan`, as `slug`: the text, which the server
-/// compiles (docs/L4s/text-deploy-plan.md), the unit it must come to (the code checked here), and
-/// what it asks beside them. No canvas: a hand-drawn layout is the editor's.
-pub(crate) fn flow_body(slug: &str, plan: &agent::Plan, text: &str) -> Value {
-    let mut body = json!({ "slug": slug, "unit": plan.unit, "text": text });
-    if let Some(r) = &plan.requirements {
-        body["requirements"] = r.clone();
-    }
-    if let Some(b) = &plan.browsers {
-        // The plan keeps the origins on one line (`https://a.example *`); the deploy request takes
-        // them one by one. The preview gets them too: answering pages from a new site is a
-        // person's to approve.
-        body["browsers"] = json!(b.split_whitespace().collect::<Vec<_>>());
-    }
-    body
-}
-
 /// Send `text` (compiled here to `plan`) to `server`, and ask what deploying it as `slug` needs a person to approve;
 /// or why the server won't run it. `holon deploy` and `holon editor` deploy through this and
 /// [`commit`], as the editor does through the same two requests.
 pub(crate) fn stage(api: &dyn Api, plan: &agent::Plan, slug: &str, text: &str) -> Result<Staged, String> {
-    let body = flow_body(slug, plan, text);
-    let preview = post_json(api, "/deploy/preview", &body)?;
+    let (body, preview) = previewed(api, plan, slug, text)?;
     if let Some(why) = preview.get("refused").and_then(Value::as_str) {
         return Err(format!("this server won't run \"{slug}\": {why}"));
     }
@@ -326,14 +323,42 @@ pub(crate) fn stage(api: &dyn Api, plan: &agent::Plan, slug: &str, text: &str) -
     };
     Ok(Staged {
         body,
+        floors: list("raised").into_iter().chain(crate::floors::said_in(&preview)).collect(),
         needs: list("needs_approval"),
         touches: preview["touches"].clone(),
         settings: preview["settings"].clone(),
         granted_now: preview.get("granted_now").and_then(Value::as_array).map(|_| list("granted_now")),
         items: list("items"),
         withheld: list("withheld"),
+        asked: preview["asked"].clone(),
         approves: preview.get("approves").and_then(Value::as_bool).unwrap_or(true),
     })
+}
+
+/// The deploy request for `text` (compiled here to `plan`) as `slug`, and the server's preview of
+/// it: the text, which the server compiles (docs/L4s/text-deploy-plan.md), and the unit it must
+/// come to (the code checked here). No canvas: a hand-drawn layout is the editor's. A deployment's
+/// settings are its own (docs/L4s/one-deploy-plan.md): a deploy that doesn't say them keeps them,
+/// so this says none for a flow already deployed (the preview answers `granted_now` for one). A
+/// first deploy starts from what the text asks: its limits, its optional secrets, its browsers.
+pub(crate) fn previewed(api: &dyn Api, plan: &agent::Plan, slug: &str, text: &str) -> Result<(Value, Value), String> {
+    let mut body = json!({ "slug": slug, "unit": plan.unit, "text": text });
+    let preview = post_json(api, "/deploy/preview", &body)?;
+    let first = preview.get("granted_now").is_none_or(Value::is_null);
+    if !first || (plan.requirements.is_none() && plan.browsers.is_none()) {
+        return Ok((body, preview));
+    }
+    if let Some(r) = &plan.requirements {
+        body["requirements"] = r.clone();
+    }
+    if let Some(b) = &plan.browsers {
+        // The plan keeps the origins on one line (`https://a.example *`); the request takes them
+        // one by one, as the editor sends them. The preview gets them too: answering pages from a
+        // new site is a person's to approve.
+        body["browsers"] = json!(b.split_whitespace().collect::<Vec<_>>());
+    }
+    let preview = post_json(api, "/deploy/preview", &body)?;
+    Ok((body, preview))
 }
 
 /// Deploy what [`stage`] staged:
@@ -342,13 +367,11 @@ pub(crate) fn stage(api: &dyn Api, plan: &agent::Plan, slug: &str, text: &str) -
 /// approve), or
 /// what it needs is beyond them (proposals.rs): their deploy acknowledges nothing, which the
 /// server would refuse.
-pub(crate) fn commit(api: &dyn Api, plan: &agent::Plan, staged: Staged) -> Result<Option<Value>, String> {
+pub(crate) fn commit(api: &dyn Api, staged: Staged) -> Result<Option<Value>, String> {
     let Staged { mut body, needs, approves, .. } = staged;
-    let mut acknowledge = Vec::new();
-    if approves {
-        acknowledge = plan.may.clone();
-        acknowledge.extend(needs.iter().filter(|n| !plan.may.contains(n)).cloned());
-    }
+    // What the preview said needs approving, as the browser approves it: one rule, whichever path
+    // (docs/L4s/one-deploy-plan.md, D4). Nothing, for one who doesn't approve.
+    let acknowledge = if approves { needs } else { Vec::new() };
     body["acknowledge"] = json!(acknowledge);
     post_json(api, "/deploy", &body).map(|answer| answer.get("proposal").cloned())
 }

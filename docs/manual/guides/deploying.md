@@ -90,7 +90,7 @@ Only a person can approve. Each version an agent deploys with its own token is s
 for you to read and deploy ([Working with agents](agents.md)); an agent whose shell runs as you on
 the server's machine signs in as you, though ([An agent with a
 shell](agents.md#an-agent-with-a-shell)). What you read is what deploys: the server refuses
-a proposal whose text builds another version than the one proposed, or whose `browsers` line
+a proposal whose text builds another version than the one proposed, or whose `allowed_origins`
 isn't the sites it sends.
 
 ## Deploy settings
@@ -99,8 +99,8 @@ isn't the sites it sends.
 
 | Setting | |
 |---|---|
-| port | the port a server flow answers on (the text's `port` line) |
-| web pages from | origins whose web pages may call the routes from a browser (CORS): `*`, or `https://site`; the text's `browsers` line |
+| port | the port a server flow answers on (its text's `deployment: { port }`, on a first deploy) |
+| web pages from | origins whose web pages may call the routes from a browser (CORS): `*`, or `https://site`; its text's `allowed_origins`, on a first deploy |
 | clocks | its `every` handlers' periods, `every 2s`, as the text says them (shown, not set here) |
 | needs | limits for this deployment, each blank for the host's default: timeouts, run budgets, requests per run, sizes, redirects, the longest `await`, runs waiting at once |
 | plain HTTP to | hosts it may call over plain `http://` (only if the policy allows plain HTTP at all) |
@@ -325,7 +325,7 @@ import { flow, route } from "holon"
 import slack_webhook_path from "secret:slack_webhook_path" with { optional: "true" }
 import hooks from "host:hooks.slack.com"
 
-flow("digest", { port: 8130 })
+flow("digest", { deployment: { port: 8130 } })
 
 route.post("/digest", async (req) => {
   const sent = await hooks.post(slack_webhook_path, { body: JSON.stringify({ text: req.body }) })
@@ -475,7 +475,11 @@ can narrow it:
 - **grant back** restores a revoked item. A call of another flow's action comes back only from
   someone who may run that action, as its deploy would (a call runs it under that flow's grant,
   with what this flow sends).
-- a limit can be **lowered**. Raising one needs a new deploy, and approval.
+- a limit can be **lowered**, at once and asking no one; the deployment keeps running, whatever
+  it was raised to before. Raising one is a change of its settings, which a person approves
+  (`holon settings`, or the flow's Limits). Below the least its flow needs (its text's
+  `deployment` block, `min`) a lowering is refused, as a deploy or a settings change is: the
+  refusal says the least it needs and its reason.
 
 Each change goes on the deployment's [timeline](#the-timeline), with who made it, and each run
 records the grant it ran under.

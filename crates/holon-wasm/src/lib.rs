@@ -319,6 +319,59 @@ pub fn always_tainted() -> Vec<String> {
     holon_core::ALWAYS_TAINTED.iter().map(|s| s.to_string()).collect()
 }
 
+/// What a flow's deployment block (`block`, in JSON, as a document's settings or a deployment's
+/// `flow_deployment` hold it) says of `limit`, a host's name: `default 45 s, at least 30 s: "…"`
+/// (holon-author's `Deployment::says`); `undefined` where it says nothing.
+#[wasm_bindgen]
+pub fn deployment_says(block: &str, limit: &str) -> Option<String> {
+    holon_author::deployment::Deployment::from_param(block)?.says(limit)
+}
+
+/// What changes in which of a flow's `actions` agents may run, from `was` to `now`, line by line
+/// as every place says it (holon-author's `agents_changed`).
+#[wasm_bindgen]
+pub fn agents_changed(was: Vec<String>, now: Vec<String>, actions: Vec<String>) -> Vec<String> {
+    holon_author::describe::agents_changed(&was, &now, &actions)
+}
+
+/// What a change asks for, its `AgentRuns` items as one line when there are two or more
+/// (holon-author's `asks_grouped`): each other item as it is, for the editor to say in words.
+#[wasm_bindgen]
+pub fn asks_grouped(needs: Vec<String>) -> Vec<String> {
+    holon_author::describe::asks_grouped(&needs, str::to_string)
+}
+
+/// When a settings change holds, in the owner's three forms (holon-author's `settings_hold`):
+/// `moved`, the port it moves to; `others`, whether anything else changes with it.
+#[wasm_bindgen]
+pub fn settings_hold(moved: Option<u16>, others: bool) -> String {
+    holon_author::describe::settings_hold(moved, others)
+}
+
+/// A limit's value as a person reads it (holon-author's `limit_shown`): `45 s`.
+#[wasm_bindgen]
+pub fn limit_shown(limit: &str, n: f64) -> String {
+    holon_author::describe::limit_shown(limit, n as u64)
+}
+
+/// A limit's change, as every place says it (holon-author's `limit_changed`).
+#[wasm_bindgen]
+pub fn limit_changed(limit: &str, was: Option<f64>, now: Option<f64>) -> String {
+    holon_author::describe::limit_changed(limit, was.map(|n| n as u64), now.map(|n| n as u64))
+}
+
+/// `limit` (a host's name) as a person reads it: holon-author's one table (`LIMIT_LABELS`).
+#[wasm_bindgen]
+pub fn limit_label(limit: &str) -> String {
+    holon_author::deployment::label(limit).to_string()
+}
+
+/// The block's floor on `limit`, in the host's unit, if it sets one.
+#[wasm_bindgen]
+pub fn deployment_floor(block: &str, limit: &str) -> Option<f64> {
+    holon_author::deployment::Deployment::from_param(block)?.floor(limit).map(|n| n as f64)
+}
+
 /// Whether `key` can be one of a flow's taint keys, or of those it never keeps (core's
 /// `is_taint_key`): the deploy settings check a key as it is added.
 #[wasm_bindgen]
@@ -822,6 +875,15 @@ impl Evaluator {
         Ok(holon_core::deployed_capabilities(unit, &self.resolver).iter().map(|c| holon_core::consent_name(&c)).collect())
     }
 
+    /// What a unit's calls say they need (core's `hosts_needs`, the rule the server's deploy infers
+    /// by): `{plain_http, private_addresses}`, plain HTTP to each host written `http://` and whether
+    /// one is written as a private address, as a deploy's `requirements` names them.
+    pub fn hosts_needs(&self, hash: &str) -> Result<JsValue, JsError> {
+        let unit = self.resolve_hash(hash)?;
+        let (plain_http, private_addresses) = holon_core::hosts_needs(unit, &self.resolver);
+        to_js(&serde_json::json!({ "plain_http": plain_http, "private_addresses": private_addresses }))
+    }
+
     /// Where each secret a unit reads goes, as a flow deploys (core's `sent_secrets`, what the
     /// server's deploy preview answers as `sent`): secret → destinations, for the editor to say
     /// beside the secret's read while the flow is edited, before anything is sent to a server.
@@ -875,24 +937,30 @@ impl Evaluator {
     /// The server a flow declares, `{endpoints, errors, serverHash, trace}`, its units stored here
     /// (holon-author's `derive_server`). `port`, `tags`, `taint` and `never_keep` are as the flow's
     /// settings hold them.
-    pub fn derive_server(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>) -> Result<JsValue, JsError> {
+    // The flow's settings as the editor holds them, each an argument the JS side passes by place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn derive_server(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>, deployment: Option<String>) -> Result<JsValue, JsError> {
         let (nodes, wires) = canvas(nodes, edges)?;
-        to_js(&flow::derive_server(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep }))
+        to_js(&flow::derive_server(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep, deployment: deployment_block(deployment)?.as_ref() }))
     }
 
     /// What each canvas node does with a secret, by node id: a line for each sink a secret reaches
     /// there (holon-author's `secret_marks`), for the canvas to mark it. `{}` for a canvas that
     /// doesn't derive.
-    pub fn secret_marks(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>) -> Result<JsValue, JsError> {
+    // The flow's settings as the editor holds them, each an argument the JS side passes by place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn secret_marks(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>, deployment: Option<String>) -> Result<JsValue, JsError> {
         let (nodes, wires) = canvas(nodes, edges)?;
-        to_js(&flow::secret_marks(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep }))
+        to_js(&flow::secret_marks(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep, deployment: deployment_block(deployment)?.as_ref() }))
     }
 
     /// The unit a flow deploys as, stored here: its server when it has routes, else the whole flow
     /// as one composite. Throws why it can't be.
-    pub fn flow_unit(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>) -> Result<String, JsError> {
+    // The flow's settings as the editor holds them, each an argument the JS side passes by place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn flow_unit(&mut self, nodes: JsValue, edges: JsValue, port: &str, tags: Vec<String>, taint: Vec<String>, never_keep: Vec<String>, deployment: Option<String>) -> Result<String, JsError> {
         let (nodes, wires) = canvas(nodes, edges)?;
-        flow::flow_unit(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep }).map(|h| to_hex(&h)).map_err(|e| JsError::new(&e))
+        flow::flow_unit(&nodes, &wires, &mut self.resolver, port, UnitSettings { tags: &tags, taint: &taint, never_keep: &never_keep, deployment: deployment_block(deployment)?.as_ref() }).map(|h| to_hex(&h)).map_err(|e| JsError::new(&e))
     }
 
     /// Parse a hex hash and resolve it against this Evaluator's own resolver — the identical
@@ -2257,7 +2325,7 @@ mod native_tests {
     /// argument's range is inside its call's; every range is inside the text.
     #[test]
     fn node_spans_are_utf16_ranges_that_nest() {
-        let text = "import { base64, flow, route } from \"holon\"\n\nflow(\"f\", { port: 8199 })\n\nroute.post(\"/x\", (req) => ({ said: \"😀 hi\", body_base64: base64(req.body.toUpperCase()) }))\n";
+        let text = "import { base64, flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8199 } })\n\nroute.post(\"/x\", (req) => ({ said: \"😀 hi\", body_base64: base64(req.body.toUpperCase()) }))\n";
         let compiled = lang::compile(text).unwrap();
         let spans = spans_of(text, &compiled.spans);
         let units: Vec<u16> = text.encode_utf16().collect();
@@ -2327,7 +2395,7 @@ mod wasm_tests {
     /// that write it and a sample's lines; a word that isn't a name has nothing.
     #[wasm_bindgen_test]
     fn usage_says_forms_and_an_example() {
-        let text = "import { flow, route, uppercase } from \"holon\"\n\nflow(\"u\", { port: 8101 })\n\nroute.get(\"/a/:n\", (req) => uppercase(req.params.n))\n";
+        let text = "import { flow, route, uppercase } from \"holon\"\n\nflow(\"u\", { deployment: { port: 8101 } })\n\nroute.get(\"/a/:n\", (req) => uppercase(req.params.n))\n";
         let at = text.find("route.get").unwrap() + 2;
         let said = usage_json(text, at).expect("route has a usage");
         assert!(!said["forms"].as_array().unwrap().is_empty(), "{said}");
@@ -2386,6 +2454,24 @@ mod wasm_tests {
         let hex = ev.insert(&encode_preimage(&binop("add")).unwrap()).unwrap();
         assert_eq!(ev.capability_names(&hex).unwrap(), Vec::<String>::new());
         assert_eq!(ev.deployed_capability_names(&hex).unwrap(), Vec::<String>::new());
+    }
+
+    // What a call says it needs (core's `hosts_needs`, as the server's deploy infers it): plain
+    // HTTP to a host called `http://`, private addresses for one written as an address.
+    #[wasm_bindgen_test]
+    fn hosts_needs_cross_js_boundary() {
+        let mut ev = Evaluator::new();
+        for (scheme, host, want) in [
+            ("", "api.example.com", serde_json::json!({ "plain_http": [], "private_addresses": false })),
+            ("http", "api.example.com", serde_json::json!({ "plain_http": ["api.example.com"], "private_addresses": false })),
+            ("http", "192.168.1.20:8080", serde_json::json!({ "plain_http": ["192.168.1.20:8080"], "private_addresses": true })),
+        ] {
+            let mut call = holon_core::interface_of("http_request").unwrap();
+            call.params = vec![holon_core::Param::frozen("method", "GET"), holon_core::Param::frozen("host", host), holon_core::Param::frozen("scheme", scheme)];
+            let hex = ev.insert(&encode_preimage(&call).unwrap()).unwrap();
+            let said: serde_json::Value = serde_wasm_bindgen::from_value(ev.hosts_needs(&hex).unwrap()).unwrap();
+            assert_eq!(said, want, "{scheme} {host}");
+        }
     }
 
     // get_unit (P4.3.1, expand-to-inspect's actual primitive): a hash already resolved in this
@@ -2601,6 +2687,12 @@ mod wasm_tests {
     }
 }
 
+/// A flow's `deployment` block as its settings hold it, in JSON (`settings.deployment`), when it
+/// has one: part of its server unit.
+fn deployment_block(text: Option<String>) -> Result<Option<holon_author::deployment::Deployment>, JsError> {
+    text.map(|t| holon_author::deployment::Deployment::from_param(&t).ok_or_else(|| JsError::new("the flow's deployment block isn't one"))).transpose()
+}
+
 #[cfg(test)]
 mod compiled_once_tests {
     use super::*;
@@ -2691,7 +2783,7 @@ mod compiled_once_tests {
     /// wasm module's own stack: compiler.test.ts holds the same there.
     #[test]
     fn a_deeply_nested_text_is_answered_the_same_by_each() {
-        let nested = |n: usize| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ port: 8999 }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n  return {}a{}\n}})\n", "f(".repeat(n), ")".repeat(n));
+        let nested = |n: usize| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"deep\", {{ deployment: {{ port: 8999 }} }})\n\nfunction f(x) {{\n  return x + 1\n}}\n\nroute.post(\"/\", (req) => {{\n  const a = req.json.a\n  return {}a{}\n}})\n", "f(".repeat(n), ")".repeat(n));
         let bound = lang::nesting::MAX_NESTING;
         for n in [8, bound - 16, bound - 8, bound, bound + 1, 4 * bound] {
             let text = nested(n);

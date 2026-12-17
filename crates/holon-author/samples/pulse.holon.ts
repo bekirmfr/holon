@@ -14,7 +14,7 @@ import { every, flow, route, status } from "holon"
 import state from "state"
 import { now } from "holon:clock"
 
-flow("pulse", { port: 8183 })
+flow("pulse", { deployment: { port: 8183 } })
 
 // Each beat: counted and timed.
 every("5s", () => {

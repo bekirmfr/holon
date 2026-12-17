@@ -26,7 +26,7 @@
 import { flow, route, status } from "holon"
 import shop from "database:shop"
 
-flow("orders-api", { port: 8150 })
+flow("orders-api", { deployment: { port: 8150 } })
 
 // Places an order.
 route.post("/orders", (req) => {

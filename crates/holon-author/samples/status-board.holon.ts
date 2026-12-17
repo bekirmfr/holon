@@ -22,7 +22,7 @@ import { action, flow, route } from "holon"
 import notes from "collection:notes"
 import seen from "collection:seen"
 
-flow("status-board", { port: 8170 })
+flow("status-board", { deployment: { port: 8170 } })
 
 // Answers the load balancer, every few seconds: not recorded, counted.
 route.get("/health", () => "ok", { log: "unrecorded" })

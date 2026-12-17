@@ -143,27 +143,31 @@ test("Replay the draft on a deployed sample: its newest runs, run again on the t
   await expect(replay.getByLabel("replay summary")).toHaveText(/^(\d+) replayed · \1 same$/, { timeout: WAITS.replay });
 });
 
-test("a deployment whose port another program holds says, in view mode, it isn't answering", async ({ page, request }) => {
+test("a deploy on a port another program holds is refused, saying why; the port freed, it deploys and answers there", async ({ page, request }) => {
   const { createServer } = await import("node:net");
   // Hello API's port moved up 1000 past where samples deploy: one no other test deploys on.
+  const port = 8101 + SAMPLE_SHIFT + 1000;
   const holder = createServer();
-  await new Promise<void>((done) => holder.listen(8101 + SAMPLE_SHIFT + 1000, "127.0.0.1", done));
+  await new Promise<void>((done) => holder.listen(port, "127.0.0.1", done));
   await openSample(page, "Hello API");
-  const port = await deploy(page, SAMPLE_SHIFT + 1000);
-  expect(port).toBe(8101 + SAMPLE_SHIFT + 1000);
-  await expect(page.locator(".hl-canvas")).toContainText("port in use");
-  await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
-  const banner = page.locator(".hl-view__not-listening");
-  await expect(banner).toContainText(`could not listen on port ${port}`);
-  await page.locator(".hl-canvas").getByRole("button", { name: "edit", exact: true }).click();
+  // Tried before anything is kept (deploy.rs port_tried): refused whole, in the owner's sentence.
+  await openDeployPanel(page);
+  await deploySettings(page).getByRole("textbox").first().fill(String(port));
+  const deployBtn = page.locator(".hl-canvas").getByRole("button", { name: /^(deploy|update)/ });
+  await expect(deployBtn).toBeEnabled({ timeout: WAITS.read });
+  await deployBtn.dispatchEvent("click");
+  const refused = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/deploy");
+  await page.getByRole("dialog").getByRole("button", { name: /^(Approve and deploy|Deploy|Update)$/ }).click();
+  expect((await refused).status()).toBe(409);
+  await expect(page.getByText(`port ${port} is in use by another program on this machine: choose another port, or stop that program`).first()).toBeVisible();
 
   // The port freed and deployed again: it answers there, and says nothing.
   await new Promise((done) => holder.close(done));
-  expect(await deploy(page, 0)).toBe(port);
-  await expect(page.locator(".hl-canvas")).not.toContainText("port in use");
+  expect(await deploy(page, { at: port })).toBe(port);
+  await expect(page.locator(".hl-canvas")).not.toContainText("not answering");
   expect((await request.get(`http://127.0.0.1:${port}/hello/Ada`)).status()).toBe(200);
   await viewNewestRun(page);
-  await expect(banner).toHaveCount(0);
+  await expect(page.locator(".hl-view__not-listening")).toHaveCount(0);
 });
 
 test("the Inspector shows the selected node in edit mode: its ports, and its unit inside", async ({ page }) => {
@@ -799,16 +803,17 @@ data: ${JSON.stringify(data)}
   const host = `127.0.0.1:${(upstream.address() as { port: number }).port}`;
   try {
     await openSample(page, "Chat proxy (a streamed reply)");
-    // The sample calls api.anthropic.com: here, the stand-in, over plain HTTP to this machine. The
-    // text says the port (with the text open, it is the text's), moved up as deploy() moves it.
+    // The sample calls api.anthropic.com: here, the stand-in, over plain HTTP to this machine, as
+    // its import writes it (http://, an address: what it needs follows from that). The text says
+    // the port (with the text open, it is the text's), moved up as deploy() moves it.
     const text = readFileSync(new URL("../../crates/holon-author/samples/chat-proxy.holon.ts", import.meta.url), "utf8");
     await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
     const editor = page.getByRole("region", { name: "Text" }).locator(".cm-content");
-    await replaceText(editor, text.replaceAll('"host:api.anthropic.com"', `"host:${host}"`).replace("port: 8127", `port: ${8127 + SAMPLE_SHIFT}`));
+    await replaceText(editor, text.replaceAll('"host:api.anthropic.com"', `"host:http://${host}"`).replace("port: 8127", `port: ${8127 + SAMPLE_SHIFT}`));
     await settingsSayPort(page, String(8127 + SAMPLE_SHIFT));
     const port = await deploy(page, 0, async (settings) => {
-      await settings.getByTitle("comma-separated host[:port]").fill(host);
-      await settings.getByText("private addresses", { exact: true }).locator("xpath=following-sibling::input[1]").check();
+      await expect(settings.getByLabel("plain HTTP to")).toHaveText(host);
+      await expect(settings.getByLabel("private addresses")).toContainText("yes");
     });
     const key = "sk-e2e-0123456789";
     expect((await request.post(`${SERVER}/deployments/chat-proxy/secrets/anthropic_api_key`, { data: { value: key }, headers: { Authorization: `Bearer ${adminToken}` } })).ok()).toBe(true);
@@ -893,16 +898,14 @@ test("gemini-chat forwards Gemini's streamed answer as it arrives, and says so w
   try {
     await openSample(page, "Gemini chat (a streamed reply, free tier)");
     // The sample calls generativelanguage.googleapis.com: here, the stand-in, over plain HTTP to
-    // this machine, on a port the text says (the text's wins while it is open).
+    // this machine, as its import writes it, on a port the text says (the text's wins while it is
+    // open).
     const text = readFileSync(new URL("../../crates/holon-author/samples/gemini-chat.holon.ts", import.meta.url), "utf8");
     await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
     const editor = page.getByRole("region", { name: "Text" }).locator(".cm-content");
-    await replaceText(editor, text.replaceAll('"host:generativelanguage.googleapis.com"', `"host:${host}"`).replace("port: 8128", `port: ${8128 + SAMPLE_SHIFT}`));
+    await replaceText(editor, text.replaceAll('"host:generativelanguage.googleapis.com"', `"host:http://${host}"`).replace("port: 8128", `port: ${8128 + SAMPLE_SHIFT}`));
     await settingsSayPort(page, String(8128 + SAMPLE_SHIFT));
-    const port = await deploy(page, 0, async (settings) => {
-      await settings.getByTitle("comma-separated host[:port]").fill(host);
-      await settings.getByText("private addresses", { exact: true }).locator("xpath=following-sibling::input[1]").check();
-    });
+    const port = await deploy(page, 0);
     const secret = (value: string) => request.post(`${SERVER}/deployments/gemini-chat/secrets/gemini_api_key`, { data: { value }, headers: { Authorization: `Bearer ${adminToken}` } });
     expect((await secret("e2e-key")).ok()).toBe(true);
     const chat = await browser.newPage();
@@ -1060,15 +1063,17 @@ test("balance-trail: a cell's history lists the runs that changed it and the res
 
 test("rolling-log keeps only its newest 5 runs, as its deploy settings ask, while its state counts every beat", async ({ page, request, adminToken }) => {
   await openSample(page, "Rolling log (retention)");
-  // Its retention opens with it, in the deployment settings: fewer runs than the host's default,
-  // which asks nobody.
+  // Its retention opens with it, in the deployment settings, as its text says it: fewer runs than
+  // the host's default, which asks nobody; what its first deploy starts from.
   await openDeployPanel(page);
   const settings = deploySettings(page);
-  const runs = settings.getByLabel("runs the log keeps");
+  const runs = settings.getByLabel("newest runs kept");
   await expect(runs).toHaveValue("5");
-  await expect(settings.getByLabel("days the log keeps runs")).toHaveValue("1");
-  // Its text's keep line says so, and the two follow each other: the line typed, the settings show
-  // it; the settings changed, the line is written again.
+  await expect(settings.getByLabel("days runs are kept")).toHaveValue("1");
+  // Its text's keep line says so: the line typed, the settings show it (untouched, a first
+  // deploy's follow the text). Changed in the settings, it is the deployment's, not the flow's:
+  // the text says what it said (docs/L4s/one-deploy-plan.md, a flow a class, a deployment its
+  // instance).
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
   const text = page.getByRole("region", { name: "Text" }).locator(".cm-content");
   await expect(text).toContainText("keep: { runs: 5, days: 1 }");
@@ -1076,8 +1081,8 @@ test("rolling-log keeps only its newest 5 runs, as its deploy settings ask, whil
   await replaceText(text, source.replace("keep: { runs: 5, days: 1 }", "keep: { runs: 7, days: 1 }"));
   await expect(runs).toHaveValue("7", { timeout: 15_000 });
   await runs.fill("5");
-  // Written again from the canvas.
-  await expect(text).toContainText("keep: { runs: 5, days: 1 }");
+  await expect(settings.getByRole("note", { name: "whose settings" })).toContainText("first deploy");
+  await expect(text).toContainText("keep: { runs: 7, days: 1 }");
   await deploy(page);
   const auth = { Authorization: `Bearer ${adminToken}` };
   const seqs = async () =>
@@ -1712,7 +1717,7 @@ test("ledger-watch keeps each account's balance from its ledger's channel, and r
   const writer = join(mkdtempSync(join(tmpdir(), "holon-ledger-writer-")), "ledger-writer.holon.ts");
   writeFileSync(
     writer,
-    `import { flow, route } from "holon"\nimport ledger from "database:ledger"\n\nflow("ledger-writer", { port: ${writerPort} })\n\nroute.post("/entries", (req) => {\n  ledger.exec("insert into entries (account, seq, amount) values ($1, $2, $3)", req.json.account, req.json.seq, req.json.amount)\n  return { written: req.json.seq }\n})\n`,
+    `import { flow, route } from "holon"\nimport ledger from "database:ledger"\n\nflow("ledger-writer", { deployment: { port: ${writerPort} } })\n\nroute.post("/entries", (req) => {\n  ledger.exec("insert into entries (account, seq, amount) values ($1, $2, $3)", req.json.account, req.json.seq, req.json.amount)\n  return { written: req.json.seq }\n})\n`,
   );
   execFileSync(holon, ["deploy", writer, "--server", SERVER, "--slug", "ledger-writer", "--approve"], { encoding: "utf8", env });
   const account = `acct_${Date.now()}`;

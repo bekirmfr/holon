@@ -1,8 +1,14 @@
 // The Review page's left column (reviewMay.ts): what a version may do, grouped and anchored.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { initSync } from "../wasm/holon_wasm.js";
 import { anchorOf, mayGroups, policyRows, textLines, whileItRuns } from "./reviewMay";
 import type { Touch } from "./touches";
+
+// A limit is named by holon-author's one table, through the wasm.
+initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
 
 const TEXT = `import { flow, route, secret } from "holon"
 // It refunds through https://api.stripe.com, with the secret stripe_key.
@@ -90,7 +96,7 @@ describe("the review's while it runs and host policy", () => {
     const rows = policyRows({ touches: [host], items: ['HttpRequest("api.stripe.com")', 'StateWrite("count")'], limits: { max_requests: 20 }, policy, agent: true, may: true, approving: true });
     expect(rows).toEqual([
       { ok: true, text: "it calls api.stripe.com: the host allows it" },
-      { ok: true, text: "max_requests = 20: above the host's 10, within its ceiling of 50" },
+      { ok: true, text: "calls out per run 20: above the host's 10, within its ceiling of 50" },
       { ok: true, text: 'StateWrite("count"): the host grants it without asking (auto StateWrite(*))' },
       { ok: true, text: "agents may propose versions (agents.propose)" },
       { ok: true, text: "you may approve what it asks for (flow.approve-deploy)" },

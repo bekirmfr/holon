@@ -20,7 +20,7 @@ import { csv_parse, decimal_round, decimal_sum, flow, on, route } from "holon"
 import totals from "collection:totals"
 import payouts from "folder:payouts"
 
-flow("payout-totals", { port: 8180 })
+flow("payout-totals", { deployment: { port: 8180 } })
 
 // One currency's payouts: how many, and their sum to the cent.
 function summary(rows) {

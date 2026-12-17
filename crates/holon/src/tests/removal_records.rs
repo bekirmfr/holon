@@ -18,7 +18,7 @@ use std::path::PathBuf;
 const FLOW: &str = r#"import { flow, route } from "holon"
 import state from "state"
 
-flow("removing", { port: 18381 })
+flow("removing", { deployment: { port: 18381 } })
 
 route.post("/echo", (req) => {
   const n = (state.n ?? 0) + 1

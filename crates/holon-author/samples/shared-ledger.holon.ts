@@ -16,7 +16,7 @@
 import { flow, respond, route } from "holon"
 import ledger from "folder:ledger"
 
-flow("shared-ledger", { port: 8140 })
+flow("shared-ledger", { deployment: { port: 8140 } })
 
 // Appends the posted body to the file as one line.
 route.post("/lines", (req) => {

@@ -155,5 +155,6 @@ curl -i https://hooks.example.com/stripe -X POST -d '{}'
 ```
 
 should answer `400` from the Stripe flow (the request isn't signed), and appear as a run in the
-editor's view mode. If the editor says **⚠ not answering** for the deployment, another program
-holds its port: free the port, then deploy again.
+editor's view mode. If the editor says **⚠ not answering** for the deployment, the words after it
+say why and what to do: when another program holds its port, free that port or give the flow
+another one in its Settings.

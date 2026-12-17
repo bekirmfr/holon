@@ -20,7 +20,7 @@
 import { flow, route, status } from "holon"
 import notes from "database:notes"
 
-flow("atlas-notes", { port: 8154 })
+flow("atlas-notes", { deployment: { port: 8154 } })
 
 // Adds a note for an owner, open and not yet edited.
 route.post("/notes/:owner", (req) => {

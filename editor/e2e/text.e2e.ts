@@ -22,7 +22,7 @@ test("a wide window opens a flow with its text beside the canvas", async ({ page
   await page.setViewportSize({ width: 1700, height: 900 });
   await openSample(page, "Hello API");
   await expect(page.locator(".hl-canvas").getByRole("button", { name: "text on" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Text" }).locator(".cm-content")).toContainText('flow("hello-api", { port: 8101 })');
+  await expect(page.getByRole("region", { name: "Text" }).locator(".cm-content")).toContainText('flow("hello-api", { deployment: { port: 8101 } })');
 });
 
 test("the flow's text drives its canvas, and the canvas its text", async ({ page, request, adminToken }) => {
@@ -35,14 +35,14 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   await fitCanvas(page);
   const pane = page.getByRole("region", { name: "Text" });
   const editor = pane.locator(".cm-content");
-  await expect(editor).toContainText('flow("hello-api", { port: 8101 })');
+  await expect(editor).toContainText('flow("hello-api", { deployment: { port: 8101 } })');
   await expect(editor).toContainText("(req) => `Hello, ${req.params.name}`");
   const nodes = page.locator(".react-flow__node");
   const before = await nodes.count();
   const requestAt = await nodeNamed(page, "request").getAttribute("style");
 
   // A mistake: marked where `holon check` says, and the canvas keeps the last working version (the pane says so).
-  await replaceText(editor, 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n');
+  await replaceText(editor, 'import { flow, route } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => nope)\n');
   await expect(pane.getByRole("status")).toContainText('unknown name "nope"');
   await expect(pane.getByRole("status")).toContainText(WORDS.refused);
   await expect(pane.locator(".cm-lintRange-error")).toHaveText("nope");
@@ -51,7 +51,7 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   // Fixed, with one call more and a comment: the canvas follows, the request where it was.
   await replaceText(
     editor,
-    '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
+    '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => {\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
   );
   await expect(pane.getByRole("status")).toHaveCount(0);
   await fitCanvas(page);
@@ -78,11 +78,11 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   // Format: as `holon fmt` writes it (the half-typed line is a mistake, so first take it out).
   await replaceText(
     editor,
-    "// says hello, loudly\nimport { flow, route, uppercase } from 'holon'\n\nflow(  'hello-api', { port: 8101 });\n\nroute.get(\"/hello/:name\", (req) => {\n      return uppercase(`Hello, ${req.params.name}`);\n})\n",
+    "// says hello, loudly\nimport { flow, route, uppercase } from 'holon'\n\nflow(  'hello-api', { deployment: { port: 8101 } });\n\nroute.get(\"/hello/:name\", (req) => {\n      return uppercase(`Hello, ${req.params.name}`);\n})\n",
   );
   await page.locator(".hl-canvas").getByRole("button", { name: "format", exact: true }).dispatchEvent("click");
   await expect(editor).toContainText('route.get("/hello/:name", (req) => {  return uppercase(`Hello, ${req.params.name}`)})');
-  await expect(editor).toContainText('flow("hello-api", { port: 8101 })');
+  await expect(editor).toContainText('flow("hello-api", { deployment: { port: 8101 } })');
   await expect(editor).not.toContainText(";");
   await page.screenshot({ path: "test-results/text-pane.png" });
 
@@ -134,7 +134,7 @@ test("the flow's text drives its canvas, and the canvas its text", async ({ page
   // brings it back. Here the route logs a line, so without its answer it still answers (204).
   await replaceText(
     editor,
-    '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  console.log("asked")\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
+    '// says hello, loudly\nimport { flow, route, uppercase } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => {\n  console.log("asked")\n  return uppercase(`Hello, ${req.params.name}`)\n})\n',
   );
   await expect(pane.getByRole("status")).toHaveCount(0);
   await expect(nodeNamed(page, "log")).toHaveCount(1);
@@ -163,7 +163,7 @@ test("the It may strip says what an edit adds to what the flow may do; Problems,
   const editor = pane.locator(".cm-content");
   await replaceText(
     editor,
-    'import { flow, route } from "holon"\nimport seen from "collection:seen"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => {\n  seen[req.params.name] = true\n  return `Hello, ${req.params.name}`\n})\n',
+    'import { flow, route } from "holon"\nimport seen from "collection:seen"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => {\n  seen[req.params.name] = true\n  return `Hello, ${req.params.name}`\n})\n',
   );
   await expect(may.locator(".hl-may__chip--new")).not.toHaveCount(0);
   await expect(may.locator(".hl-may__chip--new").first()).toContainText("new");
@@ -179,7 +179,7 @@ test("the It may strip says what an edit adds to what the flow may do; Problems,
 
   // A mistake is listed in the bottom pane's Problems as it is typed; check counts it, and a click
   // on it goes there.
-  await replaceText(editor, 'import { flow, route } from "holon"\n\nflow("hello-api", { port: 8101 })\n\nroute.get("/hello/:name", (req) => nope)\n');
+  await replaceText(editor, 'import { flow, route } from "holon"\n\nflow("hello-api", { deployment: { port: 8101 } })\n\nroute.get("/hello/:name", (req) => nope)\n');
   const bottom = page.getByRole("region", { name: "bottom" });
   await expect(bottom.getByRole("tab", { name: /^Problems/ })).toContainText("1");
   await page.locator(".hl-canvas").getByRole("button", { name: "check", exact: true }).dispatchEvent("click");

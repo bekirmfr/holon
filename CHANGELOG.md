@@ -2,6 +2,79 @@
 
 ## Unreleased
 
+- **A flow's code says its deployment in one `deployment` block; `port`, `limits`, `keep` and
+  `browsers` beside it are refused.** This breaks existing code. A flow line that writes
+  `flow("shop", { port: 8080, limits: { max_requests: 7 } })` is now refused, and the refusal
+  gives the whole line to write instead, with your own values moved:
+  `port and limits now go inside deployment: write { deployment: { port: 8080, limits: {
+  max_requests: 7 } } }`. Paste it in place of the old line and the flow compiles with the same
+  settings. `browsers` is now `allowed_origins`, and a limit is written under a name that ends in
+  its unit, `run_budget_seconds: 5`. A line that already has a `deployment` block gets the old
+  keys moved into it. A value written both inside the block and beside it is refused, and you keep
+  the one you mean. Who notices: anyone whose flow's code sets a port, limits, how many runs it
+  keeps, or the web pages it answers, on its `flow(…)` line. What to do: replace the line with the
+  one the refusal gives.
+
+- **A deployment's settings are its own, and every deploy keeps them.** Its limits, which of its
+  actions agents may run, whether agents may read its log lines, what it can run without, the web
+  pages it answers and its port belong to the deployment, not to the flow's code. The code's
+  `deployment` block says what a first deploy starts from. After that, a deploy from the editor,
+  `holon deploy` or an agent keeps them as they are, whatever the code says. Change them with
+  `holon settings SLUG`, in the Settings of the editor or of `holon editor` in the terminal, or
+  through the agents' `settings` tool. A change takes effect on the version the flow runs, with no
+  new version. A change that needs approval asks for it as a deploy does, and an agent's waits
+  for a person. Who notices: anyone who changed a limit or a setting in a flow's code and
+  deployed it again, expecting the change: change it in Settings instead.
+
+- **A flow can say the least it needs, and why.** In its `deployment` block, a limit can say the
+  least the flow needs, and why: `request_timeout_seconds: { default: 45, min: 30, reason: "the
+  bank answers in up to 25 s" }`. A deploy, a settings change or a lowering that would give it
+  less is refused, with that reason. A first deploy starts from the code's default (or from the
+  least, where the code gives no default), and asks for approval where that is above this
+  server's default. A new version that needs more than its deployment gives has the limit raised
+  to the least it needs, and says so, `request timeout raised from 25 s to 30 s, the least the
+  flow needs ("the bank answers in up to 25 s")`, for a person to approve. Lowering a limit still never pauses the flow: it keeps
+  running. Who notices: anyone who writes `min` for a limit, and anyone who lowers a limit below
+  it.
+
+- **Every difference between a flow's code and its deployment is said the same way, wherever you
+  look.** Where the deployment holds a value other than its code's, such as another port or a
+  limit set in Settings, the editor, the terminal, `holon deploy`, `holon settings` and the
+  agents' tools all show the same list, for example `request timeout: the flow says 45 s ("the
+  bank answers in up to 25 s"); this deployment gives 35 s`. Who notices: anyone whose deployment
+  was changed in Settings after its first deploy.
+
+- **Agents can be let run all of a flow's actions, or all but some.** `holon settings SLUG
+  --agents all`, `--agents none` or `--agents all-except refund,void`; the editor's and the
+  terminal's Settings have "tick all" and "untick all". "All" means every action the version it
+  runs has now: one a later version adds stays off until you let it. A name it doesn't have is
+  refused, so a misspelt one can't be let by mistake. Who notices: anyone who lets agents run a
+  flow with many actions.
+
+- **A port that can't be opened is refused at deploy.** A deploy, or a settings change that moves
+  a flow to a port, now tries the port first. If another program holds it, or the system keeps
+  it, nothing changes and the refusal says why: `port 8081 is in use by another program on this
+  machine: choose another port, or stop that program`. Before, the deploy went through and the
+  flow answered nothing. Who notices: anyone who deploys on a port something else already uses.
+
+- **Limits are named in plain words.** Everywhere a limit is shown, in approvals, Settings, the
+  timeline, `holon grant` and `holon deploy`, it now reads by a plain label and its value in its
+  unit: `raise request timeout to 45 s`, not `raise request_timeout_ms to 45000`. `holon settings`
+  still shows each limit's name in brackets, since `--limit` takes it. Who notices: anyone who
+  reads an approval or a limit.
+
+- **A deployment keeps its own port.** The port in a flow's code is now the one its first deploy
+  answers on. After that the port belongs to the deployment, like its limits: a later deploy keeps
+  it, even when the code gives another. To move a deployed flow, change its port in its Settings,
+  with `holon settings SLUG --port N`, or through an agent, which a person approves. It answers
+  on the new port at once. Two deployments can't be given one port. After updating, a flow
+  deployed by an earlier Holon has no port kept, so its routes answer nothing until it has one:
+  give each one its port with `holon settings SLUG --port N`, or deploy it again to take the port
+  in its code. `holon deployments`, the editor, the terminal and the agents' tools name each such
+  flow and say this. A flow that answers nothing for another reason, such as its port being held
+  by another program when the server starts, now says that reason in each of those places too. Who notices: anyone who
+  updates a server whose flows answer on a port.
+
 - **A key written twice is refused.** When one object in a flow's code writes the same key twice
   (`{ status: "ok", status: "done" }`), the flow is now refused with `key "status" is written
   twice on lines 3 and 5: keep the one you mean`, marked at the second. This holds wherever the
