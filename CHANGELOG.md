@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-rc.42
+
 - **A flow's code says its deployment in one `deployment` block; `port`, `limits`, `keep` and
   `browsers` beside it are refused.** This breaks existing code. A flow line that writes
   `flow("shop", { port: 8080, limits: { max_requests: 7 } })` is now refused, and the refusal
