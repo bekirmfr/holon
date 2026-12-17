@@ -202,10 +202,11 @@ pub(crate) fn changes(was: &Settings, now: &Settings) -> Vec<String> {
 pub(crate) enum Outcome {
     /// Nothing to change: the settings are as asked already.
     Same,
-    /// Changed, from its next run; with what it approved, as whoever asked.
-    Changed { lines: Vec<String>, approved: Vec<String> },
-    /// What it asks needs approving, and whoever asked approves it but didn't say so: nothing changed.
-    NeedsApproval { lines: Vec<String>, needs: Vec<String> },
+    /// Changed; with what it approved, as whoever asked, and when it holds (`settings_hold`).
+    Changed { lines: Vec<String>, approved: Vec<String>, holds: String },
+    /// What it asks needs approving, and whoever asked approves it but didn't say so: nothing
+    /// changed. When it would hold.
+    NeedsApproval { lines: Vec<String>, needs: Vec<String>, holds: String },
     /// Kept for a person, as a proposal (an agent's, or one by someone who doesn't approve its
     /// deploys): nothing changed yet.
     Proposed { lines: Vec<String>, needs: Vec<String>, proposal: Value },
@@ -228,6 +229,9 @@ pub(crate) fn change(api: &dyn Api, slug: &str, ops: &[Op], approve: bool, why: 
     if lines.is_empty() {
         return Ok(Outcome::Same);
     }
+    // When it holds: a port at once, the rest from its next run.
+    let moved = if now.port != was.port { now.port } else { None };
+    let holds = holon_author::describe::settings_hold(moved, lines.len() > usize::from(moved.is_some()));
     let mut asked = json!({ "requirements": now.requirements, "browsers": now.browsers });
     // Its port only where it moves: a change of anything else leaves it as the deployment has it.
     if now.port != was.port {
@@ -250,7 +254,7 @@ pub(crate) fn change(api: &dyn Api, slug: &str, ops: &[Op], approve: bool, why: 
     lines.extend(crate::floors::said_in(&preview));
     let approves = preview.get("approves").and_then(Value::as_bool).unwrap_or(true);
     if approves && !needs.is_empty() && !approve {
-        return Ok(Outcome::NeedsApproval { lines, needs });
+        return Ok(Outcome::NeedsApproval { lines, needs, holds });
     }
     let mut body = asked;
     body["acknowledge"] = json!(if approves { needs.clone() } else { vec![] });
@@ -260,7 +264,7 @@ pub(crate) fn change(api: &dyn Api, slug: &str, ops: &[Op], approve: bool, why: 
     let answer = deploycmd::call(api, "POST", &format!("/deployments/{}/settings", seg(slug)), Some(Body::Json(body)))?;
     Ok(match answer.get("proposal") {
         Some(p) => Outcome::Proposed { lines, needs, proposal: p.clone() },
-        None => Outcome::Changed { lines, approved: if approves { needs } else { vec![] } },
+        None => Outcome::Changed { lines, approved: if approves { needs } else { vec![] }, holds },
     })
 }
 
@@ -331,8 +335,8 @@ pub(crate) fn said(slug: &str, server: &str, outcome: &Outcome) -> Vec<String> {
     let asks = |needs: &[String]| holon_author::describe::asks_grouped(needs, |n| agent::describe_sending(n, &Default::default())).into_iter().map(|l| format!("    - {l}")).collect::<Vec<_>>();
     match outcome {
         Outcome::Same => vec![format!("{slug:?}'s settings are already so: nothing changed")],
-        Outcome::Changed { lines, approved } => {
-            let mut out = vec![format!("changed {slug:?}'s settings on {server}: they hold from its next run, on the version it runs")];
+        Outcome::Changed { lines, approved, holds } => {
+            let mut out = vec![format!("changed {slug:?}'s settings on {server}. {holds}")];
             out.extend(listed(lines));
             if !approved.is_empty() {
                 out.push("  approved, as you:".into());
@@ -340,7 +344,7 @@ pub(crate) fn said(slug: &str, server: &str, outcome: &Outcome) -> Vec<String> {
             }
             out
         }
-        Outcome::NeedsApproval { lines, needs } => {
+        Outcome::NeedsApproval { lines, needs, .. } => {
             let mut out = vec![format!("{slug:?}'s settings would change so:")];
             out.extend(listed(lines));
             out.push("  which asks for:".into());
@@ -514,8 +518,8 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if args.flag("--json") {
         let (what, lines, needs, proposal) = match &outcome {
             Outcome::Same => ("same", &vec![], &vec![], None),
-            Outcome::Changed { lines, approved } => ("changed", lines, approved, None),
-            Outcome::NeedsApproval { lines, needs } => ("needs_approval", lines, needs, None),
+            Outcome::Changed { lines, approved, .. } => ("changed", lines, approved, None),
+            Outcome::NeedsApproval { lines, needs, .. } => ("needs_approval", lines, needs, None),
             Outcome::Proposed { lines, needs, proposal } => ("proposed", lines, needs, Some(proposal)),
         };
         cmdline::print_json(&json!({ "outcome": what, "changes": lines, "needs": needs, "proposal": proposal }));

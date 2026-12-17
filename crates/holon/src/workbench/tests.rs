@@ -121,6 +121,26 @@ pub(crate) fn all_from_terminal(api: Box<dyn Api>, slug: &str, on: bool) -> (Vec
     (review, note(&app))
 }
 
+/// `ops` asked of `slug`'s settings from the terminal, as `api`: the review's foot, where it asked
+/// for approval (then approved, its permissions marked read first), and what the terminal then said.
+pub(crate) fn settings_from_terminal(api: Box<dyn Api>, slug: &str, ops: Vec<crate::settingscmd::Op>) -> (Vec<String>, String) {
+    let mut app = App::new(None);
+    app.attach(Client::new(api));
+    app.refresh();
+    app.open_flow(slug);
+    app.refresh();
+    app.settings_ops(slug.to_string(), ops, false);
+    let foot = match &app.modal {
+        Some(Modal::Settings { review, .. }) => review.foot.iter().map(|(_, l)| l.clone()).collect(),
+        _ => vec![],
+    };
+    if !foot.is_empty() {
+        press(&mut app, KeyCode::Char('t'));
+        press(&mut app, KeyCode::Enter);
+    }
+    (foot, note(&app))
+}
+
 /// A clock flow: its beat in its state, every 5 seconds.
 const BEATS: &str = "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"beats\")\n\nevery(\"5s\", () => {\n  state.beats = (state.beats ?? 0) + 1\n})\n";
 /// A flow run by hand: its action on line 6, `const n` on 7, `state.n = n` on 8, `return n` on 9.

@@ -415,20 +415,20 @@ impl App {
         let server = c.api.server();
         match settingscmd::change(c.api.as_ref(), &slug, &ops, approve, None) {
             Ok(Outcome::Same) => self.tell("the same: nothing changed"),
-            Ok(Outcome::NeedsApproval { lines, needs }) => {
+            Ok(Outcome::NeedsApproval { lines, needs, holds }) => {
                 let mut review = Review::default();
                 review.top.extend(lines.iter().map(|l| (Tone::Plain, format!("• {l}"))));
                 let k = needs.len();
                 review.top.push((Tone::Warn, format!("It needs {k} permission{} today's grant doesn't cover, marked +: approving grants {}, as you.", if k == 1 { "" } else { "s" }, if k == 1 { "it" } else { "them" })));
                 review.top.extend(holon_author::describe::asks_grouped(&needs, |n| holon_author::agent::describe_sending(n, &Default::default())).into_iter().map(|l| (Tone::Warn, format!("+ {l}"))));
-                review.foot.push((Tone::Dim, "It holds from its next run, on the version it runs.".into()));
+                review.foot.push((Tone::Dim, holds));
                 review.asks = needs.clone();
                 self.modal = Some(Modal::Settings { slug, ops, review, needs });
             }
             Ok(outcome @ (Outcome::Changed { .. } | Outcome::Proposed { .. })) => {
                 let said = settingscmd::said(&slug, &server, &outcome);
                 let line = match &outcome {
-                    Outcome::Changed { lines, .. } => format!("changed {slug}'s settings: {}; it holds from its next run", lines.join("; ")),
+                    Outcome::Changed { lines, holds, .. } => format!("changed {slug}'s settings: {}. {holds}", lines.join("; ")),
                     _ => said.first().cloned().unwrap_or_default(),
                 };
                 self.refresh();

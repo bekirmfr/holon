@@ -7,7 +7,7 @@
 
 import { canOn } from "./can";
 import type { useDialog } from "./Dialog";
-import { agentsChanged, asksGrouped, describeItem, describeItemSending } from "./holon";
+import { agentsChanged, asksGrouped, describeItem, describeItemSending, settingsHold } from "./holon";
 import { saidAsText } from "./SecretSaid";
 import { askSettings, previewDeploy, type DeploymentEntry, type DeploymentSettings, type Difference, type Requirements } from "./server";
 
@@ -156,8 +156,11 @@ export async function applySettings(slug: string, unit: string, was: DeploymentS
   const lines = [proposes ? `Propose these settings for "${slug}"?` : `Change "${slug}"'s settings?`, "", ...(changes.length > 0 ? changes : ["nothing it may do changes"]).map((l) => `• ${l}`)];
   if (ask.length > 0) lines.push("", proposes ? "They need a person's approval to:" : "They need your approval to:", ...asksGrouped(ask).map((i) => `• ${ask.includes(i) ? saidAsText(i, describeItemSending(i, preview.sent)) : i}`));
   if (proposes) lines.push("", `You may not approve them (${notApproving}): they wait in Approvals for someone who may.`);
-  lines.push("", "It runs the version it runs now, under these from its next run.");
+  // When it holds: a port at once, the rest from its next run.
+  const moved = settings.port;
+  const holds = settingsHold(moved, changes.length > (moved === undefined ? 0 : 1));
+  lines.push("", holds);
   if (!(await dialog.confirm(lines.join("\n"), proposes ? "Propose" : ask.length > 0 ? "Approve and change" : "Change"))) return "";
   const done = await askSettings(slug, { ...settings, acknowledge: proposes ? [] : ask });
-  return done.proposal ? "Proposed: the change waits in Approvals for someone who may approve it." : "Changed: it holds from its next run.";
+  return done.proposal ? "Proposed: the change waits in Approvals for someone who may approve it." : `Changed. ${holds}`;
 }

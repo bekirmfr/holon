@@ -32,6 +32,7 @@ import init, {
   deployment_floor,
   agents_changed,
   asks_grouped,
+  settings_hold,
   family_params,
   compatible as wasm_compatible,
 } from "../wasm/holon_wasm.js";
@@ -395,6 +396,12 @@ export function agentsChanged(was: string[], now: string[], actions: string[]): 
  *  (holon-author's `asks_grouped`): each other item as it is. */
 export function asksGrouped(needs: string[]): string[] {
   return asks_grouped(needs);
+}
+
+/** When a settings change holds, in the owner's three forms (holon-author's `settings_hold`):
+ *  `moved`, the port it moves to, if it does; `others`, whether anything else changes with it. */
+export function settingsHold(moved: number | undefined, others: boolean): string {
+  return settings_hold(moved, others);
 }
 
 export function describeItemSending(item: string, sent: Record<string, string[]> | undefined): string {

@@ -341,6 +341,13 @@ pub fn asks_grouped(needs: Vec<String>) -> Vec<String> {
     holon_author::describe::asks_grouped(&needs, str::to_string)
 }
 
+/// When a settings change holds, in the owner's three forms (holon-author's `settings_hold`):
+/// `moved`, the port it moves to; `others`, whether anything else changes with it.
+#[wasm_bindgen]
+pub fn settings_hold(moved: Option<u16>, others: bool) -> String {
+    holon_author::describe::settings_hold(moved, others)
+}
+
 /// The block's floor on `limit`, in the host's unit, if it sets one.
 #[wasm_bindgen]
 pub fn deployment_floor(block: &str, limit: &str) -> Option<f64> {

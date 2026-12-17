@@ -344,6 +344,17 @@ pub fn asks_grouped(needs: &[String], one: impl Fn(&str) -> String) -> Vec<Strin
     out
 }
 
+/// When a settings change holds, said once it is asked or made, as every place says it (the
+/// owner's three forms): `moved`, the port it moves to, if it does, at once; `others`, whether
+/// anything else changes with it, from its next run.
+pub fn settings_hold(moved: Option<u16>, others: bool) -> String {
+    match (moved, others) {
+        (None, _) => "They hold from its next run, on the version it runs.".into(),
+        (Some(p), false) => format!("It answers on port {p} now, on the version it runs."),
+        (Some(p), true) => format!("It answers on port {p} now; the rest hold from its next run, on the version it runs."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{describe_item, describe_item_sending};

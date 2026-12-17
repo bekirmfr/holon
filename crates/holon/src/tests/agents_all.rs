@@ -61,7 +61,7 @@ fn agents_may_run_all_of_its_actions_or_all_but_some_said_alike_on_every_place()
     // for as one line, not a line an action.
     let ops = [Op::Agent("b".into(), false), Op::AgentsAll(true)];
     let asked = crate::settingscmd::change(&ada, "many", &ops, false, None).unwrap();
-    let Outcome::NeedsApproval { lines, needs } = &asked else { panic!("{asked:?}") };
+    let Outcome::NeedsApproval { lines, needs, .. } = &asked else { panic!("{asked:?}") };
     assert_eq!(needs.len(), 4, "each action is still an item a person approves: {needs:?}");
     assert!(lines.contains(&"agents may run: none of its actions → all 5 of its actions except b".to_string()), "the change, as one line: {lines:?}");
     let review = said("many", "here", &asked).join("\n");

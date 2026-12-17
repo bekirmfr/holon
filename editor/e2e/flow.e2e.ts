@@ -122,7 +122,7 @@ test("a flow's settings: a permission revoked pauses it and granted back runs it
   await budget.getByRole("textbox").fill(String(now));
   await budget.getByRole("button", { name: "Raise…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /^(Change|Approve and change)$/ }).click();
-  await expect(limits.getByRole("status")).toContainText("Changed: it holds from its next run");
+  await expect(limits.getByRole("status")).toContainText("Changed. They hold from its next run, on the version it runs.");
   await expect(budget.getByRole("cell").nth(1)).toHaveText(`${now.toLocaleString()} ms`);
   await budget.getByRole("textbox").fill(String(now - 500));
   await budget.getByRole("button", { name: "Lower" }).click();
