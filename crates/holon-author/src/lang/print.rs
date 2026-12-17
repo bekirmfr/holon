@@ -7384,13 +7384,78 @@ route.get("/", () => "ok")
         );
     }
 
+    /// The keys a flow line took before the deployment block (port, keep, limits, browsers) are
+    /// refused in one sentence for them all, the cause and then the settings to write, built from
+    /// the person's own values: moved into the block (one the line already has, never a second),
+    /// a limit in the unit `holon fmt` writes, the line's other settings kept. Each line it gives,
+    /// pasted back as the flow's settings, is taken, and reads as the same settings the old line
+    /// said. If this fails, the refusal suggests a line the reader refuses, or one that says other
+    /// settings than the person wrote.
+    #[test]
+    fn a_flow_lines_old_keys_are_refused_with_the_line_to_write_which_is_taken() {
+        let text = |settings: &str, routes: bool| {
+            let body = if routes { "route.get(\"/\", () => \"ok\")" } else { "export const go = action(() => 1)" };
+            format!("import {{ action, flow, route }} from \"holon\"\n\nflow(\"f\", {settings})\n\n{body}\n")
+        };
+        // What a line's settings say, as the server keeps them: port, keep's runs and days, each
+        // limit, the web pages, and the taint.
+        type Said = (Option<u64>, Option<u64>, Option<u64>, Vec<(String, u64)>, Vec<String>, Vec<String>);
+        let said = |doc: &FlowDocument| -> Said {
+            let s = doc.server.as_ref().unwrap();
+            let d = s.deployment.clone().unwrap_or_default();
+            let keep = d.keep.clone().unwrap_or_default();
+            (
+                d.port.as_ref().and_then(|p| p.default),
+                keep.runs.as_ref().and_then(|k| k.default),
+                keep.days.as_ref().and_then(|k| k.default),
+                d.limits.iter().map(|(l, v)| (l.clone(), v.default.unwrap())).collect(),
+                d.allowed_origins.as_ref().map(|o| o.default.clone()).unwrap_or_default(),
+                s.taint.clone(),
+            )
+        };
+        let rows: [(&str, bool, &str, Said); 8] = [
+            // As the owner was shown them.
+            ("{ port: 18963, limits: { max_requests: 7 } }", true, "port and limits now go inside deployment: write { deployment: { port: 18963, limits: { max_requests: 7 } } }",
+                (Some(18963), None, None, vec![("max_requests".into(), 7)], vec![], vec![])),
+            ("{ port: 18963 }", true, "port now goes inside deployment: write { deployment: { port: 18963 } }", (Some(18963), None, None, vec![], vec![], vec![])),
+            ("{ limits: { run_budget_ms: 5000 } }", false, "limits now go inside deployment: write { deployment: { limits: { run_budget_seconds: 5 } } }",
+                (None, None, None, vec![("run_budget_ms".into(), 5000)], vec![], vec![])),
+            ("{ browsers: [\"https://shop.example\"] }", false, "browsers is now allowed_origins, inside deployment: write { deployment: { allowed_origins: [\"https://shop.example\"] } }",
+                (None, None, None, vec![], vec!["https://shop.example".into()], vec![])),
+            // Not shown: keep, and a line that has a block already, which takes them, never a second.
+            ("{ keep: { runs: 5 } }", false, "keep now goes inside deployment: write { deployment: { keep: { runs: 5 } } }", (None, Some(5), None, vec![], vec![], vec![])),
+            ("{ deployment: { keep: { runs: 500 } }, port: 1 }", true, "port goes inside the deployment block this line already has: write { deployment: { port: 1, keep: { runs: 500 } } }",
+                (Some(1), Some(500), None, vec![], vec![], vec![])),
+            // Every old key of the line in one sentence, its other settings kept.
+            (
+                "{ taint: [\"pin\"], port: 8080, keep: { days: 30 }, limits: { request_timeout_ms: 45000, max_requests: 9 }, browsers: \"https://a.example, https://b.example\" }",
+                true,
+                "port, keep and limits now go inside deployment, and browsers is now allowed_origins there: write { deployment: { port: 8080, keep: { days: 30 }, limits: { max_requests: 9, request_timeout_seconds: 45 }, allowed_origins: [\"https://a.example\", \"https://b.example\"] }, taint: [\"pin\"] }",
+                (Some(8080), None, Some(30), vec![("max_requests".into(), 9), ("request_timeout_ms".into(), 45000)], vec!["https://a.example".into(), "https://b.example".into()], vec!["pin".into()]),
+            ),
+            ("{ deployment: { port: 8080 }, limits: { max_requests: 3 }, browsers: \"*\" }", true,
+                "limits go inside the deployment block this line already has, and browsers is now allowed_origins there: write { deployment: { port: 8080, limits: { max_requests: 3 }, allowed_origins: [\"*\"] } }",
+                (Some(8080), None, None, vec![("max_requests".into(), 3)], vec!["*".into()], vec![])),
+        ];
+        for (old, routes, refused, settings) in rows {
+            let e = compile(&text(old, routes)).map(|_| ()).expect_err(old).to_string();
+            assert!(e.contains(refused), "{old}:\n  {e}\n  wants {refused}");
+            let line = refused.split_once("write ").unwrap().1;
+            let taken = compile(&text(line, routes)).unwrap_or_else(|e| panic!("{old}: the line it gives is refused: {line}: {e}"));
+            assert_eq!(said(&taken.doc), settings, "{old}: the line it gives says other settings: {line}");
+        }
+        // A key both in the block and beside it can't be moved: one is kept, the person's choice.
+        let e = compile(&text("{ deployment: { port: 2 }, port: 1 }", true)).map(|_| ()).expect_err("twice").to_string();
+        assert!(e.contains("port is written twice, inside deployment and beside it: keep one"), "{e}");
+    }
+
     /// What the deployment block refuses, each said where it is written.
     #[test]
     fn the_deployment_block_says_what_it_refuses() {
         let route = |settings: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ {settings} }})\n\nroute.get(\"/\", () => \"ok\")\n");
         for (settings, said) in [
-            (r#"port: 8080, deployment: { keep: { runs: 5 } }"#, "port is said in deployment, once"),
-            (r#"deployment: { port: 8080 }, browsers: "*""#, "browsers is said in deployment, once: deployment: { allowed_origins: ["),
+            (r#"port: 8080, deployment: { keep: { runs: 5 } }"#, "port goes inside the deployment block this line already has"),
+            (r#"deployment: { port: 8080 }, browsers: "*""#, "browsers is now allowed_origins, inside the deployment block this line already has"),
             (r#"deployment: { port: 8080, browsers: "*" }"#, "allowed_origins"),
             (r#"deployment: { port: { default: 8080, min: 80 } }"#, "port takes no floor"),
             (r#"deployment: { port: 70000 }"#, "a port is from 1 to 65535"),

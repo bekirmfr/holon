@@ -1078,16 +1078,9 @@ impl<'s, 't> Reader<'s, 't> {
         let mut never_kept: Vec<(String, Span)> = Vec::new();
         let fields = self.fields(o)?;
         // The deployment's values are said in its block (docs/L4s/one-deploy-plan.md §3.2): the keys
-        // written beside it before are refused, the fix named where each is.
-        if let Some((key, _, span)) = fields.iter().find(|(k, _, _)| matches!(k.as_str(), "port" | "keep" | "limits" | "browsers")) {
-            let fix = match key.as_str() {
-                "port" => "deployment: { port: 8080 }",
-                "keep" => "deployment: { keep: { runs: 500, days: 30 } }",
-                "limits" => "deployment: { limits: { run_budget_seconds: 60 } }, each limit's name ending in its unit",
-                _ => "deployment: { allowed_origins: [\"https://app.example\"] }",
-            };
-            let once = if fields.iter().any(|(k, _, _)| k == "deployment") { ", once" } else { "" };
-            return fail(*span, format!("{key} is said in deployment{once}: {fix}"));
+        // written beside it before are refused, at the first, with the settings to write instead.
+        if let Some((_, _, span)) = fields.iter().find(|(k, _, _)| OLD_FLOW_KEYS.contains(&k.as_str())) {
+            return fail(*span, self.old_keys_moved(&fields)?);
         }
         for (key, value, span) in fields {
             match key.as_str() {
@@ -1151,13 +1144,106 @@ impl<'s, 't> Reader<'s, 't> {
 
     /// `deployment: { port, keep, limits, allowed_origins }` (deployment.rs): each value a default,
     /// or `{ default, min, reason }`, a limit under a name that ends in its unit.
+    /// Why a flow line's old keys (`OLD_FLOW_KEYS`) are refused, in one sentence for them all: the
+    /// cause, then its settings as they are written now, the person's own values moved into the
+    /// deployment block (one it already has, if it has one) as `holon fmt` writes it, and every
+    /// other setting of the line kept, so the line given is taken as it is and reads as the same
+    /// settings.
+    fn old_keys_moved(&self, fields: &[(String, &js::Expression, Span)]) -> R<String> {
+        use crate::deployment::{self as dep, Origins};
+        let old: Vec<&str> = fields.iter().map(|(k, _, _)| k.as_str()).filter(|k| OLD_FLOW_KEYS.contains(k)).collect();
+        let block = fields.iter().find(|(k, _, _)| k == "deployment");
+        let mut d = match block {
+            Some((_, value, _)) => self.deployment(value)?,
+            None => dep::Deployment::default(),
+        };
+        // The old keys, read as the block reads its own; a limit then in the largest unit its values
+        // are whole in, as `holon fmt` writes a block of defaults.
+        let moved: Vec<(String, &js::Expression, Span)> = fields.iter().filter(|(k, _, _)| OLD_FLOW_KEYS.contains(&k.as_str()) && k != "browsers").cloned().collect();
+        let mut m = self.deployment_fields(moved)?;
+        for (limit, s) in m.limits.iter_mut() {
+            if s.unit.is_none()
+                && let Some(n) = s.default.or(s.min)
+                && let Some(unit) = dep::fitting_unit(limit, n)
+                && [s.default, s.min].into_iter().flatten().all(|v| dep::from_server(limit, Some(unit), v).is_some())
+            {
+                s.unit = Some(unit.to_string());
+            }
+        }
+        let twice = |key: &str| fail(fields.iter().find(|(k, _, _)| k == key).map(|f| f.2).unwrap_or_default(), format!("{key} is written twice, inside deployment and beside it: keep one"));
+        if let Some(p) = m.port {
+            if d.port.is_some() {
+                return twice("port");
+            }
+            d.port = Some(p);
+        }
+        if let Some(k) = m.keep {
+            if d.keep.is_some() {
+                return twice("keep");
+            }
+            d.keep = Some(k);
+        }
+        for (limit, s) in m.limits {
+            if d.limits.contains_key(&limit) {
+                return twice("limits");
+            }
+            d.limits.insert(limit, s);
+        }
+        if let Some((_, value, span)) = fields.iter().find(|(k, _, _)| k == "browsers") {
+            if d.allowed_origins.is_some() {
+                return twice("browsers");
+            }
+            let origins = match self.unwrap(value) {
+                js::Expression::StringLiteral(l) => l.value.split(|c: char| c == ',' || c.is_whitespace()).filter(|o| !o.is_empty()).map(str::to_string).collect(),
+                js::Expression::ArrayExpression(a) => a
+                    .elements
+                    .iter()
+                    .map(|item| match item.as_expression().map(|e| self.unwrap(e)) {
+                        Some(js::Expression::StringLiteral(o)) => Ok(o.value.to_string()),
+                        _ => fail(self.span(item.span()), "an origin is written in quotes: \"https://app.example\""),
+                    })
+                    .collect::<R<Vec<String>>>()?,
+                _ => return fail(*span, "browsers are origins in quotes: browsers: [\"https://app.example\"]"),
+            };
+            d.allowed_origins = Some(Origins { default: origins, reason: None });
+        }
+        // The line's other settings as written, in the order `holon fmt` writes them.
+        let mut kept = vec![format!("deployment: {}", d.text())];
+        let rank = |k: &str| ["tags", "taint", "never_keep"].iter().position(|x| *x == k).unwrap_or(3);
+        let mut rest: Vec<&(String, &js::Expression, Span)> = fields.iter().filter(|(k, _, _)| k != "deployment" && !OLD_FLOW_KEYS.contains(&k.as_str())).collect();
+        rest.sort_by_key(|(k, _, _)| rank(k));
+        kept.extend(rest.iter().map(|(k, v, _)| format!("{k}: {}", self.text(v.span()))));
+        let settings = format!("{{ {} }}", kept.join(", "));
+        let named: Vec<&str> = old.iter().copied().filter(|k| *k != "browsers").collect();
+        let browsers = old.contains(&"browsers");
+        let names = match named.as_slice() {
+            [] => String::new(),
+            [one] => one.to_string(),
+            [init @ .., last] => format!("{} and {last}", init.join(", ")),
+        };
+        let go = if named == ["port"] || named == ["keep"] { "goes" } else { "go" };
+        Ok(match (named.is_empty(), browsers, block.is_some()) {
+            (true, _, false) => format!("browsers is now allowed_origins, inside deployment: write {settings}"),
+            (true, _, true) => format!("browsers is now allowed_origins, inside the deployment block this line already has: write {settings}"),
+            (false, false, false) => format!("{names} now {go} inside deployment: write {settings}"),
+            (false, false, true) => format!("{names} {go} inside the deployment block this line already has: write {settings}"),
+            (false, true, false) => format!("{names} now {go} inside deployment, and browsers is now allowed_origins there: write {settings}"),
+            (false, true, true) => format!("{names} {go} inside the deployment block this line already has, and browsers is now allowed_origins there: write {settings}"),
+        })
+    }
+
     fn deployment(&self, value: &js::Expression) -> R<crate::deployment::Deployment> {
-        use crate::deployment::{self as dep, Deployment, Keep, Origins};
         let js::Expression::ObjectExpression(o) = self.unwrap(value) else {
             return fail(self.span(value.span()), "deployment is an object: deployment: { port: 8080 }");
         };
+        self.deployment_fields(self.fields(o)?)
+    }
+
+    /// A deployment block from its fields (`deployment`), or the old keys of a flow line read as one.
+    fn deployment_fields(&self, fields: Vec<(String, &js::Expression, Span)>) -> R<crate::deployment::Deployment> {
+        use crate::deployment::{self as dep, Deployment, Keep, Origins};
         let mut d = Deployment::default();
-        for (key, value, span) in self.fields(o)? {
+        for (key, value, span) in fields {
             match key.as_str() {
                 "port" => {
                     let s = self.setting(value, "port", false, None)?;
@@ -6584,6 +6670,10 @@ impl Takes {
 }
 
 /// There is no `start`: an action called is started, and one awaited is called.
+/// The keys a flow line took beside its settings before the deployment block said them: refused,
+/// with the line to write (`old_keys_moved`).
+const OLD_FLOW_KEYS: [&str; 4] = ["port", "keep", "limits", "browsers"];
+
 const START_IS_A_CALL: &str =
     "\"holon\" has no start: an action called without await is started, const started = payment(req.json), and one awaited is called, await charge(x)";
 
