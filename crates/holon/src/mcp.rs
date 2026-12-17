@@ -390,6 +390,7 @@ pub(crate) fn tool_list() -> Value {
                     "slug": slug,
                     "limits": { "type": "object", "additionalProperties": { "type": ["integer", "null"], "minimum": 0 }, "description": "limits to set, by name (run_budget_ms, keep_runs, max_requests…): a number, or null for the host's default" },
                     "agents": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "its actions, by name: true lets agents run it, false no longer" },
+                    "agents_all": { "type": "boolean", "description": "true lets agents run all its actions (those of the version it runs now; one a later version adds stays off), false none; made before `agents`, so {\"agents_all\": true, \"agents\": {\"refund\": false}} is all but refund" },
                     "agent_logs": { "type": "boolean", "description": "whether agents may read its log lines" },
                     "optional": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "items it asks for, named as the grant lists them (SecretRead(\"k\")): true it can run without it, false it requires it" },
                     "browsers": { "type": "array", "items": { "type": "string" }, "description": "the web pages it answers, all of them: origins, or \"*\" for any site; [] for none" },

@@ -574,7 +574,7 @@ same way, for up to 45 seconds a call, or up to 600 when the request asks for pr
 
 ```
 holon settings <slug> [--json]
-holon settings <slug> [--limit NAME=N|default]… [--agent ACTION]… [--no-agent ACTION]… [--agent-logs on|off]
+holon settings <slug> [--limit NAME=N|default]… [--agents all|none|all-except A,B] [--agent ACTION]… [--no-agent ACTION]… [--agent-logs on|off]
                       [--optional ITEM]… [--required ITEM]… [--browsers SITES] [--port N] [--approve] [--why TEXT]
 ```
 
@@ -588,7 +588,13 @@ it exit 1 and change nothing, unless `--approve` approves it, as you. Someone wh
 its deploys (an agent, through `holon mcp`'s `settings`) proposes the change instead, for a person
 to approve in the editor's Approvals. A limit set here is no longer held to what `holon grant
 --lower` lowered it to. `--port` moves it to another port at once: it stops answering on the old
-one. A port another deployment holds is refused, and so is a port for a flow with no routes. What its code needs (plain HTTP to a host its import writes `http://`,
+one. A port another deployment holds is refused, and so is a port for a flow with no routes.
+`--agents all` lets agents run every action the version it runs has now, as if each were named
+with `--agent`: an action a later version adds stays off until you let it. `--agents none` takes
+them all back, and `--agents all-except refund,void` lets all but those (an action it doesn't have
+is refused there, so a misspelt one can't be let by mistake). It is made before `--agent` and
+`--no-agent`, which then change single actions. A change of more than one action is said as one
+line: `agents may run: none of its actions → all 12 of its actions except refund, void`. What its code needs (plain HTTP to a host its import writes `http://`,
 private addresses) follows from its code, and isn't set here.
 
 A flow whose text writes a `deployment` block says, beside each limit it names, what it says of it:
@@ -602,6 +608,7 @@ approval, and each value the deployment holds other than its flow's default.
 
 ```
 holon settings shop --limit run_budget_ms=3000 --agent reset --approve
+holon settings shop --agents all-except refund,void
 holon settings shop --browsers "https://shop.example https://admin.example"
 holon settings shop --port 8081
 ```

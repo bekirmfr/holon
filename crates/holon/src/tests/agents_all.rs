@@ -96,6 +96,28 @@ fn agents_may_run_all_of_its_actions_or_all_but_some_said_alike_on_every_place()
     assert!(told.contains("agents may run: none of its actions → all 6 of its actions"), "tick all, said: {told}");
     assert_eq!(agents(state), names(&["a", "b", "c", "d", "e", "f"]), "tick all");
 
+    // `holon settings many --agents …`, read as the rule's ops: all but some, all, none; an
+    // exception it doesn't have refused when made; a word that isn't one of the three refused.
+    let line = |args: &[&str]| crate::settingscmd::ops_of_line(args);
+    assert_eq!(line(&["many", "--agents", "all-except", "a,c"]).unwrap(), vec![Op::AgentsAll(true), Op::Agent("a".into(), false), Op::Agent("c".into(), false)]);
+    assert_eq!(line(&["many", "--agents", "all-except a, c"]).unwrap(), line(&["many", "--agents", "all-except", "a,c"]).unwrap(), "in one pair of quotes, the same");
+    assert_eq!(line(&["many", "--agents", "all"]).unwrap(), vec![Op::AgentsAll(true)]);
+    assert_eq!(line(&["many", "--agents", "none"]).unwrap(), vec![Op::AgentsAll(false)]);
+    assert_eq!(line(&["many", "--agents", "some"]).unwrap_err(), "--agents is all, none or all-except ACTION,ACTION, not \"some\"");
+    assert_eq!(line(&["many", "--agents", "all-except"]).unwrap_err(), "--agents all-except names the actions left out: --agents all-except refund,void");
+    let ops = line(&["many", "--agents", "all-except", "a,c"]).unwrap();
+    assert!(matches!(crate::settingscmd::change(&ada, "many", &ops, true, None).unwrap(), Outcome::Changed { .. }));
+    assert_eq!(agents(state), names(&["b", "d", "e", "f"]), "holon settings --agents all-except a,c");
+    // An action named like the word: `--agent all` is the action `all`, refused here since it has none.
+    assert_eq!(line(&["many", "--agent", "all"]).unwrap(), vec![Op::Agent("all".into(), true)]);
+
+    // The agents' tool: `agents_all`, made before `agents`; proposed for a person, as every
+    // change an agent asks.
+    let said = crate::settingscmd::tool(&ada, &json!({ "slug": "many", "agents_all": true, "agents": { "f": false } })).unwrap();
+    assert!(said.contains("agents may run: all 6 of its actions except a, c → all 6 of its actions except f"), "the agents' tool: {said}");
+    assert_eq!(crate::settingscmd::tool(&ada, &json!({ "slug": "many", "agents_all": "yes" })).unwrap_err(), "agents_all: true or false");
+    assert!(matches!(crate::settingscmd::change(&ada, "many", &[Op::AgentsAll(true)], true, None).unwrap(), Outcome::Changed { .. }));
+
     // One action, said by its name, as before.
     assert!(matches!(crate::settingscmd::change(&ada, "many", &[Op::Agent("f".into(), false)], true, None).unwrap(), Outcome::Changed { ref lines, .. } if lines == &["agents may no longer run f".to_string()]));
 }

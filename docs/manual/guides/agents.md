@@ -162,7 +162,9 @@ knows before it tries what it must ask you for.
 
 An agent runs a flow's [action](actions.md) only once you let it: in the deployment's settings (the editor's **Settings**),
 **agents may run** lists the flow's actions, and each one you tick, or `holon settings <slug> --agent name`, asks for
-`AgentRuns("name")`, which you approve as a change of its settings; every later deploy keeps it. Until then, `run`
+`AgentRuns("name")`, which you approve as a change of its settings; every later deploy keeps it. **tick all** (or
+`--agents all`, or `--agents all-except refund,void`) ticks every action it has now; one a later version adds
+stays unticked. Until then, `run`
 answers that agents may not run it, naming that command, and
 revoking it on the deployed page refuses them again. The agent's runs are logged as anyone's,
 "by *ada-agent*".

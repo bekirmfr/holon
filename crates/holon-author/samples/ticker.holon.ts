@@ -9,8 +9,8 @@
 //   curl http://127.0.0.1:8156/count
 // answers how many so far. To set it back, run reset from the editor's Try a request or the
 // deployed page (or POST {"to": 0} to /trigger/ticker/reset on the holon server). To let an agent
-// run it (holon mcp's run tool), tick reset under "agents may run" in the editor's Settings,
-// deploy and approve.
+// run it (holon mcp's run tool), tick reset (or tick all) under "agents may run" in the editor's
+// Settings and apply it, or run holon settings ticker --agents all --approve.
 import { action, every, flow, js, respond, route } from "holon"
 import state from "state"
 import ticks from "channel:ticks"

@@ -376,6 +376,10 @@ const USAGE: &str = "usage: holon settings <slug> [options]
   --limit NAME=default     back to the host's default
   --agent ACTION           let agents run its action ACTION (repeatable)
   --no-agent ACTION        no longer (repeatable)
+  --agents all             let agents run all its actions: those of the version it runs now (an
+                           action a later version adds stays off until let)
+  --agents none            no longer any of them
+  --agents all-except A,B  all its actions but A and B (an action it doesn't have is refused)
   --agent-logs on|off      whether agents may read its log lines
   --optional ITEM          it can run without ITEM, named as holon grant prints it (repeatable)
   --required ITEM          it requires ITEM again (repeatable)
@@ -391,9 +395,20 @@ examples:
   holon settings shop
   holon settings shop --limit run_budget_ms=3000 --approve
   holon settings shop --agent reset --agent-logs on --why \"so the on-call agent can reset it\"
+  holon settings shop --agents all-except refund,void
   holon settings shop --browsers \"https://shop.example https://admin.example\"
   holon settings shop --port 8081
 ";
+
+const VALUED: &[&str] = &["--limit", "--agent", "--agents", "--no-agent", "--agent-logs", "--optional", "--required", "--browsers", "--port", "--why"];
+const FLAGS: &[&str] = &["--approve", "--json"];
+
+/// The changes `holon settings` with `args` asks for, as it reads them.
+#[cfg(test)]
+pub(crate) fn ops_of_line(args: &[&str]) -> Result<Vec<Op>, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    ops_of(&cmdline::Args::parse(&args, VALUED, FLAGS)?)
+}
 
 /// The options' changes, in order, or why one can't be read.
 fn ops_of(args: &cmdline::Args) -> Result<Vec<Op>, String> {
@@ -405,6 +420,25 @@ fn ops_of(args: &cmdline::Args) -> Result<Vec<Op>, String> {
             n => Some(n.parse::<u64>().map_err(|_| format!("--limit {name}: {n:?} isn't a whole number"))?),
         };
         ops.push(Op::Limit(name.trim().to_string(), n));
+    }
+    // All, none, or all but some, before the single actions (Settings::with makes it first).
+    for v in args.all("--agents") {
+        match v.trim() {
+            "all" => ops.push(Op::AgentsAll(true)),
+            "none" => ops.push(Op::AgentsAll(false)),
+            v if v.starts_with("all-except") => {
+                // `--agents all-except refund,void`: the list is the word after it, or in the same quotes.
+                let rest = v["all-except".len()..].trim();
+                let list = if rest.is_empty() { args.word(1).unwrap_or_default() } else { rest };
+                let left: Vec<&str> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+                if left.is_empty() {
+                    return Err("--agents all-except names the actions left out: --agents all-except refund,void".into());
+                }
+                ops.push(Op::AgentsAll(true));
+                ops.extend(left.into_iter().map(|n| Op::Agent(n.to_string(), false)));
+            }
+            other => return Err(format!("--agents is all, none or all-except ACTION,ACTION, not {other:?}")),
+        }
     }
     ops.extend(args.all("--agent").into_iter().map(|a| Op::Agent(a.to_string(), true)));
     ops.extend(args.all("--no-agent").into_iter().map(|a| Op::Agent(a.to_string(), false)));
@@ -430,7 +464,7 @@ fn ops_of(args: &cmdline::Args) -> Result<Vec<Op>, String> {
 pub(crate) fn run(args: &[String]) -> i32 {
     const WHO: &str = "holon settings";
     let usage = format!("{USAGE}\n{SIGN_IN}");
-    let args = match cmdline::parse(WHO, &usage, args, &["--limit", "--agent", "--no-agent", "--agent-logs", "--optional", "--required", "--browsers", "--port", "--why"], &["--approve", "--json"]) {
+    let args = match cmdline::parse(WHO, &usage, args, VALUED, FLAGS) {
         Ok(a) => a,
         Err(code) => return code,
     };
@@ -506,6 +540,9 @@ pub(crate) fn tool(api: &dyn Api, args: &Value) -> Result<String, String> {
             Value::Null => None,
             n => Some(n.as_u64().ok_or_else(|| format!("limits.{name}: a whole number, or null for the host's default"))?),
         }));
+    }
+    if let Some(on) = args.get("agents_all") {
+        ops.push(Op::AgentsAll(on.as_bool().ok_or("agents_all: true or false")?));
     }
     for (action, on) in args.get("agents").and_then(Value::as_object).into_iter().flatten() {
         ops.push(Op::Agent(action.clone(), on.as_bool().ok_or_else(|| format!("agents.{action}: true or false"))?));
