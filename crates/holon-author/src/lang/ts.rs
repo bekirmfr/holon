@@ -1077,13 +1077,10 @@ impl<'s, 't> Reader<'s, 't> {
         let mut tainted: Vec<(String, Span)> = Vec::new();
         let mut never_kept: Vec<(String, Span)> = Vec::new();
         let fields = self.fields(o)?;
-        // The deployment's values are said in its block (docs/L4s/one-deploy-plan.md §3.2): the keys
-        // written beside it before are refused, at the first, with the settings to write instead.
-        if let Some((_, _, span)) = fields.iter().find(|(k, _, _)| OLD_FLOW_KEYS.contains(&k.as_str())) {
-            return fail(*span, self.old_keys_moved(&fields)?);
-        }
-        for (key, value, span) in fields {
+        for (key, value, span) in fields.iter().cloned() {
             match key.as_str() {
+                // Refused after the rest is checked (below): the line it gives keeps the rest.
+                k if OLD_FLOW_KEYS.contains(&k) => {}
                 "deployment" => {
                     let d = self.deployment(value)?;
                     self.header(HeaderKind::Deployment(Box::new(d)), span);
@@ -1139,11 +1136,15 @@ impl<'s, 't> Reader<'s, 't> {
         if let Some((key, at)) = tainted.iter().find(|(k, _)| never_kept.iter().any(|(n, _)| n == k)) {
             return fail(*at, format!("\"{key}\" is never kept, so it needn't be tainted too"));
         }
+        // The deployment's values are said in its block (docs/L4s/one-deploy-plan.md §3.2): the keys
+        // written beside it before are refused, at the first, with the settings to write instead,
+        // once every other setting of the line is taken, so the line it gives is taken as it is.
+        if let Some((_, _, span)) = fields.iter().find(|(k, _, _)| OLD_FLOW_KEYS.contains(&k.as_str())) {
+            return fail(*span, self.old_keys_moved(&fields)?);
+        }
         Ok(())
     }
 
-    /// `deployment: { port, keep, limits, allowed_origins }` (deployment.rs): each value a default,
-    /// or `{ default, min, reason }`, a limit under a name that ends in its unit.
     /// Why a flow line's old keys (`OLD_FLOW_KEYS`) are refused, in one sentence for them all: the
     /// cause, then its settings as they are written now, the person's own values moved into the
     /// deployment block (one it already has, if it has one) as `holon fmt` writes it, and every
@@ -1170,7 +1171,10 @@ impl<'s, 't> Reader<'s, 't> {
                 s.unit = Some(unit.to_string());
             }
         }
-        let twice = |key: &str| fail(fields.iter().find(|(k, _, _)| k == key).map(|f| f.2).unwrap_or_default(), format!("{key} is written twice, inside deployment and beside it: keep one"));
+        // A value both inside the block and beside it can't be moved without losing one: the
+        // person keeps the one they mean, as with any key written twice.
+        let at = |key: &str| fields.iter().find(|(k, _, _)| k == key).map(|f| f.2).unwrap_or_default();
+        let twice = |key: &str| fail(at(key), format!("key \"{key}\" is written twice, inside deployment and beside it: keep the one you mean"));
         if let Some(p) = m.port {
             if d.port.is_some() {
                 return twice("port");
@@ -1184,14 +1188,26 @@ impl<'s, 't> Reader<'s, 't> {
             d.keep = Some(k);
         }
         for (limit, s) in m.limits {
-            if d.limits.contains_key(&limit) {
-                return twice("limits");
+            if let Some(inside) = d.limits.get(&limit) {
+                // Named as the person wrote each, at the one beside it.
+                let inside = dep::written_name(&limit, inside.unit.as_deref());
+                let beside = fields
+                    .iter()
+                    .find(|(k, _, _)| k == "limits")
+                    .and_then(|(_, v, _)| match self.unwrap(v) {
+                        js::Expression::ObjectExpression(o) => self.fields(o).ok(),
+                        _ => None,
+                    })
+                    .and_then(|l| l.into_iter().find(|(name, _, _)| dep::read_name(name).is_some_and(|(l, _)| l == limit)))
+                    .map(|(name, _, span)| (name, span));
+                let (name, span) = beside.unwrap_or_else(|| (limit.clone(), at("limits")));
+                return fail(span, format!("{inside} inside deployment and {name} beside it are one limit: keep the one you mean"));
             }
             d.limits.insert(limit, s);
         }
         if let Some((_, value, span)) = fields.iter().find(|(k, _, _)| k == "browsers") {
             if d.allowed_origins.is_some() {
-                return twice("browsers");
+                return fail(*span, "browsers is allowed_origins now, and the deployment block has allowed_origins already: keep the one you mean");
             }
             let origins = match self.unwrap(value) {
                 js::Expression::StringLiteral(l) => l.value.split(|c: char| c == ',' || c.is_whitespace()).filter(|o| !o.is_empty()).map(str::to_string).collect(),
@@ -1232,6 +1248,8 @@ impl<'s, 't> Reader<'s, 't> {
         })
     }
 
+    /// `deployment: { port, keep, limits, allowed_origins }` (deployment.rs): each value a default,
+    /// or `{ default, min, reason }`, a limit under a name that ends in its unit.
     fn deployment(&self, value: &js::Expression) -> R<crate::deployment::Deployment> {
         let js::Expression::ObjectExpression(o) = self.unwrap(value) else {
             return fail(self.span(value.span()), "deployment is an object: deployment: { port: 8080 }");
@@ -6669,11 +6687,11 @@ impl Takes {
     }
 }
 
-/// There is no `start`: an action called is started, and one awaited is called.
 /// The keys a flow line took beside its settings before the deployment block said them: refused,
 /// with the line to write (`old_keys_moved`).
 const OLD_FLOW_KEYS: [&str; 4] = ["port", "keep", "limits", "browsers"];
 
+/// There is no `start`: an action called is started, and one awaited is called.
 const START_IS_A_CALL: &str =
     "\"holon\" has no start: an action called without await is started, const started = payment(req.json), and one awaited is called, await charge(x)";
 

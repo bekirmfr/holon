@@ -7457,9 +7457,28 @@ route.get("/", () => "ok")
             let taken = compile(&text(line, routes)).unwrap_or_else(|e| panic!("{old}: the line it gives is refused: {line}: {e}"));
             assert_eq!(said(&taken.doc), settings, "{old}: the line it gives says other settings: {line}");
         }
-        // A key both in the block and beside it can't be moved: one is kept, the person's choice.
-        let e = compile(&text("{ deployment: { port: 2 }, port: 1 }", true)).map(|_| ()).expect_err("twice").to_string();
-        assert!(e.contains("port is written twice, inside deployment and beside it: keep one"), "{e}");
+        // A key both in the block and beside it can't be moved: one is kept, the person's choice,
+        // said as any key written twice is; a limit by the names the person wrote, at the one beside.
+        for (old, routes, refused) in [
+            ("{ deployment: { port: 2 }, port: 1 }", true, "key \"port\" is written twice, inside deployment and beside it: keep the one you mean"),
+            ("{ deployment: { keep: { runs: 5 } }, keep: { days: 1 } }", false, "key \"keep\" is written twice, inside deployment and beside it: keep the one you mean"),
+            ("{ deployment: { allowed_origins: [\"*\"] }, browsers: \"*\" }", false, "browsers is allowed_origins now, and the deployment block has allowed_origins already: keep the one you mean"),
+            ("{ deployment: { limits: { run_budget_minutes: 1 } }, limits: { max_requests: 2, run_budget_ms: 5000 } }", false, "3:91: run_budget_minutes inside deployment and run_budget_ms beside it are one limit: keep the one you mean"),
+        ] {
+            let e = compile(&text(old, routes)).map(|_| ()).expect_err(old).to_string();
+            assert!(e.contains(refused), "{old}:\n  {e}\n  wants {refused}");
+        }
+        // The line's other settings are checked first: the line it gives is never one the reader
+        // refuses for a setting it kept as written.
+        for (old, refused) in [
+            ("{ port: 1, tag: [\"x\"] }", "a flow's settings are deployment, taint, never_keep and tags, not \"tag\""),
+            ("{ port: 1, tags: [\"Not A Tag\"] }", "isn't a tag"),
+            ("{ port: 1, taint: \"pin\" }", "taint lists keys in quotes"),
+            ("{ port: 1, taint: [\"pin\"], never_keep: [\"pin\"] }", "is never kept, so it needn't be tainted too"),
+        ] {
+            let e = compile(&text(old, true)).map(|_| ()).expect_err(old).to_string();
+            assert!(e.contains(refused) && !e.contains("write {"), "{old}:\n  {e}\n  wants {refused}");
+        }
     }
 
     /// What the deployment block refuses, each said where it is written.
