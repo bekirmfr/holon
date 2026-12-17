@@ -1174,33 +1174,45 @@ impl<'s, 't> Reader<'s, 't> {
         // A value both inside the block and beside it can't be moved without losing one: the
         // person keeps the one they mean, as with any key written twice.
         let at = |key: &str| fields.iter().find(|(k, _, _)| k == key).map(|f| f.2).unwrap_or_default();
-        let twice = |key: &str| fail(at(key), format!("key \"{key}\" is written twice, inside deployment and beside it: keep the one you mean"));
+        // The settings an object beside the block holds (keep's, limits'), each with its place.
+        let beside = |key: &str| {
+            fields
+                .iter()
+                .find(|(k, _, _)| k == key)
+                .and_then(|(_, v, _)| match self.unwrap(v) {
+                    js::Expression::ObjectExpression(o) => self.fields(o).ok(),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        };
         if let Some(p) = m.port {
             if d.port.is_some() {
-                return twice("port");
+                return fail(at("port"), "key \"port\" is written twice, inside deployment and beside it: keep the one you mean");
             }
             d.port = Some(p);
         }
+        // keep's runs and days are two settings, as two limits are: each is moved on its own, and
+        // only one written on both sides is refused, at the one beside.
         if let Some(k) = m.keep {
-            if d.keep.is_some() {
-                return twice("keep");
+            let inside = d.keep.get_or_insert_with(Default::default);
+            for (name, moved, slot) in [("runs", k.runs, &mut inside.runs), ("days", k.days, &mut inside.days)] {
+                let Some(moved) = moved else { continue };
+                if slot.is_some() {
+                    let span = beside("keep").into_iter().find(|(n, _, _)| n == name).map(|f| f.2).unwrap_or_else(|| at("keep"));
+                    return fail(span, format!("keep's {name} inside deployment and beside it are one setting: keep the one you mean"));
+                }
+                *slot = Some(moved);
             }
-            d.keep = Some(k);
         }
         for (limit, s) in m.limits {
             if let Some(inside) = d.limits.get(&limit) {
                 // Named as the person wrote each, at the one beside it.
                 let inside = dep::written_name(&limit, inside.unit.as_deref());
-                let beside = fields
-                    .iter()
-                    .find(|(k, _, _)| k == "limits")
-                    .and_then(|(_, v, _)| match self.unwrap(v) {
-                        js::Expression::ObjectExpression(o) => self.fields(o).ok(),
-                        _ => None,
-                    })
-                    .and_then(|l| l.into_iter().find(|(name, _, _)| dep::read_name(name).is_some_and(|(l, _)| l == limit)))
-                    .map(|(name, _, span)| (name, span));
-                let (name, span) = beside.unwrap_or_else(|| (limit.clone(), at("limits")));
+                let (name, span) = beside("limits")
+                    .into_iter()
+                    .find(|(name, _, _)| dep::read_name(name).is_some_and(|(l, _)| l == limit))
+                    .map(|(name, _, span)| (name, span))
+                    .unwrap_or_else(|| (limit.clone(), at("limits")));
                 return fail(span, format!("{inside} inside deployment and {name} beside it are one limit: keep the one you mean"));
             }
             d.limits.insert(limit, s);

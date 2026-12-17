@@ -7426,7 +7426,7 @@ route.get("/", () => "ok")
                 s.taint.clone(),
             )
         };
-        let rows: [(&str, bool, &str, Said); 8] = [
+        let rows: [(&str, bool, &str, Said); 10] = [
             // As the owner was shown them.
             ("{ port: 18963, limits: { max_requests: 7 } }", true, "port and limits now go inside deployment: write { deployment: { port: 18963, limits: { max_requests: 7 } } }",
                 (Some(18963), None, None, vec![("max_requests".into(), 7)], vec![], vec![])),
@@ -7439,6 +7439,13 @@ route.get("/", () => "ok")
             ("{ keep: { runs: 5 } }", false, "keep now goes inside deployment: write { deployment: { keep: { runs: 5 } } }", (None, Some(5), None, vec![], vec![], vec![])),
             ("{ deployment: { keep: { runs: 500 } }, port: 1 }", true, "port goes inside the deployment block this line already has: write { deployment: { port: 1, keep: { runs: 500 } } }",
                 (Some(1), Some(500), None, vec![], vec![], vec![])),
+            // keep's runs and days, a limit and another, are each moved on their own: one beside
+            // the block joins the other inside it.
+            ("{ deployment: { keep: { runs: 5 } }, keep: { days: 1 } }", false, "keep goes inside the deployment block this line already has: write { deployment: { keep: { runs: 5, days: 1 } } }",
+                (None, Some(5), Some(1), vec![], vec![], vec![])),
+            ("{ deployment: { limits: { max_requests: 2 } }, limits: { run_budget_ms: 5000 } }", false,
+                "limits go inside the deployment block this line already has: write { deployment: { limits: { max_requests: 2, run_budget_seconds: 5 } } }",
+                (None, None, None, vec![("max_requests".into(), 2), ("run_budget_ms".into(), 5000)], vec![], vec![])),
             // Every old key of the line in one sentence, its other settings kept.
             (
                 "{ taint: [\"pin\"], port: 8080, keep: { days: 30 }, limits: { request_timeout_ms: 45000, max_requests: 9 }, browsers: \"https://a.example, https://b.example\" }",
@@ -7461,7 +7468,7 @@ route.get("/", () => "ok")
         // said as any key written twice is; a limit by the names the person wrote, at the one beside.
         for (old, routes, refused) in [
             ("{ deployment: { port: 2 }, port: 1 }", true, "key \"port\" is written twice, inside deployment and beside it: keep the one you mean"),
-            ("{ deployment: { keep: { runs: 5 } }, keep: { days: 1 } }", false, "key \"keep\" is written twice, inside deployment and beside it: keep the one you mean"),
+            ("{ deployment: { keep: { runs: 5 } }, keep: { days: 2, runs: 9 } }", false, "3:65: keep's runs inside deployment and beside it are one setting: keep the one you mean"),
             ("{ deployment: { allowed_origins: [\"*\"] }, browsers: \"*\" }", false, "browsers is allowed_origins now, and the deployment block has allowed_origins already: keep the one you mean"),
             ("{ deployment: { limits: { run_budget_minutes: 1 } }, limits: { max_requests: 2, run_budget_ms: 5000 } }", false, "3:91: run_budget_minutes inside deployment and run_budget_ms beside it are one limit: keep the one you mean"),
         ] {
