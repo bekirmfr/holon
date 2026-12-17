@@ -82,6 +82,12 @@ pub(crate) fn differences(server: Option<&holon_core::Server>, grant: &Grant, br
             out.push(difference(Said::Limit, limit.clone(), dep::show(&limit, unit, default), dep::show(&limit, unit, n), s.reason.clone()));
         }
     }
+    // Its port is the deployment's: a version's default other than it is said, never taken.
+    if let (Some(flow), Some(now)) = (d.port(), server.and_then(|s| s.port))
+        && flow != u64::from(now)
+    {
+        out.push(difference(Said::Port, "port".into(), flow.to_string(), now.to_string(), d.port.as_ref().and_then(|p| p.reason.clone())));
+    }
     if let Some(o) = &d.allowed_origins {
         let sorted = |l: &[String]| {
             let mut l = l.to_vec();
@@ -106,6 +112,7 @@ pub(crate) fn said_in(answer: &serde_json::Value) -> Vec<String> {
 enum Said {
     Limit,
     Pages,
+    Port,
 }
 
 fn difference(of: Said, name: String, flow: String, deployment: String, reason: Option<String>) -> Difference {
@@ -118,6 +125,7 @@ fn worded(of: &Said, name: &str, flow: &str, deployment: &str, why: &Option<Stri
     match of {
         Said::Limit => format!("{name}: the flow says {flow}{}; this deployment gives {deployment}", reason(why)),
         Said::Pages => format!("web pages: the flow says {flow}{}; this deployment answers {deployment}", reason(why)),
+        Said::Port => format!("port: the flow says {flow}{}; this deployment answers on {deployment}", reason(why)),
     }
 }
 

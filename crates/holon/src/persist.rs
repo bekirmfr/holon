@@ -135,6 +135,7 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
                     deployed_by: dep.deployed_by.clone(),
                     uses: dep.uses.clone(),
                     browsers: dep.browsers.clone(),
+                    port: dep.port,
                     asked: Some(dep.asked.clone()),
                     agents_propose_off: dep.agents_propose_off,
                     agents_deploy_at_once: dep.agents_deploy_at_once,
@@ -472,9 +473,6 @@ pub(crate) struct Held {
     pub(crate) why: String,
     /// Its record as the deployments file had it.
     pub(crate) record: serde_json::Value,
-    /// The port its unit serves, where its unit can still be read from the store (not when the
-    /// unit is what can't be loaded): no other deployment takes it meanwhile (deploy.rs).
-    pub(crate) port: Option<u16>,
     /// Its removal is under way (`deploy::remove_held`): its record is left out of what a save
     /// writes, while it stays in the table, held, until the file is written without it and what
     /// was its own is cleared. So its name is never another's meanwhile: a deploy under it is
@@ -486,13 +484,6 @@ pub(crate) struct Held {
 /// deep as they may be takes (`wire::with_room`): the start's own thread has less.
 fn read_record(raw: &serde_json::Value) -> serde_json::Result<DeploymentRecord> {
     crate::wire::with_room(|| serde_json::from_value(raw.clone()))
-}
-
-/// The port the unit `raw` names serves, read as far as it can be.
-fn port_of(store: &SharedStore, raw: &serde_json::Value) -> Option<u16> {
-    let unit = raw.get("unit").and_then(|u| u.as_str()).and_then(parse_hash)?;
-    let resolver = closure(store, unit).ok()?;
-    read_server(resolver.resolve(&unit)?, &resolver).ok()?.port
 }
 
 /// A refusal for being held: a conflict (409) whose body says so beside its words (`"held": true`),
@@ -750,8 +741,7 @@ pub(crate) fn load_deployments_after(
                 let why = problem.said(&slug);
                 said.push(format!("holon: flow {slug:?}: {why}"));
                 said.extend(problem.detail.iter().map(|detail| format!("holon: flow {slug:?}: {detail}")));
-                let port = port_of(store, &raw);
-                loaded.insert(slug.clone(), held(&slug, raw, why, port, policy));
+                loaded.insert(slug.clone(), held(&slug, raw, why, policy));
             }
         }
     }
@@ -890,8 +880,11 @@ pub(crate) const WRONG_KEYS: &str = "The server did not start: it was started wi
 /// `slug` held for `why`, its record `raw` kept as it is: paused, with no handler, no state cell,
 /// and a log and events that open no file. What its record says that this server can read is
 /// shown (who deployed it and when, its versions, its counts); the rest is empty.
-fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, policy: &Policy) -> Deployment {
+fn held(slug: &str, raw: serde_json::Value, why: String, policy: &Policy) -> Deployment {
     let record: Option<DeploymentRecord> = read_record(&raw).ok();
+    // Its record's port, read alone, so it holds even when the rest of its record can't be: no
+    // other deployment takes it meanwhile.
+    let port = raw.get("port").and_then(serde_json::Value::as_u64).and_then(|p| u16::try_from(p).ok());
     let unit = record.as_ref().and_then(|r| parse_hash(&r.unit)).unwrap_or([0; 32]);
     let caps = holon_core::Capabilities::default();
     let grant = record
@@ -925,6 +918,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         history: Vec::new(),
         state: None,
         server: None,
+        port,
         life,
         grant,
         permit,
@@ -944,7 +938,7 @@ fn held(slug: &str, raw: serde_json::Value, why: String, port: Option<u16>, poli
         deployed_at,
         agents_propose_off: record.as_ref().is_some_and(|r| r.agents_propose_off),
         agents_deploy_at_once: record.as_ref().is_some_and(|r| r.agents_deploy_at_once),
-        held: Some(Held { why, record: raw, port, removing: false }),
+        held: Some(Held { why, record: raw, removing: false }),
         states_saved: None,
         start_record: None,
     }
@@ -991,7 +985,8 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                     }
                     Err(e) => return Err(Problem::new(format!("its code is not a flow this server can start ({e:?})")).fixed_by(format!("repair {}", in_store()))),
                 };
-                (Some(server), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None, resolver.kinds_of_steps())
+                // On its record's port: a unit holds none.
+                (Some(serve_on(server, record.port)), holon_core::deployed_capabilities(root_unit, &resolver), holon_core::file_triggers(root_unit, &resolver), None, resolver.kinds_of_steps())
             }
         };
         let arrivals = Arc::new(arrivals::Watch::open(path, slug, &caps, file_triggers));
@@ -1128,7 +1123,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
         events.hold();
         let named = state.is_some() && judge_lines(slug, &mut events, log.next_seq(), head_read.as_ref(), &lines);
         // Its record kept to hold it with, should what was said not be written (`made_ready`).
-        let start_record = events.holds_lines().then(|| (raw.clone(), port_of(store, raw)));
+        let start_record = events.holds_lines().then(|| raw.clone());
         if !events.holds_lines() {
             // Nothing held: what is pushed from here is written as it is.
             let _ = events.write_held();
@@ -1159,6 +1154,7 @@ fn load_one(path: &Place, file: &HostPath, store: &SharedStore, policy: &Policy,
                 history: Vec::new(),
                 state,
                 server,
+                port: record.port,
                 life: {
                     let started = deployed_at.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
                     let mut life = Lifecycle { status: record.status.unwrap_or(Status::Running), sessions };
@@ -1217,7 +1213,7 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
     for (slug, dep) in deployments.iter_mut() {
         let record = dep.start_record.take();
         let Err(e) = dep.events.write_held() else { continue };
-        let Some((raw, port)) = record else { continue };
+        let Some(raw) = record else { continue };
         // The owner's words, settled 2026-12-11. The cause is the disk at this point in practice:
         // the line's seal needs the flow's key, which the start has. One that wasn't would be told
         // "event N's line couldn't be written", the key's cause on stderr alone.
@@ -1227,7 +1223,7 @@ pub(crate) fn made_ready(deployments: &mut BTreeMap<String, Deployment>, at: &Pl
             .fixed_by(format!("free some room on the disk that holds {folder}, or make that folder writable again,"))
             .said(slug);
         eprintln!("holon: flow {slug:?}: {why}");
-        *dep = held(slug, raw, why, port, policy);
+        *dep = held(slug, raw, why, policy);
     }
     // Which lines' state isn't on disk was judged as each loaded (`judge_lines`), and written above.
     note_cut_off_runs(at, deployments, stopped_cleanly);

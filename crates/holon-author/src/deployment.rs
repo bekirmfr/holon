@@ -146,6 +146,19 @@ impl Deployment {
     }
 
     /// The default port, if it gives one.
+    /// `block` with `port` as its port's default (its reason kept), or no port where `port` is
+    /// none; none when nothing is left. The one rule for the port a flow's settings hold beside
+    /// its block (a canvas's port field), wherever the block is written: in the unit
+    /// (`flow::flow_unit_of`) and in the text (`Settings::block`).
+    pub fn with_port(block: Option<&Deployment>, port: Option<u64>) -> Option<Deployment> {
+        let mut d = block.cloned().unwrap_or_default();
+        match port {
+            Some(p) => d.port.get_or_insert_with(Setting::default).default = Some(p),
+            None => d.port = None,
+        }
+        (d != Deployment::default()).then_some(d)
+    }
+
     pub fn port(&self) -> Option<u64> {
         self.port.as_ref().and_then(|p| p.default)
     }

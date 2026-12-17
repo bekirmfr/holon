@@ -795,13 +795,7 @@ impl<'a> Lowerer<'a> {
         }
         // What the text says of its deployments is kept in its unit, so the server can say where a
         // deployment differs from it (floors.rs `differences`), a plain default as much as a
-        // floor: a version that changes a default is another unit. A block of its port alone is
-        // kept as the port, as a canvas keeps it, until the port moves to the deployment: then the
-        // port's default goes into the unit like the rest, and this exception goes.
-        let port = s.port.parse::<u64>().ok();
-        if s.deployment.is_some() && s.deployment == crate::deployment::Deployment::of_defaults(port, &serde_json::Map::new(), None) {
-            s.deployment = None;
-        }
+        // floor, its port's as much as a limit's: a version that changes a default is another unit.
         let mut requirements = Requirements { optional: Some(optional).filter(|o| !o.is_empty()), ..Default::default() };
         if !limits.is_empty() {
             requirements.extra.insert("limits".into(), limits.into());
@@ -5855,7 +5849,7 @@ route.get("/n", () => state.n ?? 0)
         let server = crate::flow::derive_server(&d.nodes, &d.edges, &mut store, "", d.unit_settings());
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.routes.len(), read.clocks[0].seconds), (None, 0, 3600));
+        assert_eq!((default_port(&read), read.routes.len(), read.clocks[0].seconds), (None, 0, 3600));
 
         // A clock answers nobody: the reader says so at its return.
         assert_eq!(error("import { every, flow } from \"holon\"\n\nflow(\"f\")\n\nevery(\"2s\", () => {\n  return 1\n})\n"), (6, 10, "a clock's run answers nobody: return alone ends it".into()));
@@ -5913,7 +5907,7 @@ route.get("/n", () => state.ticks ?? 0)
         assert_eq!(server.actions.iter().map(|a| a.label.as_str()).collect::<Vec<_>>(), ["action reset", "action note"]);
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.routes.len(), read.actions.len()), (Some(8080), 1, 2));
+        assert_eq!((default_port(&read), read.routes.len(), read.actions.len()), (Some(8080), 1, 2));
         // A flow of actions alone listens on no port.
         let d = compiled("import { action, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\")\n\nexport const reset = action(() => {\n  state.n = 0\n})\n").doc;
         let server = crate::flow::derive_server(&d.nodes, &d.edges, &mut store, "", d.unit_settings());
@@ -5973,7 +5967,7 @@ route.get("/last", () => state.last)
         assert_eq!(server.mails.iter().map(|m| (m.mail.as_str(), m.label.as_str())).collect::<Vec<_>>(), [("remit", "on mail remit")]);
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.mails.len(), read.mails[0].log), (Some(8080), 1, holon_core::LogLevel::Lazy));
+        assert_eq!((default_port(&read), read.mails.len(), read.mails[0].log), (Some(8080), 1, holon_core::LogLevel::Lazy));
         assert!(holon_core::capabilities(unit, &store).contains(holon_core::Capability::MailArrival("remit".into())));
 
         // A mail is an imported one; one handler a mail; a message's run answers nobody.
@@ -6020,7 +6014,7 @@ route.get("/last", () => state.last)
         assert_eq!(server.feeds.iter().map(|f| (f.feed.as_str(), f.label.as_str())).collect::<Vec<_>>(), [("prices", "on feed prices")]);
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.feeds.len(), read.feeds[0].log), (Some(8080), 1, holon_core::LogLevel::Lazy));
+        assert_eq!((default_port(&read), read.feeds.len(), read.feeds[0].log), (Some(8080), 1, holon_core::LogLevel::Lazy));
         assert!(holon_core::capabilities(unit, &store).contains(holon_core::Capability::FeedEvent("prices".into())));
 
         // A feed is an imported one, listened to and nothing else; one handler a feed; an event's
@@ -6108,7 +6102,7 @@ route.get("/last", () => state.last)
         assert_eq!(server.queues.iter().map(|q| (q.queue.as_str(), q.label.as_str())).collect::<Vec<_>>(), [("payouts", "on queue payouts")]);
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.queues.len(), read.queues[0].log), (Some(8080), 1, holon_core::LogLevel::Lazy));
+        assert_eq!((default_port(&read), read.queues.len(), read.queues[0].log), (Some(8080), 1, holon_core::LogLevel::Lazy));
         let caps = holon_core::capabilities(unit, &store);
         assert!(caps.contains(holon_core::Capability::QueueMessage("payouts".into())));
         assert!(caps.contains(holon_core::Capability::QueueSend("retries".into())));
@@ -6189,7 +6183,7 @@ route.websocket("/room/:name", {
         );
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.websockets.len()), (Some(8080), 1));
+        assert_eq!((default_port(&read), read.websockets.len()), (Some(8080), 1));
         let levels: Vec<holon_core::LogLevel> = read.websockets[0].blocks().map(|b| b.log).collect();
         assert_eq!(levels, [holon_core::LogLevel::Strict, holon_core::LogLevel::Lazy, holon_core::LogLevel::Strict]);
         let caps = holon_core::capabilities(unit, &store);
@@ -6270,7 +6264,7 @@ route.get("/n", () => state.last)
         assert_eq!((server.endpoints.len(), labels), (1, vec!["on file drop", "on file drop deleted matching \"*.csv\""]));
         let unit = server.server_hash.as_deref().and_then(holon_core::parse_hash).and_then(|h| store.resolve(&h)).expect("a server");
         let read = holon_core::read_server(unit, &store).unwrap();
-        assert_eq!((read.port, read.files.len()), (Some(8080), 2));
+        assert_eq!((default_port(&read), read.files.len()), (Some(8080), 2));
         assert!(holon_core::capabilities(unit, &store).contains(holon_core::Capability::FileArrival("drop".into())));
         // A flow of file handlers alone listens on no port.
         let d = compiled("import { flow, on } from \"holon\"\nimport state from \"state\"\nimport drop from \"folder:drop\"\n\nflow(\"f\")\n\non.file.created(drop, (f) => {\n  state.n = f.size\n})\n").doc;
@@ -6719,6 +6713,11 @@ route.get("/x", () => {
     /// unit as a frozen param, which a flow without them hasn't, and onto no node; core reads it
     /// back. Each mistake is said where it is (a key in both lists where it is tainted), and
     /// settings a canvas holds are held to the same rules.
+    /// The port a server unit's block gives as its default (a unit holds no port of its own).
+    fn default_port(read: &holon_core::Server) -> Option<u16> {
+        read.deployment.as_deref().and_then(crate::deployment::Deployment::from_param).and_then(|d| d.port()).and_then(|p| u16::try_from(p).ok())
+    }
+
     #[test]
     fn unit_settings_lower_into_the_settings_and_the_server_unit() {
         let text = |field: &str| format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }}{field} }})\n\nroute.get(\"/x\", () => 1)\n");

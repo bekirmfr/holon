@@ -397,12 +397,15 @@ fn a_review_shows_all_a_version_changes_and_what_it_shows_deploys() {
             "  ~ answers pages from: https://a.example → https://a.example https://b.example",
             "  ~ keeps out of its records: card → none of its own",
             "  ~ never keeps: cvc → none",
-            "  ~ port: 18447 → 18448",
             "  ~ GET /hi logs its runs: strict → lazy",
         ] {
             assert!(lines.iter().any(|l| l == want), "{who}: {want:?} in {lines:#?}");
         }
         assert!(lines.iter().any(|l| l.contains("joins t2")) && lines.iter().any(|l| l.contains("leaves t1")), "{who}: {lines:#?}");
+        // Its port is the deployment's: the version's other default is said, and doesn't move it.
+        assert!(!lines.iter().any(|l| l.contains("~ port")), "{who}: {lines:#?}");
+        let said = crate::floors::said_in(&preview(token, &next, &both));
+        assert!(said.iter().any(|l| l == "port: the flow says 18448; this deployment answers on 18447"), "{who}: {said:#?}");
     }
     // An agent's version that keeps a key again asks a person for it, as one that records a
     // tainted key again does: an item it needs approved, said in words, beside its settings' line.

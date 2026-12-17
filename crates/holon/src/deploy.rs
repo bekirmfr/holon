@@ -31,6 +31,17 @@ pub(crate) fn derives_state(mut caps: impl Iterator<Item = Capability>) -> bool 
 /// `Ingress` for a unit that takes requests some other way, plus `Clock` for a flow on an
 /// interval (`clock` is false for a server, whose clocks are its own). Deploy and reload both
 /// derive it here.
+/// Why a version with routes (or a websocket) is refused when neither its deployment nor its flow
+/// gives a port: one its text compiled from always gives one (a flow line's `deployment: { port }`).
+pub(crate) const NO_PORT: &str = "its routes have no port: its flow line gives them one, deployment: { port: 8080 }";
+
+/// The port a version `server` answers on, deployed over a deployment holding `kept`: the
+/// deployment's, never its unit's (`Deployment::port`); a first deploy, or the first version with
+/// routes, takes its flow's default (its block's `port`).
+pub(crate) fn port_for(kept: Option<u16>, server: &Server) -> Option<u16> {
+    kept.or_else(|| crate::floors::block(Some(server)).and_then(|d| d.port()).and_then(|p| u16::try_from(p).ok()).filter(|&p| p >= 1))
+}
+
 pub(crate) fn trigger_labels(s: &Server) -> Vec<String> {
     let mut triggers = Vec::new();
     triggers.extend(s.port.map(|port| format!("Http :{port}")));
@@ -108,8 +119,10 @@ struct Previous {
     handlers: BTreeMap<String, Hash>,
     /// And each one's log level, as its code says it.
     logs: BTreeMap<String, holon_core::LogLevel>,
-    /// The port its routes answer on.
+    /// Its port, the deployment's (`Deployment::port`), kept by every version.
     port: Option<u16>,
+    /// The port its routes answer on now: none while its version has none.
+    served: Option<u16>,
     /// What was asked for it beyond its graph (`Deployment::asked`): what a deploy that doesn't
     /// say it keeps.
     asked: Requirements,
@@ -130,7 +143,8 @@ fn previous_of(deployments: &Mutex<BTreeMap<String, Deployment>>, slug: &str) ->
             never_keep: d.server.as_ref().map(|s| s.never_keep.clone()).unwrap_or_default(),
             handlers: d.server.iter().flat_map(|s| s.handlers()).map(|(label, _, h)| (label, h)).collect(),
             logs: d.server.iter().flat_map(|s| s.handlers()).map(|(label, log, _)| (label, log)).collect(),
-            port: d.server.as_ref().and_then(|s| s.port),
+            port: d.port,
+            served: d.server.as_ref().and_then(|s| s.port),
             asked: d.asked.clone(),
             uses: d.uses.clone(),
         },
@@ -152,6 +166,7 @@ impl Previous {
                     && self.grant.as_ref() == Some(&d.grant)
                     && (self.agents_deploy_at_once, self.agents_propose_off) == (d.agents_deploy_at_once, d.agents_propose_off)
                     && (&self.asked, &self.browsers) == (&d.asked, &d.browsers)
+                    && self.port == d.port
             }
         }
     }
@@ -589,6 +604,15 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         return err(400, why);
     }
     let previous = previous_of(deployments, &body.slug);
+    // It answers on the deployment's port, kept from version to version; a first deploy, or the
+    // first version with routes, takes its flow's default.
+    let server = {
+        let port = port_for(previous.port, &server);
+        serve_on(server, port)
+    };
+    if server.port.is_none() && (!server.routes.is_empty() || !server.websockets.is_empty()) {
+        return err(400, NO_PORT);
+    }
     let (mut asked, browsers, uses) = previous.asked_by(&body);
     // A version whose flow's floor is above what the deployment's settings give asks for the raise
     // (floors.rs); a deploy that says its settings is held to them.
@@ -844,7 +868,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
         if let Some((other, _)) = deployments
             .iter()
             // One held serves nothing now, and keeps its port for when it is fixed.
-            .find(|(other, d)| **other != body.slug && server.port.is_some() && d.server.as_ref().map_or(d.held.as_ref().and_then(|h| h.port), |o| o.port) == server.port)
+            .find(|(other, d)| **other != body.slug && server.port.is_some() && d.port == server.port)
         {
             return err(409, format!("port {} is already served by deployment {other:?}", server.port.unwrap_or_default()));
         }
@@ -996,6 +1020,7 @@ fn deploy(state: &AppState, body: DeployRequestBody, by: Option<&str>, who: &Cal
                 clock_due: vec![SystemTime::now(); server.clocks.len()],
                 history: Vec::new(),
                 state,
+                port: server.port.or(previous.port),
                 server: Some(server),
                 trigger_count: 0,
                 error_count: 0,
@@ -1289,7 +1314,10 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
         return Err(err(404, "no unit stored at that hash — stage or publish it first"));
     };
     let previous = previous_of(deployments, &body.slug);
-    let server = read_server(root_unit, &resolver).ok();
+    let server = read_server(root_unit, &resolver).ok().map(|s| {
+        let port = port_for(previous.port, &s);
+        serve_on(s, port)
+    });
     let (mut asked, browsers, _) = previous.asked_by(body);
     let raised = if body.requirements.is_none() { crate::floors::raise(&mut asked, server.as_ref(), policy) } else { Vec::new() };
     let manifest = Manifest::new(holon_core::deployed_capabilities(root_unit, &resolver).iter(), asked.clone().of_unit(root_unit, &resolver));
@@ -1353,7 +1381,7 @@ fn preview_value(state: &AppState, body: &DeployRequestBody, who: &Caller, propo
             browsers: [&previous.browsers, &browsers],
             taint: [&previous.taint, &taint],
             never_keep: [&previous.never_keep, &never_keep],
-            port: [previous.port, port],
+            port: [previous.served, port],
             logs: [&previous.logs, &logs],
         }),
         None => serde_json::json!([]),

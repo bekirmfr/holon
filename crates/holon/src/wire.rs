@@ -429,6 +429,11 @@ pub(crate) struct DeploymentRecord {
     /// (`https://example.com`); none by default, as a browser then refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) browsers: Vec<String>,
+    /// The port it answers on: the deployment's, never its unit's (a unit holds only its flow's
+    /// default, in its `deployment` block). Set at its first deploy with routes from that default,
+    /// kept by every version after, changed by its settings. None for one that never had a route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) port: Option<u16>,
     /// The saved flows its version places as nodes (`FlowRecord::uses`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) uses: Option<Vec<HolonUse>>,

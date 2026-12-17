@@ -302,7 +302,9 @@ pub(crate) struct Settings<'a> {
     pub(crate) taint: [&'a [String]; 2],
     /// The keys it never keeps (`never_keep`).
     pub(crate) never_keep: [&'a [String]; 2],
-    /// The port its routes answer on.
+    /// The port its routes answer on: the deployment's, kept by every version, so it changes only
+    /// as a version takes routes on or leaves them off (a version's default never moves it:
+    /// floors.rs `differences` says that one).
     pub(crate) port: [Option<u16>; 2],
     /// Each handler's log level, by its label, as its code says it.
     pub(crate) logs: [&'a BTreeMap<String, holon_core::LogLevel>; 2],

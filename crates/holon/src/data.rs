@@ -777,7 +777,7 @@ mod tests {
         let e = params_endpoint(&mut r, "GET", "/todos/:id");
         let server_unit = Unit {
             body: UnitBody::Composite { children: vec![e], edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", "8080")],
+            params: vec![Param::frozen("declare", "server")],
             inputs: vec![],
             outputs: vec![],
         };
@@ -801,7 +801,7 @@ mod tests {
         let post = params_endpoint(&mut r, "POST", "/*all");
         let server_unit = Unit {
             body: UnitBody::Composite { children: vec![files, post], edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", "8080")],
+            params: vec![Param::frozen("declare", "server")],
             inputs: vec![],
             outputs: vec![],
         };

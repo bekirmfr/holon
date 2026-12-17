@@ -7332,7 +7332,7 @@ every(\"1s\", () => {{
             assert_eq!(again.doc.server, l.doc.server, "{text}");
             // The text and the canvas it makes are one unit, the block in it: a plain default as
             // much as a floor, so the server can say where a deployment differs from it.
-            let unit = |s: &crate::builder::Settings| crate::routes::server_unit(vec![], Some(8080), s.unit());
+            let unit = |s: &crate::builder::Settings| crate::routes::server_unit(vec![], s.unit());
             let (canvas, written) = (l.doc.server.clone().unwrap(), again.doc.server.clone().unwrap());
             assert_eq!(unit(&written), unit(&canvas), "{text}");
             assert!(unit(&canvas).params.iter().any(|p| matches!(p, holon_core::Param::Frozen { name, .. } if name == "deployment")), "the block in the unit: {text}");
@@ -7358,7 +7358,7 @@ every(\"1s\", () => {{
         assert_eq!(settings.browsers.as_deref(), Some("*"));
         let limits = &settings.requirements.as_ref().unwrap().extra["limits"];
         assert_eq!((limits["keep_run_days"].as_u64(), limits["run_budget_ms"].as_u64()), (Some(90), Some(60_000)), "a floor without a default starts there");
-        let unit = crate::routes::server_unit(vec![], Some(8080), settings.unit());
+        let unit = crate::routes::server_unit(vec![], settings.unit());
         assert!(unit.params.iter().any(|p| matches!(p, holon_core::Param::Frozen { name, value } if name == "deployment" && Deployment::from_param(value).as_ref() == settings.deployment.as_ref())));
         let text = round_trips("f", &l.doc, &l.names);
         assert!(text.contains("run_budget_seconds: 60"), "the unit as written: {text}");

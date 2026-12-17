@@ -928,17 +928,15 @@ fn caller_unit(handler: Hash, inputs: &[Port], outputs: &[Port], params: Vec<Par
     }
 }
 
-/// A server unit over the given endpoints, clock handlers, file handlers and actions, in that order, with `port` when it
-/// has a route, and the keys the flow taints (joined by single spaces, set only when there is one,
+/// A server unit over the given endpoints, clock handlers, file handlers and actions, in that order. It
+/// holds no port: its flow's default port is in its `deployment` block, and the port a deployment
+/// answers on is the deployment's (`holon_core::Server::port`). And the keys the flow taints (joined by single spaces, set only when there is one,
 /// so a flow without hashes as it always did; core reads them, `Server::taint`), those it never
 /// keeps (`Server::never_keep`) and its tags (`Server::tags`), the same way, all from its settings. Core's `read_server` re-checks
 /// everything on deploy.
-pub fn server_unit(handlers: Vec<Hash>, port: Option<u16>, settings: UnitSettings) -> Unit {
+pub fn server_unit(handlers: Vec<Hash>, settings: UnitSettings) -> Unit {
     let frozen = |name: &str, value: &str| Param::Frozen { name: name.into(), value: value.into() };
     let mut params = vec![frozen("declare", "server")];
-    if let Some(port) = port {
-        params.push(frozen("port", &port.to_string()));
-    }
     if !settings.taint.is_empty() {
         params.push(frozen("taint", &settings.taint.join(" ")));
     }
@@ -1183,11 +1181,11 @@ mod tests {
     }
 
     #[test]
-    fn a_server_is_a_wireless_composite_of_endpoints_with_its_port() {
-        let u = server_unit(vec![[1; 32], [2; 32]], Some(8080), UnitSettings::default());
+    fn a_server_is_a_wireless_composite_of_endpoints_holding_no_port() {
+        let u = server_unit(vec![[1; 32], [2; 32]], UnitSettings::default());
         assert_eq!(u.body, UnitBody::Composite { children: vec![[1; 32], [2; 32]], edges: vec![] });
         let frozen = |name: &str, value: &str| Param::Frozen { name: name.into(), value: value.into() };
-        assert_eq!(u.params, [frozen("declare", "server"), frozen("port", "8080")]);
+        assert_eq!(u.params, [frozen("declare", "server")], "its port is its deployment's; its default, its block's");
         assert!(u.inputs.is_empty() && u.outputs.is_empty());
     }
 }

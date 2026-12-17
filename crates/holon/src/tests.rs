@@ -75,6 +75,13 @@ use source::{in_test_modules, inert, test_files, test_modules};
 /// too (R127).
 mod places;
 use places::{names_no_place, temp_folder};
+
+/// A hand-made server unit's port: its flow's default, in its `deployment` block, as a flow
+/// line's `deployment: { port }` writes it (a unit holds no port of its own).
+fn port_default(port: &str) -> Param {
+    Param::frozen("deployment", format!("{{\"port\":{{\"default\":{port}}}}}"))
+}
+
 /// What `holon check` says the host refuses of a secret, the host refuses, and only that (R165).
 mod refused_secrets;
 /// What a statement reached or not does, case by case, against JavaScript: the debts of reached.
@@ -3612,7 +3619,7 @@ fn a_durable_run_waits_resumes_by_token_and_expires() {
             &state,
             &Unit {
                 body: UnitBody::Composite { children: vec![orders, paid_route], edges: vec![] },
-                params: vec![frozen("declare", "server"), frozen("port", "18090")],
+                params: vec![frozen("declare", "server"), port_default("18090")],
                 inputs: vec![],
                 outputs: vec![],
             },
@@ -4451,7 +4458,7 @@ fn a_waiting_runs_record_is_sealed_on_disk() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![orders, paid_route], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18094")],
+            params: vec![frozen("declare", "server"), port_default("18094")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -4521,7 +4528,7 @@ fn a_waiting_run_is_sealed_on_disk_with_secrets_in_memory_too() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![orders], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18095")],
+            params: vec![frozen("declare", "server"), port_default("18095")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -4576,7 +4583,7 @@ fn a_token_resumes_its_run_once_however_many_requests_carry_it() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![orders, paid_route], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18093")],
+            params: vec![frozen("declare", "server"), port_default("18093")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -4633,7 +4640,7 @@ fn waiting_is_held_to_the_granted_limits() {
             &state,
             &Unit {
                 body: UnitBody::Composite { children: vec![orders], edges: vec![] },
-                params: vec![frozen("declare", "server"), frozen("port", "18091")],
+                params: vec![frozen("declare", "server"), port_default("18091")],
                 inputs: vec![],
                 outputs: vec![],
             },
@@ -5373,7 +5380,7 @@ fn todo_server(state: &AppState, port: &str) -> Hash {
         state,
         &Unit {
             body: UnitBody::Composite { children: vec![list, create, one, delete], edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", port)],
+            params: vec![Param::frozen("declare", "server"), port_default(port)],
             inputs: vec![],
             outputs: vec![],
         },
@@ -5436,7 +5443,7 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![put, get, list, gone], edges: vec![] },
-            params: vec![frozen("declare", "server"), frozen("port", "18093")],
+            params: vec![frozen("declare", "server"), port_default("18093")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -6725,7 +6732,9 @@ fn a_server_deployment_answers_requests_and_keeps_state() {
     let other = todo_server(&state, "18080");
     assert_eq!(deploy_server(&state, "other", other).status_code, 409);
     let bad = todo_server(&state, "0");
-    assert_eq!(deploy_server(&state, "bad", bad).status_code, 400);
+    let refused = deploy_server(&state, "bad", bad);
+    assert_eq!(refused.status_code, 400);
+    assert!(String::from_utf8_lossy(&body_bytes(refused)).contains(crate::deploy::NO_PORT), "port 0 is none");
 
     // A restart reloads it as a server, with its items.
     let reloaded = load_settled(&Place::parse(&path), &state.store, &state.policy()).unwrap();
@@ -6772,7 +6781,7 @@ fn a_bulk_route_extends_the_stored_list_with_an_array() {
         &state,
         &Unit {
             body: UnitBody::Composite { children: vec![list, bulk], edges: vec![] },
-            params: vec![Param::frozen("declare", "server"), Param::frozen("port", "18084")],
+            params: vec![Param::frozen("declare", "server"), port_default("18084")],
             inputs: vec![],
             outputs: vec![],
         },
@@ -19397,7 +19406,7 @@ fn the_deepest_route_a_server_runs_fits_a_runtimes_thread() {
         let top = state.store.clone().get(&below).unwrap().unwrap();
         let method = Unit { params: vec![Param::frozen("name", "method")], ..holon_core::interface_of("field").unwrap() };
         let route_unit = endpoint(&state, "GET", "/deep", vec![method, top], vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)], 0);
-        let server = stage(&state, &Unit { body: UnitBody::Composite { children: vec![route_unit], edges: vec![] }, params: vec![Param::frozen("declare", "server"), Param::frozen("port", "18144")], inputs: vec![], outputs: vec![] });
+        let server = stage(&state, &Unit { body: UnitBody::Composite { children: vec![route_unit], edges: vec![] }, params: vec![Param::frozen("declare", "server"), port_default("18144")], inputs: vec![], outputs: vec![] });
         let deployed = deploy_json(&state, "deep", server, serde_json::json!({ "acknowledge": ["NetworkIngress"] }));
         let status = deployed.status_code;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body_bytes(deployed)));
@@ -21536,7 +21545,7 @@ fn a_flow_call_sends_and_hands_back_data_only() {
     };
     // A flow of actions only listens on no port.
     let server = |children: Vec<Hash>, port: Option<&str>| {
-        let params = std::iter::once(frozen("declare", "server")).chain(port.map(|p| frozen("port", p))).collect();
+        let params = std::iter::once(frozen("declare", "server")).chain(port.map(port_default)).collect();
         stage(&state, &Unit { body: UnitBody::Composite { children, edges: vec![] }, params, inputs: vec![], outputs: vec![] })
     };
 
