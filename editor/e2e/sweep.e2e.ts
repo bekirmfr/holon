@@ -93,6 +93,10 @@ for (const group of GROUPS) {
             const { path: copy, port: shifted } = movedSample(file);
             const moved = port && Number(port) + SAMPLE_SHIFT;
             expect(shifted, "its port is in its flow(…) line, as samples.rs says").toBe(moved || null);
+            // A deploy keeps a deployment's port: one an earlier test left under this slug would
+            // answer on its own port, not the text's. Gone first, so this one is a first deploy.
+            await control(adminToken, `/deployments/${name}/stop`, "POST");
+            await control(adminToken, `/deployments/${name}`, "DELETE");
             await run(HOLON, ["deploy", copy, "--server", SERVER, "--slug", name, "--approve"], { env: { ...process.env, HOLON_TOKEN: adminToken }, timeout: PER_SAMPLE });
             try {
               const listed = (await (await control(adminToken, "/deployments")).json()) as { deployments: { slug: string; port: number | null }[] };

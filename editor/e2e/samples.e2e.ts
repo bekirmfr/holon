@@ -149,9 +149,9 @@ test("a deployment whose port another program holds says, in view mode, it isn't
   const holder = createServer();
   await new Promise<void>((done) => holder.listen(8101 + SAMPLE_SHIFT + 1000, "127.0.0.1", done));
   await openSample(page, "Hello API");
-  const port = await deploy(page, SAMPLE_SHIFT + 1000);
+  const port = await deploy(page, { at: 8101 + SAMPLE_SHIFT + 1000 });
   expect(port).toBe(8101 + SAMPLE_SHIFT + 1000);
-  await expect(page.locator(".hl-canvas")).toContainText("port in use");
+  await expect(page.locator(".hl-canvas")).toContainText("not answering");
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
   const banner = page.locator(".hl-view__not-listening");
   await expect(banner).toContainText(`could not listen on port ${port}`);
@@ -160,7 +160,7 @@ test("a deployment whose port another program holds says, in view mode, it isn't
   // The port freed and deployed again: it answers there, and says nothing.
   await new Promise((done) => holder.close(done));
   expect(await deploy(page, 0)).toBe(port);
-  await expect(page.locator(".hl-canvas")).not.toContainText("port in use");
+  await expect(page.locator(".hl-canvas")).not.toContainText("not answering");
   expect((await request.get(`http://127.0.0.1:${port}/hello/Ada`)).status()).toBe(200);
   await viewNewestRun(page);
   await expect(banner).toHaveCount(0);
