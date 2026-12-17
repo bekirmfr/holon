@@ -1337,17 +1337,28 @@ fn a_stored_value_under_a_key_missing_tells_whoever_asked_nothing_of_the_key() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **Guards:** a record is read with room for values nested as deep as one may be
-/// (`persist::read_record`, on `wire::with_room`), whatever thread starts the server.
+/// **Guards:** a record is read, and saved again, with room for values nested as deep as one may
+/// be (`persist::read_record` and `persist_deployments`, on `wire::with_room`), whatever thread
+/// starts the server.
 ///
 /// **Why:** the records are read from the file as generic JSON, each then made a record on its
-/// own. Made on the start's own thread (1 MB on Windows), a waiting run holding a value 256
-/// records deep would end the server past its stack: a crash where a hold belongs.
+/// own, and one that can't be is held and written back as the file had it. Made, copied, written
+/// or dropped on the start's own thread (1 MB on Windows), a waiting run holding a value 256
+/// records deep would end the server past its stack: a crash where a hold belongs. The save
+/// walked it there, within 35 KB of that megabyte, until a change of the record's frames took it
+/// past in one run of two.
+///
+/// The start here runs on a quarter of the main thread, 256 KB: loading and saving with the room
+/// take 138 KB of it, and either one walking the value on it takes about a megabyte, so a walk left
+/// outside the room fails this test on every run, not on a few kilobytes' luck. What it loaded is
+/// handed back and dropped on the test's own thread: the server keeps its table, and drops a held
+/// deployment's record only when it is removed or deployed again.
 ///
 /// **Break:** make the record on the calling thread (`serde_json::from_value` in `read_record`
-/// without `with_room`): this test's start, on a thread the main thread's size, overflows.
+/// without `with_room`), or copy or write the records there (`persist_deployments` without
+/// `with_room`): this test's start overflows.
 #[test]
-fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_of_the_main_one() {
+fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_and_saved_on_a_quarter_of_the_main_threads_stack() {
     let dir = unique_temp_path("held-deep");
     let state = test_state_in(store_at(&dir), Place::parse(&format!("{dir}.deployments.json")));
     for name in ["other", "deep"] {
@@ -1362,17 +1373,19 @@ fn a_record_holding_a_value_as_deep_as_one_may_be_is_read_on_a_thread_the_size_o
     }
     change_record(&state, "deep", |r| r["parked"] = serde_json::json!([{ "inputs": [value.clone()] }]));
     let (path, store, policy) = (state.deployments_path.clone(), store_at(&dir), state.policy());
-    let held: Vec<(String, bool)> = std::thread::Builder::new()
-        .stack_size(1 << 20)
+    let shared = std::thread::Builder::new()
+        .stack_size(1 << 18)
         .spawn(move || {
             let loaded = load_settled(&path, &store, &policy).unwrap();
             let shared = Mutex::new(loaded);
             persist_deployments(&path, &shared, None).unwrap();
-            shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect::<Vec<_>>()
+            shared
         })
         .unwrap()
         .join()
         .expect("the start's thread ended");
+    let held: Vec<(String, bool)> = shared.lock().unwrap().iter().map(|(slug, dep)| (slug.clone(), dep.held.is_some())).collect();
+    drop(shared);
     assert_eq!(held, [("deep".to_string(), true), ("other".to_string(), false)]);
     let at = state.deployments_path.at().unwrap();
     let _ = std::fs::remove_file(at);

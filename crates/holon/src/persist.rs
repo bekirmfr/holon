@@ -92,97 +92,109 @@ pub(crate) fn persist_deployments(path: &Place, deployments: &Mutex<BTreeMap<Str
             }
         },
     };
-    let records: Vec<Kept> = table
-        .iter_mut()
-        // One being removed (`Held::removing`) is in the table still, and not in the file.
-        .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
-        .filter_map(|(slug, dep)| {
-            // One held: its record as the file had it, whatever of it this server reads.
-            if let Some(held) = &dep.held {
-                return Some(Kept::AsRead(held.record.clone()));
-            }
-            // One whose state can't go down now: as the file has it; one not in it, left out until
-            // a save can write it.
-            if let Some(why) = as_saved.get(slug) {
-                // A head being written is a moment's wait, not a disk that fails: not warned.
-                if !why.ends_with(claims::HEAD_BUSY) {
-                    // The owner's words, settled 2026-12-11. What a restart does then, held by
-                    // tests/lazy_saving.rs's a_restart_before_a_flows_state_can_be_saved_does_what_its_warning_says.
-                    let says = match on_disk.contains_key(slug) {
-                        true => format!("the state of {slug:?} couldn't be saved ({why}), so the deployments file keeps its entry as last saved until it can be. If the server restarts before then, what {slug:?} saved since then is lost."),
-                        // Not in the file (a deploy whose save didn't go through): nothing kept.
-                        false => format!("the state of {slug:?} couldn't be saved ({why}), so it isn't in the deployments file yet; it is added once its state can be saved. If the server restarts before then, {slug:?} is no longer deployed."),
-                    };
-                    let todo = format!("make room, or make the data folder writable again (holon host shows its disks); {}", crate::storage::HEALTH_UNTIL_THEN);
-                    entries.push(crate::failing::Whole { key: format!("entry:{slug}"), says, todo });
+    // A held deployment's record, and one written as last saved, is JSON as the file had it: it may
+    // hold a waiting run's value as deep as one may be, which copying, writing and dropping each
+    // walk a frame a level. So they are done with the room the load reads it with
+    // (`wire::with_room`), whatever thread saves: a server's start runs on its main thread.
+    let rows: &mut BTreeMap<String, Deployment> = &mut table;
+    let records: Vec<Kept> = crate::wire::with_room(|| {
+        rows
+            .iter_mut()
+            // One being removed (`Held::removing`) is in the table still, and not in the file.
+            .filter(|(_, dep)| !dep.held.as_ref().is_some_and(|held| held.removing))
+            .filter_map(|(slug, dep)| {
+                // One held: its record as the file had it, whatever of it this server reads.
+                if let Some(held) = &dep.held {
+                    return Some(Kept::AsRead(held.record.clone()));
                 }
-                return on_disk.get(slug).cloned().map(Kept::AsRead);
-            }
-            Some(Kept::Record(Box::new(DeploymentRecord {
-                slug: slug.clone(),
-                unit: to_hex(&dep.unit),
-                deployed_at_epoch_seconds: dep
-                    .deployed_at
-                    .duration_since(UNIX_EPOCH)
-                    .ok()
-                    .map(|d| d.as_secs()),
-                deployed_by: dep.deployed_by.clone(),
-                uses: dep.uses.clone(),
-                browsers: dep.browsers.clone(),
-                asked: Some(dep.asked.clone()),
-                agents_propose_off: dep.agents_propose_off,
-                agents_deploy_at_once: dep.agents_deploy_at_once,
-                trigger_count: dep.trigger_count,
-                error_count: dep.error_count,
-                tallies: dep.tallies.clone(),
-                status: Some(dep.life.status),
-                sessions: dep.life.sessions.clone(),
-                versions: Vec::new(),
-                versions_kept: dep.versions.clone(),
-                grant: Some(dep.grant.clone()),
-                // What a waiting run keeps that may hold a secret is sealed under its
-                // deployment's keys, whose root is kept apart from this file: a backup of it
-                // carries none. Sealed once, as it parked (`keep_waiting`), not again here: a save
-                // under the table's lock writes what each holds (release audit D4). With what
-                // each sent as it parked, which its channels hold. One that can't be sealed is
-                // left out, never written in the clear.
-                parked: {
-                    let keys = dep.secrets.lock().unwrap().keys.clone();
-                    let channels = Arc::clone(&dep.channels);
-                    dep.parked
-                        .values_mut()
-                        .filter_map(|p| {
-                            let sent = channels.waiting_sent(&p.run_id);
-                            // One whose sealed part didn't open as the server started: as it was.
-                            // On a server without keys (a test's), as it is.
-                            let Some(keys) = keys.as_deref().filter(|_| p.sealed.is_none()) else {
-                                return Some(ParkedRun { sent, ..p.clone() });
-                            };
-                            let part = match p.sealed_part.clone().filter(|part| part.sealed.is_some()) {
-                                Some(part) => part,
-                                None => match seal_waiting(slug, Some(keys), p) {
-                                    Ok(part) => {
-                                        p.sealed_part = Some(Arc::clone(&part));
-                                        part
-                                    }
-                                    Err(e) => {
-                                        eprintln!("warning: waiting run {} of {slug:?} not kept: it can't be sealed: {e}", p.run_id);
-                                        left_out.push(format!("waiting run {} of {slug:?} isn't kept: it can't be sealed: {e}", p.run_id));
-                                        return None;
-                                    }
-                                },
-                            };
-                            #[cfg(debug_assertions)]
-                            check_sealed(slug, p, &part);
-                            Some(ParkedRun { sent, ..p.sealed_for_disk(part.sealed.as_deref().unwrap_or_default()) })
-                        })
-                        .collect()
-                },
-            })))
-        })
-        .collect();
+                // One whose state can't go down now: as the file has it; one not in it, left out until
+                // a save can write it.
+                if let Some(why) = as_saved.get(slug) {
+                    // A head being written is a moment's wait, not a disk that fails: not warned.
+                    if !why.ends_with(claims::HEAD_BUSY) {
+                        // The owner's words, settled 2026-12-11. What a restart does then, held by
+                        // tests/lazy_saving.rs's a_restart_before_a_flows_state_can_be_saved_does_what_its_warning_says.
+                        let says = match on_disk.contains_key(slug) {
+                            true => format!("the state of {slug:?} couldn't be saved ({why}), so the deployments file keeps its entry as last saved until it can be. If the server restarts before then, what {slug:?} saved since then is lost."),
+                            // Not in the file (a deploy whose save didn't go through): nothing kept.
+                            false => format!("the state of {slug:?} couldn't be saved ({why}), so it isn't in the deployments file yet; it is added once its state can be saved. If the server restarts before then, {slug:?} is no longer deployed."),
+                        };
+                        let todo = format!("make room, or make the data folder writable again (holon host shows its disks); {}", crate::storage::HEALTH_UNTIL_THEN);
+                        entries.push(crate::failing::Whole { key: format!("entry:{slug}"), says, todo });
+                    }
+                    return on_disk.get(slug).cloned().map(Kept::AsRead);
+                }
+                Some(Kept::Record(Box::new(DeploymentRecord {
+                    slug: slug.clone(),
+                    unit: to_hex(&dep.unit),
+                    deployed_at_epoch_seconds: dep
+                        .deployed_at
+                        .duration_since(UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs()),
+                    deployed_by: dep.deployed_by.clone(),
+                    uses: dep.uses.clone(),
+                    browsers: dep.browsers.clone(),
+                    asked: Some(dep.asked.clone()),
+                    agents_propose_off: dep.agents_propose_off,
+                    agents_deploy_at_once: dep.agents_deploy_at_once,
+                    trigger_count: dep.trigger_count,
+                    error_count: dep.error_count,
+                    tallies: dep.tallies.clone(),
+                    status: Some(dep.life.status),
+                    sessions: dep.life.sessions.clone(),
+                    versions: Vec::new(),
+                    versions_kept: dep.versions.clone(),
+                    grant: Some(dep.grant.clone()),
+                    // What a waiting run keeps that may hold a secret is sealed under its
+                    // deployment's keys, whose root is kept apart from this file: a backup of it
+                    // carries none. Sealed once, as it parked (`keep_waiting`), not again here: a save
+                    // under the table's lock writes what each holds (release audit D4). With what
+                    // each sent as it parked, which its channels hold. One that can't be sealed is
+                    // left out, never written in the clear.
+                    parked: {
+                        let keys = dep.secrets.lock().unwrap().keys.clone();
+                        let channels = Arc::clone(&dep.channels);
+                        dep.parked
+                            .values_mut()
+                            .filter_map(|p| {
+                                let sent = channels.waiting_sent(&p.run_id);
+                                // One whose sealed part didn't open as the server started: as it was.
+                                // On a server without keys (a test's), as it is.
+                                let Some(keys) = keys.as_deref().filter(|_| p.sealed.is_none()) else {
+                                    return Some(ParkedRun { sent, ..p.clone() });
+                                };
+                                let part = match p.sealed_part.clone().filter(|part| part.sealed.is_some()) {
+                                    Some(part) => part,
+                                    None => match seal_waiting(slug, Some(keys), p) {
+                                        Ok(part) => {
+                                            p.sealed_part = Some(Arc::clone(&part));
+                                            part
+                                        }
+                                        Err(e) => {
+                                            eprintln!("warning: waiting run {} of {slug:?} not kept: it can't be sealed: {e}", p.run_id);
+                                            left_out.push(format!("waiting run {} of {slug:?} isn't kept: it can't be sealed: {e}", p.run_id));
+                                            return None;
+                                        }
+                                    },
+                                };
+                                #[cfg(debug_assertions)]
+                                check_sealed(slug, p, &part);
+                                Some(ParkedRun { sent, ..p.sealed_for_disk(part.sealed.as_deref().unwrap_or_default()) })
+                            })
+                            .collect()
+                    },
+                })))
+            })
+            .collect()
+    });
     drop(table);
-    let written = match serde_json::to_vec_pretty(&records) {
+    let made = crate::wire::with_room(move || {
+        let made = serde_json::to_vec_pretty(&records);
+        drop((records, on_disk));
+        made
+    });
+    let written = match made {
         // Sealed under the server's keys, owner-only: it holds the flows' documents, grants and
         // what their waiting runs need. A test makes it fail where the disk would
         // (`crate::faults`).
