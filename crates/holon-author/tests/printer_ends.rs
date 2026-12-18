@@ -323,7 +323,7 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "price-feed, page-30 (onto request-18)",
     // chess's /move, its move checked in a try whose catch answers 400: the Sphinx's call (and the
     // prompt it sends) moved onto a constant past it is beside the check's failure.
-    // Renumbered by stage 3's `not_null`, the step `??` reads its left side through (each step
+    // Renumbered by stage 3's `drop_null`, the step `??` reads its left side through (each step
     // after one placed moves up): the same 21 shapes, their old numbers struck from the lines above.
     "refund-review, store_write-42 (onto await-24)",
     "chess, collection_get-43 (onto request-0)",

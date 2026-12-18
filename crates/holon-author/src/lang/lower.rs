@@ -3030,7 +3030,7 @@ impl<'a> Lowerer<'a> {
                 self.taken_between(since, until, &c, span)?;
                 self.node_with("guard", &[], &[("cond", c), ("value", v)], span)
             }
-            // `a ?? b` reads `a` through `not_null`, so `b` stands in where `a` is absent or null,
+            // `a ?? b` reads `a` through `drop_null`, so `b` stands in where `a` is absent or null,
             // as in JavaScript, and what `b` does is reached there too (`taken_without`); a step
             // that gives no null (`WType::never_null`) is read as it is. The reader's own default
             // (`Fallback`) keeps a null as the value it is.
@@ -3038,7 +3038,7 @@ impl<'a> Lowerer<'a> {
                 let a = self.expr(lhs)?;
                 let a = match &a {
                     Val::Out { outputs, port, .. } if outputs.get(*port).is_some_and(|p| p.ty.never_null()) => a,
-                    _ => self.node_with("not_null", &[], &[("value", a)], span)?,
+                    _ => self.node_with("drop_null", &[], &[("value", a)], span)?,
                 };
                 self.fallback(a, rhs, span)
             }
@@ -3364,7 +3364,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Whether `v` is known to be a Boolean: its node gives one, or chooses among Booleans (`a ??
-    /// b`, `c ? a : b`, the left of `??` read through `not_null`), so a condition reads it as it is,
+    /// b`, `c ? a : b`, the left of `??` read through `drop_null`), so a condition reads it as it is,
     /// without `is_truthy`.
     fn boolean(&self, v: &Val) -> bool {
         if self.typed(v) == Some(&WType::Boolean) {
@@ -3374,7 +3374,7 @@ impl<'a> Lowerer<'a> {
         let Some(d) = self.b.data(id) else { return false };
         let chosen: &[&str] = match d.name.as_str() {
             "coalesce" => &["a", "b"],
-            "guard" | "not_null" => &["value"],
+            "guard" | "drop_null" => &["value"],
             "select" => &["if_true", "if_false"],
             _ => return false,
         };
@@ -7062,7 +7062,7 @@ route.get("/x", () => {
     #[test]
     fn a_switch_is_the_same_unit_as_its_guards_written_by_hand() {
         // Its arms are the first that arrived, a null included, as JavaScript's `switch` returns a
-        // case's null: by hand, `coalesce`. A chain of `??` reads each arm through `not_null`
+        // case's null: by hand, `coalesce`. A chain of `??` reads each arm through `drop_null`
         // (a null counts as missing there), so it is another unit.
         let coalescing = |body: &str| with_pick(body).replace("import { action, flow }", "import { action, coalesce, flow }");
         let by_hand = "  const m1 = op == \"inv\"\n  const m2 = op == \"neg\" || op == \"minus\"\n  return coalesce(coalesce(m1 ? 1 / v : undefined, m2 ? 0 - v : undefined), !(m1 || m2) ? 99 : undefined)";

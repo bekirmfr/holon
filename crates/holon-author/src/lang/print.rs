@@ -5554,7 +5554,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 self.touch(t);
                 Ok((format!("typeof {}", self.required(t, "value", UNARY)?), UNARY))
             }
-            // `a ?? 5`: its value read through `not_null`. Without one it isn't `??` (a null would
+            // `a ?? 5`: its value read through `drop_null`. Without one it isn't `??` (a null would
             // pass), and is written as the leaf it is.
             "default" => match literal(node.param("type"), node.param("value")) {
                 Some((l, _)) => match self.coalesce_left(node, "value")? {
@@ -5574,7 +5574,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     let e = self.required(taken, "value", COND)?;
                     return Ok((format!("{c} ? {t} : {e}"), COND));
                 }
-                // `a ?? b`: its `a` read through `not_null`. Without one it is the first that arrived,
+                // `a ?? b`: its `a` read through `drop_null`. Without one it is the first that arrived,
                 // a null included, which `??` isn't: written as the leaf it is, `coalesce(a, b)`.
                 let Some(a) = self.coalesce_left(node, "a")? else { return self.generic(node) };
                 let b = self.required(node, "b", BITOR)?;
@@ -5873,15 +5873,15 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
 
     /// The left of `??`, in parentheses unless it is a `??` itself or binds tighter than `&&`,
     /// which TypeScript refuses beside it.
-    /// The left side of `a ?? b` written by `node`'s `input`: what a `not_null` written in place
+    /// The left side of `a ?? b` written by `node`'s `input`: what a `drop_null` written in place
     /// there reads, as lower.rs places one for `??` (a null counts as missing, as in JavaScript),
     /// or a step's output that is never null (`WType::never_null`), which lower.rs reads as it is.
     /// None otherwise: then `node` isn't `??` (a null would pass), and is written as its leaf.
     fn coalesce_left(&mut self, node: &Node, input: &str) -> Result<Option<String>, String> {
-        let (text, prec) = match self.inline_source(node, input, "not_null").filter(|n| self.arg_wired(n, "value")) {
+        let (text, prec) = match self.inline_source(node, input, "drop_null").filter(|n| self.arg_wired(n, "value")) {
             Some(n) => {
                 self.touch(n);
-                self.arg(n, "value")?.ok_or_else(|| "not_null: its value isn't wired".to_string())?
+                self.arg(n, "value")?.ok_or_else(|| "drop_null: its value isn't wired".to_string())?
             }
             None if self.known_by(node, input, WType::never_null) => self.arg(node, input)?.ok_or_else(|| format!("{}: its {input} isn't wired", node.data.name))?,
             None => return Ok(None),
@@ -5923,7 +5923,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         let src = self.g.node(id);
         let chosen: &[&str] = match src.data.name.as_str() {
             "coalesce" => &["a", "b"],
-            "guard" | "not_null" => &["value"],
+            "guard" | "drop_null" => &["value"],
             "select" => &["if_true", "if_false"],
             _ => return false,
         };
@@ -8279,7 +8279,7 @@ route.get("/", () => "ok")
             "import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nfunction pick(op, v) {{\n  let r\n  switch (op) {{\n    case \"inv\":\n      r = 1 / v\n      break\n    case \"neg\":\n    case \"minus\":\n      r = 0 - v\n      break\n    default:\n      r = v\n  }}\n  return r\n}}{route}"
         ));
         // By hand, the first that arrived (`coalesce`); a chain of `??` reads each through
-        // `not_null`, a null counting as missing, which a switch's case doesn't.
+        // `drop_null`, a null counting as missing, which a switch's case doesn't.
         let text = reprinted(&format!(
             "import {{ coalesce, flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nfunction pick(op, v) {{\n  return coalesce(op === \"inv\" ? 1 / v : undefined, op === \"neg\" ? 0 - v : undefined)\n}}{route}"
         ));

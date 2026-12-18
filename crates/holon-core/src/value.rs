@@ -47,7 +47,7 @@ pub enum Value {
 impl Value {
     /// Whether this is JavaScript's `null`: `none()`, the empty optional, which is what JSON's
     /// `null` reads as and is written back as (json.rs). `??` and `?.` count it as missing, as
-    /// JavaScript does (the owner, 2026-12-18: "Yes, as JavaScript"; the `not_null` leaf).
+    /// JavaScript does (the owner, 2026-12-18: "Yes, as JavaScript"; the `drop_null` leaf).
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Sum { arm: 1, payload } if matches!(**payload, Value::List(ref xs) if xs.is_empty()))
     }

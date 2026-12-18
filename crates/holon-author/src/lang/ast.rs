@@ -443,7 +443,7 @@ pub enum BinOp {
     /// `value when cond`: the value, present only when `cond` holds (an `if` without an `else`).
     When,
     /// `a ?? b` as written (and `??=`): `b` where `a` is absent or null, as JavaScript's `??`
-    /// (the owner, 2026-12-18: a null counts as missing for `??`). Lowered through `not_null`.
+    /// (the owner, 2026-12-18: a null counts as missing for `??`). Lowered through `drop_null`.
     Coalesce,
     /// The reader's own default, written nowhere as `??`: a pattern's `= value`, a counter's
     /// start, a test read as false where it has no value. `b` only where `a` is absent: a null is

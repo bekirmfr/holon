@@ -9,7 +9,7 @@
         "const-4",
         "const-7",
         "default-3",
-        "not_null-2",
+        "drop_null-2",
         "request-0",
         "respond-10",
         "store_read-1",
@@ -70,7 +70,7 @@
         "add-25",
         "const-24",
         "default-23",
-        "not_null-22",
+        "drop_null-22",
         "respond-27",
         "store_read-21",
         "store_write-26"
@@ -155,8 +155,8 @@
         "add-39",
         "const-38",
         "default-37",
+        "drop_null-36",
         "every-34",
-        "not_null-36",
         "store_read-35",
         "store_write-40"
       ],
@@ -198,7 +198,7 @@
         "add-46",
         "const-45",
         "default-44",
-        "not_null-43",
+        "drop_null-43",
         "on_file-41",
         "store_read-42",
         "store_write-47"
@@ -241,7 +241,7 @@
         "add-53",
         "const-52",
         "default-51",
-        "not_null-50",
+        "drop_null-50",
         "on_mail-48",
         "store_read-49",
         "store_write-54"
@@ -284,7 +284,7 @@
         "add-60",
         "const-59",
         "default-58",
-        "not_null-57",
+        "drop_null-57",
         "on_feed-55",
         "store_read-56",
         "store_write-61"
@@ -327,7 +327,7 @@
         "add-67",
         "const-66",
         "default-65",
-        "not_null-64",
+        "drop_null-64",
         "on_queue-62",
         "store_read-63",
         "store_write-68"
@@ -370,8 +370,8 @@
         "add-16",
         "const-15",
         "default-14",
+        "drop_null-13",
         "field-18",
-        "not_null-13",
         "respond-19",
         "store_read-12",
         "store_write-17",
@@ -421,7 +421,6 @@
   "trace": {
     "GET /hit": [
       "request-0",
-      "not_null-2",
       "respond-10",
       "store_write-6",
       "default-3",
@@ -429,28 +428,29 @@
       "as_text-8",
       "add-5",
       "const-7",
+      "drop_null-2",
       "concat-9",
       "store_read-1"
     ],
     "WebSocket /ws message": [
-      "not_null-13",
       "respond-19",
       "default-14",
       "websocket-11",
       "const-15",
       "store_write-17",
       "add-16",
+      "drop_null-13",
       "field-18",
       "store_read-12"
     ],
     "action bump": [
-      "not_null-22",
       "respond-27",
       "store_read-21",
       "default-23",
       "store_write-26",
       "const-24",
       "add-25",
+      "drop_null-22",
       "action-20"
     ],
     "action later": [
@@ -462,49 +462,49 @@
       "action-28"
     ],
     "every 1s": [
-      "not_null-36",
       "store_write-40",
       "every-34",
       "default-37",
       "const-38",
       "add-39",
-      "store_read-35"
+      "store_read-35",
+      "drop_null-36"
     ],
     "on feed prices": [
-      "not_null-57",
       "store_write-61",
       "on_feed-55",
       "default-58",
       "store_read-56",
       "const-59",
-      "add-60"
+      "add-60",
+      "drop_null-57"
     ],
     "on file inbox": [
       "store_read-42",
-      "not_null-43",
       "default-44",
       "const-45",
       "store_write-47",
       "on_file-41",
-      "add-46"
+      "add-46",
+      "drop_null-43"
     ],
     "on mail remit": [
       "on_mail-48",
-      "not_null-50",
       "store_read-49",
       "default-51",
       "const-52",
       "add-53",
-      "store_write-54"
+      "store_write-54",
+      "drop_null-50"
     ],
     "on queue events": [
-      "not_null-64",
       "store_read-63",
       "store_write-68",
       "default-65",
       "const-66",
       "on_queue-62",
-      "add-67"
+      "add-67",
+      "drop_null-64"
     ]
   }
 }
