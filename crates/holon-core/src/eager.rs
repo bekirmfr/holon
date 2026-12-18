@@ -53,10 +53,10 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
 }
 
 /// A leaf's outputs for its value `answer`: one for each it declares, and for a leaf that can fail
-/// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it.
-/// A pure one fails where it was given every input and gave nothing; a `json_parse` with a reviver
-/// where its text isn't JSON. A call, or a read of the host's, is answered by nobody here, so it
-/// never fails.
+/// ([`crate::CAN_FAIL`]) its failure on its `failed` output where it failed, as eval.rs gives it:
+/// a pure one's by its own rule ([`crate::Failing`]), on what it was handed and gave; a
+/// `json_parse` with a reviver by what its text parses to, whatever its function gives. A call, or
+/// a read of the host's, is answered by nobody here, so it never fails.
 fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Value>) -> Vec<Option<Value>> {
     let mut outs = vec![None; unit.outputs.len().max(1)];
     // A throw, reached, fails with what it was handed (eval.rs's `Body::Fail`).
@@ -66,21 +66,20 @@ fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Val
         }
         return outs;
     }
-    if let (Some(at), Some((error, message))) = (crate::catalog::failed_output(unit), crate::catalog::can_fail(name)) {
+    if let (Some(at), Some(rule)) = (crate::catalog::failed_output(unit), crate::failing(name)) {
         // A reviver's parse is handed its trigger too, last; reached, as here (held otherwise).
         let given = if reviver(unit) && inputs.len() == unit.inputs.len() && crate::takes_trigger(unit) { &inputs[..inputs.len() - 1] } else { inputs };
-        let nothing = crate::given_nothing(name).filter(|_| given.iter().any(Option::is_none));
-        let failed = match reviver(unit) {
-            true => given.iter().all(Option::is_some) && matches!(given.first(), Some(Some(Value::Text(t))) if crate::json::parse(t).is_none()),
-            // A read of the host's that finds nothing gave no value and didn't fail; one it couldn't
-            // do fails by what the host said, which nobody says here (S2 step 4).
-            false => answer.is_none() && given.iter().all(Option::is_some) && !crate::CALLS.contains(&name) && !crate::is_read(name),
+        let given: Vec<Option<&Value>> = given.iter().map(Option::as_ref).collect();
+        outs[at] = match reviver(unit) {
+            false => rule.failure(&given, answer.as_ref()),
+            true if given.iter().any(Option::is_none) => rule.failure(&given, None),
+            // Its text, parsed: a text that isn't JSON gives nothing, its failure; what isn't a
+            // text gives nothing and doesn't fail (eval.rs's `eval_json`).
+            true => match given.first() {
+                Some(Some(Value::Text(t))) => rule.failure(&given, crate::json::parse(t).as_ref()),
+                _ => None,
+            },
         };
-        if let Some(nothing) = nothing {
-            outs[at] = Some(crate::catalog::failure(error, nothing));
-        } else if failed {
-            outs[at] = Some(crate::catalog::failure(error, message));
-        }
     }
     outs[0] = answer;
     outs

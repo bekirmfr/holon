@@ -845,6 +845,47 @@ pub fn given_nothing(name: &str) -> Option<&'static str> {
     FAILS_WHEN_REACHED.iter().find(|(leaf, _)| *leaf == name).map(|&(_, message)| message)
 }
 
+/// How a pure step that can fail says it failed, once reached: what it was handed and what it
+/// gave decide whether it failed, and its failure's words are fixed, or name the kinds of what it
+/// was handed, never a value of it (a failure says nearly the same whatever a secret made its
+/// input; taint.rs). The leaf's own rule ([`failing`]), which both evaluators ask
+/// ([`Failing::failure`]), so a step's failure and its words are its leaf's, not the evaluator's.
+///
+/// A call or a read of the host's is answered by the host ([`call_failure`], [`read_failure`]), and
+/// a throw fails with what it is handed ([`thrown`]): none has a rule here.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Failing {
+    /// A step of [`FAILS_WHEN_REACHED`]: handed nothing, it fails in those words; handed every
+    /// input and giving nothing (a text that isn't JSON, a token that doesn't verify), in its
+    /// [`CAN_FAIL`] words, as JavaScript throws there. `error` names the error both ways.
+    GivesNothing { error: &'static str, nothing: &'static str, message: &'static str },
+}
+
+/// The rule pure leaf `name` fails by, once reached ([`Failing`]): none for a leaf that can't
+/// fail, or that the host answers, or a throw.
+pub fn failing(name: &str) -> Option<Failing> {
+    if name == "fail" || CALLS.contains(&name) || is_read(name) {
+        return None;
+    }
+    let (error, message) = can_fail(name)?;
+    Some(Failing::GivesNothing { error, nothing: given_nothing(name)?, message })
+}
+
+impl Failing {
+    /// The failure of a step that fails by this rule, reached and handed `given` (each of its
+    /// inputs but its reach, `None` where it didn't come) and giving `gave`: `{name, message}`,
+    /// or none where what it gave is its value.
+    pub fn failure(self, given: &[Option<&crate::Value>], gave: Option<&crate::Value>) -> Option<crate::Value> {
+        match self {
+            Failing::GivesNothing { error, nothing, message } => match (given.iter().any(Option::is_none), gave) {
+                (true, _) => Some(failure(error, nothing)),
+                (false, None) => Some(failure(error, message)),
+                (false, Some(_)) => None,
+            },
+        }
+    }
+}
+
 /// The reads the host answers from what the run found: a collection's items, a folder's files, a
 /// database's rows. Each gives its value (nothing for an item, a file or a row that isn't there,
 /// as a property read of one that isn't gives undefined; an empty list or page where nothing
