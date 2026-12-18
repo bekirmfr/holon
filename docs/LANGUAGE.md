@@ -247,7 +247,8 @@ route.delete("/notes/:id", (req) => {
 still derived from the leaves. `notes[k]` is `collection_get{collection: notes}`, `notes[k] = v`
 is `collection_put`, `delete notes[k]` is `collection_delete`, `notes.list({ … })` is
 `collection_list` with its optional input `after` and its `limit` param named in a last record
-(§5.3). `?? ""` is a `default{type: Text, value: ""}` node. The write in the PUT route is an
+(§5.3). `?? ""` is a `not_null` node, a `null` counting as missing as in JavaScript, and a
+`default{type: Text, value: ""}` on it. The write in the PUT route is an
 Effect nobody reads, so it is exposed and the host performs it when the run finishes (§5.10).
 `req.json ?? status(400)` answers 400 when the body isn't JSON, and `GET /notes/:id` answers 404
 when there is no such note, as an absent answer does. `status(204)` has no body. `{ log: "lazy" }`

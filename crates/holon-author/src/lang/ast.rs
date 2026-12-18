@@ -442,7 +442,13 @@ pub struct Arm {
 pub enum BinOp {
     /// `value when cond`: the value, present only when `cond` holds (an `if` without an `else`).
     When,
+    /// `a ?? b` as written (and `??=`): `b` where `a` is absent or null, as JavaScript's `??`
+    /// (the owner, 2026-12-18: a null counts as missing for `??`). Lowered through `not_null`.
     Coalesce,
+    /// The reader's own default, written nowhere as `??`: a pattern's `= value`, a counter's
+    /// start, a test read as false where it has no value. `b` only where `a` is absent: a null is
+    /// a value there, as JavaScript's defaults keep it.
+    Fallback,
     Or,
     And,
     Eq,
@@ -462,7 +468,7 @@ impl BinOp {
     pub fn text(self) -> &'static str {
         match self {
             BinOp::When => "when",
-            BinOp::Coalesce => "??",
+            BinOp::Coalesce | BinOp::Fallback => "??",
             BinOp::Or => "||",
             BinOp::And => "&&",
             BinOp::Eq => "==",
@@ -482,7 +488,7 @@ impl BinOp {
     pub fn precedence(self) -> u8 {
         match self {
             BinOp::When => 1,
-            BinOp::Coalesce => 2,
+            BinOp::Coalesce | BinOp::Fallback => 2,
             BinOp::Or => 3,
             BinOp::And => 4,
             BinOp::Eq | BinOp::Ne => 5,

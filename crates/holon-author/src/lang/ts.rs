@@ -2308,7 +2308,7 @@ impl<'s, 't> Reader<'s, 't> {
             js::BindingPattern::AssignmentPattern(a) => {
                 let fallback = self.expr(&a.right)?;
                 let span = value.span;
-                let value = Expr { kind: ExprKind::Binary { op: BinOp::Coalesce, lhs: Box::new(value), rhs: Box::new(fallback) }, span };
+                let value = Expr { kind: ExprKind::Binary { op: BinOp::Fallback, lhs: Box::new(value), rhs: Box::new(fallback) }, span };
                 self.destructure(&a.left, value, decl, stmts)
             }
             js::BindingPattern::ObjectPattern(o) => {
@@ -2670,7 +2670,7 @@ impl<'s, 't> Reader<'s, 't> {
             TargetPattern::Name(ts, span) => self.new_version(ts, *span, value, stmts, false),
             TargetPattern::Default(inner, fallback) => {
                 let span = value.span;
-                self.destructure_target(inner, binary_at(BinOp::Coalesce, value, fallback.clone(), span), stmts)
+                self.destructure_target(inner, binary_at(BinOp::Fallback, value, fallback.clone(), span), stmts)
             }
             TargetPattern::Record(fields, at) => {
                 let base = self.once(value, *at, stmts);
@@ -2803,7 +2803,7 @@ impl<'s, 't> Reader<'s, 't> {
     }
 
     /// What `place` holds as `++` and `--` read it: an absent value is 0, a counter's start,
-    /// where JavaScript's would be NaN.
+    /// where JavaScript's would be NaN; a null is 0 too, as JavaScript reads it (`??`).
     fn held_or_zero(&mut self, place: &Place, at: Span) -> R<Expr> {
         let held = self.read_place(place, at)?;
         let zero = Expr { kind: ExprKind::Number { value: 0.0, text: "0".into() }, span: at };
@@ -3523,7 +3523,7 @@ impl<'s, 't> Reader<'s, 't> {
                 }
             }
         }
-        let sure_ok = if sure(&ok) { ok } else { binary(BinOp::Coalesce, ok, Expr { kind: ExprKind::Bool(false), span: at }) };
+        let sure_ok = if sure(&ok) { ok } else { binary(BinOp::Fallback, ok, Expr { kind: ExprKind::Bool(false), span: at }) };
         self.join(&Choice::If(sure_ok), vec![a], b, stmts, start, at)?;
         // `try { p = JSON.parse(t) } catch {}` tests nothing: what failed is left out, as
         // JavaScript's is, and `ok` read by nothing isn't made. It is how the printer writes a
@@ -4860,7 +4860,7 @@ impl<'s, 't> Reader<'s, 't> {
                 // What JavaScript's would say, and "undefined" where nothing arrives.
                 js::UnaryOperator::Typeof => {
                     let x = self.expr(&u.argument)?;
-                    Ok(binary_at(BinOp::Coalesce, leaf("type_of", &[], vec![x], span), text_expr("undefined", span), span))
+                    Ok(binary_at(BinOp::Fallback, leaf("type_of", &[], vec![x], span), text_expr("undefined", span), span))
                 }
                 op => fail(span, format!("{} isn't an operator Holon has", op.as_str())),
             },
@@ -7250,7 +7250,7 @@ fn name_of(v: &Expr) -> String {
 /// `(c ?? false)`: `c` as an `if` reads it, false where it is absent.
 fn truthy(c: &Expr) -> Expr {
     let no = Expr { kind: ExprKind::Bool(false), span: c.span };
-    Expr { kind: ExprKind::Paren(Box::new(binary_at(BinOp::Coalesce, c.clone(), no, c.span))), span: c.span }
+    Expr { kind: ExprKind::Paren(Box::new(binary_at(BinOp::Fallback, c.clone(), no, c.span))), span: c.span }
 }
 
 /// `!(c ?? false)`: what holds where `c` doesn't, or has no value: where a `try`'s catch runs,
@@ -7275,7 +7275,7 @@ fn sure(c: &Expr) -> bool {
     match &c.kind {
         ExprKind::Bool(_) => true,
         ExprKind::Not(x) | ExprKind::Paren(x) => sure(x),
-        ExprKind::Binary { op: BinOp::Coalesce, rhs, .. } => matches!(rhs.kind, ExprKind::Bool(_)),
+        ExprKind::Binary { op: BinOp::Coalesce | BinOp::Fallback, rhs, .. } => matches!(rhs.kind, ExprKind::Bool(_)),
         // A try's test of a value it made: true or false, never nothing.
         ExprKind::Leaf { leaf, .. } => leaf.text == "has_value",
         ExprKind::Binary { op: BinOp::And | BinOp::Or, lhs, rhs } => sure(lhs) && sure(rhs),
@@ -8054,14 +8054,14 @@ every("1m", () => {
             (
                 "defaults and constants",
                 "import { flow, route } from \"holon\"\nflow(\"d\", { deployment: { port: 8000 } })\nconst limit = 50\nroute.get(\"/d\", ({ query }) => {\n  const { after = \"\", by } = query\n  return { after, by, limit }\n})\n",
-                r#"import { flow, route } from "holon"
+                r#"import { default as default_, flow, route } from "holon"
 
 flow("d", { deployment: { port: 8000 } })
 
 const limit = 50
 
 route.get("/d", (req) => {
-  const after = req.query.after ?? ""
+  const after = default_(req.query.after, { value: "", type: "Text" })
   const by = req.query.by
   return { after, by, limit }
 })

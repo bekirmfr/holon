@@ -29,6 +29,13 @@ pub enum WType {
 }
 
 impl WType {
+    /// Whether a value of this type is never JavaScript's null (core's `none()`): every type but
+    /// `Any` and a sum. A step whose output is of such a type gives no null, so `??` reads it as it
+    /// is, with no `not_null` (lower.rs), and the printer writes it back as `??` (print.rs).
+    pub fn never_null(&self) -> bool {
+        !matches!(self, WType::Any | WType::Sum(_))
+    }
+
     pub fn from_core(t: &Type) -> WType {
         match t {
             Type::Number => WType::Number,

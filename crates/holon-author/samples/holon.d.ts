@@ -1623,6 +1623,13 @@ declare module "holon" {
   export function has_value(...args: any[]): any
 
   /**
+   * `not_null(value: Any) -> out: Any`
+   *
+   * Passes value on, or nothing where it is null, as ?? reads it.
+   */
+  export function not_null(...args: any[]): any
+
+  /**
    * `coalesce(a: Any, b: Any) -> out: Any`
    *
    * Passes a on, or b when a didn't arrive: a fallback that is itself computed, where default's is a fixed value.

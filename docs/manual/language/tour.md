@@ -53,7 +53,8 @@ route.post("/greet", (req) => {
 ```
 
 - `const name = …` binds a name to a value. A binding is one value, used as often as you like.
-- `a ?? b` is `a`, or `b` when `a` has no value.
+- `a ?? b` is `a`, or `b` when `a` has no value or is `null` (as in JavaScript: a `"name": null`
+  sent counts as missing).
 - `{ greeting: …, at: … }` is a record; it goes out as JSON. A text goes out as plain text.
 - `now` is the time the run started, in seconds since the epoch. It is imported from
   `"holon:clock"`, so the top of the file says the flow reads the clock.

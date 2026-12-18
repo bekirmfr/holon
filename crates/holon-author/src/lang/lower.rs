@@ -3030,7 +3030,19 @@ impl<'a> Lowerer<'a> {
                 self.taken_between(since, until, &c, span)?;
                 self.node_with("guard", &[], &[("cond", c), ("value", v)], span)
             }
+            // `a ?? b` reads `a` through `not_null`, so `b` stands in where `a` is absent or null,
+            // as in JavaScript, and what `b` does is reached there too (`taken_without`); a step
+            // that gives no null (`WType::never_null`) is read as it is. The reader's own default
+            // (`Fallback`) keeps a null as the value it is.
             BinOp::Coalesce => {
+                let a = self.expr(lhs)?;
+                let a = match &a {
+                    Val::Out { outputs, port, .. } if outputs.get(*port).is_some_and(|p| p.ty.never_null()) => a,
+                    _ => self.node_with("not_null", &[], &[("value", a)], span)?,
+                };
+                self.fallback(a, rhs, span)
+            }
+            BinOp::Fallback => {
                 let a = self.expr(lhs)?;
                 self.fallback(a, rhs, span)
             }
@@ -3352,7 +3364,8 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Whether `v` is known to be a Boolean: its node gives one, or chooses among Booleans (`a ??
-    /// b`, `c ? a : b`), so a condition reads it as it is, without `is_truthy`.
+    /// b`, `c ? a : b`, the left of `??` read through `not_null`), so a condition reads it as it is,
+    /// without `is_truthy`.
     fn boolean(&self, v: &Val) -> bool {
         if self.typed(v) == Some(&WType::Boolean) {
             return true;
@@ -3361,7 +3374,7 @@ impl<'a> Lowerer<'a> {
         let Some(d) = self.b.data(id) else { return false };
         let chosen: &[&str] = match d.name.as_str() {
             "coalesce" => &["a", "b"],
-            "guard" => &["value"],
+            "guard" | "not_null" => &["value"],
             "select" => &["if_true", "if_false"],
             _ => return false,
         };
@@ -7048,12 +7061,18 @@ route.get("/x", () => {
     /// the same unit.
     #[test]
     fn a_switch_is_the_same_unit_as_its_guards_written_by_hand() {
-        let by_hand = "  const m1 = op == \"inv\"\n  const m2 = op == \"neg\" || op == \"minus\"\n  return (m1 ? 1 / v : undefined) ?? (m2 ? 0 - v : undefined) ?? (!(m1 || m2) ? 99 : undefined)";
-        assert_eq!(hash_of(&compiled(&with_pick(PICK)).doc), hash_of(&compiled(&with_pick(by_hand)).doc));
+        // Its arms are the first that arrived, a null included, as JavaScript's `switch` returns a
+        // case's null: by hand, `coalesce`. A chain of `??` reads each arm through `not_null`
+        // (a null counts as missing there), so it is another unit.
+        let coalescing = |body: &str| with_pick(body).replace("import { action, flow }", "import { action, coalesce, flow }");
+        let by_hand = "  const m1 = op == \"inv\"\n  const m2 = op == \"neg\" || op == \"minus\"\n  return coalesce(coalesce(m1 ? 1 / v : undefined, m2 ? 0 - v : undefined), !(m1 || m2) ? 99 : undefined)";
+        assert_eq!(hash_of(&compiled(&with_pick(PICK)).doc), hash_of(&compiled(&coalescing(by_hand)).doc));
+        let nullish = "  const m1 = op == \"inv\"\n  const m2 = op == \"neg\" || op == \"minus\"\n  return (m1 ? 1 / v : undefined) ?? (m2 ? 0 - v : undefined) ?? (!(m1 || m2) ? 99 : undefined)";
+        assert_ne!(hash_of(&compiled(&with_pick(PICK)).doc), hash_of(&compiled(&with_pick(nullish)).doc));
         // Without a default, the chain alone.
         let no_default = PICK.replace("    case \"minus\":\n", "").replace("    default:\n      return 99\n", "");
-        let by_hand = "  return (op == \"inv\" ? 1 / v : undefined) ?? (op == \"neg\" ? 0 - v : undefined)";
-        assert_eq!(hash_of(&compiled(&with_pick(&no_default)).doc), hash_of(&compiled(&with_pick(by_hand)).doc));
+        let by_hand = "  return coalesce(op == \"inv\" ? 1 / v : undefined, op == \"neg\" ? 0 - v : undefined)";
+        assert_eq!(hash_of(&compiled(&with_pick(&no_default)).doc), hash_of(&compiled(&coalescing(by_hand)).doc));
         // One case and a default: the default guarded by the case's own comparison, negated.
         let d = compiled(
             r#"import { flow, route } from "holon"

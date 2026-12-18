@@ -56,6 +56,7 @@ ops! {
     "const" => Const,
     "default" => Default,
     "has_value" => HasValue,
+    "not_null" => NotNull,
     "equals" => Equals,
     "add" => Add,
     "multiply" => Multiply,
@@ -461,6 +462,7 @@ fn reads(op: Op, first: Option<&Value>) -> Reads {
         | Op::Guard
         | Op::Default
         | Op::HasValue
+        | Op::NotNull
         | Op::Field
         | Op::Lookup
         | Op::Has
@@ -549,7 +551,7 @@ fn walking(op: Op, port: usize, v: &Value) -> u64 {
 fn builds_on(op: Op, port: usize) -> bool {
     match op {
         Op::Append | Op::Extend | Op::Concat | Op::WithField | Op::WithoutField | Op::Insert | Op::Remove | Op::WithItem | Op::Merge => port == 0,
-        Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default | Op::At => port == 0,
+        Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default | Op::NotNull | Op::At => port == 0,
         Op::Select => port == 1 || port == 2,
         Op::Pair | Op::List => true,
         _ => false,
@@ -742,6 +744,15 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
         Op::HasValue => match inputs {
             [_] => Some(Value::Boolean(true)),
             [] => Some(Value::Boolean(false)),
+            _ => None,
+        },
+
+        // Its one input, or nothing where that is null (`Value::is_null`): what `??` and `?.` read
+        // their left side through, so a null counts as missing there, as in JavaScript. Absent
+        // stays absent.
+        Op::NotNull => match inputs {
+            [v] if v.is_null() => None,
+            [v] => Some((*v).clone()),
             _ => None,
         },
 
@@ -1801,7 +1812,7 @@ pub(crate) fn keeps(op: Op, port: usize) -> bool {
         Op::Append | Op::Extend | Op::Cons | Op::WithField | Op::Pair => port < 2,
         Op::Insert => port < 3,
         Op::Select => port == 1 || port == 2,
-        Op::Tail | Op::WithoutField | Op::Remove | Op::Concat | Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default => port == 0,
+        Op::Tail | Op::WithoutField | Op::Remove | Op::Concat | Op::Head | Op::Get | Op::Field | Op::Lookup | Op::Some | Op::Default | Op::NotNull => port == 0,
         Op::List | Op::Merge => true,
         Op::Values | Op::FromEntries => port == 0,
         Op::At | Op::Reverse | Op::Sort | Op::Unique | Op::Flat | Op::Fill | Op::CopyWithin | Op::Slice => port == 0,
@@ -1986,6 +1997,7 @@ pub(crate) fn compute_given<'v>(op: Op, name: &str, mut inputs: Given<'v>, param
         }
         Op::Some if n == 1 => Ok(Value::Sum { arm: 0, payload: Box::new(own(inputs.pop().unwrap())) }),
         Op::Default if n == 1 => Ok(own(inputs.pop().unwrap())),
+        Op::NotNull if n == 1 && !inputs[0].is_null() => Ok(own(inputs.pop().unwrap())),
         // The list leaves build on a given list: reversed, sorted or filled where it is, an item
         // moved out of it.
         Op::At if n == 2 && matches!((&*inputs[0], &*inputs[1]), (Value::List(xs), Value::Number(i)) if lists::position(*i, xs.len()).is_some()) => {

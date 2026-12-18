@@ -269,7 +269,6 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "early-answer-above-wait.holon.ts, channel_send-16 (onto await-3)",
     // 2e: its sample, a call of `quantity` moved onto its route's start.
     "error-reasons, quantity-73 (onto request-64)",
-    "refund-review, store_write-38 (onto await-20)",
     // (2b's "trading-bot, collection_put-157 (onto guard-164)" struck by S2 3, as client-credentials' was.)
     // S2 3: a line's doing is past the line's own steps that can fail (lower.rs `stmt`), so a
     // call or a write moved off that chain onto its handler's start is a piece beside a failure,
@@ -285,8 +284,6 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // on its chain. A write moved off it onto the handler's start is a piece beside a failure,
     // and the other branch's write moved onto it (guard-125, remittance-mail's link past its
     // flatMap) is tied past a step its branch never reaches: no line of text says either.
-    "remittance-mail, collection_put-41 (onto guard-125)",
-    "remittance-mail, collection_put-41 (onto guard-125) and map-59 (onto const-61)",
     // (S2 3's "… collection_put-41 (onto guard-125) and collection_put-94 (onto on_mail-24)" struck
     // by S2 4, as cache-aside's was.)
     "placed 9 with JSON.parse, store_write-14 (onto request-0)",
@@ -308,22 +305,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // line left to right, never does; no order of lines says it (both reads independent of each
     // other's failure is the piece rule's, S2 step 7), as tidewheel's two reads below.
     // (Renumbered by S2 5's js steps: was "chess, collection_get-22 (onto request-0)".)
-    "chess, collection_get-42 (onto request-0)",
     "payout-totals, csv_parse-4 (onto on_file-0)",
-    "trading-bot, collection_list-269 (onto request-265)",
-    "tidewheel, collection_get-113 (onto request-71)",
-    "tidewheel, collection_get-120 (onto request-71)",
-    "tidewheel, collection_list-131 (onto request-71)",
-    "tidewheel, collection_get-305 (onto request-288)",
-    "tidewheel, collection_get-307 (onto request-288)",
-    "tidewheel, collection_get-113 (onto request-71) and collection_get-120 (onto request-71)",
-    "tidewheel, collection_get-113 (onto request-71) and collection_list-131 (onto request-71)",
-    "tidewheel, collection_get-120 (onto request-71) and collection_list-131 (onto request-71)",
-    "tidewheel, collection_get-120 (onto request-71) and collection_list-177 (onto const-180)",
-    "tidewheel, collection_list-131 (onto request-71) and collection_list-177 (onto const-180)",
-    "tidewheel, collection_get-305 (onto request-288) and collection_get-307 (onto request-288)",
     "price-rollback, collection_get-20 (onto request-10)",
-    "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-23) and rec-15 (onto const-23)",
     "read-after-return.holon.ts, collection_get-5 (onto const-8)",
     // S2 5, a js() call is a step that can fail (its body threw, or ran out of fuel or memory),
     // tied where its line is reached: a js call moved off its chain onto the route's start, or a
@@ -335,13 +318,32 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "live-board, page-12 (onto request-0)",
     "chat-proxy, page-12 (onto request-0)",
     "gemini-chat, page-12 (onto request-0)",
-    "chess, page-44 (onto request-0)",
-    "chess, collection_get-42 (onto request-0) and page-44 (onto request-0)",
     // (chess's rules-343, alone and with collection_put-351 or -358, struck when /new read the
     // call in a try, as inbox-report's was.)
     "price-feed, page-30 (onto request-18)",
     // chess's /move, its move checked in a try whose catch answers 400: the Sphinx's call (and the
     // prompt it sends) moved onto a constant past it is beside the check's failure.
-    "chess, move_prompt-157 (onto const-159)",
-    "chess, http_request-158 (onto const-159)",
+    // Renumbered by stage 3's `not_null`, the step `??` reads its left side through (each step
+    // after one placed moves up): the same 21 shapes, their old numbers struck from the lines above.
+    "refund-review, store_write-42 (onto await-24)",
+    "chess, collection_get-43 (onto request-0)",
+    "chess, page-46 (onto request-0)",
+    "chess, move_prompt-161 (onto const-163)",
+    "chess, http_request-162 (onto const-163)",
+    "chess, collection_get-43 (onto request-0) and page-46 (onto request-0)",
+    "remittance-mail, collection_put-45 (onto guard-132)",
+    "remittance-mail, collection_put-45 (onto guard-132) and map-64 (onto const-66)",
+    "trading-bot, collection_list-273 (onto request-269)",
+    "tidewheel, collection_get-118 (onto request-72)",
+    "tidewheel, collection_get-126 (onto request-72)",
+    "tidewheel, collection_list-138 (onto request-72)",
+    "tidewheel, collection_get-318 (onto request-301)",
+    "tidewheel, collection_get-320 (onto request-301)",
+    "tidewheel, collection_get-118 (onto request-72) and collection_get-126 (onto request-72)",
+    "tidewheel, collection_get-118 (onto request-72) and collection_list-138 (onto request-72)",
+    "tidewheel, collection_get-126 (onto request-72) and collection_list-138 (onto request-72)",
+    "tidewheel, collection_get-126 (onto request-72) and collection_list-186 (onto const-189)",
+    "tidewheel, collection_list-138 (onto request-72) and collection_list-186 (onto const-189)",
+    "tidewheel, collection_get-318 (onto request-301) and collection_get-320 (onto request-301)",
+    "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-24) and rec-16 (onto const-24)",
 ];

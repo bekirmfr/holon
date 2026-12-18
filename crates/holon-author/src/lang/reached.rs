@@ -111,7 +111,7 @@ pub fn parts(test: &Expr, out: &mut Vec<Expr>) {
     match &test.kind {
         K::Bool(_) | K::Number { .. } | K::Text(_) => {}
         K::Paren(x) | K::Not(x) | K::Truthy(x) => parts(x, out),
-        K::Binary { op: op @ (BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::When | BinOp::Eq | BinOp::Ne), lhs, rhs } => {
+        K::Binary { op: op @ (BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::Fallback | BinOp::When | BinOp::Eq | BinOp::Ne), lhs, rhs } => {
             // `&&` and `||` are also read whole where the run computed them: as a value they take
             // Booleans (Holon's reading), which their forms alone can't tell from a condition's.
             if matches!(op, BinOp::And | BinOp::Or) && !out.contains(test) {
@@ -163,7 +163,14 @@ pub fn value(test: &Expr, part: &mut dyn FnMut(&Expr) -> Seen) -> Seen {
                 Seen::Value(_) => value(rhs, part),
                 other => other,
             },
+            // `??` as written: a null counts as missing, as in JavaScript.
             BinOp::Coalesce => match value(lhs, part) {
+                Seen::Absent => value(rhs, part),
+                Seen::Value(v) if v.is_null() => value(rhs, part),
+                other => other,
+            },
+            // The reader's own default: only where nothing came.
+            BinOp::Fallback => match value(lhs, part) {
                 Seen::Absent => value(rhs, part),
                 other => other,
             },

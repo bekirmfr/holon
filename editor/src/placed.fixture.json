@@ -3,16 +3,17 @@
     {
       "kind": "request",
       "nodes": [
-        "add-4",
-        "as_text-7",
-        "concat-8",
-        "const-3",
-        "const-6",
-        "default-2",
+        "add-5",
+        "as_text-8",
+        "concat-9",
+        "const-4",
+        "const-7",
+        "default-3",
+        "not_null-2",
         "request-0",
-        "respond-9",
+        "respond-10",
         "store_read-1",
-        "store_write-5"
+        "store_write-6"
       ],
       "paths": [
         [
@@ -54,6 +55,10 @@
         [
           0,
           9
+        ],
+        [
+          0,
+          10
         ]
       ],
       "route": "GET /hit"
@@ -61,285 +66,14 @@
     {
       "kind": "trigger",
       "nodes": [
-        "action-18",
-        "add-22",
-        "const-21",
-        "default-20",
-        "respond-24",
-        "store_read-19",
-        "store_write-23"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ],
-        [
-          0,
-          6
-        ]
-      ],
-      "route": "action bump"
-    },
-    {
-      "kind": "resume",
-      "nodes": [
-        "action-25",
-        "await-26",
-        "field-29",
-        "guard-28",
-        "has_value-27",
-        "store_write-30"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ]
-      ],
-      "route": "action later"
-    },
-    {
-      "kind": "tick",
-      "nodes": [
-        "add-35",
-        "const-34",
-        "default-33",
-        "every-31",
-        "store_read-32",
-        "store_write-36"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ]
-      ],
-      "route": "every 1s"
-    },
-    {
-      "kind": "file",
-      "nodes": [
-        "add-41",
-        "const-40",
-        "default-39",
-        "on_file-37",
-        "store_read-38",
-        "store_write-42"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ]
-      ],
-      "route": "on file inbox"
-    },
-    {
-      "kind": "mail",
-      "nodes": [
-        "add-47",
-        "const-46",
-        "default-45",
-        "on_mail-43",
-        "store_read-44",
-        "store_write-48"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ]
-      ],
-      "route": "on mail remit"
-    },
-    {
-      "kind": "feed",
-      "nodes": [
-        "add-53",
-        "const-52",
-        "default-51",
-        "on_feed-49",
-        "store_read-50",
-        "store_write-54"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ]
-      ],
-      "route": "on feed prices"
-    },
-    {
-      "kind": "queue",
-      "nodes": [
-        "add-59",
-        "const-58",
-        "default-57",
-        "on_queue-55",
-        "store_read-56",
-        "store_write-60"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ]
-      ],
-      "route": "on queue events"
-    },
-    {
-      "kind": "websocket",
-      "nodes": [
-        "add-14",
-        "const-13",
-        "default-12",
-        "field-16",
-        "respond-17",
-        "store_read-11",
-        "store_write-15",
-        "websocket-10"
+        "action-20",
+        "add-25",
+        "const-24",
+        "default-23",
+        "not_null-22",
+        "respond-27",
+        "store_read-21",
+        "store_write-26"
       ],
       "paths": [
         [
@@ -375,88 +109,402 @@
           7
         ]
       ],
+      "route": "action bump"
+    },
+    {
+      "kind": "resume",
+      "nodes": [
+        "action-28",
+        "await-29",
+        "field-32",
+        "guard-31",
+        "has_value-30",
+        "store_write-33"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ]
+      ],
+      "route": "action later"
+    },
+    {
+      "kind": "tick",
+      "nodes": [
+        "add-39",
+        "const-38",
+        "default-37",
+        "every-34",
+        "not_null-36",
+        "store_read-35",
+        "store_write-40"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "route": "every 1s"
+    },
+    {
+      "kind": "file",
+      "nodes": [
+        "add-46",
+        "const-45",
+        "default-44",
+        "not_null-43",
+        "on_file-41",
+        "store_read-42",
+        "store_write-47"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "route": "on file inbox"
+    },
+    {
+      "kind": "mail",
+      "nodes": [
+        "add-53",
+        "const-52",
+        "default-51",
+        "not_null-50",
+        "on_mail-48",
+        "store_read-49",
+        "store_write-54"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "route": "on mail remit"
+    },
+    {
+      "kind": "feed",
+      "nodes": [
+        "add-60",
+        "const-59",
+        "default-58",
+        "not_null-57",
+        "on_feed-55",
+        "store_read-56",
+        "store_write-61"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "route": "on feed prices"
+    },
+    {
+      "kind": "queue",
+      "nodes": [
+        "add-67",
+        "const-66",
+        "default-65",
+        "not_null-64",
+        "on_queue-62",
+        "store_read-63",
+        "store_write-68"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ]
+      ],
+      "route": "on queue events"
+    },
+    {
+      "kind": "websocket",
+      "nodes": [
+        "add-16",
+        "const-15",
+        "default-14",
+        "field-18",
+        "not_null-13",
+        "respond-19",
+        "store_read-12",
+        "store_write-17",
+        "websocket-11"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ]
+      ],
       "route": "WebSocket /ws message"
     }
   ],
   "trace": {
     "GET /hit": [
       "request-0",
-      "respond-9",
-      "store_write-5",
-      "default-2",
-      "const-3",
-      "as_text-7",
-      "add-4",
-      "const-6",
-      "concat-8",
+      "not_null-2",
+      "respond-10",
+      "store_write-6",
+      "default-3",
+      "const-4",
+      "as_text-8",
+      "add-5",
+      "const-7",
+      "concat-9",
       "store_read-1"
     ],
     "WebSocket /ws message": [
-      "respond-17",
-      "default-12",
-      "websocket-10",
-      "const-13",
-      "store_write-15",
-      "add-14",
-      "field-16",
-      "store_read-11"
+      "not_null-13",
+      "respond-19",
+      "default-14",
+      "websocket-11",
+      "const-15",
+      "store_write-17",
+      "add-16",
+      "field-18",
+      "store_read-12"
     ],
     "action bump": [
-      "respond-24",
-      "store_read-19",
-      "default-20",
-      "store_write-23",
-      "const-21",
-      "add-22",
-      "action-18"
+      "not_null-22",
+      "respond-27",
+      "store_read-21",
+      "default-23",
+      "store_write-26",
+      "const-24",
+      "add-25",
+      "action-20"
     ],
     "action later": [
-      "field-29",
-      "store_write-30",
-      "await-26",
-      "guard-28",
-      "has_value-27",
-      "action-25"
+      "field-32",
+      "store_write-33",
+      "await-29",
+      "guard-31",
+      "has_value-30",
+      "action-28"
     ],
     "every 1s": [
-      "store_write-36",
-      "every-31",
-      "default-33",
-      "const-34",
-      "add-35",
-      "store_read-32"
+      "not_null-36",
+      "store_write-40",
+      "every-34",
+      "default-37",
+      "const-38",
+      "add-39",
+      "store_read-35"
     ],
     "on feed prices": [
-      "store_write-54",
-      "on_feed-49",
-      "default-51",
-      "store_read-50",
-      "const-52",
-      "add-53"
+      "not_null-57",
+      "store_write-61",
+      "on_feed-55",
+      "default-58",
+      "store_read-56",
+      "const-59",
+      "add-60"
     ],
     "on file inbox": [
-      "store_read-38",
-      "default-39",
-      "const-40",
-      "store_write-42",
-      "on_file-37",
-      "add-41"
+      "store_read-42",
+      "not_null-43",
+      "default-44",
+      "const-45",
+      "store_write-47",
+      "on_file-41",
+      "add-46"
     ],
     "on mail remit": [
-      "on_mail-43",
-      "store_read-44",
-      "default-45",
-      "const-46",
-      "add-47",
-      "store_write-48"
+      "on_mail-48",
+      "not_null-50",
+      "store_read-49",
+      "default-51",
+      "const-52",
+      "add-53",
+      "store_write-54"
     ],
     "on queue events": [
-      "store_read-56",
-      "store_write-60",
-      "default-57",
-      "const-58",
-      "on_queue-55",
-      "add-59"
+      "not_null-64",
+      "store_read-63",
+      "store_write-68",
+      "default-65",
+      "const-66",
+      "on_queue-62",
+      "add-67"
     ]
   }
 }
