@@ -190,7 +190,7 @@ derived from the leaves, never from the words.
 | `\|\|` and `&&` on anything but booleans | `a \|\| "none"` is JavaScript's fallback, and Holon's logic is on booleans: the fallback is `??` |
 | Common-subexpression elimination | The text's structure is the graph's. Sharing is explicit (a binding), so the canvas shows what was written |
 | A key written twice in one object, `{ status: "ok", status: "done" }` | JavaScript keeps the last without a word, so the first reads as if it counted; TypeScript refuses it (its error 1117). Refused wherever an object is written, at the second: `key "status" is written twice on lines 3 and 5: keep the one you mean` (§5.5) |
-| `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
+| `null` | Absence is not a value. `undefined` is written only for "no value": as a branch, `c ? a : undefined`, and in `x === undefined` and `x !== undefined`. `none()` is the optional's empty arm (§6.3) |
 | Reading a collection or folder after writing it | A run reads its starting state and writes once, at its end, and the syntax looks like JavaScript's, where a write is seen at once. So a read after a write in the same handler is refused, per collection or folder, as it would mislead |
 
 ## 3. A tour, by the samples
@@ -2387,11 +2387,12 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 |---|---|---|
 | `c ? a : b` | `coalesce(guard(cond: c, value: a), guard(cond: not(default{false}(c)), value: b))` | `a` if `c` is `true`, else `b`; the side chosen is the answer, absent if it is (§6.4) |
 | `c ? a : undefined` | `guard(cond: c, value: a)` | absent unless `c` is `true` |
-| `a ?? b` | `coalesce(a, b)`; with a literal `b`, `default{type, value}(a)` | `a` when present, else `b`. The two leaves have one meaning; `default` is the one-node form for a literal (a number, text, boolean, or a record/list literal with only literals inside, frozen as `Json`) |
+| `a ?? b` | `coalesce(drop_null(a), b)`; with a literal `b`, `default{type, value}(drop_null(a))` | `a` when present and not `null`, else `b`. The two leaves have one meaning; `default` is the one-node form for a literal (a number, text, boolean, or a record/list literal with only literals inside, frozen as `Json`) |
 | `a \|\| b` | `or(a, b)` | variadic: `a \|\| b \|\| c` is one node; booleans only; read left to right, the first `true` decides and what follows it isn't run |
 | `a && b` | `and(a, b)` | variadic; booleans only; the first `false` decides, and what follows it isn't run |
 | `a \| b`, `a ^ b`, `a & b` | `bitwise{op: or, xor, and}(a, b)` | on int32s; each its own level, in that order, below `===` |
-| `a === b`, `a !== b` | `equals(a, b)`, `not(equals(a, b))` | structural, any two values, never coerced; `==` and `!=` mean the same, and `fmt` writes `===` |
+| `a === b`, `a !== b` | `strict_equals(a, b)`, `not(strict_equals(a, b))` | structural, any two values, never coerced; `false` (`!==` `true`) where one side is absent, absent where both are; `==` and `!=` mean the same, and `fmt` writes `===` |
+| `x === undefined`, `x !== undefined` | `not(has_value(x))`, `has_value(x)` | whether `x` is present, a `null` too |
 | `a < b`, `<=`, `>`, `>=` | `compare{op}(a, b)` | two numbers, or two texts in UTF-16 code-unit order; a number and a text give nothing |
 | `a << b`, `a >> b`, `a >>> b` | `bitwise{op: shl, shr, ushr}(a, b)` | `>>>` gives a uint32 |
 | `a + b`, `a - b` | `add(a, b)`, `subtract(a, b)` | `+` adds numbers, and with a text on either side joins both as `String(x)` writes them, left to right (`1 + 2 + "a"` is `"3a"`); `-` on numbers only; `add` variadic |
@@ -2987,8 +2988,9 @@ route.post("/calc", (req) => {
 })
 ```
 
-The subject is compared with each case by `equals` (structural, never coerced: `1` is not `"1"`),
-and the first case equal to it is chosen. A case is a literal: a number, a text, `true` or `false`;
+The subject is compared with each case by `strict_equals`, as `===` compares (structural, never
+coerced: `1` is not `"1"`; an absent subject equals no case), and the first case equal to it is
+chosen. A case is a literal: a number, a text, `true` or `false`;
 to test a condition, use `?:` or `if`. Several cases may share a body (`case "s": case "small":`),
 `default`, if there is one, comes last, and each body returns, assigns, or ends with `break`: there
 is no fall-through into another body. A case that breaks, like a subject no case equals, goes on

@@ -1644,6 +1644,13 @@ declare module "holon" {
   export function equals(...args: any[]): any
 
   /**
+   * `strict_equals(a: Any, b: Any) -> out: Boolean`
+   *
+   * Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal.
+   */
+  export function strict_equals(...args: any[]): any
+
+  /**
    * `fail(message: Text, trigger: Any) -> out: Any, failed: Record`
    *
    * JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: "Error", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.

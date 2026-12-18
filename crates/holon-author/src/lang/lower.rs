@@ -3067,16 +3067,23 @@ impl<'a> Lowerer<'a> {
                 let a = self.expr(lhs)?;
                 self.fallback(a, rhs, span)
             }
+            // `===` as JavaScript's where one side is missing (false), and never where both are
+            // (nothing): `strict_equals` (stage 3, step 2).
             BinOp::Eq => {
                 let a = self.expr(lhs)?;
                 let b = self.expr(rhs)?;
-                self.node_with("equals", &[], &[("a", a), ("b", b)], span)
+                self.node_with("strict_equals", &[], &[("a", a), ("b", b)], span)
             }
             BinOp::Ne => {
                 let a = self.expr(lhs)?;
                 let b = self.expr(rhs)?;
-                let eq = self.node_with("equals", &[], &[("a", a), ("b", b)], span)?;
+                let eq = self.node_with("strict_equals", &[], &[("a", a), ("b", b)], span)?;
                 self.node_with("not", &[], &[("v", eq)], span)
+            }
+            BinOp::Same => {
+                let a = self.expr(lhs)?;
+                let b = self.expr(rhs)?;
+                self.node_with("equals", &[], &[("a", a), ("b", b)], span)
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let a = self.expr(lhs)?;
@@ -3176,7 +3183,9 @@ impl<'a> Lowerer<'a> {
             let mut eqs = Vec::new();
             for p in &arm.patterns {
                 let c = self.expr(p)?;
-                eqs.push(self.node_with("equals", &[], &[("a", s.clone()), ("b", c)], p.span)?);
+                // A case is the subject `===` its pattern, as JavaScript's switch compares: a
+                // missing subject matches none, and the default is taken.
+                eqs.push(self.node_with("strict_equals", &[], &[("a", s.clone()), ("b", c)], p.span)?);
             }
             let m = self.any_of(eqs, span)?;
             let since = self.cur().branch_fns.len();
@@ -4872,7 +4881,7 @@ export const ops = action(() => {
         )
         .doc;
         let names = leaves(&d);
-        assert_eq!(&names[4..15], ["add", "add", "add", "subtract", "compare", "equals", "equals", "not", "not", "and", "or"]);
+        assert_eq!(&names[4..15], ["add", "add", "add", "subtract", "compare", "strict_equals", "strict_equals", "not", "not", "and", "or"]);
         assert_eq!(d.nodes[4].data.inputs.len(), 3, "a + b + c is one add with three inputs");
         assert_eq!(d.nodes[6].data.inputs.len(), 2, "(a + b) + c is two");
         assert_eq!(d.nodes[8].param("op"), "<");
@@ -7022,6 +7031,47 @@ route.get("/x", () => {
         format!("import {{ action, flow }} from \"holon\"\nimport state from \"state\"\n\nflow(\"f\")\n\nfunction f({params}) {{\n{body}\n}}\n\nexport const t = action((x) => {{\n  state.x = f({args})\n}})\n")
     }
 
+    /// `===` with a side missing: as JavaScript's where one is (`false`, and `!==` `true`), and
+    /// nothing where both are, so two missing values never count as equal (the owner, 2026-12-18:
+    /// "Never equal": an unset secret and a header left out are no match). `x === undefined` and
+    /// `x !== undefined` say whether `x` arrived, wherever a value goes, and an `if` on them may
+    /// return (stage 3, step 2).
+    /// Why: the reader's `===` was `equals`, nothing where a side was missing, so a guard such as
+    /// `if (role !== "admin") return status(403)` answered 404 to a request with no role, where
+    /// JavaScript answers 403; and "is it there" could only be asked around writes.
+    /// If it fails: lower.rs's `BinOp::Eq`/`Ne` arms place `strict_equals`, ts.rs reads the
+    /// `undefined` forms in its `BinaryExpression` arm and `ties` picks the tie; core's
+    /// `Op::StrictEquals` decides the value.
+    #[test]
+    fn a_missing_side_makes_strict_equality_false_and_two_make_it_nothing() {
+        use holon_core::Value::{Boolean, Number};
+        let (one, two) = (Number(1.0), Number(2.0));
+        let yes = Some(Boolean(true));
+        let no = Some(Boolean(false));
+        let eq = with_f("a, b", "  return a === b");
+        assert_eq!(ran(&eq, &[("a", one.clone()), ("b", one.clone())]), yes);
+        assert_eq!(ran(&eq, &[("a", one.clone()), ("b", two.clone())]), no);
+        assert_eq!(ran(&eq, &[("a", one.clone())]), no, "b missing: false, as JavaScript's");
+        assert_eq!(ran(&eq, &[("b", one.clone())]), no, "a missing: false");
+        assert_eq!(ran(&eq, &[]), None, "both missing: never equal, nothing");
+        let ne = with_f("a, b", "  return a !== b");
+        assert_eq!(ran(&ne, &[("a", one.clone()), ("b", one.clone())]), no);
+        assert_eq!(ran(&ne, &[("a", one.clone())]), yes, "b missing: true, as JavaScript's");
+        assert_eq!(ran(&ne, &[]), None, "both missing: nothing, so no guard lets it through");
+        let missing = with_f("a", "  return a === undefined");
+        assert_eq!(ran(&missing, &[]), yes);
+        assert_eq!(ran(&missing, &[("a", Number(0.0))]), no, "0 is there");
+        let there = with_f("a", "  return undefined !== a");
+        assert_eq!(ran(&there, &[("a", Boolean(false))]), yes, "false is there");
+        assert_eq!(ran(&there, &[]), no);
+        let returns = with_f("a", "  if (a !== undefined) {\n    return 1\n  }\n  return 2");
+        assert_eq!(ran(&returns, &[("a", two.clone())]), Some(one.clone()), "an if on it may return");
+        assert_eq!(ran(&returns, &[]), Some(two.clone()));
+        let early = with_f("a", "  if (a === undefined) return 0\n  return a");
+        assert_eq!(ran(&early, &[]), Some(Number(0.0)));
+        assert_eq!(ran(&early, &[("a", two.clone())]), Some(two));
+    }
+
     /// `base[i]` with a number reads a list's item, as JavaScript's, on a list or on a value of no
     /// known type (an entry's `e[0]`); on a record, the field the number names; on a text it is
     /// refused, naming its two forms. Any other key reads a record's field, as before.
@@ -7111,7 +7161,7 @@ route.post("/t", (req) => {
 "#,
         )
         .doc;
-        assert_eq!(&leaves(&d)[2..10], ["const", "equals", "const", "guard", "not", "const", "guard", "coalesce"]);
+        assert_eq!(&leaves(&d)[2..10], ["const", "strict_equals", "const", "guard", "not", "const", "guard", "coalesce"]);
     }
 
     /// Every row of match-L4.md §3, through the lowered unit.
@@ -7121,7 +7171,7 @@ route.post("/t", (req) => {
         let t = |s: &str| Some(Text(s.into()));
         let n = |x: f64| Some(Number(x));
         let pick = with_pick(PICK);
-        assert_eq!(picked(&pick, None, n(2.0)), None, "the subject absent: absent, the default too");
+        assert_eq!(picked(&pick, None, n(2.0)), n(99.0), "the subject absent: it equals no case, so the default, as JavaScript's switch");
         assert_eq!(picked(&pick, t("inv"), n(2.0)), n(0.5), "the case chosen, present");
         assert_eq!(picked(&pick, t("inv"), n(0.0)), None, "the case chosen, absent: absent, not the default");
         assert_eq!(picked(&pick, t("neg"), n(0.0)), n(0.0), "another case absent: no effect");

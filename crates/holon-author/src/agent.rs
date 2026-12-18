@@ -1393,7 +1393,10 @@ mod tests {
         let all = reference(None).unwrap();
         let listed = all.lines().filter(|l| samples::samples().iter().any(|s| l.starts_with(&format!("  {}: ", s.name)))).count();
         assert_eq!(listed, samples::samples().len());
-        assert!(all.len() < 64_000, "{} bytes", all.len());
+        // 70,000 since stage 3's `strict_equals` (owner 2026-12-18, "Raise the limit"): the
+        // leaves' lines grew past 64,000, where a cut of the samples' lines would have shortened
+        // what agents read.
+        assert!(all.len() < 70_000, "{} bytes", all.len());
         let full = reference(Some("samples")).unwrap();
         let tidewheel = samples::sample("tidewheel").unwrap();
         assert!(full.contains(tidewheel.description) && full.contains("try it: "));

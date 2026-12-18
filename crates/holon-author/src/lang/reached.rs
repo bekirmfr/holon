@@ -111,7 +111,7 @@ pub fn parts(test: &Expr, out: &mut Vec<Expr>) {
     match &test.kind {
         K::Bool(_) | K::Number { .. } | K::Text(_) => {}
         K::Paren(x) | K::Not(x) | K::Truthy(x) => parts(x, out),
-        K::Binary { op: op @ (BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::Fallback | BinOp::When | BinOp::Eq | BinOp::Ne), lhs, rhs } => {
+        K::Binary { op: op @ (BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::Fallback | BinOp::When | BinOp::Eq | BinOp::Ne | BinOp::Same), lhs, rhs } => {
             // `&&` and `||` are also read whole where the run computed them: as a value they take
             // Booleans (Holon's reading), which their forms alone can't tell from a condition's.
             if matches!(op, BinOp::And | BinOp::Or) && !out.contains(test) {
@@ -179,8 +179,17 @@ pub fn value(test: &Expr, part: &mut dyn FnMut(&Expr) -> Seen) -> Seen {
                 Seen::Unknown => Seen::Unknown,
                 _ => Seen::Absent,
             },
+            // `===` as written: false where one side is missing (`!==` true), nothing where both
+            // are (`strict_equals`).
             BinOp::Eq | BinOp::Ne => match (value(lhs, part), value(rhs, part)) {
                 (Seen::Value(a), Seen::Value(b)) => boolean((a == b) == (*op == BinOp::Eq)),
+                (Seen::Unknown, _) | (_, Seen::Unknown) => Seen::Unknown,
+                (Seen::Value(_), Seen::Absent) | (Seen::Absent, Seen::Value(_)) => boolean(*op == BinOp::Ne),
+                _ => Seen::Absent,
+            },
+            // The reader's own: nothing where either side is missing (`equals`).
+            BinOp::Same => match (value(lhs, part), value(rhs, part)) {
+                (Seen::Value(a), Seen::Value(b)) => boolean(a == b),
                 (Seen::Unknown, _) | (_, Seen::Unknown) => Seen::Unknown,
                 _ => Seen::Absent,
             },

@@ -451,8 +451,16 @@ pub enum BinOp {
     Fallback,
     Or,
     And,
+    /// `a === b` (and `==`) as written: `strict_equals`, false where one side is missing, nothing
+    /// where both are (stage 3, step 2; the owner, 2026-12-18: two missing values are "Never
+    /// equal").
     Eq,
+    /// `a !== b` (and `!=`): `!(a === b)`.
     Ne,
+    /// The reader's own equality, written nowhere as `===`: the test `&&` and `||` make of a value,
+    /// `x === true`. `equals`, nothing where either side is missing, so a left with no value makes
+    /// the whole nothing (§6.4).
+    Same,
     Lt,
     Le,
     Gt,
@@ -471,7 +479,7 @@ impl BinOp {
             BinOp::Coalesce | BinOp::Fallback => "??",
             BinOp::Or => "||",
             BinOp::And => "&&",
-            BinOp::Eq => "==",
+            BinOp::Eq | BinOp::Same => "==",
             BinOp::Ne => "!=",
             BinOp::Lt => "<",
             BinOp::Le => "<=",
@@ -491,7 +499,7 @@ impl BinOp {
             BinOp::Coalesce | BinOp::Fallback => 2,
             BinOp::Or => 3,
             BinOp::And => 4,
-            BinOp::Eq | BinOp::Ne => 5,
+            BinOp::Eq | BinOp::Ne | BinOp::Same => 5,
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 6,
             BinOp::Add | BinOp::Sub => 7,
             BinOp::Mul | BinOp::Div => 8,

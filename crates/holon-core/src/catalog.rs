@@ -77,11 +77,12 @@ pub const GENESIS: &[&str] = &[
     // pure — OpenPGP (3): a message encrypted to a public key, a detached signature checked with
     // one, and what a key says (pgp.rs, host-capabilities L4 §5.1.11)
     "pgp_encrypt", "pgp_verify", "pgp_key",
-    // pure — universal, any-typed (10): as_text is to_text's message form, the identity on text;
+    // pure — universal, any-typed (11): as_text is to_text's message form, the identity on text;
     // coalesce is the first input that arrived, `default` with its fallback on a wire; has_value
     // whether its input arrived; drop_null passes its input on unless it is null, so `??` counts a null
-    // as missing; fail is nothing, its message the run log's reason (the language's `throw`)
-    "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "coalesce", "equals", "fail",
+    // as missing; strict_equals is `===`, false where one side is missing; fail is nothing, its
+    // message the run log's reason (the language's `throw`)
+    "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "coalesce", "equals", "strict_equals", "fail",
     // request/response — performed by the host, answered in the next round (2): a request, and
     // one whose body is a file a handle names
     "http_request", "http_upload", "http_stream",
@@ -548,6 +549,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         "has_value" => prim(vec![port("value", Any)], vec![], Boolean),
         "drop_null" => prim(vec![port("value", Any)], vec![], Any),
         "equals" => prim(vec![port("a", Any), port("b", Any)], vec![], Boolean),
+        "strict_equals" => prim(vec![port("a", Any), port("b", Any)], vec![], Boolean),
 
         // ── drivers — sourced (no inputs; host-supplied). Concrete where unambiguous, `Any` where
         //    the payload is genuinely polymorphic (the editor may specialize later). ──
@@ -1292,8 +1294,9 @@ mod tests {
         // mail's (mail_send), and a mailbox's trigger (mail_arrival), and a feed's (feed_event),
         // and a queue's (queue_send, queue_message), and a file as a route's answer (file_serve); and
         // approval, a waiting point people decide; and has_value, whether a value arrived; and drop_null,
-        // a value where it is not null, what `??` reads.
-        assert_eq!(GENESIS.len(), 197);
+        // a value where it is not null, what `??` reads; and strict_equals, `===`, false where one
+        // side is missing.
+        assert_eq!(GENESIS.len(), 198);
     }
 
     #[test]

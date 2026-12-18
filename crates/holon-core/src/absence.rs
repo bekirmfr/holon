@@ -171,7 +171,7 @@ pub fn origin(root: &Unit, resolver: &impl Resolver, seen: &impl Seen, at: &[u32
 /// nothing. A call is held when one is absent (eval.rs `held_when_absent`), so it is one of
 /// those.
 pub fn runs_without_an_input(name: &str) -> bool {
-    matches!(name, "guard" | "coalesce" | "and" | "or" | "default" | "has_value")
+    matches!(name, "guard" | "coalesce" | "and" | "or" | "default" | "has_value" | "strict_equals")
         || (crate::primitives::has_optional_ports(name) && !CALLS.contains(&name))
         || PASSES_EXTRA.contains(&name)
 }
@@ -301,7 +301,8 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
                 Look::Unseen | Look::Withheld => WITHHELD,
             };
         }
-        if runs_without_an_input(name) {
+        // `strict_equals` gives nothing only where neither side arrived: why is either side's.
+        if runs_without_an_input(name) && name != "strict_equals" {
             return WITHHELD;
         }
         self.clean_absent_input(&leaf, unit).0.unwrap_or(WITHHELD)

@@ -185,6 +185,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "coalesce" => "Passes a on, or b when a didn't arrive: a fallback that is itself computed, where default's is a fixed value.",
         "fail" => "JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: \"Error\", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.",
         "equals" => "Whether two values are the same.",
+        "strict_equals" => "Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal.",
 
         // ── outside the run ──
         "http_request" => "Calls the host set on the node (HTTPS, or plain HTTP with scheme set to http, which the deployment then needs granted) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.",

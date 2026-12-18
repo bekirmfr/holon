@@ -185,7 +185,7 @@ and `Infinity` aren't values: where JavaScript gives one, a leaf gives no value.
 | Text | `"hello"`, `'line\n'`, `` `Hello, ${name}` `` | `${expr}` puts a value in |
 | Duration | `"10s"`, `"5m"`, `"2h"`, `"1d"` | a text, where one is asked for: `every("10s", …)`, `expires: "1d"`, a `_ms` limit |
 | Boolean | `true`, `false` | |
-| No value | `undefined` | as a branch, `c ? a : undefined`, and in `x !== undefined` |
+| No value | `undefined` | as a branch, `c ? a : undefined`, and in `x === undefined` and `x !== undefined` |
 | Record | `{ title: t, "content-type": "text/html" }`, `{ title }` | a key that isn't a plain word is quoted; `{ title }` is `{ title: title }` |
 | Record, extended | `{ ...base, extra: v }` | `base`'s fields, plus or replacing `extra`; one base, first |
 | List | `[a, b, c]`, `[]`, `[...xs, x]` | |
@@ -205,7 +205,7 @@ and a record or list is written as JSON.
 | `coll[key] = expr` | Writes an item of a collection (or a file of a folder) when the run finishes. |
 | `delete coll[key]` | Deletes an item (or a file) when the run finishes. |
 | `if (c) …; else …` | Chooses: writes in a branch happen only when it is taken, and writes to one key in both branches are one write. Where `c` has no value, neither branch runs, and if one of them returns, nothing after the `if` does (see [Expressions](#expressions)). |
-| `if (x !== undefined) { … }` | Its writes and calls tied to `x` (see [What a handler holds](#what-a-handler-holds)). |
+| `if (x !== undefined) { … }` | Its writes and calls tied to `x` (see [What a handler holds](#what-a-handler-holds)). With an `else`, or a `return` inside, it is an `if` like any, on whether `x` has a value. |
 | `switch (s) { case …: … }` | Chooses by value (see below). |
 | `try { … } catch { … } finally { … }` | Runs the catch block where something in the try block failed, and the `finally` block either way (see below). |
 | `throw new Error(message)` | A failure: nothing, its message in the run's log (see below). |
@@ -243,8 +243,9 @@ route.post("/size", (req) => {
 ```
 
 The first case equal to the subject is chosen, and only its body runs. If the chosen case has no
-value, the `switch` has none: it never falls through to another case. With no case equal and no
-`default`, or with the subject absent, the `switch` has no value.
+value, the `switch` has none: it never falls through to another case. A case is compared as `===`
+compares, so a subject with no value equals no case, and the `default` runs, as in JavaScript.
+With no case equal and no `default`, the `switch` has no value.
 
 **`try`, `catch` and `throw`.** A failure is a value that didn't arrive (see
 [How a flow runs](#how-a-flow-runs)), and `throw new Error(message)` makes one: nothing, with the
@@ -315,7 +316,8 @@ else, and what followed ran: such a guard let the request through.)
 | `a ?? b` | `a`, or `b` when `a` has no value or is `null`, as in JavaScript: `req.json.n ?? 0` is 0 for `{"n": null}` as for `{}` |
 | `a \|\| b`, `a && b`, `!a` | logic: `!a` is `true` where `a` doesn't hold; `&&` and `\|\|` take booleans, but in a condition read their operands as a condition does; a text or number after `\|\|` is refused, with "use `??`". They read left to right and stop at the side that decides: `false && x` is `false` and `true \|\| x` is `true`, whatever `x` is, and `x` isn't run. A side they reach that has no value gives the whole none: `a \|\| b` with `a` missing has none, where JavaScript's is `b` (give it its value first: `(a ?? false) \|\| b`) |
 | `a \| b`, `a ^ b`, `a & b` | bitwise or, xor and and, on 32-bit integers |
-| `a === b`, `a !== b` | structural equality of any two values, never converted: `1` is not `"1"`. `==` and `!=` mean the same, and `fmt` writes `===` |
+| `a === b`, `a !== b` | structural equality of any two values, never converted: `1` is not `"1"`. Where one side has no value, `===` is `false` and `!==` is `true`, as in JavaScript; where neither has one, the comparison has none, so two missing values never count as equal (a header left out and a secret not set yet are no match). `==` and `!=` mean the same, and `fmt` writes `===` |
+| `x === undefined`, `x !== undefined` | whether `x` has a value: `true` or `false`, never none. A `null` is a value |
 | `a < b`, `<=`, `>`, `>=` | comparison, of two numbers or of two texts (in UTF-16 code units, as JavaScript compares them) |
 | `a << b`, `a >> b`, `a >>> b` | shifts, on 32-bit integers; `>>>` gives one without a sign |
 | `a + b`, `a - b`, `a * b`, `a / b` | arithmetic, on numbers; `+` with a text on either side joins the two, a number written as JavaScript writes it: `"n=" + 1` is `"n=1"` |

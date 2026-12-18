@@ -345,5 +345,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "tidewheel, collection_get-126 (onto request-72) and collection_list-186 (onto const-189)",
     "tidewheel, collection_list-138 (onto request-72) and collection_list-186 (onto const-189)",
     "tidewheel, collection_get-318 (onto request-301) and collection_get-320 (onto request-301)",
-    "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-24) and rec-16 (onto const-24)",
+    // (Stage 3's "choice-test-read-after-return.holon.ts, collection_get-4 (onto const-24) and
+    // rec-16 (onto const-24)" struck by stage 3, step 2: its test `notes[k] === "v"` is false
+    // where the read found nothing, so its steps are renumbered by the hold to the read, and no
+    // move by that name is refused as another flow.)
 ];

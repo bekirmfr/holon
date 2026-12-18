@@ -39,7 +39,7 @@ describe("the text and the graph, linked", () => {
     const { doc, spans } = compileHolon(text, new Evaluator());
     // Where each is written in the code, not in the comments above it.
     const at = (s: string) => text.indexOf(s, text.indexOf("\nflow("));
-    expect(named(doc, pickAt(spans, at('"add"') + 1))).toEqual(["const", "equals"]);
+    expect(named(doc, pickAt(spans, at('"add"') + 1))).toEqual(["const", "strict_equals"]);
     // Between a case's pattern and its value: the guard choosing it.
     expect(named(doc, pickAt(spans, at("return a + b") - 1))).toEqual(["guard"]);
     expect(named(doc, pickAt(spans, at("a + b") + 2))).toEqual(["add"]);

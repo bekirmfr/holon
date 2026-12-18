@@ -3213,7 +3213,9 @@ impl<'s, 't> Reader<'s, 't> {
     /// they change holds `if c then a else b` (§5).
     fn if_statement(&mut self, f: &js::IfStatement, block: Block, stmts: &mut Vec<Stmt>, start: usize) -> R<Ret> {
         let at = self.span(f.span);
-        if let Some(x) = self.present(&f.test)? {
+        if self.ties(f)
+            && let Some(x) = self.present(&f.test)?
+        {
             return self.after_block(f, x, block, stmts, at);
         }
         let cond = self.cond(&f.test)?;
@@ -3808,6 +3810,15 @@ impl<'s, 't> Reader<'s, 't> {
         }
     }
 
+    /// Whether `if (x !== undefined) { … }` is read as the tie (`after x`, [`Self::after_block`]):
+    /// written `!=`, which only the tie reads; or with no else, not inside another tie, and with
+    /// no return in it, the ones the tie took before `x !== undefined` was a value. Any other is
+    /// an `if` like any, on whether `x` arrived (stage 3, step 2).
+    fn ties(&self, f: &js::IfStatement) -> bool {
+        let loose = matches!(self.unwrap(&f.test), js::Expression::BinaryExpression(b) if b.operator == js::BinaryOperator::Inequality);
+        loose || (f.alternate.is_none() && self.after_guard().is_none() && !returns_in(statements_of(&f.consequent)))
+    }
+
     /// `x !== undefined`, as an `if` tests it to wait for `x` (§5): `x`.
     fn present(&mut self, test: &js::Expression) -> R<Option<Expr>> {
         let js::Expression::BinaryExpression(b) = self.unwrap(test) else { return Ok(None) };
@@ -4369,7 +4380,7 @@ impl<'s, 't> Reader<'s, 't> {
         // value. As a value and not a condition, `&&` and `||` take Booleans: the right runs where
         // the left is `true` (`&&`) or `false` (`||`), and a left of another kind makes the whole
         // nothing, where JavaScript reads it as truthy or not.
-        let boolean = |b: bool| Expr { kind: ExprKind::Binary { op: BinOp::Eq, lhs: Box::new(lhs.clone()), rhs: Box::new(Expr { kind: ExprKind::Bool(b), span: lhs.span }) }, span: lhs.span };
+        let boolean = |b: bool| Expr { kind: ExprKind::Binary { op: BinOp::Same, lhs: Box::new(lhs.clone()), rhs: Box::new(Expr { kind: ExprKind::Bool(b), span: lhs.span }) }, span: lhs.span };
         let runs = match op {
             BinOp::And if as_value => boolean(true),
             BinOp::Or if as_value => boolean(false),
@@ -4869,6 +4880,23 @@ impl<'s, 't> Reader<'s, 't> {
                 if let Some((name, params)) = number_operator(b.operator) {
                     let (lhs, rhs) = (self.expr(&b.left)?, self.expr(&b.right)?);
                     return Ok(leaf(name, params, vec![lhs, rhs], span));
+                }
+                // `x === undefined`, `x !== undefined`: whether `x` arrived, a value wherever a
+                // test goes (stage 3, step 2). The loose `==` and `!=` aren't read so: JavaScript's
+                // `null == undefined` holds, and a null is a value here.
+                if matches!(b.operator, B::StrictEquality | B::StrictInequality) {
+                    let undefined = |e: &js::Expression| matches!(self.unwrap(e), js::Expression::Identifier(i) if i.name == "undefined" && self.lookup("undefined").is_none());
+                    let x = if undefined(&b.right) {
+                        Some(&b.left)
+                    } else if undefined(&b.left) {
+                        Some(&b.right)
+                    } else {
+                        None
+                    };
+                    if let Some(x) = x {
+                        let there = has_value(self.expr(x)?);
+                        return Ok(if b.operator == B::StrictInequality { there } else { Expr { kind: ExprKind::Not(Box::new(there)), span } });
+                    }
                 }
                 let op = match b.operator {
                     B::Equality | B::StrictEquality => BinOp::Eq,
@@ -7236,7 +7264,7 @@ fn never_fails(v: &Expr) -> bool {
 fn boolean_as_written(x: &Expr) -> bool {
     match &x.kind {
         ExprKind::Bool(_) | ExprKind::Not(_) | ExprKind::Truthy(_) => true,
-        ExprKind::Binary { op, .. } => matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or),
+        ExprKind::Binary { op, .. } => matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Same | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or),
         ExprKind::Paren(inner) => boolean_as_written(inner),
         _ => false,
     }
@@ -7454,6 +7482,27 @@ fn statements_of<'a, 'b>(s: &'a js::Statement<'b>) -> &'a [js::Statement<'b>] {
         js::Statement::BlockStatement(b) => &b.body[..],
         s => std::slice::from_ref(s),
     }
+}
+
+/// Whether `stmts` hold a `return`, in a block, a branch, a case, a loop or a `try` of theirs, not
+/// in a function written in them.
+fn returns_in(stmts: &[js::Statement]) -> bool {
+    stmts.iter().any(|s| match s {
+        js::Statement::ReturnStatement(_) => true,
+        js::Statement::BlockStatement(b) => returns_in(&b.body),
+        js::Statement::IfStatement(f) => returns_in(statements_of(&f.consequent)) || f.alternate.as_ref().is_some_and(|a| returns_in(statements_of(a))),
+        js::Statement::SwitchStatement(w) => w.cases.iter().any(|c| returns_in(&c.consequent)),
+        js::Statement::TryStatement(t) => {
+            returns_in(&t.block.body) || t.handler.as_ref().is_some_and(|h| returns_in(&h.body.body)) || t.finalizer.as_ref().is_some_and(|f| returns_in(&f.body))
+        }
+        js::Statement::ForStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::ForOfStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::ForInStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::WhileStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::DoWhileStatement(l) => returns_in(statements_of(&l.body)),
+        js::Statement::LabeledStatement(l) => returns_in(statements_of(&l.body)),
+        _ => false,
+    })
 }
 
 /// Whether `s` is `if (test) return value`, or `return` alone, with no else: the one shape a
@@ -8599,7 +8648,6 @@ route.post("/n", (req) => order(req.json))
             ("route.post(\"/\", (req) => {\n  return 1\n  notes[req.json.id] = 2\n})\n", "7:3: nothing after a return runs: remove it"),
             ("route.post(\"/\", (req) => {\n  const n = 1\n  n = 2\n  return n\n})\n", "7:3: \"n\" is a const: declare it with let to give it a new value"),
             ("route.post(\"/\", (req) => {\n  req = 2\n  return 1\n})\n", "6:3: \"req\" is a parameter, which stays what it was passed: give the new value a name of its own"),
-            ("route.post(\"/\", (req) => {\n  if (req.json.a !== undefined) {\n    return 1\n  }\n  return 2\n})\n", "7:12: a return inside if (x !== undefined) comes in a later slice: return after it, with ?? for when x has no value"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  xs.sort()\n  return xs\n})\n", "7:3: sort changes the list in place, which a flow's list doesn't: write the new list, xs = xs.toSorted()"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  xs.fill(0)\n  return xs\n})\n", "7:3: fill changes the list in place, which a flow's list doesn't: write the new list, xs = [...xs].fill(…)"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  xs.pop()\n  return xs\n})\n", "7:3: pop changes the list in place, which a flow's list doesn't: its last item is xs.at(-1), the rest xs.slice(0, -1)"),

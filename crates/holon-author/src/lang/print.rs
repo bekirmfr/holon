@@ -3921,12 +3921,12 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         let mut arms = vec![];
         for g in arm_links {
             parts.push(g);
-            let eqs = match self.part(g, "cond", "equals", uses) {
+            let eqs = match self.part(g, "cond", "strict_equals", uses) {
                 Some(eq) => vec![eq],
                 None => {
                     let or = self.part(g, "cond", "or", uses)?;
                     parts.push(or);
-                    or.data.inputs.iter().map(|p| self.part(or, &p.name, "equals", 1)).collect::<Option<Vec<_>>>()?
+                    or.data.inputs.iter().map(|p| self.part(or, &p.name, "strict_equals", 1)).collect::<Option<Vec<_>>>()?
                 }
             };
             let mut consts = vec![];
@@ -5630,13 +5630,14 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 let b = self.required(node, "b", REL + 1)?;
                 Ok((format!("{a} {} {b}", node.param("op")), REL))
             }
-            "equals" => {
+            // `===` is strict_equals (stage 3, step 2); a plain `equals` prints as its call.
+            "strict_equals" => {
                 let a = self.required(node, "a", EQ)?;
                 let b = self.required(node, "b", EQ + 1)?;
                 Ok((format!("{a} === {b}"), EQ))
             }
             "not" => {
-                if let Some(eq) = self.inline_source(node, "v", "equals") {
+                if let Some(eq) = self.inline_source(node, "v", "strict_equals") {
                     self.touch(eq);
                     let a = self.required(eq, "a", EQ)?;
                     let b = self.required(eq, "b", EQ + 1)?;

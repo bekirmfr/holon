@@ -123,20 +123,21 @@ pub(super) const CONDITIONS: &[(&str, &str, &str)] = &[
 
 /// How a flow reads what JavaScript computes with `undefined`, as JavaScript: nothing in, nothing
 /// out. `!` of nothing is nothing; a comparison takes two numbers or two texts, and anything else
-/// gives nothing; equality of nothing is nothing. `&&` and `||` read left to right and stop at
-/// the side that decides, as JavaScript's do (`false && nothing` is false, `true || nothing` true),
-/// but a side they reach that is nothing makes them nothing (`nothing || true` is nothing, where
-/// JavaScript's is true). Where they are a value and not a condition (`ANDV`, `ORV`; `ANDL` and
-/// `ORL` with the right side run only when reached), they take Booleans: anything else is nothing.
-/// In a condition, a side is read as JavaScript reads it (`ANDC`, `ORC`, the right side run only
-/// when reached).
+/// gives nothing; equality with one side nothing is false (`!==` true), as JavaScript's, and of two
+/// nothings is nothing: two missing values never count as equal (stage 3, step 2). `&&` and `||`
+/// read left to right and stop at the side that decides, as JavaScript's do (`false && nothing` is
+/// false, `true || nothing` true), but a side they reach that is nothing makes them nothing
+/// (`nothing || true` is nothing, where JavaScript's is true). Where they are a value and not a
+/// condition (`ANDV`, `ORV`; `ANDL` and `ORL` with the right side run only when reached), they take
+/// Booleans: anything else is nothing. In a condition, a side is read as JavaScript reads it
+/// (`ANDC`, `ORC`, the right side run only when reached).
 pub(super) const AS_A_FLOW_READS: &str = r#"
     const N = (x) => x === undefined ? undefined : !x;
     const alike = (a, b) => typeof a === typeof b && (typeof a === "number" || typeof a === "string");
     const GT = (a, b) => alike(a, b) ? a > b : undefined;
     const LE = (a, b) => alike(a, b) ? a <= b : undefined;
-    const EQ = (a, b) => a === undefined || b === undefined ? undefined : a === b;
-    const NE = (a, b) => a === undefined || b === undefined ? undefined : a !== b;
+    const EQ = (a, b) => a === undefined && b === undefined ? undefined : a === b;
+    const NE = (a, b) => a === undefined && b === undefined ? undefined : a !== b;
     const AND = (a, b) => a === undefined ? undefined : !a ? false : b === undefined ? undefined : !!b;
     const OR = (a, b) => a === undefined ? undefined : !!a ? true : b === undefined ? undefined : !!b;
     const B = (x) => typeof x === "boolean" ? x : undefined;
@@ -301,8 +302,9 @@ fn cases() -> Vec<Case> {
                     "after || in an if" => format!("if (ORC({read}, () => {value})) {{\n++state.o\n}}\nreturn \"end\""),
                     _ => fill(read),
                 };
-                // A subject that isn't there takes no case, the default no more than another.
-                let read = read.replace("req.json.", "J.").replace("switch (J.k) {", "if (J.k !== undefined) switch (J.k) {");
+                // A subject that isn't there matches no case, so the default runs, as in
+                // JavaScript (stage 3, step 2: a case is `===`, false where one side is missing).
+                let read = read.replace("req.json.", "J.");
                 // Outside a try, a throw ends the handler as a return of nothing (§6.5a); a line
                 // that fails ends it too, as JavaScript's throw does (the owner's open question:
                 // a flow goes on today, owed under its debt).

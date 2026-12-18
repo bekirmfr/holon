@@ -58,6 +58,7 @@ ops! {
     "has_value" => HasValue,
     "drop_null" => DropNull,
     "equals" => Equals,
+    "strict_equals" => StrictEquals,
     "add" => Add,
     "multiply" => Multiply,
     "subtract" => Subtract,
@@ -775,6 +776,16 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
             let [a, b] = inputs else { return None };
             Some(Value::Boolean(a == b))
         }
+        // `===` as JavaScript asks it where one side is missing: `equals` on two values, `false`
+        // where only one arrived (JavaScript's `undefined === x`); nothing where neither did, so
+        // two missing values never count as the same (the owner, 2026-12-18: "Never equal"; an
+        // unset secret and a header left out are not a match). It runs with an input absent
+        // (absence.rs `runs_without_an_input`), as `has_value` does.
+        Op::StrictEquals => match inputs {
+            [a, b] => Some(Value::Boolean(a == b)),
+            [_] => Some(Value::Boolean(false)),
+            _ => None,
+        },
 
         // ── arithmetic ── A sum starts from `-0`, the one number adding which changes nothing
         // (`-0 + -0` is `-0`; from `+0` it was `+0`). A result past the largest number is no
