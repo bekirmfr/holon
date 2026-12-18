@@ -7684,6 +7684,35 @@ route.get("/", () => "ok")
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// **Guards:** a call in a branch of a line's value (`??`, `?:`, `&&`, `||`), on a line under a
+    /// test that has a value where the read in it failed (`(notes[k] ?? "") === "v"`), in an `if`
+    /// and below a return, reads back as the same steps: the hold to the read is outermost on the
+    /// call, under the branch's tie as over it.
+    /// **Why:** the lowering held the call to the branch over the hold to the read, and the text
+    /// the canvas writes back (`const guard = … ; if (guard !== undefined) started = ping({})`)
+    /// holds it the other way: another flow, refused (stage 3, the grids' "after ?? in an if"
+    /// once `===` gives false where a side is missing).
+    /// **If it fails:** the case names the branch, the test and the shape, and the refusal.
+    #[test]
+    fn a_call_in_a_branch_under_a_test_with_a_value_where_its_read_failed_reads_back_as_written() {
+        let branches = ["req.json.v ?? ping({})", "req.json.d ? ping({}) : undefined", "req.json.d && ping({})", "req.json.d || ping({})"];
+        let tests = ["(notes[req.json.k] ?? \"\") === \"v\"", "notes[req.json.k] ?? false", "has_value(notes[req.json.k])"];
+        let shapes = [("an if", "  if (@TEST@) {\n    const got = @BRANCH@\n  }\n"), ("below a return", "  if (@TEST@) return \"stopped\"\n  const got = @BRANCH@\n")];
+        let head = "import { action, flow, has_value, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nexport const ping = action(() => ++state.pinged)\n";
+        let mut wrong = Vec::new();
+        for branch in branches {
+            for test in tests {
+                for (shape, body) in shapes {
+                    let src = format!("{head}\nroute.post(\"/\", (req) => {{\n{}  return \"end\"\n}})\n", body.replace("@TEST@", test).replace("@BRANCH@", branch));
+                    if let Err(e) = compile(&src) {
+                        wrong.push(format!("{branch} | {test} | {shape}: {e}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// **Guards:** a write past an action's wait, below a row of returns (`marks.put`, `marks[k] =`,
     /// a delete either way, a folder's put either way), reads back as the same action, the value
     /// held to the returns or not as the text wrote it.

@@ -1433,11 +1433,7 @@ impl<'a> Lowerer<'a> {
             // reset()`) gave another canvas than the read and the call on one line, which the
             // canvas writes back as two.
             let depth = if self.needs_the_last_step(&v, depth) { 0 } else { depth };
-            let tie = match self.link(depth)? {
-                Some(c) => self.held(c, v.clone(), after.span)?,
-                None => v.clone(),
-            };
-            let reached = self.entered(tie, after.span)?;
+            let link = self.link(depth)?;
             // A sink is past the line's own steps that can fail to its left, as JavaScript reads
             // a line left to right and stops at the part that fails (`stmt`, for what is tied when
             // the block ends): `c ? await api.put(…, { file: files.file(…) }) : undefined` makes
@@ -1453,13 +1449,38 @@ impl<'a> Lowerer<'a> {
                     self.frame().past_failure.insert(id.clone(), own);
                 }
             }
+            // A sink in a branch of the line's value (`const got = v ?? ping({})` under the
+            // `if`), held to the chain: the hold is outermost, as `tie` holds a branch below a
+            // step that can fail, `when(has_value(chain), guard(taken, v))`. Held inside the
+            // branch's tie, it read otherwise than the text the canvas writes back for it, where
+            // the branch's test and `v` are one value and the `if` on it is held to the chain
+            // (`if (guard !== undefined) started = ping({})`): another flow (stage 3, the grids'
+            // "after ?? in an if" under a test that has a value where its read failed).
+            let in_branch = |me: &Self, id: &String| link.is_some() && !me.cur().past_failure.contains_key(id) && me.cur().branch_ties.contains_key(id);
+            let reached = if sinks.iter().all(|id| in_branch(self, id)) {
+                None
+            } else {
+                let tie = match &link {
+                    Some(c) => self.held(c.clone(), v.clone(), after.span)?,
+                    None => v.clone(),
+                };
+                Some(self.entered(tie, after.span)?)
+            };
             for id in &sinks {
                 // What `??` falls back to past a step that can fail is held to that chain by
                 // `tie` itself.
                 if self.cur().past_failure.contains_key(id) {
                     let plain = self.entered(v.clone(), after.span)?;
                     self.tie(&plain, id, after.span)?;
+                } else if in_branch(self, id) {
+                    let (c, taken) = (link.clone().expect("in_branch"), self.cur().branch_ties[id].clone());
+                    let at = self.spans.get(id).copied().unwrap_or(after.span);
+                    let arm = self.node_with("guard", &[], &[("cond", taken), ("value", v.clone())], at)?;
+                    let held = self.held(c, arm, after.span)?;
+                    let entered = self.entered(held, after.span)?;
+                    self.connect(&entered, id, TRIGGER, after.span)?;
                 } else {
+                    let reached = reached.clone().expect("a sink not in a branch");
                     self.tie(&reached, id, after.span)?;
                 }
             }
