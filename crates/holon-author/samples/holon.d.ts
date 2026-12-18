@@ -1625,7 +1625,7 @@ declare module "holon" {
   /**
    * `drop_null(value: Any) -> out: Any`
    *
-   * Passes value on, or nothing where it is null, as ?? reads it.
+   * Passes value on, or nothing when it is null. So a fallback after it fills the gap: how ?? treats a null as missing, as JavaScript does.
    */
   export function drop_null(...args: any[]): any
 

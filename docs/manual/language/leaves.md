@@ -1181,7 +1181,7 @@ Whether value arrived: true when it did (false, 0 and NaN too), false when it di
 drop_null(value: Any) -> out: Any
 ```
 
-Passes value on, or nothing where it is null, as ?? reads it.
+Passes value on, or nothing when it is null. So a fallback after it fills the gap: how ?? treats a null as missing, as JavaScript does.
 
 ### `coalesce`
 
