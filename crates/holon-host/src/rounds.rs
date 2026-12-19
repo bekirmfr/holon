@@ -768,7 +768,7 @@ mod tests {
             leaf("http_request", vec![Param::frozen("method", "GET"), Param::frozen("host", "api.example.com")], 3, Type::Record)
         };
         let constant = |v: &str| leaf("const", vec![Param::frozen("value", v), Param::frozen("type", "Text")], 0, Type::Text);
-        let body = leaf("field", vec![Param::frozen("name", "body")], 1, Type::Any);
+        let body = leaf("field", vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")], 1, Type::Any);
         let children = vec![
             r.insert(constant("/first")).unwrap(), // 0
             r.insert(request()).unwrap(),          // 1
@@ -907,7 +907,7 @@ mod tests {
         let constant = leaf("const", vec![Param::frozen("value", "/pay/"), Param::frozen("type", "Text")], 0, Type::Text);
         let secret = leaf("secret", vec![Param::frozen("name", "k")], 0, Type::Text);
         let request = leaf("http_request", vec![Param::frozen("method", "POST"), Param::frozen("host", "api.example.com")], 3, Type::Record);
-        let body = leaf("field", vec![Param::frozen("name", "body")], 1, Type::Any);
+        let body = leaf("field", vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")], 1, Type::Any);
         let wait = leaf("await", vec![Param::frozen("name", "paid"), Param::frozen("expires", "60")], 0, Type::Any);
         let egress = leaf("egress", vec![], 1, Type::Effect);
         let children = vec![
@@ -1178,7 +1178,7 @@ mod tests {
         let mut r = MapResolver::new();
         let port = |name: &str| Port { name: name.into(), ty: Type::Any };
         let request = r.insert(leaf("http_request", vec![Param::frozen("method", "GET"), Param::frozen("host", "api.example.com")], 3, Type::Record)).unwrap();
-        let body = r.insert(leaf("field", vec![Param::frozen("name", "body")], 1, Type::Any)).unwrap();
+        let body = r.insert(leaf("field", vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")], 1, Type::Any)).unwrap();
         // fetch(path) = request(path).body; the flow maps it over a list at [0] and calls once at [1].
         let fetch = Unit { body: UnitBody::Composite { children: vec![request, body], edges: vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)] }, params: vec![], inputs: vec![port("path")], outputs: vec![port("out")] };
         let fetch = r.insert(fetch).unwrap();
@@ -1273,7 +1273,7 @@ mod tests {
     fn a_request_inside_map_is_sent_and_answered_per_item() {
         let mut r = MapResolver::new();
         let request = r.insert(leaf("http_request", vec![Param::frozen("method", "GET"), Param::frozen("host", "api.example.com")], 3, Type::Record)).unwrap();
-        let body = r.insert(leaf("field", vec![Param::frozen("name", "body")], 1, Type::Any)).unwrap();
+        let body = r.insert(leaf("field", vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")], 1, Type::Any)).unwrap();
         // fetch(path) = http_request(path).body
         let fetch = Unit {
             body: UnitBody::Composite { children: vec![request, body], edges: vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)] },

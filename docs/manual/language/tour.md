@@ -26,7 +26,7 @@ $ holon check hello.holon.ts
 hello: 6 nodes, 6 wires
 a server on :8101
   GET /hello/:name
-unit 3a8f6171f4e6a41b…
+unit d9c8405188d54e0b…
 it may:
   receive requests
 ```

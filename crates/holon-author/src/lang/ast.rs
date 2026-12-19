@@ -373,10 +373,12 @@ pub enum ExprKind {
     TextOrList { subject: Box<Expr>, method: Name, args: Vec<Arg> },
     /// `receiver.method(args)`: `notes.list(…)`, `api.post(…)`, `stripe.verify(…)`.
     Method { receiver: Name, method: Name, args: Vec<Arg> },
-    /// `base.name`: an output or a field, decided by the lowering.
-    Field { base: Box<Expr>, name: Name },
+    /// `base.name`: an output or a field, decided by the lowering. `optional` where the text
+    /// writes `base?.name`: the read's `missing` setting is `nothing` (stage 3, step 3).
+    Field { base: Box<Expr>, name: Name, optional: bool },
     /// `base[key]`: a collection read when `base` is a declared collection, else a lookup.
-    Index { base: Box<Expr>, key: Box<Expr> },
+    /// `optional` where the text writes `base?.[key]`, as for a field.
+    Index { base: Box<Expr>, key: Box<Expr>, optional: bool },
     /// `{ ...spread, key: value, … }`.
     Record { spread: Option<Box<Expr>>, fields: Vec<(Key, Expr)> },
     List(Vec<Expr>),

@@ -325,8 +325,8 @@ else, and what followed ran: such a guard let the request through.)
 | `-a`, `+a`, `~a` | `a * -1`; `a` as a number, `Number(a)`; the bits of `a` flipped |
 | `n++`, `n--`, `++n`, `--n` | `n` changed as the statement does, before the statement it is in: `n++` is the value it had, `++n` the one it has after, read left to right (`[i++, i++, i]` is `[0, 1, 2]`); none yet, or a `null`, counts as 0. Refused after `?`, `&&`, `\|\|` or `??` and in a function written in place, where a statement of its own does it |
 | `f(…)` | a call (see [Calls](#calls)) |
-| `a.name`, `a?.name` | an output named `name`, else the field `name` of a record; `?.` means the same |
-| `a[e]` | with a number, a list's item (nothing past its end, or for a negative one); on a record, the field whose name is `e`'s value; on a collection or folder, an item or a file, a number naming one by its text (`beats[3]` is `beats["3"]`). A text's character is `s.at(i)` or `s.charAt(i)` |
+| `a.name`, `a?.name` | an output named `name`, else the field `name` of a record. `?.` is kept as you wrote it: on the canvas it is the same step, with its `missing` setting at `nothing` (`fail` for a plain `.`). For now both give nothing when `a` is missing or null |
+| `a[e]`, `a?.[e]` | with a number, a list's item (nothing past its end, or for a negative one); on a record, the field whose name is `e`'s value; on a collection or folder, an item or a file, a number naming one by its text (`beats[3]` is `beats["3"]`). A text's character is `s.at(i)` or `s.charAt(i)`. `?.[e]` is kept as `?.` is |
 | `(e)` | grouping |
 
 **Choices only run what they need.** In `?:`, `??`, `if` and `switch`, the branch that isn't

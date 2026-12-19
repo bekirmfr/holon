@@ -385,10 +385,10 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
         "request" => {
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
             let mut children = vec![
-                leaf("field", vec![frozen("name", "params")])?,
-                leaf("field", vec![frozen("name", "query")])?,
-                leaf("field", vec![frozen("name", "headers")])?,
-                leaf("field", vec![frozen("name", "body")])?,
+                leaf("field", vec![frozen("name", "params"), frozen("missing", "fail")])?,
+                leaf("field", vec![frozen("name", "query"), frozen("missing", "fail")])?,
+                leaf("field", vec![frozen("name", "headers"), frozen("missing", "fail")])?,
+                leaf("field", vec![frozen("name", "body"), frozen("missing", "fail")])?,
             ];
             let mut edges = vec![
                 e(B, 0, 0, 0),
@@ -414,10 +414,10 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
         "websocket" => {
             socket_block(params)?;
             let mut leaf = |prim: &str, p: Vec<Param>| add_leaf(store, prim, p, None);
-            let mut children = vec![leaf("field", vec![frozen("name", "params")])?, leaf("field", vec![frozen("name", "query")])?];
+            let mut children = vec![leaf("field", vec![frozen("name", "params"), frozen("missing", "fail")])?, leaf("field", vec![frozen("name", "query"), frozen("missing", "fail")])?];
             let mut edges = vec![e(B, 0, 0, 0), e(B, 0, 1, 0), e(B, 0, B, 0), e(0, 0, B, 1), e(1, 0, B, 2)];
             if reads_json {
-                children.push(leaf("field", vec![frozen("name", "text")])?);
+                children.push(leaf("field", vec![frozen("name", "text"), frozen("missing", "fail")])?);
                 children.push(leaf("json_parse", vec![])?);
                 edges.extend([e(B, 0, 2, 0), e(2, 0, 3, 0), e(B, 0, 3, 1), e(3, 0, B, 3)]);
             }
@@ -438,8 +438,8 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             let pair_children = vec![
                 leaf("split", vec![], None)?,
                 leaf("const", text("="), None)?,
-                leaf("get", vec![], None)?,
-                leaf("get", vec![], None)?,
+                leaf("get", vec![frozen("missing", "fail")], None)?,
+                leaf("get", vec![frozen("missing", "fail")], None)?,
                 leaf("const", number("0"), None)?,
                 leaf("const", number("1"), None)?,
                 leaf("insert", vec![], None)?,
@@ -464,9 +464,9 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             // ({want, ok}, piece) → ok once any piece equals want (`v1=<expected>`), each compared
             // in constant time: what the header's pieces fold into for the signature check.
             let any_children = vec![
-                leaf("field", vec![frozen("name", "want")], None)?, // 0
+                leaf("field", vec![frozen("name", "want"), frozen("missing", "fail")], None)?, // 0
                 leaf("secure_equals", vec![], None)?,               // 1
-                leaf("field", vec![frozen("name", "ok")], None)?,   // 2
+                leaf("field", vec![frozen("name", "ok"), frozen("missing", "fail")], None)?,   // 2
                 leaf("or", vec![], None)?,                          // 3
                 leaf("with_field", vec![frozen("name", "ok")], None)?, // 4
             ];
@@ -496,19 +496,19 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             ];
             let mut leaf = |prim: &str, p: Vec<Param>, ins: Option<Vec<Port>>| add_leaf(store, prim, p, ins);
             let children = vec![
-                leaf("field", vec![frozen("name", "headers")], None)?, // 0
-                leaf("field", vec![frozen("name", "stripe-signature")], None)?, // 1
+                leaf("field", vec![frozen("name", "headers"), frozen("missing", "fail")], None)?, // 0
+                leaf("field", vec![frozen("name", "stripe-signature"), frozen("missing", "fail")], None)?, // 1
                 leaf("const", text(","), None)?,                       // 2
                 leaf("split", vec![], None)?,                          // 3: the header's pieces
                 leaf("record", vec![], None)?,                         // 4
                 leaf("fold", vec![fn_of(&pair)], None)?,               // 5: … as a record
-                leaf("field", vec![frozen("name", "t")], None)?,       // 6
+                leaf("field", vec![frozen("name", "t"), frozen("missing", "fail")], None)?,       // 6
                 leaf("const", text("v1="), None)?,                     // 7
-                leaf("field", vec![frozen("name", "body")], None)?,    // 8: the raw body, exactly as sent
+                leaf("field", vec![frozen("name", "body"), frozen("missing", "fail")], None)?,    // 8: the raw body, exactly as sent
                 leaf("const", text("."), None)?,                       // 9
                 leaf("concat", vec![], Some(three))?,                  // 10: t.body, what Stripe signed
                 leaf("hmac_sha256", vec![frozen("encoding", "hex")], None)?, // 11
-                leaf("field", vec![frozen("name", "ok")], None)?,      // 12: a v1 signature matches
+                leaf("field", vec![frozen("name", "ok"), frozen("missing", "fail")], None)?,      // 12: a v1 signature matches
                 leaf("json_parse", vec![], None)?,                     // 13: t as a number
                 leaf("subtract", vec![], None)?,                       // 14: its age
                 leaf("const", number(tolerance), None)?,               // 15
@@ -674,7 +674,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
             if let Some(port) = inputs.iter().position(|p| p.name == "failed").map(|i| i as u32) {
                 let first = children.len() as u32;
                 for (prim, p) in [
-                    ("field", vec![frozen("name", "message")]),
+                    ("field", vec![frozen("name", "message"), frozen("missing", "fail")]),
                     ("record", vec![]),
                     ("with_field", vec![frozen("name", "error")]),
                     ("record", vec![]),

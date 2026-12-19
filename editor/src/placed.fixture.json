@@ -420,12 +420,12 @@
   ],
   "trace": {
     "GET /hit": [
-      "request-0",
       "respond-10",
       "store_write-6",
       "default-3",
       "const-4",
       "as_text-8",
+      "request-0",
       "add-5",
       "const-7",
       "drop_null-2",
@@ -433,15 +433,15 @@
       "store_read-1"
     ],
     "WebSocket /ws message": [
+      "websocket-11",
       "respond-19",
       "default-14",
-      "websocket-11",
       "const-15",
       "store_write-17",
       "add-16",
       "drop_null-13",
-      "field-18",
-      "store_read-12"
+      "store_read-12",
+      "field-18"
     ],
     "action bump": [
       "respond-27",
@@ -454,11 +454,11 @@
       "action-20"
     ],
     "action later": [
-      "field-32",
       "store_write-33",
       "await-29",
       "guard-31",
       "has_value-30",
+      "field-32",
       "action-28"
     ],
     "every 1s": [

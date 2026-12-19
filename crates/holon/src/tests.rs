@@ -3604,7 +3604,7 @@ fn a_durable_run_waits_resumes_by_token_and_expires() {
         let children = vec![
             iface("resume_token", vec![frozen("await", "paid")]),
             iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-            iface("field", vec![frozen("name", field)]),
+            iface("field", vec![frozen("name", field), frozen("missing", "fail")]),
             test_store_write("paid"),
         ];
         let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4446,7 +4446,7 @@ fn a_waiting_runs_record_is_sealed_on_disk() {
     let children = vec![
         iface("resume_token", vec![frozen("await", "paid")]),
         iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-        iface("field", vec![frozen("name", "method")]),
+        iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
         test_store_write("paid"),
     ];
     let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4526,7 +4526,7 @@ fn a_waiting_run_is_sealed_on_disk_with_secrets_in_memory_too() {
     let children = vec![
         iface("resume_token", vec![frozen("await", "paid")]),
         iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-        iface("field", vec![frozen("name", "method")]),
+        iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
         test_store_write("paid"),
     ];
     let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4571,7 +4571,7 @@ fn a_token_resumes_its_run_once_however_many_requests_carry_it() {
     let children = vec![
         iface("resume_token", vec![frozen("await", "paid")]),
         iface("await", vec![frozen("name", "paid"), frozen("expires", "3600")]),
-        iface("field", vec![frozen("name", "method")]),
+        iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
         test_store_write("paid"),
     ];
     let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -4638,7 +4638,7 @@ fn waiting_is_held_to_the_granted_limits() {
         let children = vec![
             iface("resume_token", vec![frozen("await", "paid")]),
             iface("await", vec![frozen("name", "paid"), frozen("expires", expires)]),
-            iface("field", vec![frozen("name", "method")]),
+            iface("field", vec![frozen("name", "method"), frozen("missing", "fail")]),
             test_store_write("paid"),
         ];
         let edges = vec![e(1, 0, 2, 0), e(2, 0, 3, 0), e(0, 0, BOUNDARY, 0), e(3, 0, BOUNDARY, 1)];
@@ -5290,11 +5290,12 @@ fn endpoint(state: &AppState, method: &str, path: &str, children: Vec<Unit>, mut
 /// 204, the write being its only output).
 fn todo_server(state: &AppState, port: &str) -> Hash {
     let todos = || leaf("default", vec![Param::frozen("type", "Json"), Param::frozen("value", "{}")], vec![("value", Type::Any)], Type::Any);
-    let field = |name: &str| leaf("field", vec![Param::frozen("name", name)], vec![("record", Type::Record)], Type::Any);
+    let field = |name: &str| leaf("field", vec![Param::frozen("name", name), Param::frozen("missing", "fail")], vec![("record", Type::Record)], Type::Any);
     let keyed = |name: &str, extra: Vec<(&'static str, Type)>, out: Type| {
         let mut inputs = vec![("record", Type::Record), ("key", Type::Text)];
         inputs.extend(extra);
-        leaf(name, vec![], inputs, out)
+        // The catalog's settings (`lookup`'s `missing`), as a leaf placed from the palette has.
+        leaf(name, holon_core::interface_of(name).expect("a keyed leaf").params, inputs, out)
     };
     let e = |fc, fp, tc, tp| Edge { from_child: fc, from_port: fp, to_child: tc, to_port: tp };
     let list = endpoint(state, "GET", "/todos", vec![test_store_read("todos"), todos()], vec![e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)], 0);
@@ -5409,13 +5410,13 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
     let iface = |name: &str, params: Vec<Param>| Unit { params, ..holon_core::interface_of(name).unwrap() };
     let frozen = |k: &str, v: &str| Param::frozen(k, v);
     let items = || frozen("collection", "items");
-    let id = || vec![iface("field", vec![frozen("name", "params")]), iface("field", vec![frozen("name", "id")])];
+    let id = || vec![iface("field", vec![frozen("name", "params"), frozen("missing", "fail")]), iface("field", vec![frozen("name", "id"), frozen("missing", "fail")])];
 
     let put = endpoint(
         &state,
         "PUT",
         "/items/:id",
-        [id(), vec![iface("field", vec![frozen("name", "body")]), iface("json_parse", vec![]), iface("collection_put", vec![items()])]].concat(),
+        [id(), vec![iface("field", vec![frozen("name", "body"), frozen("missing", "fail")]), iface("json_parse", vec![]), iface("collection_put", vec![items()])]].concat(),
         vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(BOUNDARY, 0, 2, 0), e(2, 0, 3, 0), e(1, 0, 4, 0), e(3, 0, 4, 1), e(3, 0, BOUNDARY, 0), e(4, 0, BOUNDARY, 1)],
         1,
     );
@@ -5432,8 +5433,8 @@ fn a_collection_keeps_items_by_key_across_runs_and_restarts() {
         "GET",
         "/items",
         vec![
-            iface("field", vec![frozen("name", "query")]),
-            iface("field", vec![frozen("name", "after")]),
+            iface("field", vec![frozen("name", "query"), frozen("missing", "fail")]),
+            iface("field", vec![frozen("name", "after"), frozen("missing", "fail")]),
             iface("default", vec![frozen("value", ""), frozen("type", "Text")]),
             iface("collection_list", vec![items(), frozen("limit", "2")]),
         ],
@@ -6761,7 +6762,7 @@ fn a_bulk_route_extends_the_stored_list_with_an_array() {
         "POST",
         "/todos/bulk",
         vec![
-            leaf("field", vec![Param::frozen("name", "body")], vec![("record", Type::Record)], Type::Any),
+            leaf("field", vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")], vec![("record", Type::Record)], Type::Any),
             leaf("json_parse", vec![], vec![("text", Type::Text)], Type::Any),
             test_store_read("todos"),
             empty(),
@@ -19409,7 +19410,7 @@ fn the_deepest_route_a_server_runs_fits_a_runtimes_thread() {
             };
         }
         let top = state.store.clone().get(&below).unwrap().unwrap();
-        let method = Unit { params: vec![Param::frozen("name", "method")], ..holon_core::interface_of("field").unwrap() };
+        let method = Unit { params: vec![Param::frozen("name", "method"), Param::frozen("missing", "fail")], ..holon_core::interface_of("field").unwrap() };
         let route_unit = endpoint(&state, "GET", "/deep", vec![method, top], vec![e(BOUNDARY, 0, 0, 0), e(0, 0, 1, 0), e(1, 0, BOUNDARY, 0)], 0);
         let server = stage(&state, &Unit { body: UnitBody::Composite { children: vec![route_unit], edges: vec![] }, params: vec![Param::frozen("declare", "server"), port_default("18144")], inputs: vec![], outputs: vec![] });
         let deployed = deploy_json(&state, "deep", server, serde_json::json!({ "acknowledge": ["NetworkIngress"] }));

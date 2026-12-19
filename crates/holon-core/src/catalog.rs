@@ -231,7 +231,16 @@ pub const FAMILIES: &[(&str, &str, &[&str])] = &[
     ("csv_format", "separator", crate::csv::SEPARATORS),
     ("xml_format", "declaration", crate::xml::DECLARATIONS),
     ("xml_format", "layout", crate::xml::LAYOUTS),
+    ("field", "missing", MISSING),
+    ("lookup", "missing", MISSING),
+    ("get", "missing", MISSING),
 ];
+
+/// What a read (`field`, `lookup`, `get`) does when what it reads from is missing or null, its
+/// `missing` setting: `fail`, as `a.b` and `a[k]` are written, or `nothing`, as `a?.b` and
+/// `a?.[k]` are (owner, 2026-12-19, how the canvas shows a `?.` read: "Same step with a setting.").
+/// Stage 3, step 3 keeps the setting; both still give nothing until step 4 makes `fail` fail.
+pub const MISSING: &[&str] = &["fail", "nothing"];
 
 /// The values leaf `name`'s family parameter `param` may take, if it is one.
 pub fn family_values(name: &str, param: &str) -> Option<&'static [&'static str]> {
@@ -334,7 +343,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
 
         // ── pure — list convenience ──
         "list" => prim(vec![port("a", Any), port("b", Any)], vec![], Type::list_any()),
-        "get" => prim(vec![port("list", Type::list_any()), port("index", Number)], vec![], Any),
+        "get" => prim(vec![port("list", Type::list_any()), port("index", Number)], vec![Param::frozen("missing", "fail")], Any),
         "append" => prim(vec![port("list", Type::list_any()), port("item", Any)], vec![], Type::list_any()),
         // `append` adds one item; `extend` adds every item of a second list (`concat` is text's).
         "extend" => prim(vec![port("list", Type::list_any()), port("items", Type::list_any())], vec![], Type::list_any()),
@@ -386,7 +395,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // recursive checker keeps Product and List apart. Dictionary<K,V> is sugar for List<Pair>.
         // ── pure — record kit ── `name` defaults to "id", so a dropped node is valid at once.
         "record" => prim(vec![], vec![], Type::Record),
-        "field" => prim(vec![port("record", Type::Record)], vec![Param::frozen("name", "id")], Any),
+        "field" => prim(vec![port("record", Type::Record)], vec![Param::frozen("name", "id"), Param::frozen("missing", "fail")], Any),
         "with_field" => prim(
             vec![port("record", Type::Record), port("value", Any)],
             vec![Param::frozen("name", "id")],
@@ -395,7 +404,7 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         "without_field" => prim(vec![port("record", Type::Record)], vec![Param::frozen("name", "id")], Type::Record),
         "keys" => prim(vec![port("record", Type::Record)], vec![], Type::List(Box::new(Text))),
         // The same three operations with the key as an input: a record used as a keyed collection.
-        "lookup" => prim(vec![port("record", Type::Record), port("key", Text)], vec![], Any),
+        "lookup" => prim(vec![port("record", Type::Record), port("key", Text)], vec![Param::frozen("missing", "fail")], Any),
         "insert" => prim(
             vec![port("record", Type::Record), port("key", Text), port("value", Any)],
             vec![],

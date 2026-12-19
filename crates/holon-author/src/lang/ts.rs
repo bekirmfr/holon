@@ -1738,7 +1738,7 @@ impl<'s, 't> Reader<'s, 't> {
                     let req = Expr { kind: ExprKind::Name(received.to_string()), span: self.span(o.span) };
                     for prop in &o.properties {
                         let key = self.property_key(&prop.key, prop.computed)?;
-                        let part = Expr { kind: ExprKind::Field { base: Box::new(req.clone()), name: self.name(&key, prop.key.span()) }, span: self.span(prop.span) };
+                        let part = Expr { kind: ExprKind::Field { base: Box::new(req.clone()), name: self.name(&key, prop.key.span()), optional: false }, span: self.span(prop.span) };
                         match &prop.value {
                             js::BindingPattern::BindingIdentifier(id) if REQUEST_PARTS.contains(&key.as_str()) => self.bind_local(id.name.as_str(), Local::Alias(part)),
                             pattern => self.destructure(pattern, part, Decl::Const, stmts)?,
@@ -2319,12 +2319,12 @@ impl<'s, 't> Reader<'s, 't> {
                     let part = if prop.computed {
                         let key = self.expr(prop.key.as_expression().expect("a computed key is an expression"))?;
                         read.push(Seg::Key(key.clone()));
-                        Expr { kind: ExprKind::Index { base: Box::new(base.clone()), key: Box::new(key) }, span }
+                        Expr { kind: ExprKind::Index { base: Box::new(base.clone()), key: Box::new(key), optional: false }, span }
                     } else {
                         let key = self.property_key(&prop.key, false)?;
                         let key_span = self.span(prop.key.span());
                         read.push(Seg::Field(key.clone(), key_span));
-                        Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key, span: key_span } }, span }
+                        Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key, span: key_span }, optional: false }, span }
                     };
                     self.destructure(&prop.value, part, decl, stmts)?;
                 }
@@ -2675,7 +2675,7 @@ impl<'s, 't> Reader<'s, 't> {
             TargetPattern::Record(fields, at) => {
                 let base = self.once(value, *at, stmts);
                 for (key, span, pattern) in fields {
-                    let part = Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key.clone(), span: *span } }, span: *span };
+                    let part = Expr { kind: ExprKind::Field { base: Box::new(base.clone()), name: Name { text: key.clone(), span: *span }, optional: false }, span: *span };
                     self.destructure_target(pattern, part, stmts)?;
                 }
                 Ok(())
@@ -2790,7 +2790,7 @@ impl<'s, 't> Reader<'s, 't> {
             }
             Place::Store(collection, span, key) => {
                 self.check_unwritten(collection, at)?;
-                Ok(Expr { kind: ExprKind::Index { base: Box::new(Expr { kind: ExprKind::Name(collection.clone()), span: *span }), key: Box::new(key.clone()) }, span: at })
+                Ok(Expr { kind: ExprKind::Index { base: Box::new(Expr { kind: ExprKind::Name(collection.clone()), span: *span }), key: Box::new(key.clone()), optional: false }, span: at })
             }
             Place::Member(root, span, path) => {
                 let mut e = self.identifier(root, *span)?;
@@ -5083,7 +5083,7 @@ impl<'s, 't> Reader<'s, 't> {
             let method = self.name(prop, m.property.span);
             return Ok(Expr { kind: ExprKind::TextOrList { subject: Box::new(base), method, args: vec![] }, span });
         }
-        Ok(Expr { kind: ExprKind::Field { base: Box::new(base), name: self.name(prop, m.property.span) }, span })
+        Ok(Expr { kind: ExprKind::Field { base: Box::new(base), name: self.name(prop, m.property.span), optional: m.optional }, span })
     }
 
     fn computed_member(&mut self, m: &js::ComputedMemberExpression) -> R<Expr> {
@@ -5093,7 +5093,7 @@ impl<'s, 't> Reader<'s, 't> {
         }
         let base = self.expr(&m.object)?;
         let key = self.expr(&m.expression)?;
-        Ok(Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(key) }, span })
+        Ok(Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(key), optional: m.optional }, span })
     }
 
     fn call(&mut self, c: &js::CallExpression) -> R<Expr> {
@@ -5176,7 +5176,7 @@ impl<'s, 't> Reader<'s, 't> {
         let target = match flow {
             Some(flow) => {
                 let base = Expr { kind: ExprKind::Name(super::lower::call_noun(&flow)), span: at };
-                Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: action, span: at } }, span: at }
+                Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: action, span: at }, optional: false }, span: at }
             }
             None => Expr { kind: ExprKind::Name(action), span: at },
         };
@@ -7426,8 +7426,8 @@ fn version(local: &Local) -> Option<Option<String>> {
 
 fn read_seg(base: Expr, seg: &Seg, at: Span) -> Expr {
     match seg {
-        Seg::Field(name, span) => Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: name.clone(), span: *span } }, span: at },
-        Seg::Key(k) => Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(k.clone()) }, span: at },
+        Seg::Field(name, span) => Expr { kind: ExprKind::Field { base: Box::new(base), name: Name { text: name.clone(), span: *span }, optional: false }, span: at },
+        Seg::Key(k) => Expr { kind: ExprKind::Index { base: Box::new(base), key: Box::new(k.clone()), optional: false }, span: at },
     }
 }
 
@@ -7633,7 +7633,7 @@ fn walk(e: &mut Expr, f: &mut dyn FnMut(&mut Expr) -> bool) {
             }
         }
         ExprKind::Field { base, .. } => walk(base, f),
-        ExprKind::Index { base, key } => {
+        ExprKind::Index { base, key, .. } => {
             walk(base, f);
             walk(key, f);
         }
@@ -7698,7 +7698,7 @@ fn nests_past(e: &Expr, levels: usize) -> bool {
         ExprKind::Call { args, .. } | ExprKind::Method { args, .. } | ExprKind::Leaf { args, .. } => args.iter().any(|a| past(&a.value)),
         ExprKind::TextOrList { subject, args, .. } => past(subject) || args.iter().any(|a| past(&a.value)),
         ExprKind::Field { base: x, .. } | ExprKind::Not(x) | ExprKind::Truthy(x) | ExprKind::Paren(x) | ExprKind::Lambda { body: x, .. } => past(x),
-        ExprKind::Index { base: a, key: b } | ExprKind::Binary { lhs: a, rhs: b, .. } => past(a) || past(b),
+        ExprKind::Index { base: a, key: b, .. } | ExprKind::Binary { lhs: a, rhs: b, .. } => past(a) || past(b),
         ExprKind::Record { spread, fields } => spread.as_deref().is_some_and(past) || fields.iter().any(|(_, v)| past(v)),
         ExprKind::List(items) => items.iter().any(past),
         ExprKind::If { cond, then, els } => past(cond) || past(then) || els.as_deref().is_some_and(past),

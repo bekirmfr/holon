@@ -129,6 +129,18 @@ fn wrap((text, power): (String, u8), min: u8) -> String {
     if power < min { format!("({text})") } else { text }
 }
 
+/// How a read (`field`, `lookup`, `get`) is joined to what it reads from: `?.` where its
+/// `missing` setting is `nothing`, as the text wrote it (stage 3, step 3), else `.` ([`chain`]
+/// for a bracket: `?.` or nothing).
+fn dot(node: &Node) -> &'static str {
+    if node.param("missing") == "nothing" { "?." } else { "." }
+}
+
+/// The `?.` before a bracket read (`r?.[k]`, `xs?.[i]`) set to `nothing`; nothing before a plain one.
+fn chain(node: &Node) -> &'static str {
+    if node.param("missing") == "nothing" { "?." } else { "" }
+}
+
 /// Whether `s` is a JavaScript identifier, as the printer writes them (ASCII).
 fn is_identifier(s: &str) -> bool {
     !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
@@ -5438,19 +5450,20 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 // A field of the request record named as one of the request's parts.
                 let clash = matches!(self.g.incoming.get(&(node.id.clone(), "record".into())), Some(Src::Node { id, output }) if self.is_request(id) && output == "request" && self.g.node(id).data.outputs.iter().any(|p| p.name == name))
                     && REQUEST_PARTS.contains(&name.as_str());
-                member(if clash { format!("{base}.request.{name}") } else { format!("{base}.{name}") })
+                let dot = dot(node);
+                member(if clash { format!("{base}.request{dot}{name}") } else { format!("{base}{dot}{name}") })
             }
             "lookup" => {
                 let base = self.required(node, "record", MEMBER)?;
                 let key = self.required(node, "key", COND)?;
-                member(format!("{base}[{key}]"))
+                member(format!("{base}{}[{key}]", chain(node)))
             }
             // `xs[i]`, where `i` is known to be a number and `xs` isn't known to be a text or a
             // record, as the lowering reads it back to `get`; else by its name.
             "get" if self.known(node, "index", WType::Number) && !self.known(node, "list", WType::Text) && !self.known(node, "list", WType::Record) => {
                 let base = self.required(node, "list", MEMBER)?;
                 let i = self.required(node, "index", COND)?;
-                member(format!("{base}[{i}]"))
+                member(format!("{base}{}[{i}]", chain(node)))
             }
             "json_parse" if node.param("fn").is_empty() => member(format!("JSON.parse({})", self.required(node, "text", COND)?)),
             "json_parse" => {
@@ -7712,6 +7725,27 @@ route.get("/", () => "ok")
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// **Guards:** a read written with `?.` (a field, a record's key, a list's index, at the head
+    /// of a chain, in its middle, in a function and in a list method's function) is a read step
+    /// whose `missing` setting is `nothing`, and is written back with its `?.`; a plain read's is
+    /// `fail`, written back with its `.` or `[…]`.
+    /// **Why:** the reader dropped the `?`, so `r?.a` and `r.a` were one step and the canvas wrote
+    /// `r.a` back. The owner keeps it on the same step, as a setting (2026-12-19, "Same step with
+    /// a setting."): stage 3, step 3, ahead of step 4, where only a plain read fails.
+    /// **If it fails:** the printed text, or the reads whose setting isn't what their text wrote.
+    #[test]
+    fn a_read_written_with_optional_chaining_keeps_it_both_ways() {
+        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction size(o) {\n  const k = o?.size\n  return k.n\n}\n\nroute.post(\"/\", (req) => {\n  const k = req.json?.k\n  const ns = req.json.xs.map((x) => x?.n)\n  return {\n    a: req.json?.a?.b,\n    c: req.json.c?.d.e,\n    e: req.json?.[k],\n    i: req.json.xs?.[0],\n    p: req.json.p,\n    s: size(req.json.o),\n    ns,\n  }\n})\n";
+        let l = compile(src).unwrap_or_else(|e| panic!("{e}"));
+        // The route's own reads (a function's and a list method's are in their units: the text
+        // printed back holds them).
+        let mut reads: Vec<String> = l.doc.nodes.iter().filter(|n| ["field", "lookup", "get"].contains(&n.data.name.as_str())).map(|n| format!("{} {}", if n.data.name == "field" { n.param("name") } else { &n.data.name }, n.param("missing"))).collect();
+        reads.sort();
+        let want = ["a nothing", "b nothing", "c fail", "d nothing", "e fail", "get nothing", "k nothing", "lookup nothing", "o fail", "p fail", "xs fail", "xs fail"];
+        assert_eq!(reads, want, "each read's setting is the one its text wrote");
+        prints_back(src);
     }
 
     /// **Guards:** a write past an action's wait, below a row of returns (`marks.put`, `marks[k] =`,

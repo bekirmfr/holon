@@ -223,6 +223,12 @@ pub(crate) fn call_noun(flow: &str) -> String {
     flow.replace('-', "_")
 }
 
+/// A read's (`field`, `lookup`, `get`) setting where the text writes `?.`: `missing` is `nothing`.
+/// A plain `.` or `[…]` keeps the catalog's `fail` (stage 3, step 3).
+fn missing(optional: bool) -> Vec<(String, String)> {
+    if optional { vec![("missing".into(), "nothing".into())] } else { vec![] }
+}
+
 /// Plain names for two leaves, read as English.
 pub(crate) fn alias(name: &str) -> &str {
     match name {
@@ -1068,18 +1074,19 @@ impl<'a> Lowerer<'a> {
     /// JavaScript's: nothing past its end or for a negative one), on a list or on a value of no
     /// known type; on a record it names the field as JavaScript does (`r[0]` is `r["0"]`); a
     /// text's character is refused, naming the two forms it could be. Any other key reads a
-    /// record's field (`lookup`).
-    fn index(&mut self, base: Val, key: Val, key_span: Span, span: Span) -> R<Val> {
+    /// record's field (`lookup`). `optional` where the text writes `base?.[key]`.
+    fn index(&mut self, base: Val, key: Val, key_span: Span, span: Span, optional: bool) -> R<Val> {
+        let missing = missing(optional);
         if self.typed(&key) != Some(&WType::Number) {
-            return self.node_with("lookup", &[], &[("record", base), ("key", key)], span);
+            return self.node_with("lookup", &missing, &[("record", base), ("key", key)], span);
         }
         match self.typed(&base) {
             Some(WType::Record) => {
                 let name = self.node_with("as_text", &[], &[("value", key)], key_span)?;
-                self.node_with("lookup", &[], &[("record", base), ("key", name)], span)
+                self.node_with("lookup", &missing, &[("record", base), ("key", name)], span)
             }
             Some(WType::Text) => err(span, "a text's character is s.at(i), from the end when i is negative, or s.charAt(i), \"\" past its end: s[i] is neither"),
-            _ => self.node_with("get", &[], &[("list", base), ("index", key)], span),
+            _ => self.node_with("get", &missing, &[("list", base), ("index", key)], span),
         }
     }
 
@@ -1967,7 +1974,7 @@ impl<'a> Lowerer<'a> {
 
     /// The `http_stream` node `e` is the body of (`sent.body`, `sent` bound to one), if it is.
     fn streamed_call(&self, e: &Expr) -> Option<String> {
-        let ExprKind::Field { base, name } = &e.kind else { return None };
+        let ExprKind::Field { base, name, .. } = &e.kind else { return None };
         let ExprKind::Name(n) = &base.kind else { return None };
         let Some(Val::Out { id, .. }) = self.cur().env.get(n) else { return None };
         (name.text == "body" && self.b.data(id).is_some_and(|d| d.name == "http_stream" && !piped(d))).then(|| id.clone())
@@ -2870,7 +2877,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Leaf { leaf, params, args, number } => self.leaf_form(leaf, params, args, *number, e.span),
             ExprKind::TextOrList { subject, method, args } => self.text_or_list(subject, method, args, e.span),
             ExprKind::Method { receiver, method, args } => self.method(receiver, method, args, e.span),
-            ExprKind::Field { base, name } => {
+            ExprKind::Field { base, name, optional } => {
                 let v = self.expr(base)?;
                 // One output of a multi-output node, selected by name; from then on the value
                 // is that one output, so a further `.name` is a field.
@@ -2880,9 +2887,11 @@ impl<'a> Lowerer<'a> {
                 {
                     return Ok(Val::Out { id: id.clone(), outputs: outputs.clone(), port: k, explicit: true });
                 }
-                self.node_with("field", &[("name".into(), name.text.clone())], &[("record", v)], e.span)
+                let mut params = vec![("name".into(), name.text.clone())];
+                params.extend(missing(*optional));
+                self.node_with("field", &params, &[("record", v)], e.span)
             }
-            ExprKind::Index { base, key } => {
+            ExprKind::Index { base, key, optional } => {
                 if let ExprKind::Name(c) = &base.kind
                     && let Some(store) = self.store(c)
                 {
@@ -2892,7 +2901,7 @@ impl<'a> Lowerer<'a> {
                 }
                 let r = self.expr(base)?;
                 let k = self.expr(key)?;
-                self.index(r, k, key.span, e.span)
+                self.index(r, k, key.span, e.span, *optional)
             }
             ExprKind::Record { spread, fields } => {
                 let mut acc = match spread {
@@ -3489,7 +3498,7 @@ impl<'a> Lowerer<'a> {
                 Some(flow) => (flow.clone(), a.clone()),
                 None => return err(first.value.span, "a flow that starts its own action says its name first: flow(\"approval\")"),
             },
-            ExprKind::Field { base, name } => match &base.kind {
+            ExprKind::Field { base, name, .. } => match &base.kind {
                 ExprKind::Name(c) if self.calls.contains_key(c) => (self.calls[c].clone(), name.text.clone()),
                 _ => return err(first.value.span, shape),
             },

@@ -65,7 +65,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
 
         // ── lists ──
         "list" => "A list of its inputs, in order. Takes more inputs with +.",
-        "get" => "The item of a list at index (counting from 0); nothing past its end.",
+        "get" => "The item of a list at index (counting from 0); nothing past its end. Its missing setting is \"nothing\" where the text writes xs?.[i], \"fail\" where it writes xs[i]; for now both give nothing when the list is missing or null.",
         "append" => "A list with item added at the end.",
         "extend" => "A list with every item of items added at the end.",
         "length" => "How many items a list has.",
@@ -100,11 +100,11 @@ pub fn describe(name: &str) -> Option<&'static str> {
 
         // ── records ──
         "record" => "An empty record, to add fields to with with_field.",
-        "field" => "One field of a record, by the name set on the node; nothing when the record hasn't it.",
+        "field" => "One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is \"nothing\" where the text writes r?.name, \"fail\" where it writes r.name; for now both give nothing when the record is missing or null.",
         "with_field" => "The record with a field set to value, by the name set on the node (added, or replaced).",
         "without_field" => "The record without the named field.",
         "keys" => "The names of a record's fields, in order.",
-        "lookup" => "One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there.",
+        "lookup" => "One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is \"nothing\" where the text writes r?.[key], \"fail\" where it writes r[key]; for now both give nothing when the record is missing or null.",
         "insert" => "The record with key set to value, the key arriving on a wire.",
         "remove" => "The record without key, the key arriving on a wire.",
         "values" => "A record's values, in key order: Object.values(r).",

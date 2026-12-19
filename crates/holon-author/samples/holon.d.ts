@@ -944,9 +944,9 @@ declare module "holon" {
   export function list(...args: any[]): any
 
   /**
-   * `get(list: List<Any>, index: Number) -> out: Any`
+   * `get(list: List<Any>, index: Number) -> out: Any  {missing: fail}`
    *
-   * The item of a list at index (counting from 0); nothing past its end.
+   * The item of a list at index (counting from 0); nothing past its end. Its missing setting is "nothing" where the text writes xs?.[i], "fail" where it writes xs[i]; for now both give nothing when the list is missing or null.
    */
   export function get(...args: any[]): any
 
@@ -1175,9 +1175,9 @@ declare module "holon" {
   export function record(...args: any[]): any
 
   /**
-   * `field(record: Record) -> out: Any  {name: id}`
+   * `field(record: Record) -> out: Any  {name: id, missing: fail}`
    *
-   * One field of a record, by the name set on the node; nothing when the record hasn't it.
+   * One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is "nothing" where the text writes r?.name, "fail" where it writes r.name; for now both give nothing when the record is missing or null.
    */
   export function field(...args: any[]): any
 
@@ -1203,9 +1203,9 @@ declare module "holon" {
   export function keys(...args: any[]): any
 
   /**
-   * `lookup(record: Record, key: Text) -> out: Any`
+   * `lookup(record: Record, key: Text) -> out: Any  {missing: fail}`
    *
-   * One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there.
+   * One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is "nothing" where the text writes r?.[key], "fail" where it writes r[key]; for now both give nothing when the record is missing or null.
    */
   export function lookup(...args: any[]): any
 

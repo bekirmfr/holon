@@ -2404,8 +2404,8 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 | `~a` | `bitwise{op: xor}(a, -1)` | |
 | `typeof a` | `default{type: Text, value: undefined}(type_of(a))` | §5.3; `fmt` writes it back as `typeof a` |
 | `k in r` | `has(r, k)` | on the level of `<`; `instanceof` is refused, naming `Array.isArray` and `typeof` |
-| `a.name`, `a?.name` | an output, or `field{name}(a)` | §5.7; `?.` means what `.` does |
-| `a[e]` | `get(list: a, index: e)` when `e` is known to be a number and `a` a list or of no known type; `lookup(record: a, key: as_text(e))` when `a` is known to be a record; else `lookup(record: a, key: e)`, when `a` is not an imported collection or folder | the key arrives on a wire; a number on a text is refused, naming `s.at(i)` and `s.charAt(i)` |
+| `a.name`, `a?.name` | an output, or `field{name, missing: fail}(a)`; `a?.name` is `field{name, missing: nothing}(a)` | §5.7; `fmt` writes `?.` back where `missing` is `nothing`; for now both give nothing on a missing or null `a` |
+| `a[e]`, `a?.[e]` | `get(list: a, index: e)` when `e` is known to be a number and `a` a list or of no known type; `lookup(record: a, key: as_text(e))` when `a` is known to be a record; else `lookup(record: a, key: e)`, when `a` is not an imported collection or folder; `missing: nothing` for `a?.[e]`, as for a field | the key arrives on a wire; a number on a text is refused, naming `s.at(i)` and `s.charAt(i)` |
 
 `coalesce(a, b)` is the one leaf this language needed beyond `as_text`: `a` when present, else
 `b`, the first input that arrived. It cannot be a composite, because no other leaf fires with a
@@ -2868,7 +2868,7 @@ verified" without exceptions:
 - `stripe.verify(…).event` is absent when the signature fails, so nothing after it fires.
 
 Where JavaScript differs, Holon's meaning holds: `a.b` on no value is no value, never a thrown
-error (`?.` is accepted and means the same); `{ ...x }` with `x` absent is absent, not `{}`.
+error (`a?.b` is kept as written, its read's `missing` setting `nothing`, and for now means the same); `{ ...x }` with `x` absent is absent, not `{}`.
 Absence is not a value: it cannot be stored, compared or passed to a function. `undefined` is the
 text's word for it, written only as a branch and in `x !== undefined`; `null` is refused. `none()`
 is a value (the optional's empty arm) and is unrelated.

@@ -773,7 +773,7 @@ mod tests {
     fn handler() -> Unit {
         Unit {
             body: UnitBody::Primitive { name: "field".into() },
-            params: vec![Param::frozen("name", "body")],
+            params: vec![Param::frozen("name", "body"), Param::frozen("missing", "fail")],
             inputs: vec![Port { name: "record".into(), ty: Type::Record }],
             outputs: vec![Port { name: "out".into(), ty: Type::Any }],
         }
