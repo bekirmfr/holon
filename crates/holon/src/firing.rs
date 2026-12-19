@@ -797,7 +797,7 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
 }
 
 /// Apply a run's writes to the live state: each state write, then each collection put and delete,
-/// in the order the run made them, all or none (on a copy, put in place once every one took);
+/// in the order the run made them (worked out together, `collections::Writes`), all or none (on a copy, put in place once every one took);
 /// then each file written or deleted, in its order (`staged`: their bytes are beside their names
 /// already). What didn't land, and why: its state's writes, or a file that couldn't be written
 /// (the others still are).
@@ -813,13 +813,19 @@ fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, perfor
             }
         }
     }
+    // Its collection writes worked out together, in its order, and stored only if all of its
+    // writes are taken: a refused run stores nothing of them.
     let mut store = store.clone();
+    let mut writes = collections::Writes::default();
     for (cap, payload) in performed {
         if let Capability::CollectionWrite(name) = cap
-            && let Err(e) = collections::apply(&mut next, &mut store, name, payload)
+            && let Err(e) = writes.apply(&next, &store, name, payload)
         {
             refused.push(format!("the collection {name:?}: {e}"));
         }
+    }
+    if refused.is_empty() {
+        refused.extend(writes.store(&mut next, &mut store).into_iter().map(|(name, e)| format!("the collection {name:?}: {e}")));
     }
     let mut failed = Vec::new();
     if refused.is_empty() {
