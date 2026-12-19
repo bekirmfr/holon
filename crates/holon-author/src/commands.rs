@@ -484,7 +484,8 @@ mod tests {
     fn check_says_routes_unit_and_what_it_may_do() {
         let r = check("hello.holon.ts", HELLO);
         assert_eq!(r.code, 0, "{r:?}");
-        assert_eq!(r.out[0], "hello-api: 7 nodes, 7 wires");
+        // `req.params.name` is reached where its line is (stage 3 step 4): its trigger is a wire.
+        assert_eq!(r.out[0], "hello-api: 7 nodes, 8 wires");
         assert_eq!(r.out[1..3], ["a server on :8101", "  GET /hello/:name"]);
         assert!(r.out[3].starts_with("unit "));
         assert_eq!(r.out[4..], ["it may:", "  receive requests"]);

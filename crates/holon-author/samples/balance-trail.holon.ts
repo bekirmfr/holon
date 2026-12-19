@@ -16,7 +16,7 @@
 // Put back the state the first run left (holon restore balance-trail --to-run SEQ --state) and
 // move a by 1: its history shows the restore (70 to 100), then the new run (100 to 101).
 // In the editor: view mode, pick a run, Flow state, then ⧗ beside balances or one of its items.
-import { flow, route } from "holon"
+import { flow, route, status } from "holon"
 import state from "state"
 import balances from "collection:balances"
 
@@ -24,6 +24,7 @@ flow("balance-trail", { deployment: { port: 8162 } })
 
 // Adds the amount to the account's balance, counts the move, and answers the new balance.
 route.post("/accounts/:id/move", (req) => {
+  if (req.json === undefined) return status(400, { error: "a move has an amount" })
   const balance = (balances[req.params.id] ?? 0) + req.json.amount
   balances[req.params.id] = balance
   state.moves = (state.moves ?? 0) + 1

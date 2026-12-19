@@ -394,7 +394,7 @@ A list of its inputs, in order. Takes more inputs with +.
 ### `get`
 
 ```
-get(list: List<Any>, index: Number) -> out: Any  {missing: fail}
+get(list: List<Any>, index: Number, trigger: Any) -> out: Any, failed: Record  {missing: fail}
 ```
 
 The item of a list at index (counting from 0); nothing past its end. Its missing setting is "nothing" where the text writes xs?.[i], "fail" where it writes xs[i]; for now both give nothing when the list is missing or null.
@@ -658,7 +658,7 @@ An empty record, to add fields to with with_field.
 ### `field`
 
 ```
-field(record: Record) -> out: Any  {name: id, missing: fail}
+field(record: Record, trigger: Any) -> out: Any, failed: Record  {name: id, missing: fail}
 ```
 
 One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is "nothing" where the text writes r?.name, "fail" where it writes r.name; for now both give nothing when the record is missing or null.
@@ -690,7 +690,7 @@ The names of a record's fields, in order.
 ### `lookup`
 
 ```
-lookup(record: Record, key: Text) -> out: Any  {missing: fail}
+lookup(record: Record, key: Text, trigger: Any) -> out: Any, failed: Record  {missing: fail}
 ```
 
 One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is "nothing" where the text writes r?.[key], "fail" where it writes r[key]; for now both give nothing when the record is missing or null.

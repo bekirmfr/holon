@@ -22,8 +22,9 @@ import merchant_key from "secret:merchant_key"
 
 flow("card-vault", { deployment: { port: 8200 }, taint: ["x-merchant-key", "number"] })
 
-// Keeps a card under a token, with the merchant's key (401 without it).
+// Keeps a card under a token, with the merchant's key (401 without it; 400 without a card).
 route.post("/cards", (req) => {
+  if (req.json === undefined) return status(400)
   const token = `card_${hmac_sha256(merchant_key, req.json.number)}`
   const card = secure_equals(req.headers["x-merchant-key"], merchant_key)
     ? { last4: req.json.number.slice(-4), expiry: req.json.expiry }

@@ -26,20 +26,24 @@ route.post("/refund/:id", async (req) => {
     "select id, total from orders where id = $1 and refunded = 0",
     req.params.id,
   )
-  const paid = await httpbin.post("/anything/refunds", {
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ order: order.id, amount: order.total }),
-  })
-  shop.exec("update orders set refunded = 1 where id = $1 and refunded = 0", order.id, {
-    expect: 1,
-  })
-  shop.exec(
-    "insert into refunds (order_id, amount, status) values ($1, $2, $3)",
-    order.id,
-    order.total,
-    paid.status,
-  )
-  return { refunded: order.total, payment: paid.status } ?? status(409)
+  let refund
+  if (order !== undefined) {
+    const paid = await httpbin.post("/anything/refunds", {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ order: order.id, amount: order.total }),
+    })
+    shop.exec("update orders set refunded = 1 where id = $1 and refunded = 0", order.id, {
+      expect: 1,
+    })
+    shop.exec(
+      "insert into refunds (order_id, amount, status) values ($1, $2, $3)",
+      order.id,
+      order.total,
+      paid.status,
+    )
+    refund = { refunded: order.total, payment: paid.status }
+  }
+  return refund ?? status(409)
 })
 
 // The refunds recorded for one order, with the payment API's status for each.

@@ -256,9 +256,11 @@ pub fn is_answered(leaf: &str) -> bool {
 const MAX_DEPTH: usize = 128;
 
 /// The nodes the walks over one flow may visit between them ([`Visits`]): far more than a flow
-/// written to be read has paths (the samples' most, every walk of a question together, is 2,065:
-/// dexpaprika's), and a few tens of milliseconds of walking.
-pub const MAX_VISITS: usize = 1 << 16;
+/// written to be read has paths (the samples' most, every walk of a question together, is 6,788:
+/// dexpaprika's, whose one function that calls its host is walked at each of its calls; stage 3
+/// step 4, where a read of a part can fail, took it past a tenth of the budget then, and doubled
+/// the budget), and a few tens of milliseconds of walking.
+pub const MAX_VISITS: usize = 1 << 17;
 
 /// What the walks over one flow have visited, of the [`MAX_VISITS`] they may: one for all the
 /// walks a question about the flow takes (each secret's, and what is answered to it), so a flow
@@ -1106,15 +1108,19 @@ impl<R: Resolver> Walk<'_, R> {
                 }
             }
             // A response's status is a number the far side chose among a few, not what it
-            // answered with: `sent.status`, read straight off a request, carries no token.
+            // answered with: `sent.status`, read straight off a request, carries no token. Its
+            // trigger (a read of a part is reached where its line is, stage 3 step 4) only
+            // steers, as any step's.
+            let read_off = |e: &&crate::Edge| child.inputs.get(e.to_port as usize).is_some_and(|p| p.name != crate::TRIGGER);
             let status_of_a_response = follows_answers
                 && matches!(&child.body, UnitBody::Primitive { name } if name == "field")
                 && ident(&child.params, "name").as_deref() == Some("status")
-                && edges.iter().filter(|e| e.to_child as usize == ci).all(|e| {
+                && edges.iter().filter(|e| e.to_child as usize == ci).filter(read_off).all(|e| {
                     children.get(e.from_child as usize).and_then(|h| self.resolver.resolve(h)).is_some_and(|from| matches!(&from.body, UnitBody::Primitive { name } if HTTP_ANSWERED.contains(&name.as_str())))
                 });
             if status_of_a_response {
-                outs[ci] = Some(vec![Taint::Clean; child.outputs.len()]);
+                let steered = child.inputs.iter().zip(&child_inputs).any(|(p, t)| p.name == crate::TRIGGER && *t > Taint::Clean);
+                outs[ci] = Some(vec![if steered { Taint::Steered } else { Taint::Clean }; child.outputs.len()]);
                 continue;
             }
             if let UnitBody::Primitive { name } = &child.body
@@ -2440,9 +2446,10 @@ mod tests {
                     assert!(selects(name, port), "{name}.{}", port.name);
                     continue;
                 }
-                // Every combination of the other inputs, the marked one at `i`.
+                // Every combination of the other inputs, the marked one at `i`; never its
+                // trigger, which eval takes off before the leaf computes (a read's reach).
                 let mut sets: Vec<Vec<Value>> = vec![vec![]];
-                for (j, p) in unit.inputs.iter().enumerate() {
+                for (j, p) in unit.inputs.iter().enumerate().filter(|(_, p)| p.name != crate::TRIGGER) {
                     let choices = if j == i { marked(&p.ty) } else { given(&p.ty) };
                     sets = sets.into_iter().flat_map(|s| choices.iter().map(move |c| [s.clone(), vec![c.clone()]].concat())).collect();
                 }
@@ -2463,9 +2470,10 @@ mod tests {
         // `coalesce` gives `b` when `a` is absent, which `compute` is never handed (eval decides
         // what is absent): it passes `b` on as it is.
         assert_eq!(wrong, vec!["coalesce.b: never in what it gives, but taken as passed on"]);
-        // The sinks: eval builds their effect from what they are given, every input in it but
-        // the trigger, which only starts it (`selects` says so by the port's name).
-        assert_eq!(not_computed, BTreeSet::from(["collection_put", "file_create", "file_write", "mail_send", "queue_send"]));
+        // The sinks whose effect eval builds from what they are given, every input in it but the
+        // trigger, which only starts it (`selects` says so by the port's name), and which compute
+        // nothing themselves.
+        assert_eq!(not_computed, BTreeSet::from(["mail_send", "queue_send"]));
     }
     /// As [`fed_on`], for what is clean and followed all the same: whether each output of `unit`,
     /// its input `port` fed the secret, is where a hash or a signature of it is made

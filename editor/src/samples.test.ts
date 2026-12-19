@@ -324,9 +324,10 @@ export const run = action((input) => slugify(input).toUpperCase())
     const old = nodes.map((n) => (n.data.body.kind === "Primitive" && takesTrigger(n) ? { ...n, data: { ...n.data, inputs: n.data.inputs.filter((p) => p.name !== TRIGGER) } } : n));
     const back = withTriggers(old, edges.filter((e) => e.targetHandle !== TRIGGER), primitive_catalog() as WUnit[]);
     expect(back.nodes.map((n) => n.data.inputs.map((p) => p.name))).toEqual(nodes.map((n) => n.data.inputs.map((p) => p.name)));
-    // Each write in a route's group (wired to its request, however far) is tied to it.
+    // Each write in a route's group (wired to its request, however far) is tied to it: as many
+    // ties as the language makes, a write's, a call's and a read's of a part (stage 3 step 4).
     expect(untiedSinks(back.nodes, back.edges).size).toBe(0);
-    expect(back.edges.filter((e) => e.targetHandle === TRIGGER).length).toBe(3);
+    expect(back.edges.filter((e) => e.targetHandle === TRIGGER).length).toBe(edges.filter((e) => e.targetHandle === TRIGGER).length);
     // A write dropped on its own is flagged, and its fix ties it.
     const write = nodes.find((n) => n.data.name === "store_write")!;
     const dropped = [...back.nodes, { ...write, id: "store_write-99" }];
@@ -384,11 +385,12 @@ export const run = action((input) => slugify(input).toUpperCase())
     expect(opened.nodes.length).toBe(15);
     const boundary = (id: string) => opened.nodes.find((n) => n.id === id)!.data as BoundaryData;
     // slug arrives through the `?? ""` at the call site (a default), author straight from slugify,
-    // the trigger from the route's request, as the route ties it.
+    // the trigger through the guard of the route's early return (`if (req.json === undefined)
+    // return status(400)`): the call is made only past it.
     expect(boundary(BOUNDARY_IN).ports.map((p) => [p.name, p.outside])).toEqual([
       ["slug", ["default"]],
       ["author", ["slugify"]],
-      ["trigger", ["request.request"]],
+      ["trigger", ["guard"]],
     ]);
     expect(boundary(BOUNDARY_OUT).ports.map((p) => [p.name, p.outside])).toEqual([
       ["put", []],

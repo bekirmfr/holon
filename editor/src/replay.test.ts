@@ -600,6 +600,30 @@ describe("choices", () => {
     expect(run.traces.get("resp")?.outputs).toEqual([num(0)]);
   });
 
+  it("runs nothing that waits on a waiting point the run is parked at, and says it waits", () => {
+    // POST /pay: request → await "paid" → a read of what was paid → a write. Parked at "paid",
+    // nothing delivered: the wait is reached and says "not yet", and the read and the write wait
+    // (core's pending). Read as nothing, the read failed and the write ran on.
+    const waits = [
+      req("POST", "/pay", "pr"),
+      n("w", "await", ["trigger"], ["out"], [frozen("name", "paid")]),
+      n("f", "field", ["record"], ["out"], [frozen("name", "method")]),
+      n("sw", "store_write", ["value"], ["out"], [frozen("key", "method")]),
+    ];
+    const wires = [wire("pr", "request", "w", "trigger"), wire("w", "out", "f", "record"), wire("f", "out", "sw", "value")];
+    const parked: ReplayInput = { kind: "request", route: "POST /pay", request: { type: "Record", value: [] }, sourced: [], state_before: {}, parked: ["paid"] };
+    const run = replay(waits, wires, parked, evalNode);
+    expect(run.order).toEqual(["pr", "w"]);
+    expect(run.waiting).toEqual(new Set(["f", "sw"]));
+    expect([...run.notRun.keys()].sort()).toEqual(["f", "sw"]);
+    expect(whyNotRun(waits, run.notRun.get("f")!, run.held?.get("f"), run.waiting?.has("f"))).toBe("not run yet: the run waits before it");
+    // Delivered, the wait gives what came and what follows it runs.
+    const paid: WValue = { type: "Record", value: [["method", { type: "Text", value: "card" }]] };
+    const resumed = replay(waits, wires, { ...parked, events: { paid } }, evalNode);
+    expect(resumed.order).toEqual(["pr", "w", "f", "sw"]);
+    expect(resumed.waiting).toEqual(new Set());
+  });
+
   it("doesn't run the fallback once the coalesce has a value", () => {
     const run = replay(nodes, edges, entry(true), evalNode, new Map([["h", num(5)]]));
     expect(run.order).toEqual(["r", "h", "g", "co", "resp"]);

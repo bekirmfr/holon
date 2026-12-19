@@ -541,8 +541,8 @@ route.get("/live", () => live.subscribe())
 
 // Plant a whirl at a cell {x, y}, kept for the tick two from now: the answer says which.
 route.post("/touch", (req) => {
-  const x = Math.floor(req.json.x)
-  const y = Math.floor(req.json.y)
+  const x = Math.floor(req.json?.x)
+  const y = Math.floor(req.json?.y)
   const inside = x >= 0 && x < 96 && y >= 0 && y < 96
   const k = (state.n ?? 0) + 2
   if (inside ?? false) {
@@ -581,9 +581,9 @@ route.get("/sync", () => {
 // answer counts the other pages' votes: agreeing with the fossil, or not. Asked for a tick that is
 // no fossil tick, or with no sea to keep when none is kept, it answers what is missing.
 route.post("/witness", (req) => {
-  const n = req.json.n
-  const who = req.json.id
-  const hash = req.json.h
+  const n = req.json?.n
+  const who = req.json?.id
+  const hash = req.json?.h
   const key = String(n).padStart(8, "0")
   const asked =
     n % 60 === 0 && n <= (state.n ?? 0) && n > (state.n ?? 0) - 3000 && text_length(hash) === 64

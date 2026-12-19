@@ -71,12 +71,12 @@ fn failing(name: &str, unit: &Unit, inputs: &[Option<Value>], answer: Option<Val
         let given = if reviver(unit) && inputs.len() == unit.inputs.len() && crate::takes_trigger(unit) { &inputs[..inputs.len() - 1] } else { inputs };
         let given: Vec<Option<&Value>> = given.iter().map(Option::as_ref).collect();
         outs[at] = match reviver(unit) {
-            false => rule.failure(&given, answer.as_ref()),
-            true if given.iter().any(Option::is_none) => rule.failure(&given, None),
+            false => rule.failure(&unit.params, &given, answer.as_ref()),
+            true if given.iter().any(Option::is_none) => rule.failure(&unit.params, &given, None),
             // Its text, parsed: a text that isn't JSON gives nothing, its failure; what isn't a
             // text gives nothing and doesn't fail (eval.rs's `eval_json`).
             true => match given.first() {
-                Some(Some(Value::Text(t))) => rule.failure(&given, crate::json::parse(t).as_ref()),
+                Some(Some(Value::Text(t))) => rule.failure(&unit.params, &given, crate::json::parse(t).as_ref()),
                 _ => None,
             },
         };

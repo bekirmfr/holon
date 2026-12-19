@@ -499,9 +499,10 @@ impl Fails {
         crate::catalog::failed_output(unit).map(|at| Fails { at, name: error, message, failing: crate::failing(name) })
     }
 
-    /// The failure a pure one gives by its rule, reached and handed `given`, giving `gave`.
-    fn by_rule(self, given: &[Option<&Value>], gave: Option<&Value>) -> Option<Value> {
-        self.failing.and_then(|f| f.failure(given, gave))
+    /// The failure a pure one placed with `params` gives by its rule, reached and handed `given`,
+    /// giving `gave`.
+    fn by_rule(self, params: &[Param], given: &[Option<&Value>], gave: Option<&Value>) -> Option<Value> {
+        self.failing.and_then(|f| f.failure(params, given, gave))
     }
 
     /// The outputs of a leaf whose value is `value`: its failure where it `failed`, nothing on
@@ -842,7 +843,7 @@ fn eval_as(
             // failure (decision 2), before it computes anything.
             if let Some(fails) = kind.fails
                 && inputs.iter().any(Option::is_none)
-                && let Some(failure) = fails.by_rule(inputs, None)
+                && let Some(failure) = fails.by_rule(&unit.params, inputs, None)
             {
                 return fails.slots(unit, Slot::Absent, Some(failure));
             }
@@ -861,7 +862,7 @@ fn eval_as(
                 // Whether what it was handed and gave is its failure is its own rule's to say.
                 // (One that ran out of steps above gave nothing without failing.)
                 Some(fails) => {
-                    let failed = fails.by_rule(inputs, value.as_ref());
+                    let failed = fails.by_rule(&unit.params, inputs, value.as_ref());
                     fails.slots(unit, Slot::of(made(value, false, observer)), failed)
                 }
                 None => smallvec![Slot::of(made(value, false, observer))],
@@ -2582,10 +2583,11 @@ fn has_cycle(n: usize, edges: &[Edge]) -> bool {
 }
 
 /// Whether leaf `name` is held back where an input wired to it doesn't arrive ([`held`]): a step
-/// that does something (it takes a trigger) and one with optional ports (an `http_request`'s
-/// headers and body), whose wired port left absent means it doesn't fire.
+/// that does something (it takes a trigger; not a pure step that can fail, which, reached and
+/// handed nothing, says whether that is its failure) and one with optional ports (an
+/// `http_request`'s headers and body), whose wired port left absent means it doesn't fire.
 pub fn holds_back(name: &str) -> bool {
-    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && crate::given_nothing(name).is_none())
+    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && crate::given_nothing(name).is_none() && !crate::is_part_read(name))
 }
 
 /// Whether a step is held back: core doesn't run it, and every output is absent. Its trigger is
@@ -2966,7 +2968,7 @@ fn eval_json(
             let k = inputs.len() - 1;
             if inputs[..k].iter().any(Option::is_none) {
                 let given: SmallVec<[Option<&Value>; 4]> = inputs[..k].iter().map(|v| v.as_deref()).collect();
-                *failed = fails.and_then(|f| f.by_rule(&given, None));
+                *failed = fails.and_then(|f| f.by_rule(params, &given, None));
                 return Slot::Absent;
             }
             let takes = function(params, resolver).is_some_and(|f| f.inputs.last().is_some_and(|p| p.name == crate::TRIGGER));
@@ -3012,7 +3014,7 @@ fn eval_json(
             let Some(parsed) = crate::json::parse(text) else {
                 // A text that isn't JSON: the parse gave nothing on it, whatever its function
                 // would do, and its rule says that is its failure.
-                *failed = fails.and_then(|f| f.by_rule(&[Some(first)], None));
+                *failed = fails.and_then(|f| f.by_rule(params, &[Some(first)], None));
                 return Slot::Absent;
             };
             // Each answer stands where its value was, as deep as 64: what it built nests within
@@ -3557,13 +3559,14 @@ mod tests {
         ];
         // A throw fails with what it is handed, not fixed words: its own test below. A read of the
         // host's fails by what the host says (`read_failure`), not by what it is handed: its own
-        // test is holon's, which reads every kind off the host's source.
-        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n)).collect();
+        // test is holon's, which reads every kind off the host's source. A read of a part names
+        // what it reads: its own test below.
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n) && !crate::is_part_read(n)).collect();
         assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
         // Each says its own failure by its leaf's rule, which both evaluators ask; a call and a
         // read are answered by the host, and a throw's message is what it is handed.
         for (name, _, _) in crate::CAN_FAIL {
-            assert_eq!(crate::failing(name).is_some(), pure.contains(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
+            assert_eq!(crate::failing(name).is_some(), pure.contains(name) || crate::is_part_read(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
         }
         for (name, params, failing, passing) in cases {
             let base = crate::interface_of(name).unwrap();
@@ -3616,6 +3619,91 @@ mod tests {
                 assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} not reached: lazily and eagerly");
                 assert!(under.iter().all(Option::is_none), "{name} not reached: nothing, and no failure: {under:?}");
             }
+        }
+    }
+
+    /// **Guards:** a read of a part of a value (`field`, `lookup`, `get`: `a.name`, `a[key]`,
+    /// `xs[i]`), reached, fails where what it reads from is missing or null, as JavaScript throws a
+    /// TypeError there, in words that name the field (never a key or an index, which are values);
+    /// gives nothing, and no failure, for a part that isn't there or a value that has no parts (a
+    /// number, a text), as JavaScript gives undefined; never fails with its `missing` setting
+    /// `nothing` (`a?.name`); not reached, gives nothing and no failure. Alone, under a composite
+    /// and by the eager oracle.
+    /// **Why:** stage 3, step 4: a plain dot on a missing value fails, as JavaScript's does, where
+    /// it gave a quiet nothing that the lines below went on past.
+    /// **If it fails:** a read fails where JavaScript gives undefined, or gives nothing where it
+    /// throws, or an evaluator computes a read without its failure.
+    #[test]
+    fn a_read_of_a_part_fails_where_javascript_throws() {
+        let t = |s: &str| Value::Text(s.into());
+        let null = Value::Sum { arm: 1, payload: Box::new(Value::List(vec![])) };
+        let rec = |k: &str, v: Value| Value::Record(BTreeMap::from([(k.to_string(), v)]));
+        let empty = Value::Record(BTreeMap::new());
+        // Each read, its setting, what it is handed (`None` where nothing came) and what it gives:
+        // its value, and its failure's message.
+        type Case = (&'static str, &'static str, Vec<Option<Value>>, Option<Value>, Option<&'static str>);
+        let cases: Vec<Case> = vec![
+            ("field", "fail", vec![None], None, Some("cannot read \"amount\" of nothing")),
+            ("field", "fail", vec![Some(null.clone())], None, Some("cannot read \"amount\" of null")),
+            ("field", "fail", vec![Some(empty.clone())], None, None),
+            ("field", "fail", vec![Some(rec("amount", num(5.0)))], Some(num(5.0)), None),
+            ("field", "fail", vec![Some(rec("amount", null.clone()))], Some(null.clone()), None),
+            ("field", "fail", vec![Some(num(5.0))], None, None),
+            ("field", "fail", vec![Some(t("abc"))], None, None),
+            ("field", "nothing", vec![None], None, None),
+            ("field", "nothing", vec![Some(null.clone())], None, None),
+            ("field", "nothing", vec![Some(rec("amount", num(5.0)))], Some(num(5.0)), None),
+            ("lookup", "fail", vec![None, Some(t("amount"))], None, Some("cannot read a key of nothing")),
+            ("lookup", "fail", vec![None, None], None, Some("cannot read a key of nothing")),
+            ("lookup", "fail", vec![Some(null.clone()), Some(t("amount"))], None, Some("cannot read a key of null")),
+            ("lookup", "fail", vec![Some(rec("amount", num(5.0))), None], None, None),
+            ("lookup", "fail", vec![Some(rec("amount", num(5.0))), Some(t("amount"))], Some(num(5.0)), None),
+            ("lookup", "fail", vec![Some(empty.clone()), Some(t("amount"))], None, None),
+            ("lookup", "nothing", vec![None, Some(t("amount"))], None, None),
+            ("get", "fail", vec![None, Some(num(0.0))], None, Some("cannot read an item of nothing")),
+            ("get", "fail", vec![Some(null.clone()), Some(num(0.0))], None, Some("cannot read an item of null")),
+            ("get", "fail", vec![Some(Value::List(vec![t("a")])), Some(num(0.0))], Some(t("a")), None),
+            ("get", "fail", vec![Some(Value::List(vec![t("a")])), Some(num(3.0))], None, None),
+            ("get", "fail", vec![Some(Value::List(vec![t("a")])), None], None, None),
+            ("get", "nothing", vec![Some(null.clone()), Some(num(0.0))], None, None),
+        ];
+        for (name, missing, handed, value, message) in cases {
+            let base = crate::interface_of(name).unwrap();
+            let mut params: Vec<Param> = base.params.iter().filter(|p| p.name() != "missing").cloned().collect();
+            params.push(Param::frozen("missing", missing));
+            if name == "field" {
+                params.retain(|p| p.name() != "name");
+                params.push(Param::frozen("name", "amount"));
+            }
+            let unit = Unit { params, ..base };
+            let failed = crate::failed_output(&unit).expect("a read gives its failure");
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                let eager_under = crate::eager::eval_eager(&root, inputs, &r);
+                assert_eq!(alone, under, "{name} ({missing}) on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} ({missing}) on {inputs:?}: lazily and eagerly");
+                assert_eq!(under, eager_under, "{name} ({missing}) on {inputs:?}: under a composite, lazily and eagerly");
+                alone
+            };
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            let reached: Vec<Option<Value>> = handed.iter().cloned().chain([Some(Value::Boolean(true))]).collect();
+            let outs = ways(&reached);
+            let failure = message.map(|m| crate::failure("TypeError", m));
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (value, failure), "{name} ({missing}) handed {handed:?}, reached");
+            // Not reached (its trigger wired and not arrived), as a flow runs it.
+            let mut held = reached.clone();
+            *held.last_mut().unwrap() = None;
+            let under = eval(&root, &held, &r).into_vec();
+            assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} ({missing}) not reached: lazily and eagerly");
+            assert!(under.iter().all(Option::is_none), "{name} ({missing}) handed {handed:?}, not reached: nothing, and no failure: {under:?}");
         }
     }
 

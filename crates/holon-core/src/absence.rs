@@ -369,11 +369,33 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
 
     /// A statement's trigger fed by `f`, which gave nothing.
     fn untied(&mut self, f: Out) -> Origin {
+        // A tie held where its condition holds, `when(c, tie)`: a statement past a step that can
+        // fail is held to the chain, outermost (lower.rs `held`; stage 3 step 4 put the reads of
+        // a part on it). With `c` true, the statement's tie is the one inside, walked as one:
+        // `if (v !== undefined) state.w = req.json.v`'s write, held past its own read of `v`, is
+        // still the flow's test of `v`, not a field `v` that was missing.
+        if self.leaf_name(&f.0) == Some("guard")
+            && let Some(inner) = self.passed_on(&f.0)
+        {
+            return self.untied(inner);
+        }
         match self.leaf_name(&f.0) {
             Some("guard" | "coalesce" | "and" | "or") => self.why(&f.0, f.1),
             // Tied to a value itself: `if (x !== undefined)`, the flow's test of it.
             _ => self.stop(&f.0, Level::Condition, false),
         }
+    }
+
+    /// The value side of the `guard` at `path`, where its condition is clean and `true` and its
+    /// value gave nothing: what it passes on is what didn't arrive. Read in the order a `guard`
+    /// is ([`Walk::guard`]): its condition first, and its value only once that is `true`.
+    fn passed_on(&mut self, path: &[u32]) -> Option<Out> {
+        let cond = self.feeder(path, 0)?;
+        if self.look(&cond) != Look::Something || self.seen.truth(&cond.0, cond.1) != Truth::True {
+            return None;
+        }
+        let value = self.feeder(path, 1)?;
+        (self.look(&value) == Look::Nothing).then_some(value)
     }
 
     /// A `guard` at `path` that gave nothing. Its condition is read first, and alone: its value
@@ -619,7 +641,13 @@ mod tests {
                 unit.params.retain(|p| p.name() != *k);
                 unit.params.push(Param::frozen(*k, *v));
             }
-            self.place(unit, from)
+            // A read of a part takes its reach last: here what it reads from, so it is reached
+            // where that came (as a request's parts are).
+            let reached: Vec<u32> = match crate::is_part_read(name) {
+                true => from.iter().copied().chain(from.first().copied()).collect(),
+                false => from.to_vec(),
+            };
+            self.place(unit, &reached)
         }
         /// A sink tied to a trigger, as a statement's write is.
         fn sink(&mut self, name: &str, params: &[(&str, &str)], value: u32, trigger: u32) -> u32 {
@@ -916,6 +944,8 @@ mod tests {
                 children.push(f.r.insert(Unit { params: vec![Param::frozen("name", "k")], ..interface_of("field").unwrap() }).unwrap());
                 children.push(f.r.insert(interface_of("file_read").unwrap()).unwrap());
                 edges.push(Edge { from_child: BOUNDARY, from_port: 0, to_child: 2, to_port: 0 });
+                // The read's reach: where what it reads came.
+                edges.push(Edge { from_child: BOUNDARY, from_port: 0, to_child: 2, to_port: 1 });
                 edges.push(Edge { from_child: 2, from_port: 0, to_child: 3, to_port: 0 });
                 edges.push(Edge { from_child: 3, from_port: 0, to_child: 1, to_port: 2 });
             }
@@ -960,6 +990,8 @@ mod tests {
                 ],
                 edges: vec![
                     Edge { from_child: BOUNDARY, from_port: 0, to_child: 0, to_port: 0 },
+                    // The read's reach: where what it reads came.
+                    Edge { from_child: BOUNDARY, from_port: 0, to_child: 0, to_port: 1 },
                     Edge { from_child: 0, from_port: 0, to_child: 1, to_port: 0 },
                     Edge { from_child: 1, from_port: 0, to_child: 2, to_port: 0 },
                     Edge { from_child: BOUNDARY, from_port: 1, to_child: 2, to_port: 1 },

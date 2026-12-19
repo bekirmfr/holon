@@ -18,7 +18,7 @@
 //   curl -X POST -d '{"by":"sam"}' http://127.0.0.1:8170/notes/a/seen       "ok", lazy
 //   curl http://127.0.0.1:8170/notes                                        the notes, lazy
 // holon history status-board lists the notes runs, and the health checks as one counted line.
-import { action, flow, route } from "holon"
+import { action, flow, route, status } from "holon"
 import notes from "collection:notes"
 import seen from "collection:seen"
 
@@ -32,6 +32,7 @@ route.get("/notes", () => notes.list({ limit: 50 }), { log: "lazy" })
 
 // Adds a note. Strict, the default: its record is what the change is undone and explained by.
 route.post("/notes", (req) => {
+  if (req.json === undefined) return status(400, { error: "a note has an id and a text" })
   notes[req.json.id] = req.json.text
   return "saved"
 })
@@ -41,6 +42,7 @@ route.post("/notes", (req) => {
 route.post(
   "/notes/:id/seen",
   (req) => {
+    if (req.json === undefined) return status(400, { error: "a note is seen by someone" })
     seen[req.params.id] = req.json.by
     return "ok"
   },

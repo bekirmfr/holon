@@ -107,10 +107,10 @@ Compiles the flow and prints what it is:
 
 ```
 $ holon check hello-api.holon.ts
-hello-api: 6 nodes, 6 wires
+hello-api: 6 nodes, 7 wires
 a server on :8101
   GET /hello/:name
-unit d9c8405188d54e0b…
+unit 9126e54b5cf64a12…
 it may:
   receive requests
 ```

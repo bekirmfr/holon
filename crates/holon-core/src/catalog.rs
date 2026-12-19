@@ -238,8 +238,8 @@ pub const FAMILIES: &[(&str, &str, &[&str])] = &[
 
 /// What a read (`field`, `lookup`, `get`) does when what it reads from is missing or null, its
 /// `missing` setting: `fail`, as `a.b` and `a[k]` are written, or `nothing`, as `a?.b` and
-/// `a?.[k]` are (owner, 2026-12-19, how the canvas shows a `?.` read: "Same step with a setting.").
-/// Stage 3, step 3 keeps the setting; both still give nothing until step 4 makes `fail` fail.
+/// `a?.[k]` are (owner, 2026-12-19, how the canvas shows a `?.` read: "Same step with a setting.";
+/// the words: "Keep"). A read whose setting is `fail` fails there ([`Failing::Reads`]).
 pub const MISSING: &[&str] = &["fail", "nothing"];
 
 /// The values leaf `name`'s family parameter `param` may take, if it is one.
@@ -809,6 +809,11 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     // `throw new Error(message)`: the one whose message is what it was handed ([`thrown`]), so
     // its failure holds what made the message (taint.rs).
     ("fail", "Error", ""),
+    // A read of a part of a value ([`PART_READS`]): its own rule words its failure
+    // ([`Failing::Reads`]); these words name it where a failure is spoken of ("a read above it").
+    ("field", "TypeError", "a read"),
+    ("lookup", "TypeError", "a read"),
+    ("get", "TypeError", "a read"),
 ];
 
 /// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
@@ -851,6 +856,31 @@ pub const FAILS_WHEN_REACHED: &[(&str, &str)] = &[
     ("fail", ""),
 ];
 
+/// The reads of a part of a value a `.` or a `[]` makes: `field` (`a.name`), `lookup` (`a[key]`)
+/// and `get` (`xs[i]`). Reached, each fails where what it reads from is missing or null, as
+/// JavaScript throws a TypeError there, unless its `missing` setting ([`MISSING`]) is `nothing`, as
+/// `a?.name` is written; a part that isn't there is nothing, as JavaScript gives undefined (stage
+/// 3, step 4). Each takes its reach ([`takes_a_trigger`]), whatever its setting: not reached, it
+/// gives nothing and no failure.
+pub const PART_READS: &[&str] = &["field", "lookup", "get"];
+
+/// Whether leaf `name` is a read of a part of a value ([`PART_READS`]).
+pub fn is_part_read(name: &str) -> bool {
+    PART_READS.contains(&name)
+}
+
+/// The part a read of a part reads ([`PART_READS`]), as its failure names it: a field by its name,
+/// a key or an item by what it is (a key or an index is a value, which a failure never says).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// `field`: `cannot read "amount" of nothing`.
+    Field,
+    /// `lookup`: `cannot read a key of nothing`.
+    Key,
+    /// `get`: `cannot read an item of nothing`.
+    Item,
+}
+
 /// The message pure step `name` fails with where it is reached and handed nothing, if it is one
 /// ([`FAILS_WHEN_REACHED`]).
 pub fn given_nothing(name: &str) -> Option<&'static str> {
@@ -871,6 +901,10 @@ pub enum Failing {
     /// input and giving nothing (a text that isn't JSON, a token that doesn't verify), in its
     /// [`CAN_FAIL`] words, as JavaScript throws there. `error` names the error both ways.
     GivesNothing { error: &'static str, nothing: &'static str, message: &'static str },
+    /// A read of a part of a value ([`PART_READS`]): handed nothing or null to read from, it fails
+    /// (`cannot read "amount" of nothing`, `… of null`), unless its `missing` setting is `nothing`;
+    /// handed anything else, what it gave is its value, nothing for a part that isn't there.
+    Reads { error: &'static str, part: Part },
 }
 
 /// The rule pure leaf `name` fails by, once reached ([`Failing`]): none for a leaf that can't
@@ -880,20 +914,40 @@ pub fn failing(name: &str) -> Option<Failing> {
         return None;
     }
     let (error, message) = can_fail(name)?;
-    Some(Failing::GivesNothing { error, nothing: given_nothing(name)?, message })
+    match name {
+        "field" => Some(Failing::Reads { error, part: Part::Field }),
+        "lookup" => Some(Failing::Reads { error, part: Part::Key }),
+        "get" => Some(Failing::Reads { error, part: Part::Item }),
+        _ => Some(Failing::GivesNothing { error, nothing: given_nothing(name)?, message }),
+    }
 }
 
 impl Failing {
-    /// The failure of a step that fails by this rule, reached and handed `given` (each of its
-    /// inputs but its reach, `None` where it didn't come) and giving `gave`: `{name, message}`,
-    /// or none where what it gave is its value.
-    pub fn failure(self, given: &[Option<&crate::Value>], gave: Option<&crate::Value>) -> Option<crate::Value> {
+    /// The failure of a step placed with `params` that fails by this rule, reached and handed
+    /// `given` (each of its inputs but its reach, `None` where it didn't come) and giving `gave`:
+    /// `{name, message}`, or none where what it gave is its value.
+    pub fn failure(self, params: &[Param], given: &[Option<&crate::Value>], gave: Option<&crate::Value>) -> Option<crate::Value> {
+        let setting = |k: &str| params.iter().find(|p| p.name() == k).and_then(|p| p.value());
         match self {
             Failing::GivesNothing { error, nothing, message } => match (given.iter().any(Option::is_none), gave) {
                 (true, _) => Some(failure(error, nothing)),
                 (false, None) => Some(failure(error, message)),
                 (false, Some(_)) => None,
             },
+            Failing::Reads { .. } if setting("missing") == Some("nothing") => None,
+            Failing::Reads { error, part } => {
+                let of = match given.first().copied().flatten() {
+                    None => "nothing",
+                    Some(v) if v.is_null() => "null",
+                    Some(_) => return None,
+                };
+                let what = match part {
+                    Part::Field => format!("\"{}\"", setting("name").unwrap_or_default()),
+                    Part::Key => "a key".to_string(),
+                    Part::Item => "an item".to_string(),
+                };
+                Some(failure(error, &format!("cannot read {what} of {of}")))
+            }
         }
     }
 }
@@ -982,14 +1036,22 @@ pub fn call_fails(leaf: &str) -> &'static [&'static str] {
 /// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
 /// every answer as its value: no line ends at it.
 pub fn fails_once_run(name: &str) -> bool {
-    given_nothing(name).is_some() || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+    given_nothing(name).is_some() || is_part_read(name) || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
-/// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]), or a
+/// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]) but
+/// a read whose `missing` setting (`missing`, as placed) is `nothing` ([`reads_quietly`]), or a
 /// list's method placed with an output `failed` (`has_failed`), which gives on its function's
 /// failure (eval.rs `Did`, S2 3).
-pub fn fails_with(name: &str, has_failed: bool) -> bool {
-    fails_once_run(name) || (has_failed && PASSES_EXTRA.contains(&name))
+pub fn fails_with(name: &str, missing: Option<&str>, has_failed: bool) -> bool {
+    (fails_once_run(name) && !reads_quietly(name, missing)) || (has_failed && PASSES_EXTRA.contains(&name))
+}
+
+/// Whether a read placed as leaf `name` with its `missing` setting `missing` reads quietly, as
+/// `a?.name` does: nothing where what it reads from is missing or null, never a failure
+/// ([`PART_READS`]).
+pub fn reads_quietly(name: &str, missing: Option<&str>) -> bool {
+    is_part_read(name) && missing == Some("nothing")
 }
 
 /// The kinds of a call's failure decided by what the call was given rather than by the far side
@@ -1178,17 +1240,19 @@ pub const WAITS: &[&str] = &["await", "approval"];
 
 /// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), a pure
 /// step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a failure)
-/// from "nobody asked" (nothing), or a read of the host's ([`READS`]), asked only where it is
-/// reached, so it fails only there.
+/// from "nobody asked" (nothing), a read of the host's ([`READS`]), asked only where it is
+/// reached, so it fails only there, or a read of a part of a value ([`PART_READS`]), which fails
+/// only where it is reached too.
 pub fn takes_a_trigger(name: &str) -> bool {
-    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some() || is_read(name)
+    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some() || is_read(name) || is_part_read(name)
 }
 
 /// Whether leaf `name` is tied to its reach as a step that can fail is, where it is placed in a
-/// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]) or a read
-/// ([`READS`]). Neither is made for what it does: each is a value, computed where it is read.
+/// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]), a read of the
+/// host's ([`READS`]) or of a part of a value ([`PART_READS`], whatever its setting). None is made
+/// for what it does: each is a value, computed where it is read.
 pub fn reach_tied(name: &str) -> bool {
-    given_nothing(name).is_some() || is_read(name)
+    given_nothing(name).is_some() || is_read(name) || is_part_read(name)
 }
 
 /// The sinks that answer: each asks the far side to do something and gives back what it said.

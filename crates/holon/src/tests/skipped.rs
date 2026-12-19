@@ -27,7 +27,9 @@ const ORIGINS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("a read that found nothing", "{S}\nreturn \"end\"", "notes[\"none\"]", r#"{}"#, Some("read")),
     ("a field the request lacks", "{S}\nreturn \"end\"", "req.json.v", r#"{}"#, Some("missing")),
     ("a field of a field", "{S}\nreturn \"end\"", "req.json.a.b", r#"{"a":{}}"#, Some("missing")),
-    ("a body that isn't JSON", "{S}\nreturn \"end\"", "req.json.v", "not json", Some("missing")),
+    // A read of a part of no value fails (stage 3 step 4): `req.json` of a body that isn't JSON
+    // is nothing, so `.v` fails and the effect's line isn't reached, as below a throw.
+    ("a body that isn't JSON", "{S}\nreturn \"end\"", "req.json.v", "not json", None),
     ("an if not taken", "if (req.json.c) {\n{S}\n}\nreturn \"end\"", "\"x\"", r#"{"c":false}"#, None),
     ("an if on nothing", "if (req.json.c) {\n{S}\n}\nreturn \"end\"", "\"x\"", r#"{}"#, Some("missing")),
     ("after an early return", "if (req.json.c) return \"stop\"\n{S}\nreturn \"end\"", "\"x\"", r#"{"c":true}"#, None),

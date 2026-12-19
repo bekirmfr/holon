@@ -30,8 +30,8 @@ What it says, and when:
 | Said | When |
 |---|---|
 | `collection_get "members" found nothing at members[bob]` | a read found nothing: an item, a row, a file, a state key; for a collection, with the key it asked |
-| `field "amount" gave nothing: what it read lacked it` | a value lacked a field or an item: a request sent without it, a body that isn't JSON |
-| `earned failed: an amount is more than 0` | a step failed: a function that threw, with the throw's message; a js body's exception, at the body's line; an engine out of fuel |
+| `field "amount" gave nothing: what it read lacked it` | a value lacked a field or an item: a request sent without it |
+| `earned failed: an amount is more than 0` | a step failed: a function that threw, with the throw's message; a js body's exception, at the body's line; an engine out of fuel; a read of a part of nothing (`req.json.amount` where the body isn't JSON: `cannot read "amount" of nothing`) |
 | `withheld: where it stopped may be computed from a secret` | where it began may be computed from a secret, so the note reads the same whichever way the secret went |
 | `refused: not granted` | it was made, and the host refused it, by the rule named |
 

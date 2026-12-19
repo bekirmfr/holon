@@ -868,6 +868,15 @@ impl Evaluator {
         Ok(holon_core::capabilities(unit, &self.resolver).iter().map(|c| holon_core::consent_name(&c)).collect())
     }
 
+    /// The outputs of a placed function that answer a call made in it (holon-author's
+    /// `call_outputs`, the names its boundary gives them): a route's group keeps each as an effect
+    /// (`routes::is_call`), so the call is made whatever reads it, and a replay walks to the
+    /// function from one left unwired, as the run does.
+    pub fn call_outputs(&self, hash: &str) -> Result<Vec<String>, JsError> {
+        let unit = self.resolve_hash(hash)?;
+        Ok(holon_author::builder::call_outputs(unit, &self.resolver))
+    }
+
     /// The same, as a flow deploys (core's `deployed_capabilities`, the rule the server deploys and
     /// grants by): a secret its routes may answer with is one more.
     pub fn deployed_capability_names(&self, hash: &str) -> Result<Vec<String>, JsError> {

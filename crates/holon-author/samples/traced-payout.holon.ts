@@ -18,6 +18,7 @@ import { flow, route, status } from "holon"
 flow("traced-payout", { deployment: { port: 8147 } })
 
 route.post("/payout", (req) => {
+  if (req.json === undefined) return status(400, { error: "a payout has an id and an amount" })
   console.log("payout asked", req.json.id, req.json.amount)
   if (req.json.amount > 1000) {
     console.warn("over the usual limit", req.json.id)

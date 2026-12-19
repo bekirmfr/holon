@@ -10,19 +10,21 @@
 //   curl -X POST -d '{"items":[{"name":"tea","qty":2},{"name":"cake","qty":1}]}' \
 //     http://127.0.0.1:8113/basket
 // answers each line's total and a total of 11. An item with no price answers 404.
-import { flow, route } from "holon"
+import { flow, route, status } from "holon"
 import prices from "collection:prices"
 
 flow("basket", { deployment: { port: 8113 } })
 
 // Sets one item's price.
 route.put("/prices/:item", (req) => {
+  if (req.json === undefined) return status(400, { error: "a price change has a price" })
   prices[req.params.item] = req.json.price
   return { item: req.params.item, price: req.json.price }
 })
 
 // Prices each line from the list, then adds the lines up.
 route.post("/basket", (req) => {
+  if (req.json === undefined) return status(400, { error: "a basket has items" })
   const lines = req.json.items.map((item) => ({
     name: item.name,
     total: prices[item.name] * item.qty,

@@ -1758,7 +1758,10 @@ mod tests {
         let bind = json!({ "who": { "principal": "claude" }, "role": "viewer", "scope": { "flows": { "slug": "slugs" } } });
         assert_eq!(route(&state, &req_as(&p.ada, "POST", "/bindings", bind.to_string().into_bytes())).status_code, 200);
         let why = tool(&state, &p.claude, "explain", json!({ "slug": "slugs" })).unwrap();
-        assert!(why.contains("author = slugify(req.json.author)"), "the agent's own names: {why}");
+        // The agent's own names. Its route checks its body first (`if (req.json === undefined)
+        // return status(400)`), which the printer writes back as the guards of that early return's
+        // branch, each read in it, until it writes an early return as one (stage 3 step 4b).
+        assert!(why.contains("author = req.json.author") && why.contains("= slugify(author)"), "the agent's own names: {why}");
         assert!(why.contains("⇒ nothing: field \"author\" gave nothing"), "{why}");
         assert!(why.contains("⇒ \"only-a-title\""), "{why}");
         assert!(why.contains("⇒ req.json = { title: \"only a title\" }"), "the request, as it arrived: {why}");

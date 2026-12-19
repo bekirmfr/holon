@@ -1056,9 +1056,10 @@ misled, the compiler refuses instead.
 - **Dataflow, not control flow.** A value is computed when what it needs has arrived. The order
   of statements matters for names (defined before use), for a `let` assigned again, and for what
   a `return` or an `if` cuts off.
-- **Absence.** A value that doesn't arrive makes everything built from it absent: `a.b` on no
-  value is no value, never an error. That is how a flow says "not found" (`?? status(404)`), "not
-  allowed" (`ok ? x : undefined`) and "not verified". Absence isn't a value: it can't be stored or
+- **Absence.** A value that doesn't arrive makes everything built from it absent. That is how a
+  flow says "not found" (`?? status(404)`), "not allowed" (`ok ? x : undefined`) and "not
+  verified". Reading a part of it is the one error, as in JavaScript: `a.b` on no value fails (a
+  route answers 500, "cannot read "b" of nothing"), and `a?.b` is no value. Absence isn't a value: it can't be stored or
   compared. `none()` is a value, and unrelated.
 - **Reads at the start, writes at the end.** `state.x`, `coll[k]` and `dir[name]` are the values as
   the run began. Writes are performed when the run finishes, and only if granted. A run never sees

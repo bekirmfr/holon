@@ -24,6 +24,7 @@ import {
   date_text,
   flow,
   route,
+  status,
 } from "holon"
 import { now } from "holon:clock"
 
@@ -36,8 +37,8 @@ function closed() {
 
 // When a payout received now, or when the request says, is executed and credited.
 route.post("/schedule", (req) => {
-  const offset = req.json.offset ?? "+01:00"
-  const received = req.json.received ?? now * 1000
+  const offset = req.json?.offset ?? "+01:00"
+  const received = req.json?.received ?? now * 1000
   const late = date_part(received, offset, { part: "hours" }) >= 16
   const today = date_text(received, offset, { format: "date" })
   const executed = business_day_add(today, late ? 1 : 0, closed())
@@ -50,6 +51,8 @@ route.post("/schedule", (req) => {
 
 // When an invoice issued on a date is due, some months later, and how many business days that is.
 route.post("/due", (req) => {
+  if (req.json === undefined)
+    return status(400, { error: "an invoice has an issued date and months" })
   const later = date_add(req.json.issued, req.json.months, { unit: "months" })
   const due = business_day_add(date_text(later, { format: "date" }), 0, closed())
   return { due, business_days: business_days_between(req.json.issued, due, closed()) }

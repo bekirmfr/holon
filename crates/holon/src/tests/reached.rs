@@ -102,8 +102,22 @@ pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
 // other handler's too, and a function's failure ends its caller (rows 24 to 27). Since S2 3
 // (2026-11-27) a list method's function too, through the method (row 16).
 
+/// Found in stage 3 step 4 (2026-12-19), older than it: a key written above an `if` and again in
+/// it is written once, where its value is last settled (ts.rs `update_write`), so that one write
+/// is tied past the `if`'s test. A test that fails (`req.json.c` where the body isn't JSON, since
+/// stage 3 step 4; a parse before it) ends the run before the write, where JavaScript has made the
+/// first write above the `if`. The one write's value is chosen by the test, so where the test fails
+/// it has none, and a write of no value is not made: what the joined value is there, not where a
+/// step is reached (its sites read as their paths say). Where a joined write is tied, and what it
+/// holds past a failing test, is the owner's to place.
+pub(super) const A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE: Debt = Debt {
+    name: "a write above an if whose test fails is not made",
+    says: "state.k written above an if and again inside it is one write, tied past the if's test, so a test that fails (req.json.c where the body isn't JSON) ends the run with nothing written, where JavaScript has written the first value",
+};
+
 /// Every debt of the table, each to be struck when no row differs under it.
 pub(super) const DEBTS: &[&Debt] = &[
+    &A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE,
     &A_FOLD_STOPS_AT_NOTHING,
     &A_LIST_WITH_A_MISSING_ITEM_IS_NOTHING,
     &A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE,
@@ -426,9 +440,13 @@ fn rows() -> Vec<Row> {
             today: Today::AsJavascript,
             long: None,
         },
+        // The body read with `?.`: a read that can fail in the block (`req.json.a`, stage 3 step
+        // 4; `req.json.text` inside the parse) is a failure no value of the block says, and the
+        // catch then runs on every failure in it, the request's too (lower.rs `caught`). The
+        // question is the request's alone.
         Row {
             name: "a request on its own line, in a try, to a host that refuses it",
-            text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { deployment: { port: 19634 } })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json.a })\n    const parsed = JSON.parse(req.json.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
+            text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { deployment: { port: 19634 } })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json?.a })\n    const parsed = JSON.parse(req.json?.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
             request: r#"{"a":"x","text":"{}"}"#,
             answer: true,
             javascript: "answers \"bad\"",
@@ -675,6 +693,15 @@ fn rows() -> Vec<Row> {
             today: Today::AsJavascript,
             long: None,
         },
+        Row {
+            name: "a key written above an if whose test fails",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-53\", { deployment: { port: 19694 } })\n\nroute.post(\"/go\", (req) => {\n  state.k = \"two\"\n  if (req.json.c) {\n    state.k = \"one\"\n  }\n  return \"end\"\n})\n",
+            request: "not json",
+            answer: true,
+            javascript: "answers 500; writes k = \"two\"",
+            today: Today::Differs(&A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE, "answers 500"),
+            long: None,
+        },
     ]
 }
 
@@ -805,7 +832,8 @@ fn the_debts_of_reached_each_differ_as_recorded() {
 /// What `state.k` holds after a route that writes it, then writes it again in an `if` on each
 /// condition of the grid, for each of the grid's requests: as JavaScript leaves it, and as a flow
 /// reads it (the grid's rule for a condition that isn't there: neither branch). Per condition, per
-/// request: (JavaScript's, as a flow reads it).
+/// request: (JavaScript's, as a flow reads it). A handler that threw says so, and what it wrote
+/// before it threw (`threw "two"`): that stands, as JavaScript's does (S2 2f).
 fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
     use super::semantics::{neither, AS_A_FLOW_READS, CONDITIONS, REQUESTS};
     let names = "state, notes, check";
@@ -813,7 +841,7 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
         .iter()
         .map(|(written, read, _)| {
             let read = neither(&format!("state.k = \"two\"\nif ({read}) {{\nstate.k = \"one\"\n}}"));
-            format!("[({{ {names} }}) => (req) => {{\nstate.k = \"two\"\nif ({written}) {{\nstate.k = \"one\"\n}}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json ?? {{}};\nlet IFC;\n{read}\n}}]")
+            format!("[({{ {names} }}) => (req) => {{\nstate.k = \"two\"\nif ({written}) {{\nstate.k = \"one\"\n}}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json;\nlet IFC;\n{read}\n}}]")
         })
         .collect();
     let source = format!(
@@ -825,7 +853,7 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
   const run = (make, req) => {{
     const state = {{}};
     const env = {{ state, notes: new Proxy({{}}, {{ get: () => undefined }}), check: (x) => x === "a" }};
-    try {{ make(env)(req) }} catch (e) {{ return "threw" }}
+    try {{ make(env)(req) }} catch (e) {{ return "threw " + (state.k === undefined ? "none" : JSON.stringify(state.k)) }}
     return state.k === undefined ? "none" : JSON.stringify(state.k);
   }};
   return handlers.map(([written, read]) => requests.map((req) => [run(written, req), run(read, req)]));
@@ -860,8 +888,10 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
 /// **Guards:** one state key written before an `if` and again inside it (`state.k = "two"`, then
 /// `state.k = "one"` in the `if`) holds what JavaScript leaves in it, or what the flow's own rule
 /// for a condition that isn't there leaves (neither branch, so "two"), for every condition form of
-/// the grid and every request of it. No debt is owed here: the reading that the `if` undoes the
-/// write above it (K) was run on 0.1.0-rc.37 and didn't hold.
+/// the grid and every request of it. The reading that the `if` undoes the write above it (K) was
+/// run on 0.1.0-rc.37 and didn't hold. Where the test fails (a body that isn't JSON, since stage 3
+/// step 4), the run fails as JavaScript's throws, but nothing is written: owed under
+/// [`A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE`].
 ///
 /// **Why:** a state write's condition lives in its value; the two writes are one key, joined after
 /// the `if`. A join that took "not entered" for "nothing" would lose the "two".
@@ -878,7 +908,7 @@ fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
     }
     let slug = deploy_plain_text(&state, &text);
     let javascript = one_key_in_javascript();
-    let (mut as_javascript, mut by_rule, mut wrong) = (0, 0, Vec::new());
+    let (mut as_javascript, mut by_rule, mut owed, mut wrong) = (0, 0, 0, Vec::new());
     for (i, ((condition, _, _), said)) in CONDITIONS.iter().zip(&javascript).enumerate() {
         for (request, (written, read)) in REQUESTS.iter().zip(said) {
             let before = log_entries(&state, &slug).iter().filter_map(|e| e["seq"].as_u64()).max();
@@ -887,16 +917,25 @@ fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
             let ran = entries.iter().find(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).expect("the run's entry");
             let wrote: Vec<String> = ran["performed"].as_array().into_iter().flatten().filter(|p| p["capability"] == "StateWrite(\"k\")").map(|p| shown(&p["payload"])).collect();
             let did = wrote.last().cloned().unwrap_or_else(|| "none".to_string());
-            if did == *written {
+            // A run that threw is a failed one, and keeps what it wrote before it threw.
+            let failed = ran["uncaught"].is_string() || ran["error"].is_string() || ran["status"].as_u64() == Some(500);
+            let alike = |m: &str| match m.strip_prefix("threw ") {
+                Some(kept) => failed && did == kept,
+                None => !failed && did == m,
+            };
+            if alike(written) {
                 as_javascript += 1;
-            } else if did == *read {
+            } else if alike(read) {
                 by_rule += 1;
+            } else if failed && did == "none" && written.starts_with("threw ") {
+                owed += 1;
             } else {
+                let did = if failed { format!("threw {did}") } else { did };
                 wrong.push(format!("{condition} | {request} | JavaScript {written}, as a flow reads it {read}, the flow {did}"));
             }
         }
     }
-    println!("one key: {as_javascript} as JavaScript, {by_rule} by the flow's own rule");
+    println!("one key: {as_javascript} as JavaScript, {by_rule} by the flow's own rule, {owed} owed under \"{}\"", A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE.name);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(as_javascript > by_rule, "{as_javascript} as JavaScript, {by_rule} by rule");
 }
@@ -1131,7 +1170,11 @@ fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
             Ok(written) => panic!("{name}: written, where no text makes it:\n{written}"),
         }
     }
-    let text = format!("{head}route.post(\"/go\", (req) => {{\n  const p = JSON.parse(req.json.text)\n  audit.send({{ after: 1 }})\n  return \"end\"\n}})\n");
+    // The parse reads the body itself, no read of a part before it: `JSON.parse(req.json.text)`
+    // holds a read that can fail too (stage 3 step 4), and its send moved beside the parse alone
+    // is the text `const t = req.json.text` above the `try`, which the printer, writing the read
+    // inline, doesn't find yet (refused, as printer_ends lists such canvases).
+    let text = format!("{head}route.post(\"/go\", (req) => {{\n  const p = JSON.parse(req.body)\n  audit.send({{ after: 1 }})\n  return \"end\"\n}})\n");
     // The send tied where the parse is, the request: made whether or not the parse fails.
     let (l, canvas) = rewired(&text, &[("channel_send", 0, "json_parse", 0)]);
     let written = print(Some("pieces"), &canvas, &mut holon_core::MapResolver::new(), &Default::default(), &l.names).unwrap_or_else(|e| panic!("refused: {e}"));
@@ -1146,8 +1189,8 @@ fn a_canvas_piece_beside_a_failure_waits_for_the_piece_rule() {
     let state = claims_state("");
     let (host, _hits) = counting_server();
     let slug = deploy_text(&state, &written, &host);
-    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{bad"}"#, true), "answers 500; sends audit");
-    assert_eq!(marks_of(&state, &slug, "/go", r#"{"text":"{}"}"#, true), "answers \"end\"; sends audit");
+    assert_eq!(marks_of(&state, &slug, "/go", "{bad", true), "answers 500; sends audit");
+    assert_eq!(marks_of(&state, &slug, "/go", "{}", true), "answers \"end\"; sends audit");
 }
 
 /// The ways a text places a value in a branch, the step there written `@A@` and what the other
@@ -1360,6 +1403,7 @@ const COLUMNS: &[(&str, Column)] = &[
     (A_WRITE_OF_A_MISSING_VALUE_IS_NOT_MADE.name, Column::Value),
     (A_FIELD_OF_A_ONE_OUTPUT_FUNCTION_IS_ITS_WHOLE_VALUE.name, Column::Value),
     (A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD.name, Column::Value),
+    (A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE.name, Column::Value),
 ];
 
 /// The rows whose difference site runs don't read yet, by name, and why. The list only shrinks:

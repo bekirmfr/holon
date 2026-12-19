@@ -2404,8 +2404,8 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 | `~a` | `bitwise{op: xor}(a, -1)` | |
 | `typeof a` | `default{type: Text, value: undefined}(type_of(a))` | §5.3; `fmt` writes it back as `typeof a` |
 | `k in r` | `has(r, k)` | on the level of `<`; `instanceof` is refused, naming `Array.isArray` and `typeof` |
-| `a.name`, `a?.name` | an output, or `field{name, missing: fail}(a)`; `a?.name` is `field{name, missing: nothing}(a)` | §5.7; `fmt` writes `?.` back where `missing` is `nothing`; for now both give nothing on a missing or null `a` |
-| `a[e]`, `a?.[e]` | `get(list: a, index: e)` when `e` is known to be a number and `a` a list or of no known type; `lookup(record: a, key: as_text(e))` when `a` is known to be a record; else `lookup(record: a, key: e)`, when `a` is not an imported collection or folder; `missing: nothing` for `a?.[e]`, as for a field | the key arrives on a wire; a number on a text is refused, naming `s.at(i)` and `s.charAt(i)` |
+| `a.name`, `a?.name` | an output, or `field{name, missing: fail}(a)`, reached where its line is (its trigger); `a?.name` is `field{name, missing: nothing}(a)`; what follows `?.` in the chain (`a?.b.c`'s `.c`) is reached only where `a` is there, neither missing nor null | §5.7, §6.3; `fmt` writes `?.` back where `missing` is `nothing`; `a.name` fails on a missing or null `a` ("cannot read "name" of nothing"), `a?.name` gives nothing; a read of what is always there (a handler's `req`, `req.params`, `req.query`, `req.headers`; a record or list the text builds) is `missing: nothing` and written with `.` |
+| `a[e]`, `a?.[e]` | `get(list: a, index: e)` when `e` is known to be a number and `a` a list or of no known type; `lookup(record: a, key: as_text(e))` when `a` is known to be a record; else `lookup(record: a, key: e)`, when `a` is not an imported collection or folder; `missing: nothing` for `a?.[e]`, as for a field, and it fails or gives nothing as a field does | the key arrives on a wire; a number on a text is refused, naming `s.at(i)` and `s.charAt(i)` |
 
 `coalesce(a, b)` is the one leaf this language needed beyond `as_text`: `a` when present, else
 `b`, the first input that arrived. It cannot be a composite, because no other leaf fires with a
@@ -2867,8 +2867,17 @@ verified" without exceptions:
 - `ok ? x : undefined` is absent unless `ok` is `true`.
 - `stripe.verify(…).event` is absent when the signature fails, so nothing after it fires.
 
-Where JavaScript differs, Holon's meaning holds: `a.b` on no value is no value, never a thrown
-error (`a?.b` is kept as written, its read's `missing` setting `nothing`, and for now means the same); `{ ...x }` with `x` absent is absent, not `{}`.
+A read of a part of no value fails, as JavaScript's throws a `TypeError`: `a.b` and `a[k]` on a
+missing or null `a` are a failure, "cannot read "b" of nothing" (a step that fails, §6.5a), caught
+by a `try` and answered 500 by a route outside one. A part a value hasn't is no failure: `a.b` of a
+record without `b`, of a number or of a text is nothing, as JavaScript's `undefined`, and so is
+`notes[k]` of a key not stored. `a?.b` is nothing where `a` is missing or null, and what follows it
+in its chain is read only where `a` is there, as JavaScript's chain stops: `a?.b.c` is nothing for
+a missing `a` and fails for an `a` without `b`; in parentheses, `(a?.b).c`, the chain is cut and
+`.c` is read wherever its line is. A read of what is always there doesn't fail: the request a
+route is given and its `params`, `query` and `headers` (its `json` is missing where the body
+isn't JSON: `req.json?.name` reads it only where it is), and a record or a list the text builds.
+Where JavaScript differs, Holon's meaning holds: `{ ...x }` with `x` absent is absent, not `{}`.
 Absence is not a value: it cannot be stored, compared or passed to a function. `undefined` is the
 text's word for it, written only as a branch and in `x !== undefined`; `null` is refused. `none()`
 is a value (the optional's empty arm) and is unrelated.
@@ -3020,11 +3029,21 @@ a `NaN` too), and `ok` is all of them. `has_value` is one step, the leaf of that
 its input arrived, `false`, `0` and `NaN` included, and false when it didn't, so it never gives
 nothing itself; a wait's hold and an `after` test with it too, and a text may call it (`import {
 has_value } from "holon"`). (Until 2026-11-24 the test was two steps, `same_value(x, x) ?? false`,
-drawn on the canvas as a doubled wire into `same_value` and a `default` after it.)
+drawn on the canvas as a doubled wire into `same_value` and a `default` after it.) A value that
+is a read, of the host's (`notes[k]`) or of a part (`note.id`, §6.3), or whose only steps that can
+fail are reads of the host's, is tested by its reads not failing instead (`!has_value(failure)`): a
+read that finds nothing gives nothing, as JavaScript's `undefined`, and the block goes on. A read
+of a part inside a value that does more with it (`body.email.indexOf("@")`) leaves the test to the
+value arriving, as before such reads could fail, and is tested by its failure too where the value
+arrives though the read failed (`req.json.s === "x"`, `false` there).
 
 A try block runs as JavaScript's does: **each line runs only where the lines above it that can
 fail didn't**, and what the block did above the line that failed is done and kept. A write, a
-send, a start or a request on a line above it is made; one below it isn't. Each name and state key
+send, a start or a request on a line above it is made; one below it isn't, nor one on the line
+right of a part that failed: `fin(req.json.k ?? "none")` calls no `fin` where the body isn't
+JSON, though `??` gives `"none"` there. Such a part, where nothing left of it does or reads
+anything, is bound above the line and the line held to it, as a line below a binding is. Each name
+and state key
 the block changes holds the last value it was given on a line that was reached, so the catch, and
 what follows the `try`, see what the block left, as in JavaScript. A state key written above the
 failing line and again below it keeps the first value. Its returns answer only where `ok` holds.
@@ -3033,7 +3052,10 @@ The catch block is read under `!ok`, and a name or state key either block change
 only where the `try` itself is reached: a `return` above the `try` that answered, or an `if` around
 it not entered, leaves the `finally` unmade too, as it leaves a `try` without a `catch`. (Until
 2026-11-24 a `finally`'s write was made though a `return` above the `try` had answered.) Here,
-`notes[tried_1]` is written only where `note` arrived, and the answer is chosen by `ok`.
+`notes[tried_1]` is written only where `note` arrived and reading its `id` didn't fail, and the
+answer is chosen by `ok`. (A note with no `id` is kept by no key, and the answer is 201, as in
+JavaScript, which would keep it under the key `"undefined"`; until stage 3 the missing `id` ran the
+catch.)
 
 ```ts
 route.post("/n", (req) => {
@@ -3051,10 +3073,25 @@ is the same unit as (a test says so):
 
 ```ts
 route.post("/n", (req) => {
-  const note = JSON.parse(req.body)
-  const tried_1 = note.id
-  notes[tried_1] = has_value(note) ? note : undefined
-  const ok_1 = has_value(note) && has_value(tried_1)
+  let note
+  try {
+    note = JSON.parse(req.body)
+  } catch {}
+  const has_value_2 = has_value(note)
+  const guard = has_value(note) ? true : undefined
+  const guard_2 = (has_value_2 ? has_value_2 : undefined) ? guard : undefined
+  let id
+  let failure
+  if (guard_2 !== undefined) {
+    try {
+      id = note.id
+    } catch (e) {
+      failure = e
+    }
+  }
+  const tried_1 = guard ? (has_value_2 ? id : undefined) : undefined
+  notes[tried_1] = has_value(note) && !has_value(failure) ? note : undefined
+  const ok_1 = has_value(note) && !has_value(failure)
   return status(!(ok_1 ?? false) ? 400 : 201, !(ok_1 ?? false) ? "not a note" : "kept")
 })
 ```
@@ -3072,10 +3109,9 @@ nothing caught was a `return` of nothing: a route answered 404, or what its `?? 
 failed, as JavaScript's `catch (e)` does. A throw gives `name: "Error"` and its message; a step that
 can fail gives its own fixed words (`SyntaxError`, "JSON.parse: the text is not valid JSON"), the
 same whatever it was handed. Where the catch runs though no line failed (a value the block makes
-didn't arrive, below), `e` is nothing, and so is `e.message`: a record holding it is nothing too,
-and an answer made of it answers 404, so say what to answer there, `e?.message ?? "…"` or
-`e ? … : …`. (In JavaScript a missing value read so throws a `TypeError`, and `e` is never
-nothing; Holon's missing value isn't a failure, §6.5a.)
+didn't arrive, below), `e` is nothing, and `e.message` fails, as a read of nothing does (§6.3),
+so say what to answer there, `e?.message ?? "…"` or `e ? … : …`. (In JavaScript `e` is never
+nothing.)
 
 ```ts
 route.post("/parse", (req) => {
@@ -3092,7 +3128,8 @@ no value it tests says (`typeof JSON.parse(t)`, which is `"undefined"` where the
 `JSON.parse(t) ?? 0`) runs the catch too, as in JavaScript.
 
 **A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
-`xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps) ends the handler
+`xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps, and a read of a part
+of no value, `req.json.amount` where the body isn't JSON, §6.3) ends the handler
 where it fails, as JavaScript's throw does: the lines below it run only where it didn't fail, and
 those above it are kept. A line is read left to right, as JavaScript reads it: what the line itself
 does (`state.total = JSON.parse(text).n`, `audit.send(JSON.parse(text))`) is done only where its

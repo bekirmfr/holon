@@ -23,10 +23,10 @@ route.get("/hello/:name", (req) => `Hello, ${req.params.name}`)
 
 ```
 $ holon check hello.holon.ts
-hello: 6 nodes, 6 wires
+hello: 6 nodes, 7 wires
 a server on :8101
   GET /hello/:name
-unit d9c8405188d54e0b…
+unit 9126e54b5cf64a12…
 it may:
   receive requests
 ```
@@ -38,7 +38,9 @@ one can only receive requests.
 ## Requests and answers
 
 A request has its parts: `req.params`, `req.query`, `req.headers`, `req.body` (the body as text)
-and `req.json` (the body parsed as JSON). A missing part has no value, which isn't an error:
+and `req.json` (the body parsed as JSON). A missing part has no value, which isn't an error; reading
+a field of it is, as in JavaScript (a route answers 500): where the body may not be JSON,
+`req.json?.name` is no value instead.
 
 ```ts
 import { flow, route, status } from "holon"

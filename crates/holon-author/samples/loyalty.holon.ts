@@ -14,7 +14,7 @@
 //   curl http://127.0.0.1:8203/members/ada
 //   curl -X POST http://127.0.0.1:8203/purchases -d '{"member":"bob","amount":50}'
 //   holon runs loyalty --run 3
-import { flow, route } from "holon"
+import { flow, route, status } from "holon"
 import members from "collection:members"
 
 flow("loyalty", { deployment: { port: 8203 } })
@@ -26,14 +26,15 @@ function earned(amount) {
 }
 
 route.post("/members/:id", (req) => {
+  if (req.json === undefined) return status(400, { error: "a member has a name" })
   members[req.params.id] = { name: req.json.name, points: 0 }
   return "added"
 })
 
 // Adds the purchase's points to its member, and answers "recorded" whatever the write did.
 route.post("/purchases", (req) => {
-  const member = members[req.json.member]
-  members[req.json.member] = { ...member, points: member.points + earned(req.json.amount) }
+  const member = members[req.json?.member]
+  members[req.json?.member] = { ...member, points: member?.points + earned(req.json?.amount) }
   return "recorded"
 })
 

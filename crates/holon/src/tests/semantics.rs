@@ -703,7 +703,9 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
         .iter()
         .map(|c| {
             let (written, read) = (c.body.replace("await ", ""), c.read.replace("await ", ""));
-            format!("[({{ {names} }}) => (req) => {{\n{written}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json ?? {{}};\nlet IFC;\n{read}\n}}]")
+            // `J` is the request's JSON as the flow reads it: a read of a part of it fails where
+            // the body isn't JSON (stage 3 step 4), as JavaScript's does.
+            format!("[({{ {names} }}) => (req) => {{\n{written}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json;\nlet IFC;\n{read}\n}}]")
         })
         .collect();
     let source = format!(
@@ -773,8 +775,9 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
     }};
     let threw = false, boomed = false, said = "";
     // As a flow reads it, a throw outside a try ends the handler as a return of nothing, and its
-    // run is a failed one, saying why (S2 2f): the grid's own throws, each by its words.
-    try {{ make(env)(req) }} catch (e) {{ boomed = asFlow && ["boom", "no", "JSON.parse"].includes(e && e.message); said = boomed ? e.message : ""; threw = !boomed }}
+    // run is a failed one, saying why (S2 2f): the grid's own throws, each by its words, and a
+    // read of a part of nothing (stage 3 step 4), whose words begin "cannot read".
+    try {{ make(env)(req) }} catch (e) {{ const read = e instanceof TypeError; boomed = asFlow && (read || ["boom", "no", "JSON.parse"].includes(e && e.message)); said = !boomed ? "" : read ? "cannot read" : e.message; threw = !boomed }}
     for (const k of Object.keys(state)) fx.push(k);
     return {{ marks: fx.sort().join(""), threw, boomed, said }};
   }};

@@ -13,7 +13,7 @@
 // written to the state as last_order. In another terminal,
 //   curl -N http://127.0.0.1:8105/orders/live
 // shows each order's progress: "waiting for payment", then "paid".
-import { action, event, flow, route } from "holon"
+import { action, event, flow, route, status } from "holon"
 import state from "state"
 import orders from "channel:orders"
 
@@ -21,6 +21,7 @@ flow("approval", { deployment: { port: 8105 } })
 
 // Starts the order's run and answers its pay link: the token that resumes it where it waits.
 route.post("/orders", (req) => {
+  if (req.json === undefined) return status(400, { error: "an order has an item" })
   const started = payment(req.json)
   return `/paid/${started.waiting.paid}`
 })

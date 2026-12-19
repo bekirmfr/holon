@@ -24,8 +24,10 @@ route.get("/listings", (req) => listings.list({ after: req.query.after ?? "", li
 // One listing, by its id.
 route.get("/listings/:id", (req) => listings[req.params.id])
 
-// Publishes a listing under its name and root, with the publish key (401 without it).
+// Publishes a listing under its name and root, with the publish key (401 without it; 400 without
+// a listing).
 route.post("/listings", (req) => {
+  if (req.json === undefined) return status(400)
   const id = `${req.json.name}@${req.json.root}`
   const listing = secure_equals(req.headers.authorization, `Bearer ${publish_key}`)
     ? { ...req.json, published_at: now, id }

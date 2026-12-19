@@ -66,11 +66,11 @@ describe("the statement graph", () => {
     const waits = rowsOf(c).find((b) => b.classList.contains("hl-sg--waits"))!;
     expect(waits.textContent).toContain("waits");
 
-    const board = holonGraph(sample("leaderboard"));
-    const answer = board.bands.flatMap((b) => b.rows).find((r) => r.text === "return card ?? status(404)")!;
-    expect(answer.fallback).toBe("404");
-    act(() => root!.render(<StatementGraph graph={board} />));
-    expect([...c.querySelectorAll(".hl-sg__fallback")].map((f) => f.textContent)).toContain("missing → 404");
+    const once = holonGraph(sample("idempotent"));
+    const answer = once.bands.flatMap((b) => b.rows).find((r) => r.text === "return { ...result, replayed } ?? status(409)")!;
+    expect(answer.fallback).toBe("409");
+    act(() => root!.render(<StatementGraph graph={once} />));
+    expect([...c.querySelectorAll(".hl-sg__fallback")].map((f) => f.textContent)).toContain("missing → 409");
   });
 
   it("dashes a row new against another version", () => {

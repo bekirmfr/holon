@@ -64,6 +64,16 @@ export function replayAsViewed(
         return true;
       }
     },
+    // A holon's outputs that answer a call made in it, which a route keeps as effects.
+    (node) => {
+      const body = (node as PrimitiveNodeType).data.body;
+      if (body.kind !== "Composite") return [];
+      try {
+        return ev.call_outputs(body.hash) as string[];
+      } catch {
+        return [];
+      }
+    },
   );
   // It ran the nodes the run ran (a branch the run took, the replay took), where the timeline
   // can tell.

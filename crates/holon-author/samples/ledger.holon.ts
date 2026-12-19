@@ -17,6 +17,7 @@ flow("ledger", { deployment: { port: 8131 } })
 
 // Adds the posted amount to the account's balance and answers it (400 without an amount).
 route.post("/accounts/:id", (req) => {
+  if (req.json === undefined) return status(400)
   const account = req.params.id
   const balance = (balances[account] ?? 0) + req.json.amount
   balances[account] = balance

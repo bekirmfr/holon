@@ -32,6 +32,8 @@ export type ReplayInput = {
   state_before: Record<string, WValue>;
   /** A resumed part's delivered events, by waiting point. */
   events?: Record<string, WValue>;
+  /** The waiting points the run is parked at, nothing delivered to them yet. */
+  parked?: string[] | null;
   /** The secrets the run was given: the version and fingerprint its marks name (`v3 #a1b2c3d4`). */
   secrets?: Record<string, string>;
 };
@@ -85,6 +87,10 @@ export type Replay = {
    *  noted each as a step, and didn't run it. Each is in `notRun` too, and says why: its tie didn't
    *  arrive (`trigger`: the run didn't reach it), or an input wired to it didn't (`input`). */
   held?: Map<string, "trigger" | "input">;
+  /** The nodes waiting on a waiting point the run is parked at (core's pending): fed by it, or by
+   *  a node that waits, so not run until the event comes. Each is in `notRun` too; the waiting
+   *  point itself ran (it was told "not yet") and is not among them. */
+  waiting?: Set<string>;
 };
 
 const frozen = (params: WParam[], name: string) => {
@@ -685,6 +691,8 @@ export function replay(
   /** Whether a node reads from outside within itself (a holon holding a clock, a secret, state,
    *  a request…): shown with what the run recorded it produced, as it can't be recomputed. */
   readsOutside: (node: ReplayNode) => boolean = () => false,
+  /** The outputs of a holon placed that answer a call made in it (holon-author's `call_outputs`). */
+  callsOf: (node: ReplayNode) => string[] = () => [],
 ): Replay {
   const ids = new Set(runGroup(nodes, edges, entry));
   const group = nodes.filter((n) => ids.has(n.id));
@@ -724,12 +732,16 @@ export function replay(
   const wiredOut = (n: ReplayNode, port: string) => wires.some((w) => w.source === n.id && w.sourceHandle === port);
   const tiedCall = (n: ReplayNode) =>
     n.data.body.kind === "Primitive" && wires.some((w) => w.target === n.id && w.targetHandle === "trigger") && madeWhenTied(n.data.name, (frozen(n.data.params, "fn") ?? "") !== "");
+  // A request's group keeps a holon's output that answers a call made in it as an effect too
+  // (`routes::is_call`): the call is made whatever reads its answer, so core walks to the holon
+  // from it. Left out, the replay never walked to such a call, which the run did (and held:
+  // intake's `total`, its `reduce` reading `line.price`, once a read of a part can fail).
   const isRoot = (n: ReplayNode) =>
     tiedCall(n) ||
     (entry.kind === "request"
       ? !wires.some((w) => w.source === n.id) ||
         (n.data.name === "respond" && n.data.body.kind === "Template") ||
-        n.data.outputs.some((p) => p.ty === "Effect" && !wiredOut(n, p.name))
+        n.data.outputs.some((p) => (p.ty === "Effect" || (n.data.body.kind === "Composite" && callsOf(n).includes(p.name))) && !wiredOut(n, p.name))
       : n.data.outputs.length === 0 || n.data.outputs.some((p) => p.name !== FAILED && !wiredOut(n, p.name)));
   const rank = (id: string) => {
     const i = executed.indexOf(id);
@@ -753,12 +765,28 @@ export function replay(
     const at = byId.get(w.source)!.data.outputs.findIndex((p) => p.name === w.sourceHandle);
     return traces.get(w.source)?.outputs[at] ?? null;
   };
+  // A waiting point the run is parked at, nothing delivered to it: what it gives isn't there yet
+  // (core's `Slot::Pending`), and a node fed it waits too, not run in this round: an ordinary
+  // node once it has gathered its inputs, a choice once the input it decides by waits. Read as
+  // nothing, it ran what reads it: a read of a part of it fails (stage 3 step 4), and the walk
+  // went on past the wait (approval's `paid.method`).
+  const parkedAt = new Set(entry.parked ?? []);
+  const waiting = new Set<string>();
+  const waitsHere = (node: ReplayNode) => {
+    const point = frozen(node.data.params, "name") ?? "";
+    return node.data.body.kind === "Primitive" && (node.data.name === "await" || node.data.name === "approval") && parkedAt.has(point) && entry.events?.[point] === undefined;
+  };
+  const fedWaiting = (node: ReplayNode, seen: (WValue | null | undefined)[]) =>
+    node.data.inputs.some((port, i) => {
+      const wire = incoming(node.id, port.name);
+      return seen[i] !== undefined && wire !== undefined && waiting.has(wire.source);
+    });
   // Each input as seen so far: undefined while the node feeding it hasn't been evaluated.
   const seenBy = (node: ReplayNode) =>
     node.data.inputs.map((port) => {
       const wire = incoming(node.id, port.name);
       if (!wire) return null;
-      return traces.has(wire.source) ? carried(wire) : undefined;
+      return traces.has(wire.source) ? carried(wire) : waiting.has(wire.source) ? null : undefined;
     });
 
   // `random`'s number from the run's 32 random bytes: their first 53 bits over 2^53, as core's
@@ -850,22 +878,33 @@ export function replay(
   const stack = [...roots].reverse();
   while (stack.length > 0) {
     const id = stack[stack.length - 1];
-    if (traces.has(id)) {
+    if (traces.has(id) || waiting.has(id)) {
       stack.pop();
       continue;
     }
     const node = byId.get(id)!;
     const seen = seenBy(node);
     const choice = node.data.body.kind === "Primitive" ? choiceNext(node.data.name, seen) : null;
+    if (choice && fedWaiting(node, seen)) {
+      stack.pop();
+      waiting.add(id);
+      continue;
+    }
     const need = choice ? ("need" in choice ? choice.need : -1) : seen.findIndex((v) => v === undefined);
     if (need >= 0) {
       stack.push(incoming(id, node.data.inputs[need].name)!.source);
       continue;
     }
     stack.pop();
+    if (fedWaiting(node, seen)) {
+      waiting.add(id);
+      continue;
+    }
     order.push(id);
     const inputs = seen.map((v) => v ?? null);
     traces.set(id, choice && "done" in choice ? { inputs, outputs: [choice.done] } : run(id, node, inputs));
+    // The waiting point itself is reached: it asked, and was told "not yet".
+    if (waitsHere(node)) waiting.add(id);
   }
 
   // A node not run was skipped by the first choice on its way to the roots: the nearest node
@@ -905,12 +944,16 @@ export function replay(
     held.set(id, ports.some((p, i) => p === "trigger" && !(wired[i] && arrived[i])) ? "trigger" : "input");
     notRun.set(id, null);
   }
-  return { order, traces, notRun, held };
+  const waits = new Set([...waiting].filter((id) => !traces.has(id)));
+  for (const id of waits) notRun.set(id, null);
+  return { order, traces, notRun, held, waiting: waits };
 }
 
 /** Why a node didn't run, in a line: the choice that skipped it (`by`, from `notRun`), in its
  *  own terms. */
-export function whyNotRun(nodes: ReplayNode[], by: string | null, held?: "trigger" | "input"): string {
+export function whyNotRun(nodes: ReplayNode[], by: string | null, held?: "trigger" | "input", waiting?: boolean): string {
+  // Waiting on a waiting point the run is parked at: run once its event comes.
+  if (waiting) return "not run yet: the run waits before it";
   // Held back (core's `held`): nothing tied it to a line that ran, or an input it needs is missing.
   if (held === "trigger") return "not run: the run didn't reach it";
   if (held === "input") return "not run: an input it needs didn't arrive";

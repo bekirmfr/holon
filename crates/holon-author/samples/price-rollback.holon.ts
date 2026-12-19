@@ -19,13 +19,14 @@
 //   holon history price-rollback                           the runs, deploys and restores
 // Or in the editor: view, then history, pick the version before, and press code (then, after the
 // wrong price, state).
-import { flow, route } from "holon"
+import { flow, route, status } from "holon"
 import prices from "collection:prices"
 
 flow("price-rollback", { deployment: { port: 8160 } })
 
 // Sets an item's price.
 route.put("/prices/:item", (req) => {
+  if (req.json === undefined) return status(400, { error: "a price change has a price" })
   prices[req.params.item] = req.json.price
   return { item: req.params.item, price: req.json.price }
 })

@@ -14,6 +14,7 @@ flow("calc", { deployment: { port: 8116 } })
 
 // Answers the value of the op's case, or 400 when it has none.
 route.post("/calc", (req) => {
+  if (req.json === undefined) return status(400)
   const a = req.json.a
   const b = req.json.b
   switch (req.json.op) {
