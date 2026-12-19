@@ -11833,9 +11833,10 @@ route.post("/past", (req) => {
 
 /// A record as it reads but for what is the secret's own by design: a mark's version and
 /// print, the hashes and commitments its entry lists; and what any two runs differ in (when,
-/// how long, which run, the bytes each drew, which commit, how long a claim waited and held).
-const OWN: [&str; 16] = [
-    "seq", "prev", "at_ms", "duration_ms", "start_us", "end_us", "run_id", "nonce", "sourced", "session", "secrets", "committed", "derived", "commit", "waited_ms", "held_ms",
+/// how long, which run, the bytes each drew, which commit, how long a claim waited and held, how
+/// long its save took).
+const OWN: [&str; 17] = [
+    "seq", "prev", "at_ms", "duration_ms", "start_us", "end_us", "run_id", "nonce", "sourced", "session", "secrets", "committed", "derived", "commit", "waited_ms", "held_ms", "saving",
 ];
 /// A run's record, `v`, as [`OWN`] says to read it.
 fn but_marks(v: &serde_json::Value) -> serde_json::Value {
@@ -21056,6 +21057,31 @@ fn the_store_keeps_the_values_it_read_within_a_budget() {
     let _ = std::fs::remove_dir_all(&store_dir);
 }
 
+/// A run that saved what it changed says in its record how long each part of that took (its
+/// writes worked out, its values put, the journal's sync, its head), so a slow save is read from
+/// the run itself; a run that changed no state and has none says nothing of saving.
+#[test]
+fn a_runs_record_says_how_long_each_part_of_its_save_took() {
+    let store_dir = unique_temp_path("saving-times");
+    let disk = FileStore::new(&store_dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let mut state = test_state_with(SharedStore::on_disk(Box::new(disk), values));
+    state.deployments_path = Place::Nowhere;
+    let slug = deploy_plain_text(&state, "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"t\", { deployment: { port: 8303 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n");
+    let call = |body: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data("POST", "/notes", body.as_bytes().to_vec()));
+    assert_eq!(call(r#"{"id":"a","text":"hi"}"#).status, 200);
+    let entries = log_entries(&state, &slug);
+    let saving = &entries.last().unwrap()["saving"];
+    for part in ["writes_ms", "values_ms", "sync_ms", "head_ms"] {
+        assert!(saving[part].as_f64().is_some_and(|ms| ms >= 0.0), "{part}: {saving}");
+    }
+    assert!(saving["values_ms"].as_f64().unwrap() > 0.0, "it put values: {saving}");
+    let plain = deploy_plain_text(&state, "import { flow, route } from \"holon\"\n\nflow(\"u\", { deployment: { port: 8304 } })\n\nroute.get(\"/\", () => \"hi\")\n");
+    assert_eq!(serve_data(&state.store, &state.deployments, &state.deployments_path, &plain, &fake_data("GET", "/", vec![])).status, 200);
+    assert!(log_entries(&state, &plain).last().unwrap().get("saving").is_none(), "nothing to save, nothing said");
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
 /// Past its budget the cache lets go of the least recently used closure, and the units only it
 /// held; what it let go of loads again. A budget of 0 keeps nothing.
 #[test]
@@ -21824,15 +21850,15 @@ fn profile_one_route() {
 /// The server's golden runs: each sample that needs nothing outside the server (no outbound call,
 /// database, folder or other flow), deployed, its routes sent three requests twice over and its
 /// actions run, with each run's clock, random number and nonce fixed (`firing::fixed`); what each
-/// answered and the log entries it wrote, with their timings and the grant's approval time left
-/// out, compared with `tests/golden/server.txt`, the record of what the server gave when it was
+/// answered and the log entries it wrote, with their timings (a save's too) and the grant's
+/// approval time left out, compared with `tests/golden/server.txt`, the record of what the server gave when it was
 /// written. A change that changes an answer or a log entry fails here, naming the run and the line
 /// (docs/L4s/interpreter-path-L4.md §4). `HOLON_GOLDEN=update` writes the file afresh.
 #[test]
 fn the_server_records_what_its_golden_record_holds() {
     fn normalized(mut v: serde_json::Value) -> serde_json::Value {
         if let Some(o) = v.as_object_mut() {
-            for k in ["at_ms", "duration_ms", "prev", "grant"] {
+            for k in ["at_ms", "duration_ms", "saving", "prev", "grant"] {
                 o.remove(k);
             }
             // The state's id is random; where the run stands among its commits stays.

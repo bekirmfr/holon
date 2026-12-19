@@ -3427,6 +3427,7 @@ mod tests {
             events: BTreeMap::from([(t(), v())]),
             reads: vec![read(S, "plain"), read("plain", S), read("plain", "plain")],
             retries: 1,
+            saving: None,
             claims: vec![LoggedClaim { key: t(), waited_ms: 1.0, overtaken: false, held_ms: Some(1.0) }],
             by: Some(t()),
             secrets: BTreeMap::from([(t(), t())]),

@@ -167,6 +167,9 @@ pub(crate) struct FiredRun {
     pub(crate) retries: u32,
     /// The keys it claimed before calling out (claims.rs), over every attempt.
     pub(crate) claims: Vec<claims::ClaimRecord>,
+    /// How long each part of its save took (`commit`, `keep_state`); none for a run that saved
+    /// nothing.
+    pub(crate) saving: Option<recorder::LoggedSaving>,
     /// The nodes a secret reaches (taint.rs): what its log entry keeps none of, or withholds.
     pub(crate) secret_fed: taint::SecretFed,
     /// What it read out of the replies that sent a secret back.
@@ -430,9 +433,11 @@ fn fire_run(
                 Ok(_held) if still_as_read(a.start.as_ref().expect("a stateful run's start"), &live, &a.run.reads, permit, store, waits.folders.as_ref(), pinned.is_some()) => {
                     // Its databases' writes first, each in a transaction that checks what it read
                     // there; the rest lands while those are open.
+                    let mut saving = recorder::LoggedSaving::default();
                     let landed = databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
-                        commit(&mut live, &store.batching(), staged, &a.run.performed)
+                        commit(&mut live, &store.batching(), staged, &a.run.performed, &mut saving)
                     });
+                    a.run.saving = Some(saving);
                     let done = match landed {
                         databases::Commit::Done(mut failed, db) => {
                             failed.extend(db.into_iter().map(|e| (Unwritten::Database, e)));
@@ -516,9 +521,12 @@ fn fire_run(
     };
     match commit_held {
         Ok(_held) if still_as_read(a.start.as_ref().expect("a stateful run's start"), &live, &a.run.reads, permit, store, waits.folders.as_ref(), is_pinned) => {
-            match databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
-                commit(&mut live, &store.batching(), staged, &a.run.performed)
-            }) {
+            let mut saving = recorder::LoggedSaving::default();
+            let landed = databases::commit(waits.folders.as_deref(), &a.run.run_id, &a.run.reads, &a.run.performed, permit, limits, now, true, || {
+                commit(&mut live, &store.batching(), staged, &a.run.performed, &mut saving)
+            });
+            a.run.saving = Some(saving);
+            match landed {
                 databases::Commit::Done(mut failed, db) => {
                     failed.extend(db.into_iter().map(|e| (Unwritten::Database, e)));
                     not_all_written(&mut a.run, failed);
@@ -766,9 +774,17 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
     // Its values (the run's commit's, and the snapshot's) are put as a run's, then, for a strict
     // run, kept on disk with one sync before the head names them (holon-host's journal.rs).
     let batch = store.batching();
+    // Each part timed apart, beside what its commit timed (`commit`): what a slow save is read by.
+    let mut saving = run.saving.take().unwrap_or_default();
     // Every try to put it on disk says how it went (claims.rs's `tried`), once: a failure at the
     // step it fails, a success at its last step (one try, one outcome: review R3).
-    let saved = cell.put_failed(cell.save(live, &batch)).and_then(|hex| if lazy { Ok(hex) } else { cell.failed(batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}"))) });
+    let began = std::time::Instant::now();
+    let put = cell.put_failed(cell.save(live, &batch));
+    saving.values_ms += ms_since(began);
+    let began = std::time::Instant::now();
+    let saved = put.and_then(|hex| if lazy { Ok(hex) } else { cell.failed(batch.end_batch().map(|()| hex).map_err(|e| format!("{e:?}"))) });
+    saving.sync_ms = ms_since(began);
+    let began = std::time::Instant::now();
     match saved {
         Ok(hex) => {
             // The commit it is (`count_commit` counts it after this, under the same lock), which
@@ -781,6 +797,7 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
                 (true, false) => cell.write_head(&hex, n, &batch).map_err(|e| format!("the state it left: {e}")),
                 (true, true) => cell.hold_head(&hex, n, &batch).map_err(|e| format!("the state it left: {e}")),
             };
+            saving.head_ms = ms_since(began);
             if let Err(e) = head {
                 not_all_written(run, vec![(Unwritten::State, e)]);
             }
@@ -794,6 +811,12 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
             run.state_after = crate::restore::snapshot_hash(live).ok();
         }
     }
+    run.saving = Some(saving);
+}
+
+/// The milliseconds since `began`.
+fn ms_since(began: std::time::Instant) -> f64 {
+    began.elapsed().as_secs_f64() * 1000.0
 }
 
 /// Apply a run's writes to the live state: each state write, then each collection put and delete,
@@ -801,7 +824,8 @@ pub(crate) fn keep_state(cell: &claims::StateCell, run: &mut FiredRun, live: &St
 /// then each file written or deleted, in its order (`staged`: their bytes are beside their names
 /// already). What didn't land, and why: its state's writes, or a file that couldn't be written
 /// (the others still are).
-fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, performed: &[(Capability, Value)]) -> Vec<(Unwritten, String)> {
+fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, performed: &[(Capability, Value)], saving: &mut recorder::LoggedSaving) -> Vec<(Unwritten, String)> {
+    let began = std::time::Instant::now();
     let mut next = live.clone();
     let mut refused = Vec::new();
     for (cap, payload) in performed {
@@ -824,8 +848,11 @@ fn commit(live: &mut State, store: &SharedStore, staged: folders::Staged, perfor
             refused.push(format!("the collection {name:?}: {e}"));
         }
     }
+    saving.writes_ms = ms_since(began);
     if refused.is_empty() {
+        let began = std::time::Instant::now();
         refused.extend(writes.store(&mut next, &mut store).into_iter().map(|(name, e)| format!("the collection {name:?}: {e}")));
+        saving.values_ms = ms_since(began);
     }
     let mut failed = Vec::new();
     if refused.is_empty() {
@@ -1191,6 +1218,7 @@ fn run_attempt(
         reads,
         retries: 0,
         claims: waits.claiming.as_ref().map(|c| c.records.clone()).unwrap_or_default(),
+        saving: None,
         secret_fed,
         echoed,
         secrets: given,
@@ -1934,6 +1962,7 @@ fn entry_with(
             .collect(),
         events: BTreeMap::new(),
         retries: run.retries,
+        saving: run.saving.clone(),
         claims: run
             .claims
             .iter()
@@ -2057,6 +2086,7 @@ impl FiredRun {
             reads: vec![],
             retries: 0,
             claims: vec![],
+            saving: None,
             secret_fed: taint::SecretFed::default(),
             echoed: Echoed::default(),
             secrets: BTreeMap::new(),
@@ -2393,7 +2423,7 @@ mod commit_checks {
         ];
         let land = |performed: &[(Capability, Value)], store: &SharedStore| {
             let mut live = start.clone();
-            let failed = commit(&mut live, store, folders::stage(None, performed), performed);
+            let failed = commit(&mut live, store, folders::stage(None, performed), performed, &mut recorder::LoggedSaving::default());
             (live, failed)
         };
 
