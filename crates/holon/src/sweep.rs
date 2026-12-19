@@ -320,6 +320,9 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
     }
     let since = now_ms.saturating_sub(spare_ms);
     let mut swept = Swept::default();
+    // The files it removed, by their names (each 32 bytes): what the store keeps in memory of
+    // them goes too (`forget_in_memory`).
+    let mut removed: std::collections::HashSet<Hash> = std::collections::HashSet::new();
     // Packed values nothing names: removed together, by rewriting their packs.
     let mut gone_packed: std::collections::HashSet<Hash> = std::collections::HashSet::new();
     // Named values older than it spares, each its own file: packed by the server's own sweep.
@@ -366,6 +369,7 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
                 Err(e) if holon_host::no_file_at(&path, &e) => continue,
                 Err(e) => return Err(format!("can't sweep the value kept as {name}: {e}")),
             }
+            removed.extend(parse_hash(&name));
         }
         swept.values += 1;
         swept.bytes += size;
@@ -394,6 +398,9 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
             })
             .map_err(|e| format!("can't sweep the packed values: {e}"))?;
     }
+    if !dry_run {
+        forget_in_memory(store, at_rest.as_ref(), &removed, &gone_packed);
+    }
     if paced && !dry_run {
         pack(store, &to_pack, &mut swept)?;
     }
@@ -403,6 +410,19 @@ pub(crate) fn sweep(store: &SharedStore, deployments: &Mutex<BTreeMap<String, De
         }
     }
     Ok(Some(swept))
+}
+
+/// What the store keeps in memory of the values a sweep removed (units.rs's `ValueCache`) goes
+/// with them: a value read or put since is held there whatever its file says, and one nothing
+/// names any more must not open again, from memory or disk (a forget says so, keys.rs). Its file
+/// is known by its name, a keyed hash of its hash, which the cache's keys are put through here;
+/// a packed one by its hash.
+fn forget_in_memory(store: &SharedStore, at_rest: &dyn holon_host::AtRest, removed: &std::collections::HashSet<Hash>, packed: &std::collections::HashSet<Hash>) {
+    if removed.is_empty() && packed.is_empty() {
+        return;
+    }
+    let gone: Vec<Hash> = store.4.hashes().into_iter().filter(|h| packed.contains(h) || parse_hash(&at_rest.name(h)).is_some_and(|n| removed.contains(&n))).collect();
+    store.4.forget(&gone);
 }
 
 /// How many values go into one pack at most.

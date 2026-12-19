@@ -222,7 +222,7 @@ type DynStore = Box<dyn Store + Send>;
 /// The second part is the hub through which flows call each other (calls.rs); the third notes
 /// the values put lately, for a sweep to spare (sweep.rs); the fourth keeps
 /// the closures runs have loaded (units.rs's `FlowCache`); the fifth the values runs have read
-/// from disk (units.rs's `ValueCache`).
+/// from disk or put (units.rs's `ValueCache`).
 /// The sixth says whether this handle puts its values as a run's (`batching`): kept on disk once
 /// `end_batch` returns, all with one sync (holon-host's journal.rs).
 #[derive(Clone)]
@@ -296,14 +296,20 @@ impl Store for SharedStore {
         self.0.lock().unwrap().get(key)
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
-        let mut store = self.0.lock().unwrap();
-        let hash = if self.5 { store.put_value_batched(value)? } else { store.put_value(value)? };
+        let hash = {
+            let mut store = self.0.lock().unwrap();
+            if self.5 { store.put_value_batched(value)? } else { store.put_value(value)? }
+        };
         self.2.put(hash);
+        // Kept as one read is (units.rs's `ValueCache`): the next write's walk of a collection
+        // finds the nodes this one just put in memory, not in their files.
+        self.4.keep(hash, value);
         Ok(hash)
     }
     fn put_value_batched(&mut self, value: &Value) -> Result<Hash, StoreError> {
         let hash = self.0.lock().unwrap().put_value_batched(value)?;
         self.2.put(hash);
+        self.4.keep(hash, value);
         Ok(hash)
     }
     fn commit_batch(&mut self) -> Result<(), StoreError> {

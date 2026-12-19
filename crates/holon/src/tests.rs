@@ -20982,10 +20982,11 @@ fn the_value_caches_size_is_a_setting_it_keeps_to() {
     assert!(cache.get(&values[0].0).is_none(), "none kept");
 }
 
-/// The store keeps the values runs read from disk (units.rs's `ValueCache`, 12.4): a second
-/// read is the first's, from memory, even with its file gone; it keeps nothing too big, lets go of
-/// the least used past its budget, and an in-memory store keeps nothing beside itself. A
-/// collection read through a run is served from it the second time.
+/// The store keeps the values runs read from disk or put (units.rs's `ValueCache`, 12.4): a
+/// read after either is answered from memory, even with its file gone; it keeps nothing too big,
+/// lets go of the least used past its budget, and an in-memory store keeps nothing beside itself.
+/// It answers reads only: a put still reaches the disk whatever it holds. A collection read
+/// through a run is served from it the second time.
 #[test]
 fn the_store_keeps_the_values_it_read_within_a_budget() {
     let text = |n: usize| Value::Text("x".repeat(n));
@@ -21010,11 +21011,30 @@ fn the_store_keeps_the_values_it_read_within_a_budget() {
     let mut store = SharedStore::on_disk(Box::new(disk), values.clone());
     let v = Value::Text("kept".into());
     let h = store.put_value(&v).unwrap();
-    assert_eq!(store.get_value(&h).unwrap(), Some(v.clone()));
-    for entry in std::fs::read_dir(&values).unwrap().flatten() {
-        let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
+    let clear = || {
+        for entry in std::fs::read_dir(&values).unwrap().flatten() {
+            let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
+        }
+    };
+    clear();
+    assert_eq!(store.get_value(&h).unwrap(), Some(v.clone()), "a value just put is read from memory");
+    // Put again, whatever memory holds: its file is written again, so nothing is said kept that
+    // isn't on disk (each way a run puts one).
+    for batched in [false, true] {
+        clear();
+        let mut put = if batched { store.batching() } else { store.clone() };
+        put.put_value(&v).unwrap();
+        put.end_batch().unwrap();
+        let files = std::fs::read_dir(&values).unwrap().flatten().filter(|e| e.path().is_file()).count();
+        assert_eq!(files, 1, "a put reaches the disk, batched: {batched}");
     }
-    assert_eq!(store.get_value(&h).unwrap(), Some(v), "the second read is the first's, from memory");
+    let w = Value::Text("read".into());
+    let hw = store.put_value(&w).unwrap();
+    store.4.set_budget(0);
+    store.4.set_budget(units::VALUE_CACHE_BYTES);
+    assert_eq!(store.get_value(&hw).unwrap(), Some(w.clone()), "read from its file");
+    clear();
+    assert_eq!(store.get_value(&hw).unwrap(), Some(w), "the second read is the first's, from memory");
     assert!(SharedStore::new(Box::new(holon_host::MemStore::default())).4.size().0 == 0);
     let _ = std::fs::remove_dir_all(&dir);
 
