@@ -243,6 +243,48 @@ impl SharedStore {
 }
 
 impl SharedStore {
+    /// Put `value` (as a run's when `batched`), then note it for the sweep (sweep.rs's `Puts`) and
+    /// keep it in memory (units.rs's `ValueCache`), all with the store held: a sweep holds it too
+    /// while it looks at a value and removes it, and lets go of what it removed from memory after,
+    /// so it sees the whole put or none of it, never a put whose value it then removes. The one
+    /// form both kinds of put take.
+    fn put_held(&self, value: &Value, batched: bool) -> Result<Hash, StoreError> {
+        let mut store = self.0.lock().unwrap();
+        let hash = if batched { store.put_value_batched(value)? } else { store.put_value(value)? };
+        #[cfg(test)]
+        between_put_and_note();
+        self.2.put(hash);
+        // Kept as one read is: the next write's walk of a collection finds the nodes this one
+        // just put in memory, not in their files. The cache's lock is a leaf, taken under this.
+        self.4.keep(hash, value);
+        Ok(hash)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What a test runs as a put on this thread has its value in the store but isn't yet noted:
+    /// where a sweep must not come between.
+    static BETWEEN_PUT_AND_NOTE: std::cell::RefCell<Option<Box<dyn FnMut()>>> = std::cell::RefCell::new(None);
+}
+
+/// Run `hook` at each put on this thread between the store's taking the value and its note, until
+/// it is set to none.
+#[cfg(test)]
+fn at_each_put(hook: Option<Box<dyn FnMut()>>) {
+    BETWEEN_PUT_AND_NOTE.with(|h| *h.borrow_mut() = hook);
+}
+
+#[cfg(test)]
+fn between_put_and_note() {
+    BETWEEN_PUT_AND_NOTE.with(|h| {
+        if let Some(hook) = h.borrow_mut().as_mut() {
+            hook()
+        }
+    });
+}
+
+impl SharedStore {
     /// A handle putting its values as one run's: none kept on disk until `end_batch` (a run's
     /// commit, firing.rs's keep_state, before its state head is written).
     fn batching(&self) -> SharedStore {
@@ -296,21 +338,10 @@ impl Store for SharedStore {
         self.0.lock().unwrap().get(key)
     }
     fn put_value(&mut self, value: &Value) -> Result<Hash, StoreError> {
-        let hash = {
-            let mut store = self.0.lock().unwrap();
-            if self.5 { store.put_value_batched(value)? } else { store.put_value(value)? }
-        };
-        self.2.put(hash);
-        // Kept as one read is (units.rs's `ValueCache`): the next write's walk of a collection
-        // finds the nodes this one just put in memory, not in their files.
-        self.4.keep(hash, value);
-        Ok(hash)
+        self.put_held(value, self.5)
     }
     fn put_value_batched(&mut self, value: &Value) -> Result<Hash, StoreError> {
-        let hash = self.0.lock().unwrap().put_value_batched(value)?;
-        self.2.put(hash);
-        self.4.keep(hash, value);
-        Ok(hash)
+        self.put_held(value, true)
     }
     fn commit_batch(&mut self) -> Result<(), StoreError> {
         self.0.lock().unwrap().commit_batch()

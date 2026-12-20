@@ -20988,6 +20988,67 @@ fn the_value_caches_size_is_a_setting_it_keeps_to() {
 /// lets go of the least used past its budget, and an in-memory store keeps nothing beside itself.
 /// It answers reads only: a put still reaches the disk whatever it holds. A collection read
 /// through a run is served from it the second time.
+/// A sweep and a put never interleave so that a put names a value the sweep removes, or memory
+/// keeps one it removed: the put's value, its note for the sweep and its keeping in memory are
+/// one step under the store's lock, which the sweep holds as it looks at a value and removes it.
+/// Each kind of put, of a value whose file is there already (so the put writes nothing) and past
+/// the hour a sweep spares, with a sweep started between the store's taking it and its note.
+///
+/// **Why:** with the note (or the keep) after the store's lock was let go, a sweep between them
+/// found no recent put of that file and removed it; the put then returned a hash, and the run's
+/// state named a value that was gone.
+///
+/// **Break:** let `SharedStore::put_held` drop the store's guard before its note.
+#[test]
+fn a_sweep_beside_a_put_never_removes_what_the_put_returns() {
+    let open = |dir: &std::path::Path| {
+        let disk = FileStore::new(dir, crate::at_rest::store()).unwrap();
+        let values = disk.values_dir();
+        (SharedStore::on_disk(Box::new(disk), values.clone()), values)
+    };
+    let deployments: Arc<crate::sync::Mutex<BTreeMap<String, Deployment>>> = Arc::default();
+    for (i, way) in ["a put", "a run's put", "a batched put"].into_iter().enumerate() {
+        let dir = unique_temp_path("put-beside-sweep");
+        let open = || open(dir.as_ref());
+        let v = Value::Text(format!("put beside a sweep {i}"));
+        let (mut first, values) = open();
+        first.put_value(&v).unwrap();
+        first.end_batch().unwrap();
+        // Its file two hours old, and a store opened anew: no put of it noted, none in memory.
+        let old = SystemTime::now() - Duration::from_secs(2 * 3600);
+        for entry in std::fs::read_dir(&values).unwrap().flatten().filter(|e| e.path().is_file()) {
+            std::fs::File::options().write(true).open(entry.path()).unwrap().set_modified(old).unwrap();
+        }
+        let (store, _) = open();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (sweeping, held) = (store.clone(), Arc::clone(&deployments));
+        let mut start = Some(move || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+            let _ = tx.send(sweep::sweep(&sweeping, &held, now, sweep::SPARES_MS, false, false));
+        });
+        // The sweep started as the put stands between the store and its note, and given a while
+        // to go on: it can't, while the put holds the store.
+        crate::at_each_put(Some(Box::new(move || {
+            if let Some(start) = start.take() {
+                std::thread::spawn(start);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        })));
+        let mut put = if i == 1 { store.batching() } else { store.clone() };
+        let h = if i == 2 { put.put_value_batched(&v).unwrap() } else { put.put_value(&v).unwrap() };
+        crate::at_each_put(None);
+        put.end_batch().unwrap();
+        let swept = rx.recv_timeout(Duration::from_secs(60)).expect("the sweep ended").unwrap().unwrap();
+        assert_eq!(swept.values, 0, "{way}: the sweep removed the value the put returned: {swept:?}");
+        let ages: Vec<SystemTime> = std::fs::read_dir(&values).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| e.metadata().unwrap().modified().unwrap()).collect();
+        assert!(ages.len() == 1 && ages[0] <= old + Duration::from_secs(1), "{way}: the put found its file there and wrote nothing, so only its note spared it");
+        let (reopened, _) = open();
+        assert_eq!(reopened.get_value(&h).unwrap(), Some(v.clone()), "{way}: what the put returned is on disk");
+        assert_eq!(store.get_value(&h).unwrap(), Some(v), "{way}: and in memory");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn the_store_keeps_the_values_it_read_within_a_budget() {
     let text = |n: usize| Value::Text("x".repeat(n));
