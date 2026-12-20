@@ -4,8 +4,9 @@
 #
 # - In a release: run by release.yml (cargo-dist's publish-jobs, dist-workspace.toml) once the
 #   release is up, and its archive and checksum uploaded to it, attested as dist's are.
-# - On a pull request that changes this file, or by hand: built, and the archive kept as the
-#   run's artifact.
+# - On a pull request labelled `android` (adding the label starts it), or by hand: built, and the
+#   archive kept as the run's artifact. std's file locks, for one, say "not supported" on Android
+#   (locks.rs, `try_lock_file`): a change near what the phone does is worth the label.
 #
 # Android 7 (API 24) or newer, as Termux needs. The binary links only Android's own libc, so
 # it runs in Termux as it is, with no proot.
@@ -18,7 +19,7 @@ on:
         required: true
         type: string
   pull_request:
-    paths: [.github/workflows/android.yml]
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,10 @@ env:
 
 jobs:
   build:
+    if: >-
+      github.event_name != 'pull_request'
+      || (github.event.pull_request.head.repo.full_name == github.repository
+      && contains(github.event.pull_request.labels.*.name, 'android'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
