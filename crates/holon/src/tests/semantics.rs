@@ -251,6 +251,10 @@ const SHAPES: &[(&str, &str)] = &[
     ("in a try without a catch, a return above", "if ({C}) return \"stopped\"\ntry {\n{E}\n} finally {\n++state.o\n}\nreturn \"end\""),
     ("a branch of ?:, read only in a branch", "const got = {C} ? {V} : undefined\nreturn req.json.d ? got : \"no\""),
     ("a branch of ?: past a return", "if (req.json.d) return \"stopped\"\nconst got = {C} ? {V} : undefined\nreturn \"end\""),
+    // Past a return, written back as a row above the rest (stage 3 step 4b): a case's return, and
+    // two lines with effects, which the printer once folded into the last return.
+    ("returned from a case past a return", "if (req.json.d) return \"stopped\"\nswitch (req.json.k) {\ncase \"a\":\nreturn {V}\ndefault:\nreturn \"no\"\n}"),
+    ("two lines past a return", "if ({C}) return \"stopped\"\n{E}\n++state.o\nreturn \"end\""),
     // A step that can fail in each place a text forces an order past it (S2 3): in an `if`, a line
     // below it there; and before a branch of `?:`, the branch's call below it.
     ("after a failure in an if, no try", "if ({C}) {\nconst parsed = JSON.parse(req.body)\n{E}\n}\nreturn \"end\""),

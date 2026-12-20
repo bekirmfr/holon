@@ -39,7 +39,7 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
     let mut store = MapResolver::new();
     // Written and read back once: the printer's own check of a canvas's text (print_lines'
     // same_flow) is this comparison, said here in the words of the one who wrote the text.
-    let (text, lines, back) = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
+    let (text, lines, back, checked) = match print::read_back(lowered.name.as_deref(), &lowered.doc, &mut store, &Names::new(), &lowered.names) {
         Ok(read) => read,
         // A flow wrong as a whole (two routes on one path, a flow that doesn't build) is refused
         // where it is checked whole, in its own words, which the printer's would only hide.
@@ -62,8 +62,10 @@ pub(crate) fn written_back(src: &str, lowered: &Lowered) -> Result<(), LowerErro
         },
     })?;
     // A document whose flow doesn't build is refused where it is checked whole, with its own
-    // reason; only the units of one that builds are compared.
-    if let Ok(was) = unit_of(&lowered.doc)
+    // reason; only the units of one that builds are compared (once: the printer compared them
+    // already where it wrote a handler's returns as rows, `checked`).
+    if !checked
+        && let Ok(was) = unit_of(&lowered.doc)
         && unit_of(&back.doc).ok().as_ref() != Some(&was)
     {
         // Every handler and function whose steps the written text reads otherwise, at the first;
@@ -114,7 +116,7 @@ struct Handlers {
 }
 
 /// The handlers' units of `server`, each by its label.
-fn units_by_label(server: &crate::flow::DerivedServer) -> BTreeMap<String, String> {
+pub(super) fn units_by_label(server: &crate::flow::DerivedServer) -> BTreeMap<String, String> {
     let mut units: BTreeMap<String, String> = server.endpoints.iter().map(|e| (format!("{} {}", e.method, e.path), e.hash.clone())).collect();
     let labelled = server.clocks.iter().map(|c| (&c.label, &c.hash)).chain(server.files.iter().map(|f| (&f.label, &f.hash))).chain(server.mails.iter().map(|m| (&m.label, &m.hash)));
     let labelled = labelled.chain(server.feeds.iter().map(|f| (&f.label, &f.hash))).chain(server.queues.iter().map(|q| (&q.label, &q.hash)));

@@ -1041,11 +1041,12 @@ mod tests {
 
     /// How deep the way back takes each form of [`FORMS`] that it writes deeper than the text:
     /// the first depth `lang::compile` refuses as too deep to be shown as text, though the reader
-    /// alone takes it. Early returns and writes under an `if` the text writes in a row, which the
-    /// printer nests; a try's statements; calls and templates past fmt's layout bound
+    /// alone takes it. Writes under an `if` the text writes in a row, which the printer nests (early
+    /// returns in a row it writes as rows since stage 3 step 4b); a try's statements; calls and
+    /// templates past fmt's layout bound
     /// ([`format::MAX_LAYOUT_NESTING`]); sums, powers and negations with the parentheses fmt adds.
     /// The forms not here are written back as deep as the reader takes them.
-    const WRITTEN_BACK: &[(&str, usize)] = &[("returns", 25), ("writes", 41), ("tries", 60), ("calls", 21), ("templates", 21), ("powers", 62), ("negations", 122), ("sums", 123), ("ifs", 61)];
+    const WRITTEN_BACK: &[(&str, usize)] = &[("writes", 41), ("tries", 60), ("calls", 21), ("templates", 21), ("powers", 62), ("negations", 122), ("sums", 123), ("ifs", 61)];
 
     /// Guards: the round trip's own bound is what [`WRITTEN_BACK`] says, form by form: one level
     /// shallower is taken, and at it the text is refused cleanly (`agree::TOO_DEEP`) though the

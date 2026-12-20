@@ -3455,7 +3455,7 @@ The error catalogue the reader and the lowering produce, each with the span it p
 | a function computes and never waits; calling another flow's action is a handler's | the `await` |
 | a function written in place whose answer is a write, a send or a log: put it in a function of the flow's, as a statement of its own, and return a value | the function's body |
 | a text the canvas can't write back as the same steps: an action awaiting its own flow's action | the function's name, or the list method its function is given to; else `flow(…)` |
-| a flow too long or deeply nested to be shown back as text (from about 25 early returns in a row, 41 writes each under its own `if`, calls or templates nested 21 deep) | where the text nests deepest |
+| a flow too long or deeply nested to be shown back as text (from about 41 writes each under its own `if`, calls or templates nested 21 deep) | where the text nests deepest |
 | a method's function (`map`'s, `filter`'s…) isn't async | the function |
 | no leaf does `.m(…)`: do it in a `js()` function | the method |
 | a loop | the statement |

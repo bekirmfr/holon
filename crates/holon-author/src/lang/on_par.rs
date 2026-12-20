@@ -234,8 +234,9 @@ mod tests {
         ),
     ];
 
-    /// A handler of `n` early returns in a row: the text form owed for long handlers (the bound
-    /// of each nesting form is `nesting.rs`'s `WRITTEN_BACK`).
+    /// A handler of `n` early returns in a row, and a last one. Owed from 25 until stage 3 step 4b
+    /// (2026-12-20), which writes them back as rows (`print::early_answers`), as deep as the
+    /// reader takes them: 128 returns in all.
     fn early_returns(n: usize) -> String {
         let rows: String = (1..=n).map(|k| format!("  if (req.json.a === {k}) {{\n    return {k}\n  }}\n")).collect();
         format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8080 }} }})\n\nroute.post(\"/\", (req) => {{\n{rows}  return 0\n}})\n")
@@ -243,7 +244,8 @@ mod tests {
 
     /// **Guards:** what the way in takes and the way back can't write is one visible list: each
     /// row is read by the reader alone and refused by `lang::compile`, at its line, in its words;
-    /// a handler of early returns is taken to 24 and refused from 25. **Why:** the owner took
+    /// a handler of early returns is taken as far as the reader takes it, 127 and a last one,
+    /// and refused past that by the reader alone, in its words. **Why:** the owner took
     /// these refusals (2026-11-22) over teaching the printer first; this is what is owed. **If it
     /// fails:** a row is taken now: move its text to the texts taken (`agree.rs`'s table, or a
     /// sample) and strike it here; a row's words or line changed: say them here as they are.
@@ -263,12 +265,13 @@ mod tests {
         }
         let long = std::thread::Builder::new()
             .stack_size(64 << 20)
-            .spawn(|| (compile(&early_returns(24)).map(|_| ()).map_err(|e| e.message), compile(&early_returns(25)).map(|_| ()).map_err(|e| e.message)))
+            .spawn(|| (compile(&early_returns(127)).map(|_| ()).map_err(|e| e.message), crate::lang::ts::compile(&early_returns(128)).map(|_| ()).map_err(|e| e.message)))
             .unwrap()
             .join()
             .unwrap();
-        if long != (Ok(()), Err(crate::lang::agree::TOO_DEEP.to_string())) {
-            wrong.push(format!("early returns, 24 and 25 in a row: {long:?}"));
+        let reader = "more than 128 returns in one handler or function, its answer chosen among them one inside another: choose with a switch, or split it into functions";
+        if long != (Ok(()), Err(reader.to_string())) {
+            wrong.push(format!("early returns, 127 and 128 in a row: {long:?}"));
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }

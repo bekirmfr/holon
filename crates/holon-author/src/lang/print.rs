@@ -1503,8 +1503,19 @@ struct EarlyAnswers {
     wires: Vec<BlockWire>,
     /// The steps taken out, each with the step on whose line it is written (none: on no line).
     gone: Beside,
-    /// The first wait: the stand-ins go just before it, so the row is written there.
+    /// The first wait: the stand-ins go just before it, so the row is written there. Before the
+    /// rest of a handler that doesn't wait, the first of `past`, else its answer.
     before: String,
+    /// Before the rest: the steps past the rows, which the returns not taken tied.
+    past: Vec<String>,
+    /// Written before the rest of a handler that doesn't wait ([`early_answers`]'s `rest`).
+    rest: bool,
+    /// Each step taken out for another, and that other.
+    renamed: Vec<(String, String)>,
+    /// Before the rest: the steps tied where their statement is.
+    on_its_line: HashSet<String>,
+    /// The handler's answer.
+    answer: String,
     /// The writes past the wait whose value (a delete's key) isn't held to the returns not taken:
     /// written by method (`marks.put(k, v)`), which ts.rs ties by its trigger alone, where the
     /// assignment form (`marks[k] = v`) would read back with its value held too.
@@ -1538,17 +1549,52 @@ fn place_beside(body: &mut [Stmt], gone: &[(String, Option<String>)]) {
     }
 }
 
-fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, String> {
+/// Whether the answer of the handler `nodes` (wired by `wires`) opens as a row of returns would
+/// ([`early_answers`]): `guard(!t, …)`, or `coalesce(guard(t, v), guard(!(t ?? false), …))`. A
+/// look at two or three steps, so a handler that can't have one costs nothing more (taken apart
+/// whole, the steps of a big one took a fifth of its writing).
+fn may_answer_early(nodes: &[&Node], wires: &[BlockWire]) -> bool {
+    let Some(respond) = nodes.iter().find(|n| n.is_template("respond")) else { return false };
+    let from = |to: &str, input: &str| {
+        wires.iter().rev().find(|(_, t, i)| t == to && i == input).and_then(|(s, _, _)| match s {
+            Src::Node { id, .. } => nodes.iter().find(|n| n.id == *id).copied(),
+            _ => None,
+        })
+    };
+    let is = |n: Option<&Node>, name: &str| n.is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == name);
+    let Some(c) = from(&respond.id, "body") else { return false };
+    match c.data.name.as_str() {
+        "guard" if c.data.body == PlacedBody::Primitive => is(from(&c.id, "cond"), "not"),
+        "coalesce" if c.data.body == PlacedBody::Primitive => from(&c.id, "b").is_some_and(|g| is(Some(g), "guard") && from(&g.id, "cond").is_some_and(|n| is(Some(n), "not") && is(from(&n.id, "v"), "default"))),
+        _ => false,
+    }
+}
+
+/// `rest`: the returns before the rest of a handler that doesn't wait (a route's, an action's with
+/// no wait, stage 3 step 4b), written as rows of `if (test) return value` above the first step
+/// the returns not taken tie, where ts.rs reads them so: each such step past the rows, tied to
+/// the handler's start. Else the returns before an action's first wait, right above it.
+fn early_answers(nodes: &[&Node], wires: &[BlockWire], rest: bool) -> Result<EarlyAnswers, String> {
     let ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
     let wires: Vec<BlockWire> = wires.iter().filter(|(_, to, _)| ids.contains(to.as_str())).cloned().collect();
     let by_id: HashMap<&str, &Node> = nodes.iter().map(|n| (n.id.as_str(), *n)).collect();
     let leaf = |id: &str, name: &str| by_id.get(id).is_some_and(|n| n.data.body == PlacedBody::Primitive && n.data.name == name);
-    let into = |to: &str, input: &str| wires.iter().rev().find(|(_, t, i)| t == to && i == input).map(|(s, _, _)| s.clone());
+    // The wires by where they go and by what they come from, once: asked of each wire again, a
+    // test read by many ties (a big handler's) took the handler's writing a fifth longer.
+    let mut fed: HashMap<(&str, &str), &Src> = HashMap::new();
+    let mut read_from: HashMap<&str, Vec<&BlockWire>> = HashMap::new();
+    for w in &wires {
+        fed.insert((w.1.as_str(), w.2.as_str()), &w.0);
+        if let Src::Node { id, .. } = &w.0 {
+            read_from.entry(id.as_str()).or_default().push(w);
+        }
+    }
+    let into = |to: &str, input: &str| fed.get(&(to, input)).map(|s| (*s).clone());
     let node_into = |to: &str, input: &str| match into(to, input) {
         Some(Src::Node { id, .. }) => Some(id),
         _ => None,
     };
-    let readers = |id: &str| -> Vec<String> { wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if f == id)).map(|(_, to, _)| to.clone()).collect() };
+    let readers = |id: &str| -> Vec<String> { read_from.get(id).map(|ws| ws.iter().map(|(_, to, _)| to.clone()).collect()).unwrap_or_default() };
     let once = |id: &str| readers(id).len() == 1;
     // A test's `not` read by the answer's guard and, besides, by the guards that tie the reads
     // below it to where they are reached (S2 4; each read of a part, stage 3 step 4), each a guard
@@ -1571,36 +1617,56 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
             && node_into(id, "cond").is_some_and(|d| leaf(&d, "has_value") && into(&d, "value").is_some_and(|x| waits(&x) || waits_list(&x)))
     };
     let respond = nodes.iter().find(|n| n.is_template("respond")).ok_or("it has no answer")?;
-    let before = nodes.iter().find(|n| leaf(&n.id, "await") || leaf(&n.id, "approval")).ok_or("it has no wait")?.id.clone();
+    let before = nodes.iter().find(|n| leaf(&n.id, "await") || leaf(&n.id, "approval")).map(|n| n.id.clone());
+    let mut before = match (before, rest) {
+        (Some(_), true) => return Err("it waits".into()),
+        (Some(w), false) => w,
+        (None, false) => return Err("it has no wait".into()),
+        // Where the rows go is found below, by the steps they hold.
+        (None, true) => respond.id.clone(),
+    };
+    let not_of = |id: &str| -> Option<Src> { (leaf(id, "not") && once_but_ties(id)).then(|| into(id, "v")).flatten() };
+    // `t ? v : (<the rest> when !t)`, lowered `coalesce(guard(t, v), guard(!(t ?? false),
+    // guard(!t, <the rest>)))`: its test, its value, the guard giving the value, the rest, and its
+    // other steps.
+    let shaped = |c: &str| -> Option<(Src, Src, String, Src, [String; 6])> {
+        if !(leaf(c, "coalesce") && once(c)) {
+            return None;
+        }
+        let (g1, g2) = (node_into(c, "a")?, node_into(c, "b")?);
+        let (t, v) = (into(&g1, "cond")?, into(&g1, "value")?);
+        let n2 = node_into(&g2, "cond")?;
+        let d2 = (leaf(&n2, "not") && once_but_ties(&n2)).then(|| node_into(&n2, "v")).flatten()?;
+        let g3 = node_into(&g2, "value")?;
+        let n3 = node_into(&g3, "cond")?;
+        let ok = leaf(&g1, "guard") && once(&g1) && leaf(&g2, "guard") && once(&g2) && no(&d2) && once(&d2) && into(&d2, "value").as_ref() == Some(&t) && leaf(&g3, "guard") && once(&g3) && not_of(&n3).as_ref() == Some(&t);
+        let rest = into(&g3, "value")?;
+        ok.then(|| (t, v, g1, rest, [c.to_string(), g2, n2, d2, g3, n3]))
+    };
     // The answers, the outermost first: each its test, its value and the step giving it there.
     let mut rows: Vec<(Src, Option<Src>, Option<String>)> = Vec::new();
     let mut chain: Vec<String> = Vec::new();
     let mut at = into(&respond.id, "body").ok_or("its answer has no value")?;
+    // Before the rest, the returns end where the answer stops choosing that way: what is left is
+    // the last `return`'s.
     loop {
-        let Src::Node { id: c, .. } = at.clone() else { return Err("its answer isn't one the text writes".into()) };
-        if waited(&c) {
+        let Src::Node { id: c, .. } = at.clone() else {
+            if rest {
+                break;
+            }
+            return Err("its answer isn't one the text writes".into());
+        };
+        if !rest && waited(&c) {
             break;
         }
-        let not_of = |id: &str| -> Option<Src> { (leaf(id, "not") && once_but_ties(id)).then(|| into(id, "v")).flatten() };
-        if leaf(&c, "coalesce") && once(&c) {
-            let (Some(g1), Some(g2)) = (node_into(&c, "a"), node_into(&c, "b")) else { return Err("its answer isn't one the text writes".into()) };
-            let (Some(t), Some(v)) = (into(&g1, "cond"), into(&g1, "value")) else { return Err("its answer isn't one the text writes".into()) };
-            let n2 = node_into(&g2, "cond");
-            let d2 = n2.as_deref().and_then(|n| (leaf(n, "not") && once_but_ties(n)).then(|| node_into(n, "v")).flatten());
-            let g3 = node_into(&g2, "value");
-            let n3 = g3.as_deref().and_then(|g| node_into(g, "cond"));
-            let shaped = leaf(&g1, "guard") && once(&g1) && leaf(&g2, "guard") && once(&g2)
-                && d2.as_deref().is_some_and(|d| no(d) && once(d) && into(d, "value").as_ref() == Some(&t))
-                && g3.as_deref().is_some_and(|g| leaf(g, "guard") && once(g))
-                && n3.as_deref().is_some_and(|n| not_of(n).as_ref() == Some(&t));
-            if !shaped {
-                return Err("its answer isn't one the text writes".into());
-            }
-            let (n2, d2, g3, n3) = (n2.expect("shaped"), d2.expect("shaped"), g3.expect("shaped"), n3.expect("shaped"));
-            at = into(&g3, "value").ok_or("its answer isn't one the text writes")?;
+        if let Some((t, v, g1, next, steps)) = shaped(&c) {
+            at = next;
             rows.push((t, Some(v), Some(g1)));
-            chain.extend([c, g2, n2, d2, g3, n3]);
+            chain.extend(steps);
             continue;
+        }
+        if leaf(&c, "coalesce") && once(&c) && !rest {
+            return Err("its answer isn't one the text writes".into());
         }
         if leaf(&c, "guard") && once(&c)
             && let Some(n) = node_into(&c, "cond")
@@ -1611,10 +1677,33 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
             chain.extend([c, n]);
             continue;
         }
+        if rest {
+            break;
+        }
         return Err("its answer isn't one the text writes".into());
     }
     if rows.is_empty() {
         return Err("its answer doesn't choose before the wait".into());
+    }
+    // A route's statuses, where its answers' differ, chosen as its bodies are, on the same tests:
+    // each row's, and the last `return`'s.
+    let mut statuses: Vec<Option<Src>> = vec![None; rows.len()];
+    let mut status_chain: Vec<String> = Vec::new();
+    let mut status_at: Option<Src> = None;
+    if rest && respond.param("status_input") == "true" {
+        let mut st = into(&respond.id, "status").ok_or("its status has no value")?;
+        for (i, (t, _, _)) in rows.iter().enumerate() {
+            let Src::Node { id: c, .. } = st.clone() else { return Err("its status isn't chosen as its answer is".into()) };
+            let Some((_, s, g1, next, steps)) = shaped(&c).filter(|(ts, ..)| ts == t) else { return Err("its status isn't chosen as its answer is".into()) };
+            statuses[i] = Some(s);
+            status_chain.push(g1);
+            status_chain.extend(steps);
+            st = next;
+        }
+        status_at = Some(st);
+    }
+    if rest && respond.param("headers") == "true" {
+        return Err("its headers are chosen too".into());
     }
     let tests: Vec<Src> = rows.iter().map(|(t, _, _)| t.clone()).collect();
     let k = tests.len();
@@ -1657,8 +1746,11 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
         Some(steps)
     };
     let mut instead: HashMap<String, Src> = HashMap::new();
-    let mut taken: HashSet<String> = chain.iter().cloned().chain(rows.iter().filter_map(|(_, _, g)| g.clone())).collect();
+    let mut taken: HashSet<String> = chain.iter().cloned().chain(rows.iter().filter_map(|(_, _, g)| g.clone())).chain(status_chain.iter().cloned()).collect();
     instead.insert(chain[0].clone(), at.clone());
+    if let (Some(head), Some(last)) = (status_chain.get(1), &status_at) {
+        instead.insert(head.clone(), last.clone());
+    }
     let named = |name: &str| -> Vec<String> { nodes.iter().filter(|n| leaf(&n.id, name)).map(|n| n.id.clone()).collect() };
     // `L ? v : <before>`, a key written again: `coalesce(guard(L, v), guard(!(L ?? false), <before>))`.
     for id in named("coalesce") {
@@ -1713,9 +1805,15 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
     // (ts.rs `reach_wait`), and so is a read in a later return's test (stage 3 step 4). The text
     // writes that by the place below the returns, so the tie is the action's own, as a step's
     // tied to its start (`without_block_ties`).
-    let start = nodes.iter().find(|n| n.is_template("action")).map(|n| Src::Node { id: n.id.clone(), output: "input".into() });
+    // A route's start is its request's: a step past the rows is tied to it, as one with no return
+    // above it is.
+    let start = nodes
+        .iter()
+        .find(|n| n.is_template("action"))
+        .map(|n| Src::Node { id: n.id.clone(), output: "input".into() })
+        .or_else(|| rest.then(|| nodes.iter().find(|n| n.is_template("request")).map(|n| Src::Node { id: n.id.clone(), output: "request".into() })).flatten());
     let always = |s: &Src| matches!(s, Src::Node { id, .. } if leaf(id, "const") && by_id[id.as_str()].param("type") == "Boolean" && by_id[id.as_str()].param("value") == "true");
-    let read_by = |id: &str| -> Vec<&BlockWire> { wires.iter().filter(|(s, _, _)| matches!(s, Src::Node { id: f, .. } if f == id)).collect() };
+    let read_by = |id: &str| -> Vec<&BlockWire> { read_from.get(id).cloned().unwrap_or_default() };
     let waits_on = |read: &[&BlockWire]| !read.is_empty() && read.iter().all(|(_, to, input)| input == TRIGGER && (leaf(to, "await") || leaf(to, "approval") || by_id.get(to.as_str()).is_some_and(|n| n.data.body == PlacedBody::Primitive && holon_core::is_part_read(&n.data.name))));
     // Read by the waits (or the reads), or past a step that can fail above them by the chain's
     // hold on them, `when(has_value(link), …)` (lower.rs `tie`), which goes with the chain
@@ -1742,18 +1840,52 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
     // value `when(v, L)`, stage 3 step 4) is tied where that branch is taken over the line's reach,
     // `guard(guard(L, L), reach)` (lower.rs `taken_when`): the text writes it on its line, so the
     // tie is the reach.
+    // An arm taken within an arm (the last `return`'s, past its test and the one above it: `!(t ??
+    // false)` over `guard(!t, !t)`) is `guard(N1, guard(N2, … guard(Nk, Nk)))`: its steps. Before
+    // the rest, an arm within the last `return`'s (a `switch`'s case's: `guard(N1, guard(N2,
+    // guard(c, c)))`) is that arm below the rows: its steps, and that arm.
+    let arm_steps = |arm: &str, taken: &HashSet<String>| -> Option<(Vec<String>, Option<Src>)> {
+        let mut steps = Vec::new();
+        let mut at = arm.to_string();
+        // Two levels a return: `!(t ?? false)` over `!t`.
+        for _ in 0..=2 * tests.len() {
+            if !(leaf(&at, "guard") && once(&at) && !taken.contains(&at)) {
+                return None;
+            }
+            let (c, v) = (into(&at, "cond")?, into(&at, "value")?);
+            let Some(nots) = l(&c).or_else(|| one_not(&c)) else {
+                return (rest && !steps.is_empty()).then(|| (steps, Some(Src::Node { id: at.clone(), output: "out".into() })));
+            };
+            steps.extend(nots);
+            steps.push(at.clone());
+            if c == v {
+                return Some((steps, None));
+            }
+            let Src::Node { id, .. } = v else { return None };
+            at = id;
+        }
+        None
+    };
     for id in named("guard") {
         if taken.contains(&id) {
             continue;
         }
-        let Some(arm) = node_into(&id, "cond").filter(|a| leaf(a, "guard") && once(a) && !taken.contains(a)) else { continue };
-        let (Some(c), Some(v)) = (into(&arm, "cond"), into(&arm, "value")) else { continue };
-        let Some(steps) = (c == v).then(|| l(&c).or_else(|| one_not(&c))).flatten() else { continue };
-        let reach = into(&id, "value").ok_or("a value isn't one the text writes")?;
-        instead.insert(id.clone(), reach);
-        taken.extend([id, arm]);
+        let Some(arm) = node_into(&id, "cond") else { continue };
+        let Some((steps, within)) = arm_steps(&arm, &taken) else { continue };
+        match within {
+            Some(inner) => {
+                instead.insert(arm, inner);
+            }
+            None => {
+                let reach = into(&id, "value").ok_or("a value isn't one the text writes")?;
+                instead.insert(id.clone(), reach);
+                taken.insert(id);
+            }
+        }
         taken.extend(steps);
     }
+    // Before the rest, the steps tied where their statement is: each on a line of its own.
+    let mut on_its_line: HashSet<String> = HashSet::new();
     // `when(x, L)`: `x`. The hold among them, read by nothing.
     for id in named("guard") {
         if taken.contains(&id) {
@@ -1761,8 +1893,45 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
         }
         let Some(steps) = into(&id, "cond").and_then(|c| l(&c).or_else(|| one_not(&c)).or_else(|| above(&c))) else { continue };
         let value = into(&id, "value").ok_or("a value isn't one the text writes")?;
+        // Before the rest, `when(true, L)` on the triggers of the steps past the rows: tied to the
+        // start where the rows are written above them.
+        // What it ties only ever reaches a trigger, through a guard's value or none (the chain's
+        // hold past a step that can fail, a branch's tie in a `?:`): it is the statement's reach.
+        // A value held to it (`guard(tie, v)`, a `?:`'s answer on the statement's reach) is the
+        // value: the text past the rows holds it so again.
+        let mut held_to: Vec<String> = Vec::new();
+        let mut tied: Vec<String> = Vec::new();
+        let ties_past = rest && always(&value) && {
+            let mut todo = vec![id.clone()];
+            let mut seen = HashSet::new();
+            let mut only = true;
+            while let Some(at) = todo.pop() {
+                if !seen.insert(at.clone()) {
+                    continue;
+                }
+                let read = read_by(&at);
+                only &= !read.is_empty();
+                for (_, to, input) in read {
+                    match input.as_str() {
+                        TRIGGER => tied.push(to.clone()),
+                        "value" if leaf(to, "guard") => todo.push(to.clone()),
+                        "cond" if at == id && leaf(to, "guard") && !taken.contains(to) => held_to.push(to.clone()),
+                        _ => only = false,
+                    }
+                }
+            }
+            only
+        };
+        if ties_past {
+            on_its_line.extend(tied);
+            for g in held_to {
+                let v = into(&g, "value").ok_or("a value isn't one the text writes")?;
+                instead.insert(g.clone(), v);
+                taken.insert(g);
+            }
+        }
         let value = match &start {
-            Some(start) if always(&value) && ties_waits(&id) => start.clone(),
+            Some(start) if always(&value) && (ties_waits(&id) || ties_past) => start.clone(),
             _ => value,
         };
         instead.insert(id.clone(), value);
@@ -1796,15 +1965,25 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
             id
         })
         .collect();
+    // A route's row answers as its `respond` does: its status where its answers' differ (`status`),
+    // else the respond's, and its answer for an absent body (`missing`).
+    let said: Vec<WParam> = match rest && respond.is_template("respond") && !respond.param("missing").is_empty() {
+        true => ["status", "missing"].iter().map(|k| WParam::Frozen { name: k.to_string(), value: respond.param(k).to_string() }).collect(),
+        false => vec![],
+    };
     for (i, (t, v, g)) in rows.iter().enumerate() {
         let mut inputs = vec![WPort::new("cond", WType::Boolean)];
         inputs.extend(v.as_ref().map(|_| WPort::new("value", WType::Any)));
+        inputs.extend(statuses[i].as_ref().map(|_| WPort::new("status", WType::Any)));
         let id = stand_in_ids[i].clone();
         kept.push((t.clone(), id.clone(), "cond".into()));
         if let Some(v) = v {
             kept.push((v.clone(), id.clone(), "value".into()));
         }
-        stand_ins.push((Node::placed(&id, Default::default(), crate::canvas::NodeData::new(EARLY_RETURN, PlacedBody::Template, inputs, vec![], vec![])), g.clone()));
+        if let Some(st) = &statuses[i] {
+            kept.push((st.clone(), id.clone(), "status".into()));
+        }
+        stand_ins.push((Node::placed(&id, Default::default(), crate::canvas::NodeData::new(EARLY_RETURN, PlacedBody::Template, inputs, vec![], said.clone())), g.clone()));
     }
     // What fed only what was taken out goes too: a key's value before it was written again.
     loop {
@@ -1858,9 +2037,36 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
         };
         gone.push((id.clone(), anchor));
     }
+    // Before the rest: the steps the returns not taken tied (what read a tie or a branch's test
+    // taken back to the text's), which the rows go above, in the nodes' order; none, then right
+    // above the answer.
+    let heads: HashSet<&String> = chain.first().into_iter().chain(status_chain.get(1)).collect();
+    let untied: HashSet<String> = instead.keys().filter(|id| !heads.contains(id)).chain(remade.iter().map(|(n, _)| &n.id)).cloned().collect();
+    // Past a step that can fail above it, through the chain's hold, `when(has_value(link), …)`
+    // (lower.rs `tie`), which goes with the chain (`without_chain_holds`): no step of the text's,
+    // what it ties is (a read past a row whose test reads a part that can fail, `if (req.json.d)
+    // return …` above `switch (req.json.k)`).
+    let hold = |id: &str| leaf(id, "guard") && node_into(id, "cond").is_some_and(|c| leaf(&c, "has_value") && into(&c, "value").is_some_and(|x| !waits(&x) && !waits_list(&x)));
+    let unheld = |t: Src| match &t {
+        Src::Node { id, .. } if hold(id) => into(id, "value").unwrap_or(t),
+        _ => t,
+    };
+    let past: Vec<String> = match rest {
+        true => nodes
+            .iter()
+            .filter(|n| !taken.contains(&n.id) && n.id != respond.id && !hold(&n.id))
+            .filter(|n| wires.iter().any(|(s, to, _)| *to == n.id && matches!(unheld(s.clone()), Src::Node { id, .. } if untied.contains(&id))))
+            .map(|n| n.id.clone())
+            .collect(),
+        false => vec![],
+    };
+    if let Some(first) = past.first() {
+        before = first.clone();
+    }
     let remade = remade.into_iter().map(|(n, _)| n).collect();
     // A write past the wait whose value came held to the returns not taken (`marks[k] = v` there)
-    // has it so no longer; one whose value didn't was written by method.
+    // has it so no longer; one whose value didn't was written by method. Before the rest, past
+    // the rows: tied by the returns not taken.
     let methods = nodes
         .iter()
         .filter_map(|n| {
@@ -1872,20 +2078,50 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire]) -> Result<EarlyAnswers, S
                 _ => return None,
             };
             let held = matches!(into(&n.id, input), Some(Src::Node { id, .. }) if instead.contains_key(&id));
-            // Past a step that can fail above it, through the chain's hold, `when(has_value(link),
-            // …)` (lower.rs `tie`), which goes with the chain (`without_chain_holds`).
-            let unheld = |t: Src| match &t {
-                Src::Node { id, .. } if leaf(id, "guard") && node_into(id, "cond").is_some_and(|c| leaf(&c, "has_value") && into(&c, "value").is_some_and(|x| !waits(&x) && !waits_list(&x))) => into(id, "value").unwrap_or(t),
-                _ => t,
+            let beyond = match rest {
+                true => past.contains(&n.id) && matches!(into(&n.id, TRIGGER).map(unheld), Some(Src::Node { id, .. }) if untied.contains(&id)),
+                false => into(&n.id, TRIGGER).map(|t| resolve(&unheld(t))).is_some_and(|t| waits(&t) || waits_list(&t)),
             };
-            let past = into(&n.id, TRIGGER).map(|t| resolve(&unheld(t))).is_some_and(|t| waits(&t) || waits_list(&t));
-            (n.data.body == PlacedBody::Primitive && past && !held).then(|| n.id.clone())
+            (n.data.body == PlacedBody::Primitive && beyond && !held).then(|| n.id.clone())
         })
         .collect();
-    Ok(EarlyAnswers { stand_ins, remade, wires: kept, gone, before, methods })
+    // Each step taken out for another (`instead`), with what stands in for it, where that is a step.
+    let renamed = instead
+        .keys()
+        .filter_map(|k| match resolve(&Src::Node { id: k.clone(), output: String::new() }) {
+            Src::Node { id, .. } if id != *k && !taken.contains(&id) => Some((k.clone(), id)),
+            _ => None,
+        })
+        .collect();
+    Ok(EarlyAnswers { stand_ins, remade, wires: kept, gone, before, methods, past, rest, renamed, on_its_line, answer: respond.id.clone() })
 }
 
 impl EarlyAnswers {
+    /// Before the rest: a step on a line of its own past the rows that the answer reads, folded
+    /// into the `return`, would be tied where the `return` is reached, not where its own line is:
+    /// it keeps its line ([`Block::held`]). Not one in a line `named` (a binding's) already.
+    fn held(&self, named: impl Fn(&str) -> bool) -> HashSet<String> {
+        let mut held = HashSet::new();
+        let mut todo = vec![self.answer.clone()];
+        let mut seen = HashSet::new();
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at.clone()) {
+                continue;
+            }
+            // What it answers with: not the failures it joins (`failed`), which no line writes.
+            let answers = |input: &str| input != TRIGGER && !(at == self.answer && matches!(input, "failed" | "request"));
+            for (s, _, _) in self.wires.iter().filter(|(_, to, input)| *to == at && answers(input)) {
+                let Src::Node { id, .. } = s else { continue };
+                if self.on_its_line.contains(id) {
+                    held.insert(id.clone());
+                } else if !named(id) {
+                    todo.push(id.clone());
+                }
+            }
+        }
+        held
+    }
+
     /// The handler's nodes without what was taken out, the stand-ins just before the first wait.
     fn nodes<'a>(&'a self, nodes: Vec<&'a Node>) -> Vec<&'a Node> {
         let mut kept: Vec<&Node> = nodes.into_iter().filter(|n| !self.gone.iter().any(|(id, _)| *id == n.id)).map(|n| self.remade.iter().find(|r| r.id == n.id).unwrap_or(n)).collect();
@@ -1901,7 +2137,12 @@ impl EarlyAnswers {
     /// after the wait's step).
     fn above_the_wait(&self, g: &mut Group<'_>) {
         let waits = |id: &str| g.nodes.iter().any(|n| n.id == id && n.data.body == PlacedBody::Primitive && matches!(n.data.name.as_str(), "await" | "approval"));
-        let Some(at) = g.order.iter().position(|id| waits(id)) else { return };
+        // Before the rest, above the first step past the rows, or the answer.
+        let at = match self.rest {
+            true => g.order.iter().position(|id| *id == self.before || self.past.contains(id)),
+            false => g.order.iter().position(|id| waits(id)),
+        };
+        let Some(at) = at else { return };
         let reads = |id: &str| -> Vec<String> {
             g.incoming
                 .iter()
@@ -2147,6 +2388,11 @@ pub struct Printer<'s> {
     /// When asked for ([`refused_handlers`]): each handler (or websocket block) whose steps can't
     /// be written, its nodes and why, the rest written on; else the first ends the writing.
     refused: Option<Vec<Refused>>,
+    /// Whether a route's returns may be written as rows above the rest ([`written`]): if so, the
+    /// handlers not to write so, by their answers' steps.
+    rows: Option<HashSet<String>>,
+    /// The handlers whose returns were written so, by their answers' steps.
+    rowed: HashSet<String>,
 }
 
 /// A handler the printer can't write: its nodes, and why.
@@ -2168,8 +2414,10 @@ pub fn print(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, kn
 /// rewired can hold a graph no line of text says, and a text written for it anyway would be
 /// saved, deployed and run as something other than what the canvas shows.
 pub fn print_lines(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<(String, BTreeMap<String, u32>), String> {
-    let (text, lines, back) = read_back(name, doc, store, known, bindings)?;
-    if let Ok(back) = &back {
+    let (text, lines, back, checked) = read_back(name, doc, store, known, bindings)?;
+    if let Ok(back) = &back
+        && !checked
+    {
         same_flow(doc, known, &back.doc, &lines)?;
     }
     Ok((text, lines))
@@ -2195,7 +2443,8 @@ pub(crate) type Misprint = Box<dyn Fn(&str) -> Option<String>>;
 
 /// What [`read_back`] gives: the text, each step's line, and the text read again (or the reader's
 /// mistake).
-pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::lower::Lowered, crate::lang::lower::LowerError>);
+/// And whether it was found the same flow unit already ([`written`]).
+pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::lower::Lowered, crate::lang::lower::LowerError>, bool);
 
 /// [`written`], and its text read back by the reader alone (`lang::compile` prints what it reads,
 /// which would come back here): the actions written with a row of returns above their first wait
@@ -2203,21 +2452,21 @@ pub(crate) type ReadBack = (String, BTreeMap<String, u32>, Result<crate::lang::l
 /// [`print_lines`] with [`same_flow`], a text's round trip (agree.rs) in its author's words.
 pub(crate) fn read_back(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<ReadBack, String> {
     // fmt read the text to check it ([`write_all`]): that reading is the text's, read back.
-    let ((text, lines, early), read) = written(name, doc, store, known, bindings)?;
+    let ((text, lines, early), read, checked) = written(name, doc, store, known, bindings)?;
     #[cfg(test)]
-    let (text, back) = match MISWRITE.with(|m| m.borrow().as_ref().map(|f| f(&text))) {
+    let (text, back, checked) = match MISWRITE.with(|m| m.borrow().as_ref().map(|f| f(&text))) {
         Some(miswritten) => {
             let back = crate::lang::ts::compile(&miswritten);
-            (miswritten, back)
+            (miswritten, back, false)
         }
-        None => (text, Ok(read)),
+        None => (text, Ok(read), checked),
     };
     #[cfg(not(test))]
     let back = Ok(read);
     if let Ok(b) = &back {
         same_actions(doc, known, &b.doc, &early)?;
     }
-    Ok((text, lines, back))
+    Ok((text, lines, back, checked))
 }
 
 /// The flow unit `doc` deploys as, its composites restored from `known` too.
@@ -2339,8 +2588,57 @@ pub type Written = (String, BTreeMap<String, u32>, Vec<(String, String)>);
 /// What [`print_lines`] writes, before the actions with a row of returns above their first wait
 /// (the third part) are read back ([`same_actions`]), with the flow the text lowers to, which fmt
 /// read to check it.
-fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<(Written, crate::lang::lower::Lowered), String> {
-    writing(name, doc, store, known, bindings, false).0
+/// With it, whether the text read back was found the same flow unit as `doc` already (`true` where
+/// rows were written: the comparison that kept them), so its caller needn't compare it again.
+fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>) -> Result<(Written, crate::lang::lower::Lowered, bool), String> {
+    // A route's (or a waitless action's) returns are written as rows of `if (test) return value`
+    // above the rest where they can be (`early_answers`, stage 3 step 4b): a text whose own
+    // returns a person wrote so. Where the rows read back as another flow, or the writing fails
+    // with them, it is written as before, the returns folded into the last one and each step past
+    // them in the branch they were tied to.
+    // That is decided handler by handler, as each would be written alone: the handlers whose rows
+    // read back otherwise (their units, [`handlers_otherwise`]) or were refused are written again
+    // without them, and the others keep theirs. Some returns are written by rows alone (a switch's
+    // past a row whose test reads a part that can fail): in a flow of many routes, one other
+    // route's rows misread must not take theirs. The flow written with no rows at all is the last.
+    // As [`same_flow`] compares them.
+    let same = |back: &crate::lang::lower::Lowered| matches!((unit_of(doc, known), unit_of(&back.doc, &Names::new())), (Ok(a), Ok(b)) if a == b);
+    let mut off: HashSet<String> = HashSet::new();
+    for _ in 0..3 {
+        let ((first, _), rowed) = writing(name, doc, store, known, bindings, false, Some(&off));
+        let wrong: HashSet<String> = match first {
+            Ok((w, back)) if rowed.is_empty() => return Ok((w, back, false)),
+            Ok((w, back)) if same(&back) => return Ok((w, back, true)),
+            Err(e) if rowed.is_empty() => return Err(e),
+            Ok((_, back)) => {
+                let otherwise = handlers_otherwise(doc, known, &back.doc);
+                rowed.into_iter().filter(|a| otherwise.iter().any(|ids| ids.contains(a))).collect()
+            }
+            Err(_) => {
+                let ((_, refused), _) = writing(name, doc, store, known, bindings, true, Some(&off));
+                rowed.into_iter().filter(|a| refused.iter().any(|(ids, _)| ids.contains(a))).collect()
+            }
+        };
+        if wrong.is_empty() {
+            break;
+        }
+        off.extend(wrong);
+    }
+    writing(name, doc, store, known, bindings, false, None).0 .0.map(|(w, b)| (w, b, false))
+}
+
+/// The handlers of `doc` whose units `back` (the text written for it, read again) has otherwise
+/// or not at all, each by its steps in `doc`.
+fn handlers_otherwise(doc: &FlowDocument, known: &Names, back: &FlowDocument) -> Vec<Vec<String>> {
+    let derive = |d: &FlowDocument, known: &Names| {
+        let mut store = MapResolver::new();
+        restore(d, &mut store, known);
+        let port = d.server.as_ref().map(|s| s.port.as_str()).unwrap_or("");
+        crate::flow::derive_server(&d.nodes, &d.edges, &mut store, port, d.unit_settings())
+    };
+    let (was, is) = (derive(doc, known), derive(back, &Names::new()));
+    let (was_units, is_units) = (super::agree::units_by_label(&was), super::agree::units_by_label(&is));
+    was.trace.into_iter().filter(|(label, _)| was_units.get(label) != is_units.get(label)).map(|(_, ids)| ids).collect()
 }
 
 /// Every handler (each websocket block on its own) of `doc` whose steps the printer can't write
@@ -2348,11 +2646,17 @@ fn written(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, know
 /// the flow is refused as a whole (no handler starts it, a consent with no form) or is written.
 /// A text's round trip (agree.rs) names each in its writer's words.
 pub(crate) fn refused_handlers(name: Option<&str>, doc: &FlowDocument, known: &Names, bindings: &BTreeMap<String, String>) -> Vec<Refused> {
-    writing(name, doc, &mut MapResolver::new(), known, bindings, true).1
+    writing(name, doc, &mut MapResolver::new(), known, bindings, true, None).0 .1
 }
 
+/// What [`writing`] gives: the text written with the flow it lowers to (or why not), and the
+/// handlers it couldn't write.
+type Writing = (Result<(Written, crate::lang::lower::Lowered), String>, Vec<Refused>);
+
 /// [`written`], and, when `each` asks for them, the handlers it can't write ([`refused_handlers`]).
-fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>, each: bool) -> (Result<(Written, crate::lang::lower::Lowered), String>, Vec<Refused>) {
+/// `rows`: a route's returns may be written as rows ([`written`]), but in the handlers it names (by
+/// their answers' steps); with them, the handlers whose were.
+fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, known: &Names, bindings: &BTreeMap<String, String>, each: bool, rows: Option<&HashSet<String>>) -> (Writing, HashSet<String>) {
     let names = restore(doc, store, known);
     let mut p = Printer {
         store,
@@ -2391,10 +2695,12 @@ fn writing(name: Option<&str>, doc: &FlowDocument, store: &mut MapResolver, know
         early: Vec::new(),
         methods: HashSet::new(),
         refused: each.then(Vec::new),
+        rows: rows.cloned(),
+        rowed: HashSet::new(),
     };
     let written = write_all(&mut p, doc);
     let refused = p.refused.take().unwrap_or_default();
-    (written, refused)
+    ((written, refused), p.rowed)
 }
 
 /// The flow `doc` written by `p`, from its imports to its last handler.
@@ -3205,11 +3511,27 @@ impl<'s> Printer<'s> {
         // Its own wires only, in the flow's order (`FlowIndex::wires`).
         let ws: Vec<BlockWire> = flow.wires(doc, node_ids);
         let early = match kind == Kind::Action && returns_before_a_wait(&nodes, &ws) {
-            true => Some(early_answers(&nodes, &ws).map_err(|why| format!("{label} answers before its first wait in a shape the text can't write ({why}): the text writes it as if (test) return value, right above the wait"))?),
+            true => Some(early_answers(&nodes, &ws, false).map_err(|why| format!("{label} answers before its first wait in a shape the text can't write ({why}): the text writes it as if (test) return value, right above the wait"))?),
+            // Before the rest, where the answer has that shape: else written as before.
+            false if self.rows.is_some() && matches!(kind, Kind::Route | Kind::Action) && may_answer_early(&nodes, &ws) => {
+                early_answers(&nodes, &ws, true).ok().filter(|e| !self.rows.as_ref().is_some_and(|off| off.contains(&e.answer)))
+            }
             false => None,
         };
-        if early.is_some() && !self.early.iter().any(|(l, _)| l == label) {
+        if early.as_ref().is_some_and(|e| !e.rest) && !self.early.iter().any(|(l, _)| l == label) {
             self.early.push((label.to_string(), trigger.param("name").to_string()));
+        }
+        if let Some(e) = early.as_ref().filter(|e| e.rest) {
+            self.rowed.insert(e.answer.clone());
+            // A name the rows took out with a step goes to what stands in for it, unless that
+            // has one: `const card = …` held to the statement's tie is the `?:` it held.
+            for (from, to) in &e.renamed {
+                if let Some(name) = self.bindings.get(from).cloned()
+                    && !self.bindings.contains_key(to)
+                {
+                    self.bindings.insert(to.clone(), name);
+                }
+            }
         }
         let (nodes, ws) = match &early {
             Some(e) => (e.nodes(nodes), e.wires.clone()),
@@ -3232,7 +3554,9 @@ impl<'s> Printer<'s> {
             }
             let request = (kind != Kind::Every).then(|| (trigger.id.clone(), param.clone()));
             self.methods = early.as_ref().map(|e| e.methods.clone()).unwrap_or_default();
+            let held = early.as_ref().filter(|e| e.rest).map(|e| e.held(|id| self.bindings.get(id).is_some_and(|b| !hidden(b)))).unwrap_or_default();
             let mut block = Block::new(self, &group, kind, request);
+            block.held.extend(held);
             if kind == Kind::Every {
                 block.tick = Some(trigger.id.clone());
             }
@@ -4401,7 +4725,8 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         if matches!(self.kind, Kind::Route | Kind::Action)
             && let Some(respond) = self.g.nodes.iter().find(|n| n.is_template("respond"))
             && respond.param("headers") != "true"
-            && respond.param("status_input") != "true"
+            // Or its status is the last `return`'s, 200, where the others are written as rows above.
+            && (respond.param("status_input") != "true" || self.source_id(respond, "status").is_some_and(|s| { let c = self.g.node(&s); c.data.name == "const" && c.param("type") == "Number" && c.param("value") == "200" }) && respond.param("status") == "200")
             && let Some(top) = self.source_id(respond, "body")
             && self.matches.contains_key(&top)
             && self.g.consumed_total(self.g.node(&top)) == 1
@@ -4660,9 +4985,12 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             if node.is_template(EARLY_RETURN) {
                 self.begin();
                 let test = self.condition(node, "cond", 0)?;
-                let text = match self.arg(node, "value")? {
-                    Some((value, _)) => format!("if ({test}) return {value}"),
-                    None => format!("if ({test}) return"),
+                let text = match self.kind {
+                    Kind::Route => format!("if ({test}) return {}", self.early_answer(node)?),
+                    _ => match self.arg(node, "value")? {
+                        Some((value, _)) => format!("if ({test}) return {value}"),
+                        None => format!("if ({test}) return"),
+                    },
                 };
                 let mut s = self.statement(text);
                 s.nodes.push(node.id.clone());
@@ -5522,7 +5850,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             _ => self.arg(node, "body")?,
         };
         let headers = if node.param("headers") == "true" { self.arg(node, "headers")? } else { None };
-        let wired = if node.param("status_input") == "true" { self.arg(node, "status")? } else { None };
+        // A status chosen among the returns, the last one's left where the others are written as
+        // rows (`early_answers`): 200 is said by no status at all.
+        let wired = if node.param("status_input") == "true" { self.arg(node, "status")?.filter(|w| w.0 != "200") } else { None };
         // The body of a streamed call: the reply forwards it, with the call's status.
         let streamed = self.source_id(node, "body").map(|id| self.g.node(&id)).is_some_and(|f| {
             f.data.name == "field" && f.param("name") == "body" && self.source_id(f, "record").is_some_and(|c| self.g.node(&c).data.name == "http_stream" && self.g.node(&c).param("pipe").is_empty())
@@ -5588,6 +5918,40 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         };
         let text = if missing != "404" { self.missing(value, &missing) } else { value.0 };
         Ok(vec![self.statement(format!("return {text}"))])
+    }
+
+    /// A route's row's answer ([`early_answers`], before the rest): `status(missing)` where its body
+    /// is absent; else its value, `status(s, value)` where its status isn't 200, `status(s)` for an
+    /// empty body, and `?? status(missing)` where the route says one, as each of its answers with a
+    /// body says it (ts.rs `merge_responses`).
+    fn early_answer(&mut self, node: &'g Node) -> Result<String, String> {
+        let missing = node.param("missing").to_string();
+        let value = self.arg(node, "value")?;
+        let status = match node.data.inputs.iter().any(|p| p.name == "status") {
+            true => self.arg(node, "status")?.map(|s| s.0),
+            false => None,
+        }
+        .unwrap_or_else(|| node.param("status").to_string());
+        Ok(match value {
+            None => {
+                self.p.vocab.insert("status".into());
+                format!("status({missing})")
+            }
+            Some((v, _)) if v == "\"\"" => {
+                self.p.vocab.insert("status".into());
+                format!("status({status})")
+            }
+            Some(v) => {
+                let answer = match status.as_str() {
+                    "200" => v,
+                    _ => {
+                        self.p.vocab.insert("status".into());
+                        (format!("status({status}, {})", v.0), MEMBER)
+                    }
+                };
+                if missing != "404" { self.missing(answer, &missing) } else { answer.0 }
+            }
+        })
     }
 
     /// `value ?? status(missing)`: the answer when the value is absent.
@@ -8667,7 +9031,7 @@ route.get("/", () => "ok")
             let l = compile(src).map_err(|e| format!("{case}: doesn't compile: {e}"))?;
             let resolve = |doc: &FlowDocument, names: &BTreeMap<String, String>| print(Some("f"), doc, &mut MapResolver::new(), &Names::new(), names);
             // Refused, with what it would have written: a text that reads back as another action.
-            let unchecked = |names: &BTreeMap<String, String>| written(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), names).map_or_else(|e| e, |((t, ..), _)| t);
+            let unchecked = |names: &BTreeMap<String, String>| written(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), names).map_or_else(|e| e, |((t, ..), _, _)| t);
             let printed = resolve(&l.doc, &l.names).map_err(|e| format!("{case}: doesn't print: {e}\n{}", unchecked(&l.names)))?;
             // `back`: the text it prints as (the source, or the printer's form of it), or none
             // where any text that reads back as this very flow will do.
@@ -8895,7 +9259,7 @@ route.get("/", () => "ok")
         for s in largest.iter().take(3) {
             let l = crate::lang::ts::compile(s.text).unwrap();
             let before = middle(&|| {
-                let ((text, _, early), _) = written(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap();
+                let ((text, _, early), _, _) = written(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap();
                 if !early.is_empty() {
                     drop(crate::lang::ts::compile(&text));
                 }
@@ -8903,5 +9267,116 @@ route.get("/", () => "ok")
             let after = middle(&|| drop(print_lines(Some(s.name), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names).unwrap()));
             println!("{} ({} bytes): before {before:.1} ms, with the read-back {after:.1} ms", s.name, s.text.len());
         }
+    }
+
+    /// **Guards:** a route's early returns print back as written (stage 3 step 4b): a row of
+    /// `if (test) return answer` above the rest, whatever is below it (a read, a write, two calls,
+    /// a `switch` whose cases return, a store's read among them, a `?:`, a read in the last
+    /// `return`), the answer as each return says it (a status alone, a status and a body, a value);
+    /// what is below prints as it does with no return above it. The canvas alone (no names) prints
+    /// the same flow back, with the row but where `ALONE_NO_ROW` says. **Why:** since stage 3 step
+    /// 4 every read past a return is tied to the returns not taken, and the printer wrote such a
+    /// route as the guards of that branch (`const not = !has_value(req.json)`, `if (guard !==
+    /// undefined) { title = req.json.title }`): the same flow, but no one's text, shown by the
+    /// canvas, explain and both editors; a switch answering below it was refused. **If it fails:**
+    /// a shape ts.rs gives a route's returns changed (`early_answers` with `rest`), or the
+    /// printer's form of a line below them did.
+    #[test]
+    fn a_routes_early_returns_print_back_as_written() {
+        let rows = [
+            ("no return", ""),
+            ("a status alone", "  if (!has_value(req.json)) return status(400)\n"),
+            ("a status and a body", "  if (!has_value(req.json)) return status(400, { error: \"no body\" })\n"),
+            ("a value", "  if (req.params.k === \"x\") return \"stopped\"\n"),
+            ("two", "  if (!has_value(req.json)) return status(400)\n  if (req.params.k === \"x\") return status(409, { error: \"taken\" })\n"),
+            // Its test a read that can fail (no body): what is below it is reached past that read,
+            // through the chain's hold.
+            ("a test that can fail", "  if (req.json.d) return \"stopped\"\n"),
+        ];
+        // Each below the row, as written and, where the printer writes it otherwise with no
+        // return above it too, as it prints. A switch's subject and a key it reads are bound.
+        let rests: [(&str, &str, Option<&str>); 6] = [
+            ("a read", "  const title = req.json.title\n  return { title }\n", None),
+            ("a write", "  notes[req.params.k] = req.json.v\n  return { saved: req.params.k }\n", None),
+            ("two calls", "  notes.put(\"a\", 1)\n  notes.put(\"b\", 2)\n  return 1\n", None),
+            (
+                "a switch",
+                "  switch (req.json.k) {\n    case \"a\":\n      return req.json.v\n    case \"b\":\n      return notes[req.params.k]\n    default:\n      return 3\n  }\n",
+                Some("  const k = req.json.k\n  const k_2 = req.params.k\n  switch (k) {\n    case \"a\":\n      return req.json.v\n    case \"b\":\n      return notes[k_2]\n    default:\n      return 3\n  }\n"),
+            ),
+            ("a ?:", "  const card = req.json.v ? { v: req.json.w } : undefined\n  return card\n", None),
+            ("a read in the return", "  return { total: req.json.a + 1 }\n", None),
+        ];
+        // Printed with no names, a `?:` whose test is a read, below a row, is written in the
+        // printer's older form of a route's returns (each line in a branch of `const guard`),
+        // the same flow: the read on a line of its own past the row leaves the `?:`'s test no
+        // longer written once in place.
+        const ALONE_NO_ROW: &[&str] = &["a ?:"];
+        let text = |body: &str| {
+            let mut holon: Vec<&str> = vec!["flow"];
+            if body.contains("has_value(") {
+                holon.push("has_value");
+            }
+            holon.push("route");
+            if body.contains("status(") {
+                holon.push("status");
+            }
+            let notes = if body.contains("notes") { "import notes from \"collection:notes\"\n" } else { "" };
+            format!("import {{ {} }} from \"holon\"\n{notes}\nflow(\"f\", {{ deployment: {{ port: 8200 }} }})\n\nroute.post(\"/r/:k\", (req) => {{\n{body}}})\n", holon.join(", "))
+        };
+        let mut wrong = Vec::new();
+        for (row, above) in rows {
+            for (rest, below, printed) in rests {
+                let (src, case) = (text(&format!("{above}{below}")), format!("{row}, {rest}"));
+                let l = match compile(&src) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        wrong.push(format!("{case}: doesn't compile: {e}\n{src}"));
+                        continue;
+                    }
+                };
+                let alone = print(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), &BTreeMap::new());
+                match print(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names) {
+                    // With no return, what is below it prints as the printer writes it.
+                    Ok(_) if above.is_empty() => {}
+                    Ok(t) if t == text(&format!("{above}{}", printed.unwrap_or(below))) => {}
+                    Ok(t) => wrong.push(format!("{case}: printed otherwise:\n{t}\nwritten:\n{src}")),
+                    Err(e) => wrong.push(format!("{case}: refused: {e}")),
+                }
+                match alone {
+                    Ok(t) => {
+                        let back = compile(&t).map(|b| hash_of(&b.doc));
+                        if back.as_ref().ok() != Some(&hash_of(&l.doc)) {
+                            wrong.push(format!("{case}: the canvas alone prints another flow ({:?}):\n{t}", back.err()));
+                        }
+                        let rowed = t.lines().any(|line| line.starts_with("  if (") && line.contains(") return "));
+                        if !above.is_empty() && rowed == ALONE_NO_ROW.contains(&rest) {
+                            wrong.push(format!("{case}: the canvas alone prints {} row:\n{t}", if rowed { "a" } else { "no" }));
+                        }
+                    }
+                    Err(e) => wrong.push(format!("{case}: the canvas alone is refused: {e}")),
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), rows.len() * rests.len(), wrong.join("\n\n"));
+    }
+
+    /// Whether a handler's returns are written as rows is its own: one route whose rows read back
+    /// as another flow is written without them, and the others keep theirs. A switch's returns past
+    /// a row whose test reads a part that can fail are written by rows alone, so a flow of many
+    /// routes, one of them so, isn't refused for another's (the route grid's whole flow, stage 3
+    /// step 4b).
+    #[test]
+    fn a_routes_rows_are_its_own() {
+        let src = "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { deployment: { port: 8200 } })\n\nroute.post(\"/a/:k\", (req) => {\n  if (req.params.k === \"x\") return \"stopped\"\n  const card = req.json.v ? { v: req.json.w } : undefined\n  return card\n})\n\nroute.post(\"/b\", (req) => {\n  if (req.json.d) return \"stopped\"\n  switch (req.json.k) {\n    case \"a\":\n      return notes[\"k\"]\n    default:\n      return \"no\"\n  }\n})\n";
+        let l = compile(src).expect("it compiles");
+        // Printed with no names, the first route's rows read back otherwise (`ALONE_NO_ROW`'s `?:`
+        // on a read): it is written as the printer wrote returns before rows.
+        let t = print(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), &BTreeMap::new()).expect("printed");
+        let back = compile(&t).map(|b| hash_of(&b.doc));
+        assert!(back.as_ref().ok() == Some(&hash_of(&l.doc)), "another flow ({:?}):\n{t}", back.as_ref().err());
+        let (a, b) = t.split_once("route.post(\"/b\"").expect("both routes");
+        assert!(!a.lines().any(|line| line.starts_with("  if (") && line.contains(") return ")), "the first route keeps rows that misread:\n{t}");
+        assert!(b.lines().any(|line| line.starts_with("  if (") && line.contains(") return ")), "the second route lost its row:\n{t}");
     }
 }
