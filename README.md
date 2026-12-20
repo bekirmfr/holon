@@ -279,6 +279,7 @@ download `holon-aarch64-linux-android.tar.xz` from the release (each release fro
 holds it), then
 
 ```sh
+pkg install xz-utils         # tar needs it for .tar.xz; Termux has none at first
 tar -xJf holon-aarch64-linux-android.tar.xz
 mkdir -p ~/.holon/bin && cp holon-aarch64-linux-android/holon* ~/.holon/bin/
 echo 'export PATH="$HOME/.holon/bin:$PATH"' >> ~/.bashrc && . ~/.bashrc
