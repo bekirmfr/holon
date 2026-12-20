@@ -60,25 +60,29 @@ function transfer(p) {
 }
 
 // What pain.001.001.09 takes of a payout: an id of 1 to 35 characters, a name and a reference of
-// 1 to 140, an IBAN in its shape, and an amount more than 0.
+// 1 to 140, an IBAN in its shape, and an amount, rounded to cents, more than 0.
 function takes(p) {
+  const amount = decimal_round(p.amount, 2)
   return (
     fits(p.id, 35) &&
     fits(p.name, 140) &&
     fits(p.reference, 140) &&
     isIban(p.iban) &&
-    decimal_compare(p.amount, "0") > 0
+    typeof amount === "string" &&
+    decimal_compare(amount, "0") > 0
   )
 }
 
-// A text of 1 to most characters, as the schema's Max35Text and Max140Text.
+// A text of 1 to most characters, as the schema's Max35Text and Max140Text. A missing one isn't
+// a text.
 function fits(s: string, most: number) {
-  return s.length >= 1 && s.length <= most
+  return typeof s === "string" && s.length >= 1 && s.length <= most
 }
 
 // An IBAN in the schema's shape: two capitals, two digits, then 1 to 30 letters or digits.
 function isIban(s: string) {
   return (
+    typeof s === "string" &&
     s.length >= 5 &&
     s.length <= 34 &&
     s.slice(0, 2).split("").every(isCapital) &&
@@ -103,19 +107,18 @@ function isLetterOrDigit(c: string) {
 route.post("/batch", (req) => {
   let file
   try {
-    const payouts = csv_parse(req.body).map((p) => ({ ...p, amount: decimal_round(p.amount, 2) }))
+    // Each row is checked before its amount is rounded: an amount that isn't a number rounds to
+    // nothing, which isn't a failure, as JavaScript's undefined isn't.
+    const rows = csv_parse(req.body)
+    if (rows.length === 0 || !rows.every(takes)) throw new Error("not a batch a pain.001 takes")
+    const payouts = rows.map((p) => ({ ...p, amount: decimal_round(p.amount, 2) }))
     const created = now * 1000
     const asked =
       req.query.date ?? business_day_add(date_text(created, "+01:00", { format: "date" }), 1)
     const date = date_text(asked, "Z", { format: "date" })
     const sum = decimal_sum(payouts.map((p) => p.amount))
     // A control sum has 18 digits at most, 2 of them cents; a date is a calendar day, as written.
-    if (
-      payouts.length === 0 ||
-      !payouts.every(takes) ||
-      decimal_compare(sum, "10000000000000000") >= 0 ||
-      date !== asked
-    ) {
+    if (decimal_compare(sum, "10000000000000000") >= 0 || date !== asked) {
       throw new Error("not a batch a pain.001 takes")
     }
     const id = sha256(date + req.body).slice(0, 32)

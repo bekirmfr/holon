@@ -225,9 +225,8 @@ enum Guard {
     Branch(Expr),
     /// That a `return` before it, in the same list of statements, didn't answer.
     Live(Expr),
-    /// In a `try` block, that a value made before it arrived: what follows a failure isn't run.
-    /// The block's own test (`ok`) tests that value already, so it isn't among the conditions a
-    /// value made after it is tested under (`cond_since`).
+    /// In a `try` block, that no step of a line before it failed (`!has_value(failure)`, stage 3
+    /// step 4c): what follows a failure isn't run.
     Arrived(Expr),
     /// `x`, in `if (x !== undefined) { … }`: what the writes and calls in it wait for.
     After(Expr),
@@ -428,23 +427,23 @@ struct Arrival {
     writes: Vec<(String, Expr, Span)>,
 }
 
-/// A `try` block being read: what it makes, whose arriving is the block succeeding (§8).
+/// A `try` block being read: what it makes, each line of which the lines below it wait for (§8).
 struct Trying {
-    /// Where its conditions begin among the frame's guards.
-    guards: usize,
-    /// Each binding made in it, with the conditions in it it is made under.
-    made: Vec<(String, Option<Expr>)>,
-    /// Each return in it, by its place among the frame's exits, with the same.
-    exits: Vec<(usize, Option<Expr>)>,
-    /// Each binding made in it whose only steps that can fail are reads (S2 step 4), with the
-    /// test that its reads didn't fail, `!has_value(failure)`: what the block tests for it, in
-    /// place of its arriving ([`Reader::go_on_if_arrived`]).
-    reads: Vec<(String, Expr)>,
+    /// Each binding made in it.
+    made: Vec<String>,
     /// The bindings the lines below wait for ([`Reader::go_on_if_arrived`]), each with its
     /// guard's place and test: an operand bound first holds its own line
     /// ([`Reader::operands_first`]), and is not held again while that guard holds. Where a
     /// branch's guards end, it is held again past the branch, as any binding in it is.
     held: BTreeMap<String, (usize, Expr)>,
+    /// The failure of the lines held so far, the first that failed (`coalesce` of the one before
+    /// and the latest line's), with the place of the guard on it: the lines below are held to
+    /// that one value having none, each line's guard taking the place of the one above it while
+    /// nothing else was held since. Why: one guard a line, each joined to the others, wrote a
+    /// try of n lines that can fail as n conditions joined at each, n² steps in all and the nth
+    /// line's `&&` past the reader's bound at about 40 lines; the running value is a step a line,
+    /// and a test of one (stage 3 step 4c).
+    so_far: Option<(usize, Expr)>,
 }
 
 /// A `return`, under the branches it is in.
@@ -1920,7 +1919,10 @@ impl<'s, 't> Reader<'s, 't> {
             // whose return answers nobody) is still evaluated where its line is reached, as
             // JavaScript evaluates it: where it reads or can fail, it stays bound, so the read is
             // asked and its failure is the handler's (S2 4). Dropped, the read was never asked.
-            if used == 0 && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value, &self.frame.there)) {
+            // So with a call of a function that does something, or a request, alone on its line
+            // in a try (`effect`): dropped, what it does was never done (stage 3 step 4c, where
+            // the try's test stopped reading it).
+            if used == 0 && matches!(&stmts[i].kind, StmtKind::Bind { value, .. } if self.holds_read(value) || can_fail(value, &self.frame.there) || self.calls_function(value) || self.contains_sink(value)) {
                 continue;
             }
             // A test with a step that can fail in it, tied where its line is reached past a wait
@@ -2070,7 +2072,7 @@ impl<'s, 't> Reader<'s, 't> {
                     // condition) keeps its own while the statements inside are read.
                     let outer = std::mem::take(&mut self.frame.updates);
                     let mark = stmts.len();
-                    let made: Option<BTreeSet<String>> = self.frame.trying.last().map(|t| t.made.iter().map(|(n, _)| n.clone()).collect());
+                    let made: Option<BTreeSet<String>> = self.frame.trying.last().map(|t| t.made.iter().cloned().collect());
                     let waits = self.waits_here(s, block);
                     if waits.is_some()
                         && early
@@ -2314,7 +2316,7 @@ impl<'s, 't> Reader<'s, 't> {
                 match &r.argument {
                     Some(e) => {
                         self.exit(e, block)?;
-                        self.bind_answer_reads(stmts);
+                        self.bind_answer_steps(stmts);
                     }
                     None => self.bare_exit(block, at)?,
                 }
@@ -2536,15 +2538,14 @@ impl<'s, 't> Reader<'s, 't> {
 
     /// A binding of a call that does something, made under a condition: tied to it if nothing
     /// reads the binding ([`Self::settle`]).
-    /// So is a step that can fail (a parse, S2) in a route, and outside a `try` in any other
-    /// handler or a function, where one ends it (lower.rs `chain_past`): under an `if` not taken,
-    /// JavaScript doesn't run it, so it doesn't fail there. (In a `try` outside a route it isn't
-    /// yet: tied there, a function's names can meet the handler's in the printer, which
-    /// statement-archive shows; S2 2c.) A read of the host's is tied in every handler, in a
-    /// `try` too: it is asked where its line is reached, as JavaScript asks it (S2 4), so under
-    /// an `if` not taken in a websocket's `try` it isn't asked.
+    /// So is a step that can fail (a parse, S2), in every handler and function, in a `try` too:
+    /// under an `if` not taken JavaScript doesn't run it, so it doesn't fail there, outside a
+    /// `try` where one ends the lines (lower.rs `chain_past`) and in one, whose catch runs where
+    /// a step in it failed (`caught`, stage 3 step 4c). A read of the host's is tied in every
+    /// handler, in a `try` too: it is asked where its line is reached, as JavaScript asks it (S2
+    /// 4), so under an `if` not taken in a websocket's `try` it isn't asked.
     fn note_call(&mut self, name: &str, value: &Expr, span: Span) {
-        if (self.contains_sink(value) || self.calls_function(value) || self.holds_read(value) || ((self.frame.route || self.frame.trying.is_empty()) && can_fail(value, &self.frame.there)))
+        if (self.contains_sink(value) || self.calls_function(value) || self.holds_read(value) || can_fail(value, &self.frame.there))
             && let Some(trigger) = self.trigger(span)
         {
             self.frame.guarded_calls.push((name.to_string(), trigger));
@@ -2634,10 +2635,19 @@ impl<'s, 't> Reader<'s, 't> {
                 // `fin(req.json.k ?? "none")`: its operands first, in a try block, a call of a
                 // function as a step's.
                 let value = self.operands_first(value, stmts)?;
-                if !self.frame.trying.is_empty() && !self.contains_sink(&value) {
-                    // `parse(x)` alone, in a try block: what it gives is tested, as JavaScript's
-                    // would throw there.
-                    self.tried(value, stmts);
+                if !self.frame.trying.is_empty() && (!self.contains_sink(&value) || self.fallible(&value)) {
+                    // `parse(x)` alone, in a try block: bound, so the lines below wait for it not
+                    // failing, as JavaScript's would throw there; so a request alone, whose
+                    // failure runs the catch (stage 3 step 4c), and the lines below skip it, as
+                    // past a `fetch` that rejected. A call of a function that does something, or
+                    // a request, is kept where it is reached, as any binding of one nothing reads
+                    // (`note_call`): the try's test was once what it gave, and kept it so; since
+                    // stage 3 step 4c it is what failed, and nothing else reads the binding.
+                    let named = self.tried(value.clone(), stmts);
+                    if let ExprKind::Name(n) = &named.kind {
+                        let n = n.clone();
+                        self.note_call(&n, &value, at);
+                    }
                     return Ok(());
                 }
                 let after = if self.contains_sink(&value) || self.calls_function(&value) { self.trigger(at) } else { None };
@@ -3177,7 +3187,7 @@ impl<'s, 't> Reader<'s, 't> {
     /// What reaches the statement being read, in the order the run meets it
     /// ([`super::reached`]): how the body's run began, then each condition and each statement
     /// before it, as read. Today's ways of holding a step back each read a part of this (`live`,
-    /// `trigger`, `held`, `cond_since`); this reads it all, and is only recorded.
+    /// `trigger`, `held`); this reads it all, and is only recorded.
     fn reached_here(&self) -> Vec<Atom> {
         let mut path = vec![self.frame.entry.clone().unwrap_or(Atom::Entry)];
         let mut marks = self.frame.marks.iter().peekable();
@@ -3416,200 +3426,46 @@ impl<'s, 't> Reader<'s, 't> {
         let exits = self.frame.exits.len();
         let writes = self.frame.writes.clone();
         self.frame.depth += 1;
-        self.frame.trying.push(Trying { guards: self.frame.guards.len(), made: Vec::new(), exits: Vec::new(), reads: Vec::new(), held: BTreeMap::new() });
+        self.frame.trying.push(Trying { made: Vec::new(), held: BTreeMap::new(), so_far: None });
         self.scopes.push(HashMap::new());
         let ret = self.list(tried, block, stmts);
         self.scopes.pop();
-        let trying = self.frame.trying.pop().expect("pushed above");
+        self.frame.trying.pop().expect("pushed above");
         self.frame.depth -= 1;
         let ret = ret?;
         if let Some(e) = self.frame.exits[exits..].iter().find(|e| matches!(e.kind, ExitKind::Switch { .. })) {
             return fail(e.span, "a switch that returns, inside try, comes in a later slice: set a let in it, and return after the try");
         }
-        // Each test with where its binding is among the block's statements: they are tested in
-        // the order the block makes them, as JavaScript runs its lines. A test reads its step
-        // only where those before it passed (`and` reads its parts in turn), so a read tested
-        // after a `throw` below it was not asked where the throw was taken (S2 4, the grids'
-        // "before a throw in a try").
-        let place = |name: &str| stmts[from..].iter().position(|s| matches!(&s.kind, StmtKind::Bind { name: n, .. } if n.text == name)).unwrap_or(usize::MAX);
-        let mut placed: Vec<(usize, Expr)> = Vec::new();
-        // The names whose arriving is tested: a step that can fail bound to one says by it that
-        // it failed, as what failed gives no value.
-        let mut tested_names: BTreeSet<String> = BTreeSet::new();
-        for (name, cond) in &trying.made {
-            let value = stmts[from..].iter().find_map(|s| match &s.kind {
-                StmtKind::Bind { name: n, value } if n.text == *name => Some(value),
-                _ => None,
-            });
-            if value.is_some_and(|v| self.fails_by_absence(v)) {
-                placed.push((place(name), arrived(Expr { kind: ExprKind::Name(name.clone()), span: at }, cond.as_ref())));
-                tested_names.insert(name.clone());
-            }
-        }
-        // A binding whose only steps that can fail are reads: tested by its reads not failing,
-        // the test the lines below it were held to (`go_on_if_arrived`), which says their failure.
-        let mut read_names: BTreeSet<String> = trying.reads.iter().map(|(n, _)| n.clone()).collect();
-        placed.extend(trying.reads.iter().map(|(n, t)| (place(n), t.clone())));
-        placed.sort_by_key(|(at, _)| *at);
-        let mut tests: Vec<Expr> = placed.into_iter().map(|(_, t)| t).collect();
-        // Each return's answer, bound so that its arriving is tested where it is reached.
-        for (i, cond) in trying.exits {
-            let mut exit = self.frame.exits[i].clone();
-            let ExitKind::One(answer) = &mut exit.kind else { unreachable!("refused above") };
-            let mut parts: Vec<&mut Expr> = Vec::new();
-            match answer {
-                Answer::Response(r) => {
-                    // An absent body a `?? status(…)` answers isn't a failure.
-                    if r.missing.is_none() {
-                        parts.extend(r.body.as_mut());
-                    }
-                    parts.extend(r.status.as_mut());
-                    parts.extend(r.headers.as_mut());
-                }
-                Answer::Value { value, fields: Some(fields), .. } => {
-                    // Each field bound once, read by the value and the output alike.
-                    let mut named = Vec::new();
-                    for (_, v, _) in fields.iter_mut() {
-                        let by_absence = self.fails_by_absence(v);
-                        let both = by_absence && self.reads_unsaid(v);
-                        if by_absence {
-                            let old = v.clone();
-                            *v = self.answered(old.clone(), stmts);
-                            tests.push(arrived(v.clone(), cond.as_ref()));
-                            if let ExprKind::Name(n) = &v.kind {
-                                tested_names.insert(n.clone());
-                            }
-                            if both {
-                                tests.push(self.failure_tested_at(v, old.span, old.span, stmts));
-                                if let ExprKind::Name(n) = &v.kind {
-                                    read_names.insert(n.clone());
-                                }
-                            }
-                            named.push((old, v.clone()));
-                        } else if self.fallible(v) {
-                            // A read alone (`{ a: k.last }`), as a part of an answer is below.
-                            let old = v.clone();
-                            *v = self.answered(old.clone(), stmts);
-                            tests.push(self.failure_tested_at(v, old.span, old.span, stmts));
-                            if let ExprKind::Name(n) = &v.kind {
-                                read_names.insert(n.clone());
-                            }
-                            named.push((old, v.clone()));
-                        }
-                    }
-                    walk(value, &mut |e| {
-                        if let Some((_, n)) = named.iter().find(|(old, _)| old == e) {
-                            *e = n.clone();
-                            return false;
-                        }
-                        true
-                    });
-                }
-                Answer::Value { value, .. } => parts.push(value),
-                Answer::Nothing => {}
-            }
-            for part in parts {
-                // Not a read bound at its return (`bind_answer_reads`): its failure is tested
-                // above, and a read that finds nothing answers that, as JavaScript's `undefined`.
-                let read = matches!(&part.kind, ExprKind::Name(n) if read_names.contains(n));
-                let by_absence = !read && self.fails_by_absence(part);
-                let both = by_absence && self.reads_unsaid(part);
-                if by_absence {
-                    let span = part.span;
-                    let value = part.clone();
-                    *part = self.answered(value, stmts);
-                    tests.push(arrived(part.clone(), cond.as_ref()));
-                    if let ExprKind::Name(n) = &part.kind {
-                        tested_names.insert(n.clone());
-                    }
-                    if both {
-                        // Its reads' failure too, which its arriving doesn't say
-                        // ([`Self::reads_unsaid`]).
-                        tests.push(self.failure_tested_at(part, span, span, stmts));
-                        if let ExprKind::Name(n) = &part.kind {
-                            read_names.insert(n.clone());
-                        }
-                    }
-                } else if !read && self.fallible(part) {
-                    // A part whose only steps that can fail are reads (`kept.last`, stage 3 step
-                    // 4): bound in the block, where its failure is read (`caught`, the block's
-                    // steps alone), and tested by it, as a binding's reads are
-                    // (`go_on_if_arrived`): a read that finds nothing answers that, as
-                    // JavaScript's `undefined`. Left in the answer, its read was made where the
-                    // handler answers, past the block's test, which read none of it.
-                    let span = part.span;
-                    *part = self.answered(part.clone(), stmts);
-                    tests.push(self.failure_tested_at(part, span, span, stmts));
-                    if let ExprKind::Name(n) = &part.kind {
-                        read_names.insert(n.clone());
-                    }
-                }
-            }
-            self.frame.exits[i] = exit;
-        }
-        // A step that can fail whose failure no tested value says (`typeof JSON.parse(t)`,
-        // `JSON.parse(t) ?? 0`): the block succeeds only where nothing in it failed too, as
-        // JavaScript's catch runs on whatever threw (S2 2e). One bound to a tested name says it
-        // already, and is left as it was.
-        let defs = &self.defs;
+        // The block succeeds where none of its steps failed, and its catch runs where one did, as
+        // JavaScript's runs on whatever threw and on nothing else (stage 3 step 4c): `ok` is
+        // `!has_value(failure)`, the failure of the block's steps (lower.rs `caught`, the first
+        // that failed; a step not reached gives none). A value that is merely missing (a field
+        // the body lacks, a function that returned nothing) is no failure, as JavaScript's
+        // `undefined` throws nothing; before 4c the block tested that its values arrived, and its
+        // catch ran on a missing one with `e` nothing. A return's steps are the block's
+        // (`bind_answer_steps`). A function's steps (a lambda's) are its own, not the block's
+        // (lower.rs `caught` reads the block's alone).
         let calls = self.call_nouns();
         let reads = self.read_nouns();
-        let there = &self.frame.there;
-        let fails = |x: &Expr| can_fail_here(x, defs, &self.failing, &calls, &reads, there);
-        // Said: reached from a tested name's value only through what is nothing when it is given
-        // nothing (`said`). A function's steps (a lambda's) are its own, not the block's
-        // (lower.rs `caught` reads the block's alone).
-        let leaf = |name: &str| -> Option<&'static str> {
-            if matches!(defs.get(name), Some(Def::Holon { .. })) {
-                return None;
+        let mut can = false;
+        each_expr(&mut stmts[from..], &mut |x| {
+            if matches!(x.kind, ExprKind::Lambda { .. }) {
+                return false;
             }
-            let name = super::lower::alias(name);
-            holon_core::GENESIS.iter().find(|g| **g == name).copied()
-        };
-        let mut said: HashSet<*const Expr> = HashSet::new();
-        for s in &stmts[from..] {
-            if let StmtKind::Bind { name, value } = &s.kind
-                && tested_names.contains(&name.text)
-            {
-                said_in(value, &fails, &leaf, &mut said);
-            }
+            can |= can_fail_here(x, &self.defs, &self.failing, &calls, &reads, &self.frame.there);
+            !can
+        });
+        if !can {
+            return fail(at, "nothing in this try can fail, so its catch never runs: write its statements without it");
         }
-        // A binding's reads tested by their failure are said by that test.
-        for s in &mut stmts[from..] {
-            if let StmtKind::Bind { name, value } = &mut s.kind
-                && read_names.contains(&name.text)
-            {
-                walk(value, &mut |x| {
-                    if reads_or_finds_nothing(x, &reads, there) {
-                        said.insert(x as *const Expr);
-                    }
-                    !matches!(x.kind, ExprKind::Lambda { .. })
-                });
-            }
-        }
-        let mut unsaid = false;
-        for s in &mut stmts[from..] {
-            each_expr(std::slice::from_mut(s), &mut |x| {
-                if matches!(x.kind, ExprKind::Lambda { .. }) {
-                    return false;
-                }
-                unsaid |= fails(x) && !said.contains(&(x as *const Expr));
-                true
-            });
-        }
-        // What failed, read by the test where a failure is unsaid, and by `catch (e)`.
-        let failure = (unsaid || param.is_some()).then(|| self.hide(Expr { kind: ExprKind::Caught { tried: block_at }, span: at }, "failure", stmts));
+        // What failed: read by the test, and by `catch (e)`.
+        let failure = self.hide(Expr { kind: ExprKind::Caught { tried: block_at }, span: at }, "failure", stmts);
         // Not a value a `try` around this one tests: nothing where nothing failed.
-        if let Some(ExprKind::Name(n)) = failure.as_ref().map(|f| &f.kind) {
+        if let ExprKind::Name(n) = &failure.kind {
             let n = n.clone();
             self.unmade(&n);
         }
-        if unsaid && let Some(f) = &failure {
-            tests.push(Expr { kind: ExprKind::Not(Box::new(has_value(f.clone()))), span: at });
-        }
-        let Some(ok) = conj(tests) else {
-            return fail(at, "nothing in this try can fail, so its catch never runs: write its statements without it");
-        };
+        let ok = Expr { kind: ExprKind::Not(Box::new(has_value(failure.clone()))), span: at };
         // Bound where the try is, and kept bound where it is read once (by the catch alone): the
         // try's own row, which the editor draws its outcome on.
         let mut ok_name = None;
@@ -3640,8 +3496,8 @@ impl<'s, 't> Reader<'s, 't> {
         let mut a = Path { scopes: self.scopes.clone(), writes: self.frame.writes.clone(), exits: self.frame.exits.len() - exits, ret };
         // `e` in the catch alone: the failure, where one is caught.
         let shadowed = param.as_ref().map(|p| (p.text.clone(), self.scopes.last().and_then(|s| s.get(&p.text)).cloned()));
-        if let (Some(p), Some(f)) = (&param, &failure) {
-            self.bind_local(&p.text, Local::Alias(f.clone()));
+        if let Some(p) = &param {
+            self.bind_local(&p.text, Local::Alias(failure.clone()));
         }
         let b = self.branches(vec![(Guard::Branch(otherwise(&ok)), Some(catch))], block, stmts);
         if let Some((name, was)) = shadowed {
@@ -3682,7 +3538,7 @@ impl<'s, 't> Reader<'s, 't> {
         // A `let` given no value before the try and the failure in the catch (`let f; try { … }
         // catch (e) { f = e }`) holds the failure: where the block succeeded nothing failed, so
         // the failure is nothing there, as the `let` is (2e: how the printer names a failure).
-        if let Some(ExprKind::Name(failed)) = failure.as_ref().map(|f| &f.kind) {
+        if let ExprKind::Name(failed) = &failure.kind {
             for d in 0..a.scopes.len().min(b.scopes.len()) {
                 let set: Vec<(String, Local)> = b.scopes[d]
                     .iter()
@@ -3713,8 +3569,7 @@ impl<'s, 't> Reader<'s, 't> {
         // What failed, read by nothing (`catch (e)` with `e` unread, its test not needed): not
         // made. A return reads it from the frame's exits, not from `stmts`: kept while the catch
         // names `e` at all.
-        if let Some(ExprKind::Name(name)) = failure.map(|f| f.kind)
-            && !unsaid
+        if let ExprKind::Name(name) = failure.kind
             && !param.as_ref().is_some_and(|p| catch.iter().any(|s| word_in(&self.src[s.span().start as usize..s.span().end as usize], &p.text)))
             && uses(stmts, &name) == 0
             && let Some(i) = stmts[from..].iter().position(|s| matches!(&s.kind, StmtKind::Bind { name: n, .. } if n.text == name))
@@ -3744,7 +3599,7 @@ impl<'s, 't> Reader<'s, 't> {
 
     /// The names the innermost `try` block has made so far; none outside one.
     fn made_now(&self) -> BTreeSet<String> {
-        self.frame.trying.last().map(|t| t.made.iter().map(|(n, _)| n.clone()).collect()).unwrap_or_default()
+        self.frame.trying.last().map(|t| t.made.iter().cloned().collect()).unwrap_or_default()
     }
 
     /// [`Self::operands_first`]'s binding: in `e`, each operand of a step that does something
@@ -3832,85 +3687,91 @@ impl<'s, 't> Reader<'s, 't> {
         self.hide(value, "tried", stmts)
     }
 
-    /// A part of a return's answer in a `try` block, bound once: tested by the block that holds
-    /// the return, and by no other.
-    fn answered(&mut self, value: Expr, stmts: &mut Vec<Stmt>) -> Expr {
-        if matches!(value.kind, ExprKind::Name(_)) {
-            return value;
-        }
-        let named = self.hide(value, "answer", stmts);
-        if let ExprKind::Name(n) = &named.kind {
-            let n = n.clone();
-            self.unmade(&n);
-        }
-        named
-    }
-
-    /// A binding just named: in a `try` block, kept with the conditions it is made under there,
-    /// as its value arriving is the block succeeding (§8).
+    /// A binding just named: in a `try` block, kept, as the lines below it wait for its steps
+    /// not failing ([`Self::go_on_if_arrived`], §8).
     fn made(&mut self, name: &str) {
-        if let Some(t) = self.frame.trying.last() {
-            let cond = self.cond_since(t.guards);
-            self.frame.trying.last_mut().expect("there is one").made.push((name.to_string(), cond));
+        if let Some(t) = self.frame.trying.last_mut() {
+            t.made.push(name.to_string());
         }
     }
 
-    /// After a statement in a `try` block, the rest of it runs only where what the statement made
-    /// arrived, as the rest of JavaScript's is skipped once a statement throws: a call bound after
-    /// a failure isn't made, a function after it isn't entered (§8). `before`: the names the block
-    /// had made before the statement; a value that can't fail holds nothing back.
-    ///
-    /// A value whose only steps that can fail are reads of the host's (S2 step 4) holds the rest
-    /// to its reads not failing instead: a read that finds nothing (a missing file, no row) gives
-    /// nothing and the lines below go on, as JavaScript's do past an `undefined`; one that can't
-    /// be done fails by its `failed`, and the lines below it aren't reached.
+    /// After a statement in a `try` block, the rest of it runs only where no step the statement
+    /// made failed, as the rest of JavaScript's is skipped once a statement throws: a call bound
+    /// after a failure isn't made, a function after it isn't entered (§8). `before`: the names the
+    /// block had made before the statement; a value with no step that can fail holds nothing
+    /// back, nor one that is merely missing (a field the body lacks, a function that returned
+    /// nothing, a read that finds nothing), as JavaScript goes on past an `undefined` (stage 3
+    /// step 4c; before it, a value's arriving was its test, and a missing one stopped the lines
+    /// below and ran the catch).
     fn go_on_if_arrived(&mut self, before: &BTreeSet<String>, stmts: &mut Vec<Stmt>) -> R<()> {
         let Some(t) = self.frame.trying.last() else { return Ok(()) };
         let holding = |n: &String| t.held.get(n).is_some_and(|(i, test)| matches!(self.frame.guards.get(*i), Some(Guard::Arrived(c)) if c == test));
-        let new: Vec<(String, Option<Expr>)> = t.made.iter().filter(|(n, _)| !before.contains(n) && !holding(n)).cloned().collect();
-        for (name, cond) in new {
-            let key = name.clone();
+        let new: Vec<String> = t.made.iter().filter(|n| !before.contains(*n) && !holding(n)).cloned().collect();
+        for name in new {
             let Some((value, span)) = stmts.iter().rev().find_map(|s| match &s.kind {
                 StmtKind::Bind { name: n, value } if n.text == name => Some((value.clone(), s.span)),
                 _ => None,
             }) else {
                 continue;
             };
-            if never_fails(&value) {
+            if !self.fallible(&value) {
                 continue;
             }
-            let by_absence = self.fails_by_absence(&value);
-            let both = by_absence && self.reads_unsaid(&value);
-            let test = if by_absence && !both {
-                arrived(Expr { kind: ExprKind::Name(name), span }, cond.as_ref())
-            } else {
-                // Nothing where the reads weren't reached (a read is tied to its reach), so no
-                // condition is needed beside it.
-                let named = Expr { kind: ExprKind::Name(name.clone()), span };
-                let test = self.failure_tested_at(&named, value.span, span, stmts);
-                if let Some(t) = self.frame.trying.last_mut() {
-                    t.reads.push((name.clone(), test.clone()));
+            // Nothing where the steps weren't reached (a step that can fail is tied to its reach),
+            // so no condition is needed beside it.
+            let named = Expr { kind: ExprKind::Name(name.clone()), span };
+            let failure = self.failure_at(&named, value.span, span, stmts);
+            // The first failure of the lines so far: where a line wasn't reached, its own is
+            // nothing, and the one above it's is still there.
+            let so_far = self.frame.trying.last().and_then(|t| t.so_far.clone());
+            let failure = match &so_far {
+                Some((_, before)) => self.hide(leaf("coalesce", &[], vec![before.clone(), failure], span), "failure", stmts),
+                None => failure,
+            };
+            if let ExprKind::Name(n) = &failure.kind {
+                let n = n.clone();
+                self.unmade(&n);
+            }
+            let test = Expr { kind: ExprKind::Not(Box::new(has_value(failure.clone()))), span };
+            // In the place of the guard on the lines so far where it is the last held (its test
+            // the weaker: a line fails where one above it did), else beside the others.
+            let replaced = so_far.and_then(|(at, _)| {
+                let last = self.frame.guards.len().checked_sub(1)?;
+                let t = self.frame.trying.last()?;
+                let ours = t.held.values().any(|(i, c)| *i == at && matches!(self.frame.guards.get(at), Some(Guard::Arrived(g)) if g == c));
+                (at == last && ours).then_some(at)
+            });
+            let guard = match replaced {
+                Some(at) => {
+                    self.frame.guards[at] = Guard::Arrived(test.clone());
+                    if let Some(t) = self.frame.trying.last_mut() {
+                        for (i, c) in t.held.values_mut() {
+                            if *i == at {
+                                *c = test.clone();
+                            }
+                        }
+                    }
+                    at
                 }
-                if both {
-                    conj(vec![arrived(Expr { kind: ExprKind::Name(name), span }, cond.as_ref()), test]).expect("two")
-                } else {
-                    test
+                None => {
+                    let at = self.frame.guards.len();
+                    self.hold(Guard::Arrived(test.clone()), span)?;
+                    at
                 }
             };
-            let guard = self.frame.guards.len();
-            self.hold(Guard::Arrived(test.clone()), span)?;
             if let Some(t) = self.frame.trying.last_mut() {
-                t.held.insert(key, (guard, test.clone()));
+                t.held.insert(name, (guard, test.clone()));
+                t.so_far = Some((guard, failure));
             }
             self.frame.arrivals.push(Arrival { guard, test, scopes: self.scopes.clone(), writes: self.frame.writes.clone() });
         }
         Ok(())
     }
 
-    /// `!has_value(failure)`, written at `at`: the failure (`Caught`) of the block's steps in
-    /// `tried`, for the value `named` was bound to there, kept bound where it was made
-    /// (`failure_tested`), as its failure is read where the steps were.
-    fn failure_tested_at(&mut self, named: &Expr, tried: Span, at: Span, stmts: &mut Vec<Stmt>) -> Expr {
+    /// The failure (`Caught`) of the block's steps in `tried`, written at `at`, for the value
+    /// `named` was bound to there, kept bound where it was made (`failure_tested`), as its
+    /// failure is read where the steps were.
+    fn failure_at(&mut self, named: &Expr, tried: Span, at: Span, stmts: &mut Vec<Stmt>) -> Expr {
         let failure = self.hide(Expr { kind: ExprKind::Caught { tried }, span: at }, "failure", stmts);
         if let ExprKind::Name(n) = &failure.kind {
             let n = n.clone();
@@ -3919,76 +3780,7 @@ impl<'s, 't> Reader<'s, 't> {
         if let ExprKind::Name(n) = &named.kind {
             self.frame.failure_tested.insert(n.clone());
         }
-        Expr { kind: ExprKind::Not(Box::new(has_value(failure))), span: at }
-    }
-
-    /// Whether a value a `try` block made says by its arriving whether it failed (§8): one that
-    /// isn't a literal, unless the only steps in it that can fail are reads of the host's, or it
-    /// is itself a read, of the host's or of a part (`req.json.k`, `kept.last`). A read that
-    /// finds nothing fails nowhere (JavaScript's `undefined` is no throw); one that can't be done
-    /// fails by its own `failed` (S2 step 4; a part's read off nothing, stage 3 step 4), which
-    /// the block's test reads instead. A read of a part inside the value leaves it to the value's
-    /// arriving, as before such reads could fail: its nothing goes on into a step JavaScript may
-    /// throw on (`body.email.indexOf("@")`, stage 3's open D); where the value's absence doesn't
-    /// say the read's failure, that is tested too ([`Self::reads_unsaid`]).
-    fn fails_by_absence(&self, v: &Expr) -> bool {
-        if never_fails(v) {
-            return false;
-        }
-        let (reads, calls) = (self.read_nouns(), self.call_nouns());
-        // A line held to what arrived above it is `value when held` (`hold`): the value is its
-        // left side.
-        let mut top = v;
-        while let ExprKind::Paren(x) | ExprKind::Binary { op: BinOp::When, lhs: x, .. } = &top.kind {
-            top = x;
-        }
-        if reads_or_finds_nothing(top, &reads, &self.frame.there) {
-            return false;
-        }
-        let (mut read, mut other) = (false, false);
-        walk(&mut v.clone(), &mut |x| {
-            if matches!(x.kind, ExprKind::Lambda { .. }) {
-                return false;
-            }
-            if reads_here(x, &reads) {
-                read = true;
-            } else if !matches!(x.kind, ExprKind::Field { .. } | ExprKind::Index { .. })
-                && can_fail_here(x, &self.defs, &self.failing, &calls, &reads, &self.frame.there)
-            {
-                other = true;
-            }
-            !other
-        });
-        !read || other
-    }
-
-    /// Whether `v`, tested by its arriving ([`Self::fails_by_absence`]), holds a read that can
-    /// fail whose failure its absence doesn't say ([`said_in`]): `req.json.s === "x"`, `false`
-    /// where the read failed, or `check(req.json.k)`. It is tested by its failure as well, as
-    /// JavaScript's catch runs on the read that threw.
-    fn reads_unsaid(&self, v: &Expr) -> bool {
-        let (reads, calls) = (self.read_nouns(), self.call_nouns());
-        let (defs, failing, there) = (&self.defs, &self.failing, &self.frame.there);
-        let fails = |x: &Expr| can_fail_here(x, defs, failing, &calls, &reads, there);
-        let leaf = |name: &str| -> Option<&'static str> {
-            if matches!(defs.get(name), Some(Def::Holon { .. })) {
-                return None;
-            }
-            let name = super::lower::alias(name);
-            holon_core::GENESIS.iter().find(|g| **g == name).copied()
-        };
-        let mut v = v.clone();
-        let mut said: HashSet<*const Expr> = HashSet::new();
-        said_in(&v, &fails, &leaf, &mut said);
-        let mut unsaid = false;
-        walk(&mut v, &mut |x| {
-            if matches!(x.kind, ExprKind::Lambda { .. }) {
-                return false;
-            }
-            unsaid |= reads_or_finds_nothing(x, &reads, there) && !said.contains(&(x as *const Expr));
-            !unsaid
-        });
-        unsaid
+        failure
     }
 
     /// A condition the statements after this one run under, beside those they had: a `return`
@@ -4073,18 +3865,8 @@ impl<'s, 't> Reader<'s, 't> {
     /// A binding no `try` block tests: one it reads, as a join reads what it chooses among.
     fn unmade(&mut self, name: &str) {
         for t in &mut self.frame.trying {
-            t.made.retain(|(n, _)| n != name);
+            t.made.retain(|n| n != name);
         }
-    }
-
-    /// The conditions the statement being read runs under, from guard `start` on; an `if (x !==
-    /// undefined)`'s, that `x` arrived.
-    fn cond_since(&self, start: usize) -> Option<Expr> {
-        conj(self.frame.guards[start..].iter().filter_map(|g| match g {
-            Guard::Branch(c) | Guard::Live(c) => Some(c.clone()),
-            Guard::After(x) => Some(has_value(x.clone())),
-            Guard::Arrived(_) => None,
-        }))
     }
 
     /// `throw new Error(message)` (§8): the `fail` leaf, reached where the throw is: no value, and
@@ -4429,13 +4211,15 @@ impl<'s, 't> Reader<'s, 't> {
         self.push_exit(ExitKind::One(answer), at)
     }
 
-    /// In a `try`, a read in the answer of the return just read, where its failure isn't the
-    /// answer's arriving (`return { got: inbox[n] ?? "none" }`: nothing found is a value): bound
-    /// where the return is, under its conditions, and tested by its own failure, as a binding's
-    /// reads are (`go_on_if_arrived`), so the catch runs where it failed, as JavaScript's does
-    /// (S2 step 4). Unbound, the block's steps held no read and it was refused as one where
-    /// nothing can fail.
-    fn bind_answer_reads(&mut self, stmts: &mut Vec<Stmt>) {
+    /// In a `try`, each part of the answer of the return just read that holds a step that can
+    /// fail (`return JSON.parse(t)`, `return { got: inbox[n] ?? "none" }`, a field of a
+    /// function's `return { a, b }`): bound where the return is, under its conditions, so that
+    /// its steps are the block's, made where the return is reached, and the block's catch runs
+    /// where one of them failed (`caught`), as JavaScript's does. Left in the answer, its steps
+    /// were made where the handler answers, past the block's test, which read none of them, and
+    /// a block whose only step that can fail is in its return was refused as one where nothing
+    /// can fail.
+    fn bind_answer_steps(&mut self, stmts: &mut Vec<Stmt>) {
         if self.frame.trying.is_empty() {
             return;
         }
@@ -4443,35 +4227,52 @@ impl<'s, 't> Reader<'s, 't> {
         let mut parts: Vec<&mut Expr> = Vec::new();
         match &mut exit.kind {
             ExitKind::One(Answer::Response(r)) => {
+                // An absent body a `?? status(…)` answers is no failure, nor read as one.
                 if r.missing.is_none() {
                     parts.extend(r.body.as_mut());
                 }
                 parts.extend(r.status.as_mut());
                 parts.extend(r.headers.as_mut());
             }
+            ExitKind::One(Answer::Value { value, fields: Some(fields), .. }) => {
+                // Each field bound once, read by the value and the output alike.
+                let mut named = Vec::new();
+                for (_, v, _) in fields.iter_mut() {
+                    if let Some(old) = self.bind_answer_part(v, stmts) {
+                        named.push((old, v.clone()));
+                    }
+                }
+                walk(value, &mut |e| {
+                    if let Some((_, n)) = named.iter().find(|(old, _)| old == e) {
+                        *e = n.clone();
+                        return false;
+                    }
+                    true
+                });
+            }
             ExitKind::One(Answer::Value { value, fields: None, .. }) => parts.push(value),
             _ => {}
         }
         for part in parts {
-            if matches!(part.kind, ExprKind::Name(_)) || !self.holds_read(part) || self.fails_by_absence(part) {
-                continue;
-            }
-            let at = part.span;
-            let name = self.hidden_name("read");
-            self.note_call(&name, part, at);
-            let value = std::mem::replace(part, Expr { kind: ExprKind::Name(name.clone()), span: at });
-            stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.clone(), span: at }, value }, span: at, after: None });
-            let failure = self.hide(Expr { kind: ExprKind::Caught { tried: at }, span: at }, "failure", stmts);
-            if let ExprKind::Name(n) = &failure.kind {
-                let n = n.clone();
-                self.unmade(&n);
-            }
-            let test = Expr { kind: ExprKind::Not(Box::new(has_value(failure))), span: at };
-            if let Some(t) = self.frame.trying.last_mut() {
-                t.reads.push((name, test));
-            }
+            self.bind_answer_part(part, stmts);
         }
         self.frame.exits.push(exit);
+    }
+
+    /// [`Self::bind_answer_steps`]' binding of one part, where a step in it can fail: the part
+    /// as it was, the name in its place.
+    fn bind_answer_part(&mut self, part: &mut Expr, stmts: &mut Vec<Stmt>) -> Option<Expr> {
+        if matches!(part.kind, ExprKind::Name(_)) || !self.fallible(part) {
+            return None;
+        }
+        let at = part.span;
+        let name = self.hidden_name("answer");
+        // No line below waits for it: the return ends the lines it is among.
+        self.unmade(&name);
+        self.note_call(&name, part, at);
+        let value = std::mem::replace(part, Expr { kind: ExprKind::Name(name.clone()), span: at });
+        stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name, span: at }, value: value.clone() }, span: at, after: None });
+        Some(value)
     }
 
     fn bare_exit(&mut self, block: Block, at: Span) -> R<()> {
@@ -4492,11 +4293,6 @@ impl<'s, 't> Reader<'s, 't> {
             return fail(span, "a return inside if (x !== undefined) comes in a later slice: return after it, with ?? for when x has no value");
         }
         let cond = conj(self.frame.guards.iter().filter_map(|g| if let Guard::Branch(c) = g { Some(c.clone()) } else { None }));
-        if let Some(t) = self.frame.trying.last() {
-            let tried = self.cond_since(t.guards);
-            let at = self.frame.exits.len();
-            self.frame.trying.last_mut().expect("there is one").exits.push((at, tried));
-        }
         self.frame.exits.push(Exit { cond, kind, span });
         Ok(())
     }
@@ -7585,15 +7381,6 @@ fn has_value(x: Expr) -> Expr {
     leaf("has_value", &[], vec![x], at)
 }
 
-/// Whether `x`, made under `cond`, arrived where `cond` holds (§8): read only there, so that a
-/// call in a branch not taken isn't made to test it.
-fn arrived(x: Expr, cond: Option<&Expr>) -> Expr {
-    match cond {
-        None => has_value(x),
-        Some(c) => binary(BinOp::Or, otherwise(c), has_value(when(x, c.clone()))),
-    }
-}
-
 /// Whether a value always arrives, or never fails where it doesn't: a literal, or `undefined`.
 fn never_fails(v: &Expr) -> bool {
     match &v.kind {
@@ -8085,9 +7872,13 @@ fn reads_here(x: &Expr, nouns: &HashMap<String, &'static str>) -> bool {
 
 /// Whether `x` is a step that can fail: a read of the host's ([`reads_here`], S2 step 4), a read
 /// of a part written with a plain `.` or `[]` (stage 3 step 4), a leaf that can (core's
-/// `FAILS_WHEN_REACHED`, a throw's `fail` among them), a call of a function of the flow's with one in it (`failing`; one not
-/// read yet may), or another flow's action awaited (`calls`, the nouns its imports are called
-/// by: core's `CALL_FAILS`, S2 2f).
+/// `fails_with`: `FAILS_WHEN_REACHED`, a throw's `fail` among them, and a read of a part written
+/// as its leaf, `get(xs, i)`, but with `missing: "nothing"`), a call of a function of the flow's
+/// with one in it (`failing`; one not read yet may), a `js()` function's (R199: it fails where its
+/// body throws), another flow's action awaited (`calls`, the nouns its imports are called by:
+/// core's `CALL_FAILS`, S2 2f), or a request (core's `call_failure`). Every step lower.rs places
+/// with a failure (`caught`) is one, so a `try` around one is never refused as one where nothing
+/// can fail (stage 3 step 4c).
 fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String, bool>, calls: &HashSet<String>, reads: &HashMap<String, &'static str>, there: &There) -> bool {
     // A list's method whose function can fail gives that failure on (core's `Did`, S2 3): a
     // function written in place with a step that can fail in it, or one of the flow's by name.
@@ -8117,73 +7908,20 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
         // step 4); `a?.b` never does, nor one off what is always there ([`There`]).
         ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
         ExprKind::Method { receiver, .. } if calls.contains(&receiver.text) => holon_core::fails_once_run("flow_call"),
-        ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
-        ExprKind::Call { callee, .. } => {
-            holon_core::given_nothing(super::lower::alias(&callee.text)).is_some() || (matches!(defs.get(&callee.text), Some(Def::Holon { .. })) && failing.get(&callee.text).copied().unwrap_or(true))
+        // A request to a host fails where it got no answer, as JavaScript's `fetch` rejects
+        // (core's `call_failure`): in a `try` its catch runs there, on its own line too (the
+        // owner, 2026-11-25: "Yes, run the catch"; stage 3 step 4c).
+        ExprKind::Method { receiver, .. } if receiver.text == "http" => true,
+        ExprKind::Leaf { leaf, params, .. } => {
+            let missing = params.iter().find(|(k, _)| k == "missing").map(|(_, v)| v.as_str());
+            holon_core::fails_with(super::lower::alias(&leaf.text), missing, false)
         }
+        ExprKind::Call { callee, .. } => match defs.get(&callee.text) {
+            Some(Def::Holon { .. }) => failing.get(&callee.text).copied().unwrap_or(true),
+            Some(Def::Js) => true,
+            None => holon_core::fails_with(super::lower::alias(&callee.text), None, false),
+        },
         _ => false,
-    }
-}
-
-/// Whether `x` is a read that may find nothing without failing, and fails by its own `failed`
-/// where it can't be done: one of the host's (`notes[k]`), or of a part that may fail (`a.b`,
-/// `a[k]`, stage 3 step 4; not `a?.b`, nor one off what is always there, [`There`]).
-fn reads_or_finds_nothing(x: &Expr, reads: &HashMap<String, &'static str>, there: &There) -> bool {
-    reads_here(x, reads) || (matches!(x.kind, ExprKind::Field { .. } | ExprKind::Index { .. }) && there.may_fail(x))
-}
-
-/// The steps that can fail (`fails`) in `e` whose failure makes `e` nothing: `e` itself, or one
-/// reached only through what is nothing when given nothing: a parenthesis, either branch of a
-/// choice (`c ? x : y` is nothing where the branch taken is), a record's field (`with_field`), a
-/// field read, the inputs of a leaf that gives nothing when an input gives nothing (core
-/// `absence::runs_without_an_input`; of a higher-order one, its list). Anything else (`typeof`,
-/// `??`, a function's argument) may make a value of nothing, so a failure under it is not said
-/// by `e`. `leaf`: the catalog's leaf a call of that name places (none for a function's).
-fn said_in(e: &Expr, fails: &dyn Fn(&Expr) -> bool, leaf: &dyn Fn(&str) -> Option<&'static str>, said: &mut HashSet<*const Expr>) {
-    // A step's value is nothing where it failed; a function's may not be (`return 1` below a
-    // line that failed), so its failure is said by nothing but itself.
-    // Another flow's action awaited (S2 2f) gives nothing where it failed, as a leaf does.
-    let step = match &e.kind {
-        ExprKind::Leaf { .. } | ExprKind::Method { .. } => true,
-        ExprKind::Call { callee, .. } => leaf(&callee.text).is_some(),
-        // A read of a part gives nothing where it failed (stage 3 step 4).
-        ExprKind::Field { .. } | ExprKind::Index { .. } => true,
-        _ => false,
-    };
-    if fails(e) && step {
-        said.insert(e as *const Expr);
-    }
-    let mut on = |x: &Expr| said_in(x, fails, leaf, said);
-    match &e.kind {
-        ExprKind::Paren(x) | ExprKind::Field { base: x, .. } | ExprKind::Index { base: x, .. } => on(x),
-        ExprKind::If { then, els, .. } => {
-            on(then);
-            if let Some(x) = els {
-                on(x);
-            }
-        }
-        ExprKind::Record { spread, fields } => {
-            if let Some(s) = spread {
-                on(s);
-            }
-            for (_, v) in fields {
-                on(v);
-            }
-        }
-        ExprKind::Leaf { leaf: name, args, .. } | ExprKind::Call { callee: name, args } => {
-            let Some(name) = leaf(&name.text) else { return };
-            let strict = if !holon_core::absence::runs_without_an_input(name) {
-                args.len()
-            } else if holon_core::PASSES_EXTRA.contains(&name) {
-                1
-            } else {
-                0
-            };
-            for a in args.iter().take(strict) {
-                on(&a.value);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -8946,35 +8684,41 @@ route.post("/n", (req) => {
   return status(201, "kept")
 })
 "#,
-                // `note.id` can fail too (a body of `null`, stage 3 step 4): read where the
-                // parse gave a value, the write and the answer held to its failure, as a read's
+                // The block succeeds where none of its steps failed (stage 3 step 4c): the
+                // parse, and `note.id` (a body of `null`, stage 3 step 4), each failure named in a
+                // catch of its own. The read is made where the parse didn't fail, the write where
+                // the first failure so far is none, and the answer chosen by the first failure
                 // (one that finds nothing, a note with no `id`, is no failure).
-                r#"import { flow, has_value, route, status } from "holon"
+                r#"import { coalesce, flow, has_value, route, status } from "holon"
 import notes from "collection:notes"
 
 flow("t", { deployment: { port: 8000 } })
 
 route.post("/n", (req) => {
   let note
+  let failure
   try {
     note = JSON.parse(req.body)
-  } catch {}
-  const has_value_2 = has_value(note)
-  const guard = has_value(note) ? true : undefined
-  const guard_2 = (has_value_2 ? has_value_2 : undefined) ? guard : undefined
+  } catch (e) {
+    failure = e
+  }
+  const parsed = !has_value(failure)
+  const guard = !has_value(failure) ? true : undefined
+  const guard_2 = (parsed ? parsed : undefined) ? guard : undefined
   let id
-  let failure
+  let failure_2
   if (guard_2 !== undefined) {
     try {
       id = note.id
     } catch (e) {
-      failure = e
+      failure_2 = e
     }
   }
-  const tried_1 = guard ? (has_value_2 ? id : undefined) : undefined
-  notes[tried_1] = has_value(note) && !has_value(failure) ? note : undefined
-  const ok_1 = has_value(note) && !has_value(failure)
-  return status(!(ok_1 ?? false) ? 400 : 201, !(ok_1 ?? false) ? "not a note" : "kept")
+  notes[guard ? (parsed ? id : undefined) : undefined] = !has_value(coalesce(failure, failure_2))
+    ? note
+    : undefined
+  const ok = !has_value(coalesce(failure, failure_2))
+  return status(!(ok ?? false) ? 400 : 201, !(ok ?? false) ? "not a note" : "kept")
 })
 "#,
             ),

@@ -48,7 +48,7 @@
 //! applications), nor is a step the run's record doesn't keep (deeper than it follows steps), so
 //! the origin is the call, as far as the record sees.
 
-use crate::{Resolver, Unit, UnitBody, Value, ASKS_HOST, BOUNDARY, CALLS, PASSES_EXTRA, SOURCED, TRIGGER};
+use crate::{Resolver, Unit, UnitBody, Value, ASKS_HOST, BOUNDARY, CALLS, FAILED, PASSES_EXTRA, SOURCED, TRIGGER};
 
 /// Why an effect wasn't made: the kind of the step its absence began at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -478,6 +478,31 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
                     },
                     None => break,
                 },
+                // `!has_value(failure)`: false where a step failed, a try's test and the lines
+                // past a step that can fail in one (stage 3 step 4c). The step whose failure it
+                // is, seen through to why its value didn't arrive, as `has_value(x)` is above;
+                // but a throw the try's own text makes is the flow's own choice, and one no try
+                // caught (the same test holds the lines past it outside a try, lower.rs
+                // `chain_past`) ended the run there, as a return does.
+                Some("not") => match self.feeder(&at.0, 0) {
+                    Some(h) if self.leaf_name(&h.0) == Some("has_value") => match self.feeder(&h.0, 0).map(|f| self.failed_step(f)) {
+                        Some(Some(step)) if self.own_throw(&step) || self.uncaught(&step) => break,
+                        Some(Some(step)) => {
+                            let value = self.unit_at(&step.0).and_then(|u| u.outputs.iter().position(|p| p.name != FAILED));
+                            match value.map(|v| (step.0.clone(), v as u32)) {
+                                Some(v) => match self.look(&v) {
+                                    Look::Nothing => return self.why(&v.0, v.1),
+                                    Look::Withheld => return WITHHELD,
+                                    Look::Something | Look::Unseen => break,
+                                },
+                                None => break,
+                            }
+                        }
+                        Some(None) => return WITHHELD,
+                        None => break,
+                    },
+                    _ => break,
+                },
                 // `x ?? false`: the flow's fallback, unless what fell back is an arrival test.
                 Some("default") => match self.feeder(&at.0, 0) {
                     Some(f) => match self.look(&f) {
@@ -517,6 +542,64 @@ impl<'a, R: Resolver, S: Seen> Walk<'a, R, S> {
                 _ => return false,
             }
         }
+    }
+
+    /// The step whose failure `f` is: through each `coalesce` of failures (a try's, stage 3 step
+    /// 4c), the side that has one, read in order as `coalesce` picks it. `None` where a side is
+    /// withheld before the one picked: which step failed may then be a secret's.
+    fn failed_step(&self, f: Out) -> Option<Out> {
+        let mut at = f;
+        while self.leaf_name(&at.0) == Some("coalesce") {
+            let mut next = None;
+            for side in (0..2).filter_map(|p| self.feeder(&at.0, p)) {
+                match self.look(&side) {
+                    Look::Something => {
+                        next = Some(side);
+                        break;
+                    }
+                    Look::Withheld => return None,
+                    Look::Nothing | Look::Unseen => {}
+                }
+            }
+            match next {
+                Some(side) => at = side,
+                None => break,
+            }
+        }
+        Some(at)
+    }
+
+    /// Whether the failure `step` gave is one no try caught: through each `coalesce` of failures
+    /// (lower.rs `uncaught_failure`) to what the handler answers with (a `respond`'s or an
+    /// `uncaught` step's `failed`), or out of its function as the function's failure. A try's
+    /// failure goes to its own test and its catch, never there.
+    fn uncaught(&self, step: &Out) -> bool {
+        let Some((&child, parent)) = step.0.split_last() else { return false };
+        let Some(unit) = self.unit_at(parent) else { return false };
+        let UnitBody::Composite { edges, .. } = &unit.body else { return false };
+        let mut todo = vec![(child, step.1)];
+        let mut done: Vec<u32> = Vec::new();
+        while let Some((c, p)) = todo.pop() {
+            for e in edges.iter().filter(|e| e.from_child == c && e.from_port == p) {
+                if e.to_child == BOUNDARY {
+                    if unit.outputs.get(e.to_port as usize).is_some_and(|o| o.name == FAILED) {
+                        return true;
+                    }
+                    continue;
+                }
+                let mut to = parent.to_vec();
+                to.push(e.to_child);
+                if self.leaf_name(&to) == Some("coalesce") {
+                    if !done.contains(&e.to_child) {
+                        done.push(e.to_child);
+                        todo.push((e.to_child, 0));
+                    }
+                } else if self.unit_at(&to).and_then(|u| u.inputs.get(e.to_port as usize)).is_some_and(|i| i.name == FAILED) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// `same_value(x, x)`: whether `x` arrived, as `try` and an `after` test it.

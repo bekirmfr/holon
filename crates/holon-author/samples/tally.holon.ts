@@ -62,7 +62,7 @@ route.post("/tally", (req) => {
     state.last = { rows: summary.rows, columns: summary.columns, at: now }
     return { rows: summary.rows, columns: summary.columns }
   } catch (e) {
-    return status(400, { error: e ? e.message : "a CSV has a header line" })
+    return status(400, { error: e.message })
   }
 })
 

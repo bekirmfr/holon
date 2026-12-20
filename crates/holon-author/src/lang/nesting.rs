@@ -598,7 +598,6 @@ mod tests {
         ("types", |n| answering("a").replacen("route.post", &format!("type T = {}number{}\n\nroute.post", "Array<".repeat(n), ">".repeat(n)), 1)),
         ("ifs", |n| handler(&format!("{}return 1\n{}  return 0\n", "if (a) {\n".repeat(n), "}\n".repeat(n)))),
         ("returns", |n| handler(&format!("{}  return 0\n", lines(n, |k| format!("  if (a === {k}) {{\n    return {k}\n  }}\n"))))),
-        ("tries", |n| handler(&format!("  try {{\n    const x0 = a\n{}    return x{n}\n  }} catch {{\n    return 0\n  }}\n", lines(n, |k| format!("    const x{k} = f(x{})\n", k - 1))))),
         ("writes", |n| {
             let body = format!("{}  return 0\n", lines(n, |k| format!("  if (a === {k}) {{\n    state.x = {k}\n  }}\n")));
             handler(&body).replacen("\n\nflow(", "\nimport state from \"state\"\n\nflow(", 1)
@@ -1039,14 +1038,33 @@ mod tests {
         }
     }
 
+    /// **Guards:** a `try`'s lines nest nothing: a try of twice the bound's lines, each a step that
+    /// can fail, is read and written back as the same flow. **Why:** each line waits for the lines
+    /// above it as one value, the first failure so far (ts.rs `Trying::so_far`, stage 3 step 4c);
+    /// one condition a line, each joined to all the others, bounded a try at 128 lines in the
+    /// reader and 41 on the way back, in n² steps (minutes at 128 lines). **If it fails:** a
+    /// line's wait is joined to the others' again: keep the one value.
+    #[test]
+    fn a_trys_lines_nest_nothing() {
+        let n = 2 * MAX_NESTING;
+        let lines = lines(n, |k| format!("    const x{k} = JSON.parse(x{})\n", k - 1));
+        let text = handler(&format!("  try {{\n    const x0 = a\n{lines}    return x{n}\n  }} catch {{\n    return 0\n  }}\n"));
+        let run = move || {
+            if let Err(e) = crate::lang::compile(&text) {
+                panic!("a try of {n} lines: {e}");
+            }
+        };
+        std::thread::Builder::new().stack_size(DEEP_STACK).spawn(run).unwrap().join().unwrap();
+    }
+
     /// How deep the way back takes each form of [`FORMS`] that it writes deeper than the text:
     /// the first depth `lang::compile` refuses as too deep to be shown as text, though the reader
     /// alone takes it. Writes under an `if` the text writes in a row, which the printer nests (early
-    /// returns in a row it writes as rows since stage 3 step 4b); a try's statements; calls and
-    /// templates past fmt's layout bound
+    /// returns in a row it writes as rows since stage 3 step 4b); calls and templates past fmt's
+    /// layout bound
     /// ([`format::MAX_LAYOUT_NESTING`]); sums, powers and negations with the parentheses fmt adds.
     /// The forms not here are written back as deep as the reader takes them.
-    const WRITTEN_BACK: &[(&str, usize)] = &[("writes", 41), ("tries", 60), ("calls", 21), ("templates", 21), ("powers", 62), ("negations", 122), ("sums", 123), ("ifs", 61)];
+    const WRITTEN_BACK: &[(&str, usize)] = &[("writes", 41), ("calls", 21), ("templates", 21), ("powers", 62), ("negations", 122), ("sums", 123), ("ifs", 61)];
 
     /// Guards: the round trip's own bound is what [`WRITTEN_BACK`] says, form by form: one level
     /// shallower is taken, and at it the text is refused cleanly (`agree::TOO_DEEP`) though the

@@ -385,8 +385,9 @@ fn refusal(src: &str, lowered: &Lowered, said: &str) -> LowerError {
 }
 
 /// What the way back writes nests too deep for the reader, or for fmt's layout: each nests what
-/// the text writes in a row (early returns, writes under an `if`, a try's statements) or in each
-/// other (calls, templates, sums, powers), several levels for one of the text's.
+/// the text writes in a row (writes under an `if`; early returns and a try's lines no longer,
+/// since stage 3 steps 4b and 4c) or in each other (calls, templates, sums, powers), several
+/// levels for one of the text's.
 pub(crate) const TOO_DEEP: &str = "this flow is too long or too deeply nested to be shown back as text: split the handler, or name parts of it with a const or a function";
 
 /// Whether a reading's or a layout's mistake says it nests too deep.

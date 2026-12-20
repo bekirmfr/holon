@@ -1122,7 +1122,7 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "intake",
         title: "Intake (try, catch, throw and finally)",
-        description: "Takes orders as JSON and keeps one only when every line of a try block above its write succeeded: a function that throws new Error(…) for an order with no lines or a total not over 0, a body that isn't JSON, and a line without a price each answer the catch's 400, with nothing kept, and a throw's message goes to the run's log. finally counts every attempt, kept or not. Its check answers what the throw said, read with catch (e).",
+        description: "Takes orders as JSON and keeps one only when every line of a try block above its write succeeded: a function that throws new Error(…) for an order with no lines, a line without a price or a total not over 0, and a body that isn't JSON, each answer the catch's 400, with nothing kept, and a throw's message goes to the run's log. finally counts every attempt, kept or not. Its check answers what the throw said, read with catch (e).",
         shows: &["try and catch", "throw", "finally", "fail", "catch (e)"],
         port: Some("8178"),
         secrets: &[],
@@ -1134,7 +1134,7 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "error-reasons",
         title: "Error reasons (catch (e), throw, and a failure nothing catches)",
-        description: "Reads an order in a try and answers what failed, read with catch (e): e.name and e.message, the parse's own for a body that isn't JSON, the throw's for a quantity out of range; e is nothing where a value only never arrived. The same route without a try answers 500, as an uncaught throw ends a JavaScript handler.",
+        description: "Reads an order in a try and answers what failed, read with catch (e): e.name and e.message, the parse's own for a body that isn't JSON, the throw's for a quantity missing or out of range. The same route without a try answers 500, as an uncaught throw ends a JavaScript handler.",
         shows: &["catch (e)", "throw", "an uncaught failure answers 500"],
         port: Some("8205"),
         secrets: &[],

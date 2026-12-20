@@ -1388,17 +1388,27 @@ impl<'a> Lowerer<'a> {
             })
             .cloned()
             .collect();
-        let mut it = steps.iter().rev();
-        let Some(last) = it.next() else {
+        if steps.is_empty() {
             let no = self.node("const", &[("value".into(), "false".into()), ("type".into(), "Boolean".into())], at)?;
             return self.node_with("guard", &[], &[("cond", no.clone()), ("value", no)], at);
-        };
-        let mut acc = self.failed_of(last);
-        for id in it {
-            let f = self.failed_of(id);
-            acc = self.node_with("coalesce", &[], &[("a", f), ("b", acc)], at)?;
         }
-        Ok(acc)
+        let failed: Vec<Val> = steps.iter().map(|id| self.failed_of(id)).collect();
+        self.first_failed(&failed, at)
+    }
+
+    /// The first of `failed` that has a value: a `coalesce` of the first half's and the second
+    /// half's, each the same down to one. Split in the middle, not one `coalesce` inside the next,
+    /// because written back each is a call in the one above it: a try of 60 lines that can fail
+    /// is then 6 calls deep, not 59, under the reader's bound on nested calls (stage 3 step 4c,
+    /// which gives every try this value). Up to three it is the chain: `coalesce(a, coalesce(b, c))`.
+    fn first_failed(&mut self, failed: &[Val], at: Span) -> R<Val> {
+        if let [one] = failed {
+            return Ok(one.clone());
+        }
+        let (first, rest) = failed.split_at(failed.len() / 2);
+        let a = self.first_failed(first, at)?;
+        let b = self.first_failed(rest, at)?;
+        self.node_with("coalesce", &[], &[("a", a), ("b", b)], at)
     }
 
     /// The `failed` output of node `id`.

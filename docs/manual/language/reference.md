@@ -247,9 +247,9 @@ value, the `switch` has none: it never falls through to another case. A case is 
 compares, so a subject with no value equals no case, and the `default` runs, as in JavaScript.
 With no case equal and no `default`, the `switch` has no value.
 
-**`try`, `catch` and `throw`.** A failure is a value that didn't arrive (see
-[How a flow runs](#how-a-flow-runs)), and `throw new Error(message)` makes one: nothing, with the
-message in the run's log. The try block succeeds when every value it makes arrives, and
+**`try`, `catch` and `throw`.** A step can fail: a `JSON.parse` of what isn't JSON, a request
+that got no answer, a read of a field of nothing, and `throw new Error(message)`, which fails with
+its message, kept in the run's log too. The try block succeeds where no step in it failed, and
 otherwise the catch block runs. As in JavaScript, the block stops at the line that failed: what it
 did above that line (a write, a send, a request) is done and kept, what is below it isn't, and the
 catch, and what follows the `try`, see each name as the block last set it. `finally` runs either
@@ -263,6 +263,7 @@ import state from "state"
 flow("try-example", { deployment: { port: 8208 } })
 
 function checked(note) {
+  if (typeof note.id !== "string") throw new Error("a note has an id")
   if (note.text === "") throw new Error("a note has some text")
   return note
 }
@@ -280,18 +281,17 @@ route.post("/notes", (req) => {
 })
 ```
 
-A body that isn't JSON, a note with empty text and a note without an `id` each answer 400, and no
-note is kept; every request counts. A throw nothing catches ends the handler with nothing: a route
-answers 404, or what its `?? status(…)` says, and a function gives nothing to its caller. Where
+A body that isn't JSON, a note without an `id` and a note with empty text each answer 400, and no
+note is kept; every request counts. A missing value is no failure, as in JavaScript: the block
+goes on with it, so `checked` tests for the `id` itself and throws. `catch (e)` reads what failed,
+`e.name` and `e.message`. A throw nothing catches ends the handler, as an uncaught throw does in
+JavaScript: a route answers 500 with its message, and a function's caller ends there too. Where
 this differs from JavaScript:
 
-- **`catch` catches absence too.** A field the try block reads that isn't there is a failure,
-  where JavaScript carries on with `undefined`. Give it a fallback inside the block
-  (`req.json.kind ?? "plain"`) when its absence isn't one.
-- **A request the try block binds is part of what must arrive:** if it fails, the catch block
-  runs.
-- **`catch (e)` is refused:** a failure's reason is the run log's, not a value; write
-  `catch { … }`. A `return` or a `throw` in `finally` is refused too.
+- **The requests a try block makes go one after another,** each once the lines above it
+  succeeded; if one fails, the catch block runs.
+- **`catch ({ message })` is refused:** name the error with a plain name, `catch (e)`. A `return`
+  or a `throw` in `finally` is refused too.
 
 ## Expressions
 

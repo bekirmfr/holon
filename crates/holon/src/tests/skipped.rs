@@ -161,8 +161,10 @@ const SECRET_PLACES: &[(&str, &str)] = &[
     ("the right of &&", "if (req.json.c && {T}) {\nstate.w = 1\n}"),
     ("the left of ||", "if ({T} || req.json.c) {\nstate.w = 1\n}"),
     ("the right of ||", "if (req.json.c || {T}) {\nstate.w = 1\n}"),
-    ("a try", "try {\nconst got = {S}\nstate.w = got\n} catch {\nreturn \"bad\"\n}"),
-    ("a try beside a clean step", "try {\nconst got = {S}\nconst v = req.json.v\nstate.w = { got, v }\n} catch {\nreturn \"bad\"\n}"),
+    // A try's catch runs where a step in it failed (stage 3 step 4c), not where a value is only
+    // missing: the secret decides whether its read of a part fails, as JavaScript's would throw.
+    ("a try", "try {\nconst got = ({T} ? { s: \"s\" } : undefined).s\nstate.w = got\n} catch {\nreturn \"bad\"\n}"),
+    ("a try beside a clean step", "try {\nconst got = ({T} ? { s: \"s\" } : undefined).s\nconst v = req.json.v\nstate.w = { got, v }\n} catch {\nreturn \"bad\"\n}"),
     ("an input before a clean absent one", "state.w = { s: {S}, n: notes[\"none\"] }"),
     ("an input after a clean absent one", "state.w = { n: notes[\"none\"], s: {S} }"),
     ("an input before a clean one", "state.w = { s: {S}, v: req.json.v }"),

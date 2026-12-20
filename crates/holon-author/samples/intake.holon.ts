@@ -1,13 +1,12 @@
 // Intake: try, catch, throw and finally.
 //
-// Takes orders as JSON. total() throws when an order has no lines, or its total isn't more than
-// 0, and the route's try { ... } catch { ... } answers 400 for that, or for a body that isn't JSON,
-// or for a line without a price (catch catches a value that has none, as much as a throw). The
-// order is stored on the block's last line, so only when every line above it succeeded. finally
-// counts every attempt, kept or not. A throw's message goes to the run's log. /check reads what
-// total() threw with catch (e) and answers it; a throw nothing catches would end the route, which
-// answers 500. For an order with no lines at all nothing failed, a value only never arrived: e is
-// nothing there, and e?.message ?? … answers for it.
+// Takes orders as JSON. total() throws when an order has no lines, a line without a price, or a
+// total that isn't more than 0, and the route's try { ... } catch { ... } answers 400 for that, or
+// for a body that isn't JSON. A missing value isn't a failure, as in JavaScript, so total() checks
+// for one itself (=== undefined, typeof) and throws. The order is stored on the block's last line,
+// so only when every line above it succeeded. finally counts every attempt, kept or not. A throw's
+// message goes to the run's log. /check reads what total() threw with catch (e) and answers it; a
+// throw nothing catches would end the route, which answers 500.
 //
 // Try it: deploy it, then
 //   curl -X POST -d '{"id":"o1","lines":[{"price":2},{"price":3}]}' \
@@ -28,7 +27,11 @@ flow("intake", { deployment: { port: 8178 } })
 
 // An order's total, or a throw saying what is wrong with it.
 function total(order) {
+  if (order.lines === undefined) throw new Error("not an order")
   if (length(order.lines) === 0) throw new Error("an order has lines")
+  if (!order.lines.every((line) => typeof line.price === "number")) {
+    throw new Error("each line of an order has a price")
+  }
   const sum = order.lines.reduce((s, line) => s + line.price, 0)
   if (sum <= 0) throw new Error("an order's total is more than 0")
   return sum
@@ -55,7 +58,7 @@ route.post("/check", (req) => {
   try {
     return { total: total(req.json) }
   } catch (e) {
-    return status(422, { error: e?.message ?? "not an order" })
+    return status(422, { error: e.message })
   }
 })
 

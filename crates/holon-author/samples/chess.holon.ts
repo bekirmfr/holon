@@ -1200,12 +1200,14 @@ route.get("/game", () => games["current"] ?? rules(opponent(""), ""))
 route.post("/move", async (req) => {
   const board = games["current"] ?? rules(opponent(""), "")
   // A move the rules refuse fails in player() or rules(), as a throw does: 400 with why. Nothing
-  // below is made of a board they never gave: no call to Gemini, nothing written.
+  // below is made of a board they never gave: no call to Gemini, nothing written. A move missing
+  // from the body is checked here, as a missing value isn't a failure.
   let mine
   try {
+    if (typeof req.json.move !== "string") throw new Error("a move is a text: e2e4, or Nf3")
     mine = rules(board, player(board, req.json.move))
   } catch (e) {
-    return status(400, { error: e ? e.message : "a move is a text: e2e4, or Nf3" })
+    return status(400, { error: e.message })
   }
   // Gemini's answer, or, where the call got no answer (the fetch fails), why, for choose.
   let asked
@@ -1219,10 +1221,13 @@ route.post("/move", async (req) => {
   }
   const pick = choose(mine, asked ?? { status: 0 }, req.json.move)
   const theirs = rules(pick.game, pick.move)
-  const kept = remember(games["chat"] ?? [], pick.aside, now)
+  const talk = games["chat"] ?? []
   games["current"] = theirs
+  // What the Sphinx said aside goes into the chat; when it said nothing, the chat stays as it was.
+  if (pick.aside === undefined) return { ...theirs, aside: {} }
+  const kept = remember(talk, pick.aside, now)
   games["chat"] = kept.talk
-  return { ...theirs, aside: kept.last ?? {} }
+  return { ...theirs, aside: kept.last }
 })
 
 // A line of chat, and the Sphinx's reply, streamed to the page as it comes (the channel replies)
@@ -1241,13 +1246,15 @@ route.post("/chat", (req) => {
   } catch (e) {
     sent = { status: 0, error: e.message }
   }
-  // An empty line fails in hear(), as a throw does: 400 with why, and the chat is kept as it was.
+  // An empty line fails in hear(), as a throw does, and a missing one here: 400 with why, and the
+  // chat is kept as it was.
   try {
+    if (typeof req.json.line !== "string") throw new Error("the chat line is empty")
     const kept = remember(talk, hear(sent ?? { status: 0 }, req.json.line), now)
     games["chat"] = kept.talk
     return { reply: kept.last.agent }
   } catch (e) {
-    return status(400, { error: e ? e.message : "the chat line is empty" })
+    return status(400, { error: e.message })
   }
 })
 
@@ -1263,6 +1270,6 @@ route.post("/new", (req) => {
     games["chat"] = fresh.status === "playing" ? [] : undefined
     return fresh
   } catch (e) {
-    return status(400, { error: e ? e.message : "a model this game offers" })
+    return status(400, { error: e.message })
   }
 })

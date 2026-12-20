@@ -133,17 +133,14 @@ enum Today {
     /// be refused by the round trip and deployed by the reader alone; none is now, and a row the
     /// round trip refuses fails.)
     Differs(&'static Debt, &'static str),
-    /// Waiting for the owner: the flow is left doing these marks, as it did before the question
-    /// was asked, until it is decided whether this is a difference at all. A row that starts doing
-    /// what JavaScript does, or anything else, fails, to be turned to its answer.
-    WaitsForTheOwner(&'static str, &'static str),
 }
 
-/// The owner's open question, asked with C7 (2026-11-25): in a `try`, does a request, a start or a
-/// send written on its own line, its value not bound, run the catch when it itself fails (a host
-/// that refuses the connection), as JavaScript's `await fetch(…)` throws there? Left as before C7:
-/// such a line is no line that may fail, and the catch doesn't run.
-pub(super) const OWN_LINE_FAILURE_RUNS_THE_CATCH: &str = "does a request, start or send on its own line that fails run the catch";
+// The owner's question asked with C7 (2026-11-25), whether a request written on its own line in a
+// `try`, its value not bound, runs the catch when it fails (a host that refuses the connection),
+// as JavaScript's `await fetch(…)` throws there, was answered "Yes, run the catch" and built by
+// stage 3 step 4c: a request is a step that can fail, and a `try`'s catch runs where a step in it
+// failed. (A start and a send fail nowhere: core's `START_FAILS` is empty, and a send isn't a call
+// that answers.) Its row does as JavaScript does; while it waited, a row could wait for the owner.
 
 /// One row: a plain name, the short text (its route `POST /go`), the request, whether the answer
 /// is compared, what JavaScript does, how it stands today, and the long form with what JavaScript
@@ -440,17 +437,15 @@ fn rows() -> Vec<Row> {
             today: Today::AsJavascript,
             long: None,
         },
-        // The body read with `?.`: a read that can fail in the block (`req.json.a`, stage 3 step
-        // 4; `req.json.text` inside the parse) is a failure no value of the block says, and the
-        // catch then runs on every failure in it, the request's too (lower.rs `caught`). The
-        // question is the request's alone.
+        // The body read with `?.`, so that the request is the line that fails: a `try`'s catch
+        // runs where a step in it failed, the request's too (stage 3 step 4c).
         Row {
             name: "a request on its own line, in a try, to a host that refuses it",
             text: "import { flow, route } from \"holon\"\nimport api from \"host:@REFUSED@\"\n\nflow(\"reached-23\", { deployment: { port: 19634 } })\n\nroute.post(\"/go\", async (req) => {\n  try {\n    await api.post(\"/hit\", { body: req.json?.a })\n    const parsed = JSON.parse(req.json?.text)\n  } catch {\n    return \"bad\"\n  }\n  return \"end\"\n})\n",
             request: r#"{"a":"x","text":"{}"}"#,
             answer: true,
             javascript: "answers \"bad\"",
-            today: Today::WaitsForTheOwner(OWN_LINE_FAILURE_RUNS_THE_CATCH, "answers \"end\""),
+            today: Today::AsJavascript,
             long: None,
         },
         Row {
@@ -805,11 +800,6 @@ fn the_debts_of_reached_each_differ_as_recorded() {
                     wrong.push(format!("\"{}\" no longer differs on {:?}: strike it ({})", debt.name, row.name, debt.says));
                 } else if did != recorded {
                     wrong.push(format!("{}: differs another way than \"{}\" records: recorded {recorded:?}, the flow {did:?}, JavaScript {:?}", row.name, debt.name, row.javascript));
-                }
-            }
-            Today::WaitsForTheOwner(question, recorded) => {
-                if did != recorded {
-                    wrong.push(format!("{}: left as it was while the owner decides \"{question}\", it now does {did:?} (recorded {recorded:?}, JavaScript {:?})", row.name, row.javascript));
                 }
             }
         }
@@ -1496,8 +1486,6 @@ fn every_site_is_reached_as_its_row_says() {
         let all: Vec<String> = reached.clone();
         let not_yet = NOT_READ_YET.iter().find(|(n, _)| *n == row.name);
         match (&row.today, not_yet) {
-            // What its sites say waits on the owner's answer, as the row does.
-            (Today::WaitsForTheOwner(..), _) => {}
             (Today::AsJavascript, _) => {
                 if !all.is_empty() {
                     wrong.push(format!("{} reads as JavaScript, its sites differ: {}", row.name, all.join("; ")));

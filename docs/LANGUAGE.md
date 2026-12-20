@@ -1625,7 +1625,11 @@ flow("intake", { deployment: { port: 8178 } })
 
 // An order's total, or a throw saying what is wrong with it.
 function total(order) {
+  if (order.lines === undefined) throw new Error("not an order")
   if (length(order.lines) === 0) throw new Error("an order has lines")
+  if (!order.lines.every((line) => typeof line.price === "number")) {
+    throw new Error("each line of an order has a price")
+  }
   const sum = order.lines.reduce((s, line) => s + line.price, 0)
   if (sum <= 0) throw new Error("an order's total is more than 0")
   return sum
@@ -1652,7 +1656,7 @@ route.post("/check", (req) => {
   try {
     return { total: total(req.json) }
   } catch (e) {
-    return status(422, { error: e?.message ?? "not an order" })
+    return status(422, { error: e.message })
   }
 })
 
@@ -1666,14 +1670,18 @@ route.get("/stats", () => ({ tried: state.tried ?? 0 }))
 `throw new Error(message)` is the `fail` leaf: where it is reached, no value, and its failure
 `{ name: "Error", message }`, which `catch (e)` reads; the message goes to the run's log too.
 `total` fails for an order without lines, and the try block fails at that line: the
-write to `orders` is below it and isn't reached, so nothing is kept, and the catch's 400 answers. A body that isn't JSON fails it the same way, and so does a line without a
-price, whose sum has no value: catch catches a value that has none, as much as a throw (§6.5a).
-`finally` is tied to neither, so every attempt counts. `/check` answers 422 with what `total`
-threw, read from `e.message`; for a body with no `lines` at all nothing failed (the length has no
-value, so neither has the total), `e` is nothing, and it answers `"not an order"`. Without its try, the throw would end the route, as a throw nothing
-catches does in JavaScript, and it would answer 500 `{"error": "an order has lines"}`. (Until
-2026-11-26 a throw nothing caught was a value of nothing, and `/check` was written
-`status(200, { total: total(req.json) }) ?? status(422)`.)
+write to `orders` is below it and isn't reached, so nothing is kept, and the catch's 400 answers. A
+body that isn't JSON fails it the same way. A missing value is no failure, as in JavaScript (§6.5a):
+a line without a price would only make a sum of nothing, and a body with no `lines` a length of
+nothing, and the block would go on. So `total` checks for them itself and throws (`typeof
+line.price === "number"`, `order.lines === undefined`). `finally` is tied to neither, so every
+attempt counts. `/check` answers 422 with what `total` threw, read from `e.message`: `"not an
+order"` for a body with no `lines`. Without its try, the throw would end the route, as a throw
+nothing catches does in JavaScript, and it would answer 500 `{"error": "an order has lines"}`.
+(Until 2026-11-26 a throw nothing caught was a value of nothing, and `/check` was written
+`status(200, { total: total(req.json) }) ?? status(422)`. Until stage 3, step 4c, a value that
+never arrived ran the catch too, with `e` nothing there: `total` didn't check, and `/check` read
+`e?.message ?? "not an order"`.)
 
 ### map and reduce
 
@@ -2016,7 +2024,7 @@ handler (§10, §12).
 | `if (c) …; else …` | its writes guarded by their branch's condition; writes to one key in both branches are one write, of `a` or `b` as `c` says. On a `c` with no value neither branch runs (§6.4) |
 | `if (x !== undefined) { … }` | its writes and calls tied to `x` (§5.11) |
 | `switch (s) { case …: … }` | a choice by value (§6.5) |
-| `try { … } catch { … } finally { … }` | a choice on the try block's values having arrived: each line of the block is reached where the lines above it that can fail didn't, so what it did above the line that failed is kept and a name keeps the last value reached; its returns are tied to the block succeeding, the catch block's statements to its failing, and a name either assigns is the one chosen, as after an `if`; `finally`'s are tied to neither, only to the `try` being reached (§6.5a) |
+| `try { … } catch { … } finally { … }` | a choice on a step in the try block having failed: each line of the block is reached where the lines above it that can fail didn't, so what it did above the line that failed is kept and a name keeps the last value reached; its returns are tied to the block succeeding, the catch block's statements to its failing, and a name either assigns is the one chosen, as after an `if`; `finally`'s are tied to neither, only to the `try` being reached (§6.5a) |
 | `throw new Error(m)` | the `fail` leaf, nothing, `m` for the run's log: in a try block, its failure; elsewhere the handler's answer, as a `return` of nothing: a route's 404 (§6.5a) |
 | `return e` | the handler's answer (§5.11), or a function's outputs (§5.8) |
 | `expr` | an effect (§5.10) |
@@ -3022,20 +3030,21 @@ each case chooses the name's value the same way.
 
 ### 6.5a `try` is a choice too
 
-A failure is an absence (§6.3), so `try` is a choice on absence: **the try block succeeds when
-every value it makes arrives**. Each binding it makes, each key and value it writes, and each
-answer it returns is tested, where it is reached (`has_value(x)`, true for any value,
-a `NaN` too), and `ok` is all of them. `has_value` is one step, the leaf of that name: true when
-its input arrived, `false`, `0` and `NaN` included, and false when it didn't, so it never gives
-nothing itself; a wait's hold and an `after` test with it too, and a text may call it (`import {
-has_value } from "holon"`). (Until 2026-11-24 the test was two steps, `same_value(x, x) ?? false`,
-drawn on the canvas as a doubled wire into `same_value` and a `default` after it.) A value that
-is a read, of the host's (`notes[k]`) or of a part (`note.id`, §6.3), or whose only steps that can
-fail are reads of the host's, is tested by its reads not failing instead (`!has_value(failure)`): a
-read that finds nothing gives nothing, as JavaScript's `undefined`, and the block goes on. A read
-of a part inside a value that does more with it (`body.email.indexOf("@")`) leaves the test to the
-value arriving, as before such reads could fail, and is tested by its failure too where the value
-arrives though the read failed (`req.json.s === "x"`, `false` there).
+`try` is a choice on failure: **the try block succeeds where no step in it failed**, as
+JavaScript's does where nothing in it threw. A step that can fail (a parse, a request that got no
+answer, a read of a part of nothing, a throw, a function whose step failed; below) gives its
+failure beside its value, and the block's `ok` is `!has_value(failure)`, where `failure` is the
+first failure of its steps (a `coalesce` of them), nothing where none failed. A value that is
+only missing (a field the body lacks, a read that finds nothing, a function that returned
+nothing) is no failure: the block goes on with it, as JavaScript goes on with `undefined`, and the
+catch doesn't run. Where a missing value should end the block, say so as in JavaScript: `if
+(typeof n !== "number") throw new Error("…")`, or `if (x === undefined) throw …`. `has_value` is
+one step, the leaf of that name: true when its input arrived, `false`, `0` and `NaN` included, and
+false when it didn't, so it never gives nothing itself; a wait's hold and an `after` test with it
+too, and a text may call it (`import { has_value } from "holon"`). (Until 2026-11-24 the test was
+two steps, `same_value(x, x) ?? false`, drawn on the canvas as a doubled wire into `same_value`
+and a `default` after it. Until stage 3, step 4c, the block succeeded when every value it made
+arrived: a missing value ran the catch too, with `e` nothing there.)
 
 A try block runs as JavaScript's does: **each line runs only where the lines above it that can
 fail didn't**, and what the block did above the line that failed is done and kept. A write, a
@@ -3052,8 +3061,8 @@ The catch block is read under `!ok`, and a name or state key either block change
 only where the `try` itself is reached: a `return` above the `try` that answered, or an `if` around
 it not entered, leaves the `finally` unmade too, as it leaves a `try` without a `catch`. (Until
 2026-11-24 a `finally`'s write was made though a `return` above the `try` had answered.) Here,
-`notes[tried_1]` is written only where `note` arrived and reading its `id` didn't fail, and the
-answer is chosen by `ok`. (A note with no `id` is kept by no key, and the answer is 201, as in
+`note.id` is read only where the parse didn't fail, `notes[…]` is written only where neither
+failed (the first failure so far is none), and the answer is chosen by `ok`. (A note with no `id` is kept by no key, and the answer is 201, as in
 JavaScript, which would keep it under the key `"undefined"`; until stage 3 the missing `id` ran the
 catch.)
 
@@ -3074,25 +3083,29 @@ is the same unit as (a test says so):
 ```ts
 route.post("/n", (req) => {
   let note
+  let failure
   try {
     note = JSON.parse(req.body)
-  } catch {}
-  const has_value_2 = has_value(note)
-  const guard = has_value(note) ? true : undefined
-  const guard_2 = (has_value_2 ? has_value_2 : undefined) ? guard : undefined
+  } catch (e) {
+    failure = e
+  }
+  const parsed = !has_value(failure)
+  const guard = !has_value(failure) ? true : undefined
+  const guard_2 = (parsed ? parsed : undefined) ? guard : undefined
   let id
-  let failure
+  let failure_2
   if (guard_2 !== undefined) {
     try {
       id = note.id
     } catch (e) {
-      failure = e
+      failure_2 = e
     }
   }
-  const tried_1 = guard ? (has_value_2 ? id : undefined) : undefined
-  notes[tried_1] = has_value(note) && !has_value(failure) ? note : undefined
-  const ok_1 = has_value(note) && !has_value(failure)
-  return status(!(ok_1 ?? false) ? 400 : 201, !(ok_1 ?? false) ? "not a note" : "kept")
+  notes[guard ? (parsed ? id : undefined) : undefined] = !has_value(coalesce(failure, failure_2))
+    ? note
+    : undefined
+  const ok = !has_value(coalesce(failure, failure_2))
+  return status(!(ok ?? false) ? 400 : 201, !(ok ?? false) ? "not a note" : "kept")
 })
 ```
 
@@ -3108,10 +3121,8 @@ nothing caught was a `return` of nothing: a route answered 404, or what its `?? 
 **`catch (e)`** binds what failed: `{ name, message }` of the first line of the try block that
 failed, as JavaScript's `catch (e)` does. A throw gives `name: "Error"` and its message; a step that
 can fail gives its own fixed words (`SyntaxError`, "JSON.parse: the text is not valid JSON"), the
-same whatever it was handed. Where the catch runs though no line failed (a value the block makes
-didn't arrive, below), `e` is nothing, and `e.message` fails, as a read of nothing does (§6.3),
-so say what to answer there, `e?.message ?? "…"` or `e ? … : …`. (In JavaScript `e` is never
-nothing.)
+same whatever it was handed. The catch runs only where a line failed, so `e` is always what
+failed, as in JavaScript.
 
 ```ts
 route.post("/parse", (req) => {
@@ -3123,9 +3134,8 @@ route.post("/parse", (req) => {
 })
 ```
 
-The try block succeeds where every value it makes arrives and no line of it failed: a failure that
-no value it tests says (`typeof JSON.parse(t)`, which is `"undefined"` where the parse failed, or
-`JSON.parse(t) ?? 0`) runs the catch too, as in JavaScript.
+A failure runs the catch whatever its value is made into: `typeof JSON.parse(t)`, which is
+`"undefined"` where the parse failed, and `JSON.parse(t) ?? 0` run it too, as in JavaScript.
 
 **A step that fails, outside a try.** A step that can fail (`JSON.parse`, `csv_parse`,
 `xml_parse`, `base64`, `uri_decode`, `gunzip`, `unzip`, the JWT and PGP steps, and a read of a part
@@ -3281,19 +3291,13 @@ withholds it (what the comparison steered is kept all the same). Whether a route
 answer its caller is a question of its own: an answer a secret reaches or only chooses (`return
 k.startsWith("live_") ? "live" : "test"`) still asks the deploy to approve answering it.
 
-Where this differs from JavaScript, Holon's meaning holds, and each follows from a failure being an
-absence:
+Where this differs from JavaScript, Holon's meaning holds:
 
-- **catch catches absence, not only throws.** A field the try block reads that isn't there, an
-  `if` on one, a request that fails, a `JSON.parse` of what isn't JSON: each is a value that
-  didn't arrive, so the catch runs, where JavaScript would carry on with `undefined` (all but the
-  last two). Give such a value its fallback inside the block (`req.json.kind ?? "plain"`) when its
-  absence isn't a failure.
 - **A call the try block binds is made when the statements before it succeeded,** as
   JavaScript's is: one written after a failure isn't made (until 2026-11-11 it was, unless it read
   what failed). So the requests a try block makes go one after another, each in a round of its
-  own, where elsewhere those that don't read each other go together. Its answer's arriving is part
-  of `ok`, so a failed request reaches the catch.
+  own, where elsewhere those that don't read each other go together. Its failure is part of `ok`,
+  so a failed request reaches the catch.
 - A `return` or `throw` in `finally`, and a `switch` that returns inside a try block, come in
   later slices. A `catch` names its error with a plain name, `catch (e)`; `catch ({ message })`
   is refused.
