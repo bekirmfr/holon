@@ -11833,9 +11833,10 @@ route.post("/past", (req) => {
 
 /// A record as it reads but for what is the secret's own by design: a mark's version and
 /// print, the hashes and commitments its entry lists; and what any two runs differ in (when,
-/// how long, which run, the bytes each drew, which commit, how long a claim waited and held).
-const OWN: [&str; 16] = [
-    "seq", "prev", "at_ms", "duration_ms", "start_us", "end_us", "run_id", "nonce", "sourced", "session", "secrets", "committed", "derived", "commit", "waited_ms", "held_ms",
+/// how long, which run, the bytes each drew, which commit, how long a claim waited and held, how
+/// long its save took).
+const OWN: [&str; 17] = [
+    "seq", "prev", "at_ms", "duration_ms", "start_us", "end_us", "run_id", "nonce", "sourced", "session", "secrets", "committed", "derived", "commit", "waited_ms", "held_ms", "saving",
 ];
 /// A run's record, `v`, as [`OWN`] says to read it.
 fn but_marks(v: &serde_json::Value) -> serde_json::Value {
@@ -20982,10 +20983,72 @@ fn the_value_caches_size_is_a_setting_it_keeps_to() {
     assert!(cache.get(&values[0].0).is_none(), "none kept");
 }
 
-/// The store keeps the values runs read from disk (units.rs's `ValueCache`, 12.4): a second
-/// read is the first's, from memory, even with its file gone; it keeps nothing too big, lets go of
-/// the least used past its budget, and an in-memory store keeps nothing beside itself. A
-/// collection read through a run is served from it the second time.
+/// The store keeps the values runs read from disk or put (units.rs's `ValueCache`, 12.4): a
+/// read after either is answered from memory, even with its file gone; it keeps nothing too big,
+/// lets go of the least used past its budget, and an in-memory store keeps nothing beside itself.
+/// It answers reads only: a put still reaches the disk whatever it holds. A collection read
+/// through a run is served from it the second time.
+/// A sweep and a put never interleave so that a put names a value the sweep removes, or memory
+/// keeps one it removed: the put's value, its note for the sweep and its keeping in memory are
+/// one step under the store's lock, which the sweep holds as it looks at a value and removes it.
+/// Each kind of put, of a value whose file is there already (so the put writes nothing) and past
+/// the hour a sweep spares, with a sweep started between the store's taking it and its note.
+///
+/// **Why:** with the note (or the keep) after the store's lock was let go, a sweep between them
+/// found no recent put of that file and removed it; the put then returned a hash, and the run's
+/// state named a value that was gone.
+///
+/// **Break:** let `SharedStore::put_held` drop the store's guard before its note.
+#[test]
+fn a_sweep_beside_a_put_never_removes_what_the_put_returns() {
+    let open = |dir: &std::path::Path| {
+        let disk = FileStore::new(dir, crate::at_rest::store()).unwrap();
+        let values = disk.values_dir();
+        (SharedStore::on_disk(Box::new(disk), values.clone()), values)
+    };
+    let deployments: Arc<crate::sync::Mutex<BTreeMap<String, Deployment>>> = Arc::default();
+    for (i, way) in ["a put", "a run's put", "a batched put"].into_iter().enumerate() {
+        let dir = unique_temp_path("put-beside-sweep");
+        let open = || open(dir.as_ref());
+        let v = Value::Text(format!("put beside a sweep {i}"));
+        let (mut first, values) = open();
+        first.put_value(&v).unwrap();
+        first.end_batch().unwrap();
+        // Its file two hours old, and a store opened anew: no put of it noted, none in memory.
+        let old = SystemTime::now() - Duration::from_secs(2 * 3600);
+        for entry in std::fs::read_dir(&values).unwrap().flatten().filter(|e| e.path().is_file()) {
+            std::fs::File::options().write(true).open(entry.path()).unwrap().set_modified(old).unwrap();
+        }
+        let (store, _) = open();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (sweeping, held) = (store.clone(), Arc::clone(&deployments));
+        let mut start = Some(move || {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+            let _ = tx.send(sweep::sweep(&sweeping, &held, now, sweep::SPARES_MS, false, false));
+        });
+        // The sweep started as the put stands between the store and its note, and given a while
+        // to go on: it can't, while the put holds the store.
+        crate::at_each_put(Some(Box::new(move || {
+            if let Some(start) = start.take() {
+                std::thread::spawn(start);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        })));
+        let mut put = if i == 1 { store.batching() } else { store.clone() };
+        let h = if i == 2 { put.put_value_batched(&v).unwrap() } else { put.put_value(&v).unwrap() };
+        crate::at_each_put(None);
+        put.end_batch().unwrap();
+        let swept = rx.recv_timeout(Duration::from_secs(60)).expect("the sweep ended").unwrap().unwrap();
+        assert_eq!(swept.values, 0, "{way}: the sweep removed the value the put returned: {swept:?}");
+        let ages: Vec<SystemTime> = std::fs::read_dir(&values).unwrap().flatten().filter(|e| e.path().is_file()).map(|e| e.metadata().unwrap().modified().unwrap()).collect();
+        assert!(ages.len() == 1 && ages[0] <= old + Duration::from_secs(1), "{way}: the put found its file there and wrote nothing, so only its note spared it");
+        let (reopened, _) = open();
+        assert_eq!(reopened.get_value(&h).unwrap(), Some(v.clone()), "{way}: what the put returned is on disk");
+        assert_eq!(store.get_value(&h).unwrap(), Some(v), "{way}: and in memory");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn the_store_keeps_the_values_it_read_within_a_budget() {
     let text = |n: usize| Value::Text("x".repeat(n));
@@ -21010,11 +21073,30 @@ fn the_store_keeps_the_values_it_read_within_a_budget() {
     let mut store = SharedStore::on_disk(Box::new(disk), values.clone());
     let v = Value::Text("kept".into());
     let h = store.put_value(&v).unwrap();
-    assert_eq!(store.get_value(&h).unwrap(), Some(v.clone()));
-    for entry in std::fs::read_dir(&values).unwrap().flatten() {
-        let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
+    let clear = || {
+        for entry in std::fs::read_dir(&values).unwrap().flatten() {
+            let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
+        }
+    };
+    clear();
+    assert_eq!(store.get_value(&h).unwrap(), Some(v.clone()), "a value just put is read from memory");
+    // Put again, whatever memory holds: its file is written again, so nothing is said kept that
+    // isn't on disk (each way a run puts one).
+    for batched in [false, true] {
+        clear();
+        let mut put = if batched { store.batching() } else { store.clone() };
+        put.put_value(&v).unwrap();
+        put.end_batch().unwrap();
+        let files = std::fs::read_dir(&values).unwrap().flatten().filter(|e| e.path().is_file()).count();
+        assert_eq!(files, 1, "a put reaches the disk, batched: {batched}");
     }
-    assert_eq!(store.get_value(&h).unwrap(), Some(v), "the second read is the first's, from memory");
+    let w = Value::Text("read".into());
+    let hw = store.put_value(&w).unwrap();
+    store.4.set_budget(0);
+    store.4.set_budget(units::VALUE_CACHE_BYTES);
+    assert_eq!(store.get_value(&hw).unwrap(), Some(w.clone()), "read from its file");
+    clear();
+    assert_eq!(store.get_value(&hw).unwrap(), Some(w), "the second read is the first's, from memory");
     assert!(SharedStore::new(Box::new(holon_host::MemStore::default())).4.size().0 == 0);
     let _ = std::fs::remove_dir_all(&dir);
 
@@ -21033,6 +21115,31 @@ fn the_store_keeps_the_values_it_read_within_a_budget() {
     let second = call("GET", "");
     assert_eq!((first.body.clone(), state.store.4.size().0), (second.body, kept), "and read from there: nothing new kept");
     assert_eq!(String::from_utf8_lossy(&first.body), r#"{"a":"hi"}"#);
+    let _ = std::fs::remove_dir_all(&store_dir);
+}
+
+/// A run that saved what it changed says in its record how long each part of that took (its
+/// writes worked out, its values put, the journal's sync, its head), so a slow save is read from
+/// the run itself; a run that changed no state and has none says nothing of saving.
+#[test]
+fn a_runs_record_says_how_long_each_part_of_its_save_took() {
+    let store_dir = unique_temp_path("saving-times");
+    let disk = FileStore::new(&store_dir, crate::at_rest::store()).unwrap();
+    let values = disk.values_dir();
+    let mut state = test_state_with(SharedStore::on_disk(Box::new(disk), values));
+    state.deployments_path = Place::Nowhere;
+    let slug = deploy_plain_text(&state, "import { flow, route } from \"holon\"\nimport notes from \"collection:notes\"\n\nflow(\"t\", { deployment: { port: 8303 } })\n\nroute.post(\"/notes\", (req) => {\n  notes[req.json.id] = req.json.text\n  return \"saved\"\n})\n");
+    let call = |body: &str| serve_data(&state.store, &state.deployments, &state.deployments_path, &slug, &fake_data("POST", "/notes", body.as_bytes().to_vec()));
+    assert_eq!(call(r#"{"id":"a","text":"hi"}"#).status, 200);
+    let entries = log_entries(&state, &slug);
+    let saving = &entries.last().unwrap()["saving"];
+    for part in ["writes_ms", "values_ms", "sync_ms", "head_ms"] {
+        assert!(saving[part].as_f64().is_some_and(|ms| ms >= 0.0), "{part}: {saving}");
+    }
+    assert!(saving["values_ms"].as_f64().unwrap() > 0.0, "it put values: {saving}");
+    let plain = deploy_plain_text(&state, "import { flow, route } from \"holon\"\n\nflow(\"u\", { deployment: { port: 8304 } })\n\nroute.get(\"/\", () => \"hi\")\n");
+    assert_eq!(serve_data(&state.store, &state.deployments, &state.deployments_path, &plain, &fake_data("GET", "/", vec![])).status, 200);
+    assert!(log_entries(&state, &plain).last().unwrap().get("saving").is_none(), "nothing to save, nothing said");
     let _ = std::fs::remove_dir_all(&store_dir);
 }
 
@@ -21804,15 +21911,15 @@ fn profile_one_route() {
 /// The server's golden runs: each sample that needs nothing outside the server (no outbound call,
 /// database, folder or other flow), deployed, its routes sent three requests twice over and its
 /// actions run, with each run's clock, random number and nonce fixed (`firing::fixed`); what each
-/// answered and the log entries it wrote, with their timings and the grant's approval time left
-/// out, compared with `tests/golden/server.txt`, the record of what the server gave when it was
+/// answered and the log entries it wrote, with their timings (a save's too) and the grant's
+/// approval time left out, compared with `tests/golden/server.txt`, the record of what the server gave when it was
 /// written. A change that changes an answer or a log entry fails here, naming the run and the line
 /// (docs/L4s/interpreter-path-L4.md §4). `HOLON_GOLDEN=update` writes the file afresh.
 #[test]
 fn the_server_records_what_its_golden_record_holds() {
     fn normalized(mut v: serde_json::Value) -> serde_json::Value {
         if let Some(o) = v.as_object_mut() {
-            for k in ["at_ms", "duration_ms", "prev", "grant"] {
+            for k in ["at_ms", "duration_ms", "saving", "prev", "grant"] {
                 o.remove(k);
             }
             // The state's id is random; where the run stands among its commits stays.

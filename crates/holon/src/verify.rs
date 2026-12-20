@@ -76,6 +76,8 @@ pub(crate) const NOT_HELD: &[(&str, &str)] = &[
     // What other runs did: which of the keys it read another held, how long it waited, and
     // whether one overtook it, sending it round again (`retries`).
     ("claims", "which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it"),
+    // The server's clock, as it saved what the run changed.
+    ("saving", "how long each part of saving what it changed took"),
     ("by", "who called it (the server's account of its caller)"),
     ("grant", "the grant it ran under (by its hash)"),
     ("rounds/*/exchanges/*/start_us", "when each call began"),

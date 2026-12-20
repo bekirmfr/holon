@@ -9,7 +9,8 @@
 //!   collections the deployment was granted, and each read is kept (with its node's path): the log
 //!   shows it, replay answers from it, and a run is checked against it before it commits.
 //! - **Writes** (puts and deletes) are effects, applied to the live collection when the run
-//!   commits; a value carrying an effect or a secret is refused, as for a state write.
+//!   commits, all of a run's together (`Writes`); a value carrying an effect or a secret is
+//!   refused, as for a state write.
 
 use holon_host::collection;
 
@@ -118,30 +119,66 @@ impl Readable {
     }
 }
 
-/// Apply a performed `CollectionWrite(name)` (a put's `{key, value}`, or a delete's key) to
-/// `state`'s collection `name`, storing the changed nodes. Refuses (and reports) a value that
-/// isn't storable data.
-pub(crate) fn apply(state: &mut State, store: &mut SharedStore, name: &str, payload: &Value) -> Result<(), String> {
-    let cell = cell_key(name);
-    let root = match state.get(&cell) {
-        Some(Value::Text(hex)) => parse_hash(hex).ok_or("its root isn't a hash")?,
-        _ => collection::empty(store).map_err(|e| format!("{e:?}"))?,
-    };
-    let next = match payload {
-        Value::Record(item) => {
-            let (Some(Value::Text(key)), Some(value)) = (item.get("key"), item.get("value")) else {
-                return Err("a put needs a key and a value".into());
-            };
-            if !is_storable(value) {
-                return Err(format!("refused to store an effect request under {key:?}"));
+/// A run's collection writes (puts and deletes), each applied in its order to its collection's
+/// batch (holon-host's `collection::Batch`), worked out in memory and stored together as the run
+/// commits: only the final tries' changed nodes, and the items they hold. The roots are those
+/// applying them one by one gives. It holds the items by reference, from the run's `performed`.
+#[derive(Default)]
+pub(crate) struct Writes<'v> {
+    batches: BTreeMap<String, collection::Batch<'v>>,
+}
+
+impl<'v> Writes<'v> {
+    /// Apply a performed `CollectionWrite(name)` (a put's `{key, value}`, or a delete's key) to the
+    /// collection `name`, whose root `state` holds (as the run found it). Refuses (and reports) a
+    /// value that isn't storable data, the collection then as it was.
+    pub(crate) fn apply(&mut self, state: &State, store: &SharedStore, name: &str, payload: &'v Value) -> Result<(), String> {
+        let batch = match self.batches.entry(name.to_string()) {
+            std::collections::btree_map::Entry::Occupied(b) => b.into_mut(),
+            std::collections::btree_map::Entry::Vacant(at) => {
+                let root = match state.get(&cell_key(name)) {
+                    Some(Value::Text(hex)) => Some(parse_hash(hex).ok_or("its root isn't a hash")?),
+                    _ => None,
+                };
+                at.insert(collection::Batch::new(root))
             }
-            collection::put(store, &root, key, value)
+        };
+        match payload {
+            Value::Record(item) => {
+                let (Some(Value::Text(key)), Some(value)) = (item.get("key"), item.get("value")) else {
+                    return Err("a put needs a key and a value".into());
+                };
+                if !is_storable(value) {
+                    return Err(format!("refused to store an effect request under {key:?}"));
+                }
+                batch.put(store, key, value)
+            }
+            Value::Text(key) => batch.delete(store, key),
+            _ => return Err("not a put or a delete".into()),
         }
-        Value::Text(key) => collection::delete(store, &root, key),
-        _ => return Err("not a put or a delete".into()),
+        .map_err(|e| format!("{e:?}"))
     }
-    .map_err(|e| format!("{e:?}"))?;
-    state.insert(cell, Value::Text(to_hex(&next))).map_err(|e| format!("{e:?}"))
+
+    /// Store each collection's changed nodes and set its root in `state`: what couldn't be, by
+    /// collection.
+    pub(crate) fn store(self, state: &mut State, store: &mut SharedStore) -> Vec<(String, String)> {
+        let mut failed = Vec::new();
+        for (name, batch) in self.batches {
+            let stored = batch.stored(store).map_err(|e| format!("{e:?}")).and_then(|root| state.insert(cell_key(&name), Value::Text(to_hex(&root))).map_err(|e| format!("{e:?}")));
+            if let Err(e) = stored {
+                failed.push((name, e));
+            }
+        }
+        failed
+    }
+}
+
+/// One write applied and stored on its own (a test's).
+#[cfg(test)]
+pub(crate) fn apply(state: &mut State, store: &mut SharedStore, name: &str, payload: &Value) -> Result<(), String> {
+    let mut writes = Writes::default();
+    writes.apply(state, store, name, payload)?;
+    writes.store(state, store).into_iter().next().map_or(Ok(()), |(_, e)| Err(e))
 }
 
 /// `GET /deployments/<slug>/collections/<name>`: a collection's items, for the editor's Flow state

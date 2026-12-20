@@ -231,6 +231,199 @@ fn delete_at(store: &mut impl Store, mut node: Node, rest: &str, root: bool) -> 
     Ok(Removed::Kept(node))
 }
 
+/// A run's writes to one collection, worked out together in memory: each put and delete applied in
+/// its order to the trie's nodes as they are loaded (each read from the store once), and only the
+/// nodes of the final trie that changed stored, with the items they hold, when it is
+/// [`stored`](Batch::stored). The trie is canonical, so the root is the one applying them one by
+/// one gives (`put`, `delete`); what that stored on the way (each write's path, an item put and
+/// then replaced or deleted) is never stored. It holds the items it is given by reference, so it
+/// copies none.
+///
+/// Measured 2026-12-19 on Windows: a request putting 144 items of about 4 KB stored about 1,000
+/// values one by one (each put's path, then the next put's path again), 3 s of saving.
+pub struct Batch<'v> {
+    root: Slot,
+    /// The items put, by their hash: stored once, and only those the final trie holds.
+    items: std::collections::HashMap<Hash, &'v Value>,
+}
+
+/// A node of a batch's trie: as stored, not yet needed, or loaded (and maybe changed).
+enum Slot {
+    Stored(Hash),
+    Open(Box<Open>),
+}
+
+/// A node loaded into a batch.
+struct Open {
+    label: String,
+    value: Option<Hash>,
+    children: BTreeMap<char, Slot>,
+    /// The hash it was loaded from, while it is unchanged (and so is every node below it): it is
+    /// then stored already. None once it changed, or for a node made in the batch.
+    was: Option<Hash>,
+}
+
+impl Open {
+    fn leaf(label: &str, value: Hash) -> Open {
+        Open { label: label.to_string(), value: Some(value), children: BTreeMap::new(), was: None }
+    }
+}
+
+/// The node in `slot`, loaded into it if it wasn't.
+fn open<'s>(store: &impl Store, slot: &'s mut Slot) -> Result<&'s mut Open> {
+    if let Slot::Stored(h) = *slot {
+        let node = load(store, &h)?;
+        let children = node.children.into_iter().map(|(c, h)| (c, Slot::Stored(h))).collect();
+        *slot = Slot::Open(Box::new(Open { label: node.label, value: node.value, children, was: Some(h) }));
+    }
+    match slot {
+        Slot::Open(node) => Ok(node),
+        Slot::Stored(_) => unreachable!("just opened"),
+    }
+}
+
+impl<'v> Batch<'v> {
+    /// Writes to the collection whose root is `root`; none: one that has no root yet, empty.
+    pub fn new(root: Option<Hash>) -> Batch<'v> {
+        let root = match root {
+            Some(h) => Slot::Stored(h),
+            None => Slot::Open(Box::new(Open { label: String::new(), value: None, children: BTreeMap::new(), was: None })),
+        };
+        Batch { root, items: std::collections::HashMap::new() }
+    }
+
+    /// Set `key` to `value`, as [`put`] does. An item that can't be stored (it doesn't encode)
+    /// is refused here, the batch as it was.
+    pub fn put(&mut self, store: &impl Store, key: &str, value: &'v Value) -> Result<()> {
+        let hash = holon_core::hash_value(value).map_err(|e| CollectionError::Store(StoreError::Encode(e)))?;
+        self.items.insert(hash, value);
+        let root = open(store, &mut self.root)?;
+        put_open(store, root, key, hash)?;
+        Ok(())
+    }
+
+    /// Delete `key`, as [`delete`] does: nothing changed when there is no such item.
+    pub fn delete(&mut self, store: &impl Store, key: &str) -> Result<()> {
+        let root = open(store, &mut self.root)?;
+        delete_open(store, root, key, true)?;
+        Ok(())
+    }
+
+    /// Store the nodes that changed, bottom up, and the items they hold: the collection's root.
+    /// One that nothing changed is the root it began at, nothing stored.
+    pub fn stored(self, store: &mut impl Store) -> Result<Hash> {
+        store_slot(store, self.root, &self.items)
+    }
+}
+
+/// `node`, with the item `rest` (which starts where `node`'s label does) set to `value`, as
+/// `put_at` makes it: whether it changed.
+fn put_open(store: &impl Store, node: &mut Open, rest: &str, value: Hash) -> Result<bool> {
+    let common = common_prefix(&node.label, rest);
+    if common < node.label.len() {
+        // The key leaves this node's label part way: split it at the fork, this node the fork.
+        let lower = Open { label: node.label[common..].to_string(), value: node.value.take(), children: std::mem::take(&mut node.children), was: None };
+        node.label.truncate(common);
+        node.was = None;
+        node.children.insert(first(&lower.label), Slot::Open(Box::new(lower)));
+        let tail = &rest[common..];
+        if tail.is_empty() {
+            node.value = Some(value);
+        } else {
+            node.children.insert(first(tail), Slot::Open(Box::new(Open::leaf(tail, value))));
+        }
+        return Ok(true);
+    }
+    let tail = &rest[common..];
+    if tail.is_empty() {
+        if node.value == Some(value) {
+            return Ok(false);
+        }
+        node.value = Some(value);
+        node.was = None;
+        return Ok(true);
+    }
+    let c = first(tail);
+    let changed = match node.children.get_mut(&c) {
+        Some(slot) => put_open(store, open(store, slot)?, tail, value)?,
+        None => {
+            node.children.insert(c, Slot::Open(Box::new(Open::leaf(tail, value))));
+            true
+        }
+    };
+    if changed {
+        node.was = None;
+    }
+    Ok(changed)
+}
+
+/// What deleting did to a node (`delete_open`).
+enum Deleted {
+    Unchanged,
+    Changed,
+    /// It holds nothing any more, and goes (never the root).
+    Gone,
+}
+
+/// `node` without the item `rest` (which starts where `node`'s label does), as `delete_at` makes
+/// it: a node left neither holding an item nor branching goes, or is merged into its one child.
+fn delete_open(store: &impl Store, node: &mut Open, rest: &str, root: bool) -> Result<Deleted> {
+    let Some(tail) = rest.strip_prefix(node.label.as_str()) else { return Ok(Deleted::Unchanged) };
+    if tail.is_empty() {
+        if node.value.take().is_none() {
+            return Ok(Deleted::Unchanged);
+        }
+    } else {
+        let c = first(tail);
+        let Some(slot) = node.children.get_mut(&c) else { return Ok(Deleted::Unchanged) };
+        match delete_open(store, open(store, slot)?, tail, false)? {
+            Deleted::Unchanged => return Ok(Deleted::Unchanged),
+            Deleted::Gone => {
+                node.children.remove(&c);
+            }
+            Deleted::Changed => {}
+        }
+    }
+    node.was = None;
+    // Keep the trie canonical, as `delete_at` does. The root stays, labelled "", whatever it holds.
+    if !root && node.value.is_none() {
+        match node.children.len() {
+            0 => return Ok(Deleted::Gone),
+            1 => {
+                let (_, mut only) = node.children.pop_first().expect("one child");
+                open(store, &mut only)?;
+                let Slot::Open(child) = only else { unreachable!("just opened") };
+                let mut child = *child;
+                child.label = format!("{}{}", node.label, child.label);
+                child.was = None;
+                *node = child;
+            }
+            _ => {}
+        }
+    }
+    Ok(Deleted::Changed)
+}
+
+/// The hash of the node in `slot`, its changed nodes stored, children first, and each item a
+/// changed node holds that the batch put.
+fn store_slot(store: &mut impl Store, slot: Slot, items: &std::collections::HashMap<Hash, &Value>) -> Result<Hash> {
+    let node = match slot {
+        Slot::Stored(h) => return Ok(h),
+        Slot::Open(node) => *node,
+    };
+    if let Some(h) = node.was {
+        return Ok(h);
+    }
+    let mut children = BTreeMap::new();
+    for (c, child) in node.children {
+        children.insert(c, store_slot(store, child, items)?);
+    }
+    if let Some(item) = node.value.and_then(|h| items.get(&h)) {
+        store.put_value(item)?;
+    }
+    save(store, &Node { label: node.label, value: node.value, children })
+}
+
 /// Up to `limit` items in key order whose keys start with `prefix` and come after `after` (when
 /// given): a page of the collection, and where the next page starts (its last key).
 pub fn list(store: &impl Store, root: &Hash, prefix: &str, after: Option<&str>, limit: usize) -> Result<Vec<(String, Value)>> {
@@ -400,5 +593,86 @@ mod tests {
         assert!(written <= 8, "a write in 5000 items stored {written} new values");
         assert_eq!(get(&store, &next, "user-02500").unwrap(), Some(txt("changed")));
         assert_eq!(get(&store, &next, "user-04999").unwrap(), Some(txt("value of user-04999")));
+    }
+
+    /// A run's writes worked out together (`Batch`) come to the root applying them one by one
+    /// comes to, whatever they are: random runs of puts and deletes over keys that share prefixes
+    /// (a key put twice, put then deleted, deletes that merge nodes, a delete of what isn't
+    /// there), from no collection yet and from one that holds items. And it stores the final
+    /// trie's new nodes and the items they hold, nothing else: never more than one by one does.
+    #[test]
+    fn writes_together_come_to_the_root_one_by_one_does() {
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |n: usize| {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (rng >> 33) as usize % n
+        };
+        let stems = ["", "a", "ab", "abc", "abd", "b", "ba", "bab", "n", "no", "nöt", "日", "日本"];
+        let held: Vec<String> = (0..60).map(|i| format!("{}{}", stems[i % stems.len()], i % 7)).collect();
+        let (mut merged, mut split) = (0, 0);
+        for case in 0..400 {
+            let from_empty = case % 3 == 0;
+            let start = |store: &mut MemStore| (!from_empty).then(|| build(store, &held));
+            let writes: Vec<(String, Option<Value>)> = (0..1 + next(30))
+                .map(|_| {
+                    let key = format!("{}{}", stems[next(stems.len())], if next(6) == 0 { String::new() } else { next(7).to_string() });
+                    (key, (next(2) != 0).then(|| txt(&format!("v{}", next(4)))))
+                })
+                .collect();
+            // One by one.
+            let mut one = MemStore::new();
+            let mut root = match start(&mut one) {
+                Some(r) => r,
+                None => empty(&mut one).unwrap(),
+            };
+            // How many nodes a trie has: a delete that takes two or more away merged one into its
+            // child; a put that adds two split one.
+            fn nodes(store: &MemStore, root: &Hash) -> usize {
+                let node = load(store, root).unwrap();
+                1 + node.children.values().map(|c| nodes(store, c)).sum::<usize>()
+            }
+            for (k, v) in &writes {
+                let had = nodes(&one, &root);
+                root = match v {
+                    Some(v) => put(&mut one, &root, k, v).unwrap(),
+                    None => delete(&mut one, &root, k).unwrap(),
+                };
+                let has = nodes(&one, &root);
+                merged += usize::from(has + 2 <= had);
+                split += usize::from(has >= had + 2);
+            }
+            // Together.
+            let mut store = MemStore::new();
+            let begun = start(&mut store);
+            let before = store.value_count();
+            let mut batch = Batch::new(begun);
+            for (k, v) in &writes {
+                match v {
+                    Some(v) => batch.put(&store, k, v).unwrap(),
+                    None => batch.delete(&store, k).unwrap(),
+                }
+            }
+            let together = batch.stored(&mut store).unwrap();
+            assert_eq!(together, root, "case {case}: {writes:?}");
+            // What it stored: the values the final root reaches that weren't there before, all of
+            // them and nothing else.
+            let mut earlier = MemStore::new();
+            start(&mut earlier);
+            let mut reached = std::collections::HashSet::new();
+            let mut todo = vec![together];
+            while let Some(h) = todo.pop() {
+                if reached.insert(h) {
+                    let node = load(&store, &h).unwrap();
+                    todo.extend(node.children.values().copied());
+                    reached.extend(node.value);
+                }
+            }
+            let new = reached.iter().filter(|h| earlier.get_value(h).unwrap().is_none()).count();
+            assert_eq!(store.value_count() - before, new, "case {case}: it stores the final trie's new values only");
+            assert!(new <= one.value_count() - before, "case {case}");
+        }
+        // The runs did split nodes and merge them, not only add and remove leaves (counted only
+        // where it shows plainly: a delete that took two nodes away, a put that added two).
+        assert!(merged >= 10 && split >= 100, "{merged} merges, {split} splits");
     }
 }

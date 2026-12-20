@@ -196,6 +196,11 @@ pub struct LogEntry {
     /// for another run, and whether holding it showed what it read had changed (then it ran again).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<LoggedClaim>,
+    /// How long each part of saving what it changed took (firing.rs's `commit` and `keep_state`),
+    /// so a slow save is read from the run itself. Absent for a run that saved nothing: a
+    /// deployment without state, a run that failed, waits or was turned away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saving: Option<LoggedSaving>,
     /// Who sent the request over the control plane (`holon mcp`'s `call`, as its agent `claude`;
     /// the editor's request tester, as `ada`), when it came that way: a request on the
     /// deployment's own port names nobody.
@@ -658,6 +663,25 @@ pub struct LoggedClaim {
     /// How long it was held, from taken to let go; none for a key the run never held (busy).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_ms: Option<f64>,
+}
+
+/// How long each part of a run's save took, in milliseconds (`LogEntry::saving`). Its record's own
+/// line is written after it is made, so its writing isn't among them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct LoggedSaving {
+    /// Its state and collection writes worked out in memory, the collections' nodes read from the
+    /// store as they were needed (collections.rs's `Writes`).
+    pub writes_ms: f64,
+    /// Its values put in the store: the collections' changed nodes and the items they hold, then
+    /// the state's own values and its snapshot.
+    pub values_ms: f64,
+    /// The store's journal synced, which puts those values on disk (a strict run's; a lazy run's
+    /// is left to the server's next sync, and is 0).
+    pub sync_ms: f64,
+    /// Its state head written (a strict run's), held (a lazy run's), or a lazy run's held head
+    /// written by a strict run that changed nothing.
+    pub head_ms: f64,
 }
 
 /// One collection read in a run.
@@ -3865,6 +3889,7 @@ mod tests {
             events: BTreeMap::new(),
             reads: vec![],
             retries: 0,
+            saving: None,
             claims: vec![],
             by: None,
             secrets: BTreeMap::new(),
