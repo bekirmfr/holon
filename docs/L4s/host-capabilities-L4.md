@@ -12,7 +12,8 @@ WebSockets having been "later" until then; what else a web app asks for, sorted 
 flow as a command-line app (§5.14). Revised 2026-11-06 against af9de3a: what a trading bot
 adds to feeds (§5.9, forks 25–27), log levels having come in rc.32 since §5.9 was written; and
 from then on every host capability is designed here (§7, §10). Revised 2026-11-07 against
-490d03e: a flow as one executable, `holon build` (§5.15, forks 32–39), resolving fork 24. It sets rules, sorts candidates,
+490d03e: a flow as one executable, `holon build` (§5.15, forks 32–39), resolving fork 24. Revised 2026-12-21 against 0aea6cb: a device's
+abilities, `location` first (§5.16, forks 81–86). It sets rules, sorts candidates,
 and holds each one's design: a capability's L4 is its section of §5, grown into numbered
 subsections when its step starts, as §5.11 and §5.12 were, so the theme is in one place, found
 and cited by section. Those designed before then (folders, databases, channels, triggers, host
@@ -224,6 +225,7 @@ Each one's L4 has a section for each of these. A capability that can't answer on
 | a shell in a sandbox whose walls are the grant | host capability: a **sandbox** | R3c, R5 | §5.8; Linux first, refused where the OS can't hold the walls |
 | a program an admin binds (a vendor CLI, a script) | host capability: a **command** | R3c, R5 | §5.7 |
 | a persistent terminal (an interactive program, an SSH session, a mainframe screen) | host capability: a **terminal** | R3a, R3d, R5 | §5.7; the last resort, after a command or an API |
+| a device's abilities: where it is; later notifications, SMS, sensors, the camera | host capability: a resource bound per ability (`LocationRead("here")` first), never detected | R3b, R3d | §5.16; Termux:API first, then a phone app's own APIs |
 | `egress` / `NetworkEgress` | retire | R3b fails | a message with no destination approves nothing (§8, fork 7) |
 
 ### 5.1 Leaves for payment files
@@ -4516,6 +4518,154 @@ two apps under one name (37), the approver's identity (38), exit codes (39).
 - **Content addressing:** the units in the file are checked against their hashes at every start;
   the same inputs build the same bytes.
 
+### 5.16 Device abilities: where a phone is, starting with `location`
+
+Asked 2026-12-21, once holon ran natively on an Android phone in Termux (PR #202): how can Holon
+tell what its host can do (a phone's location, sensors, notifications; a server's; other
+hardware), so a flow that needs one runs where it is and is refused where it isn't? Checked
+against `main` at 0aea6cb. **Design only; nothing here is built.**
+
+#### 5.16.1 What is already there
+
+- **Holon reads little of its machine, and only for its own limits:** memory and a container's
+  limit (`bounds.rs`, `default_max_memory`), the open-file limit (`max_connections_total`), disks
+  and the process's memory (`storage.rs`, the Host page). Nothing tells a phone from a server,
+  and no flow can ask.
+- **What a flow needs is derived, never declared** (`PLATFORM_LAYOUT.md` §4): its manifest lists
+  `FileRead("inbox")`, `FeedEvent("prices")` and the rest from its steps, so it can't be
+  understated. **What a host offers is what an admin bound** by name (`holon folder`, `holon
+  database`, `holon mail`, `holon feed`, `holon queue`). Deploy compares the two, and each call is
+  checked again against the grant when it is made. A flow that names a resource this host hasn't
+  bound is refused at deploy, naming it; one the author marked optional runs, that call refused.
+- **On Android, Termux:API** (the Termux:API app with `pkg install termux-api`) answers a phone's
+  abilities as commands: `termux-location`, `termux-sensor`, `termux-notification`,
+  `termux-sms-send`, `termux-camera-photo` and more, each printing JSON. Android asks the person
+  once for each permission (location, SMS, camera), for the Termux:API app.
+
+#### 5.16.2 The decision: an ability is a resource an admin binds, not something Holon detects
+
+A scan at startup ("Android? a GPS?") only guesses: `termux-location` being installed says
+nothing of whether Android granted the permission, or whether a fix comes indoors. And a scan
+would be a second, looser way of saying what a host offers, beside the one deploy and every call
+already check. So **an ability is a resource, as a folder is**: an admin binds it by name on that
+host, Holon tries it once as it binds it (a broken one is refused then, saying why), a flow that
+uses it derives an item naming it, and deploy and each call check it as they check a folder.
+Phone, server or other hardware then differ only in what has been bound there.
+
+Detection keeps one job, **suggesting**: the Host page and `holon host` may say "this machine
+answers `termux-location`: `holon location add here --from termux` binds it". It never grants,
+never binds, and nothing reads it at deploy or run.
+
+The same name works on any engine. A flow written against `location:here` runs unchanged whether
+`here` is answered by Termux:API, by a future Android app (Android's own location API), by
+CoreLocation on a Mac or GeoClue on Linux, or by a fixed place an admin types for a server.
+
+#### 5.16.3 The item and its words (§4.1)
+
+`LocationRead("here")`: "reads where this device is (`here`)". Written as
+
+```ts
+import { every, flow } from "holon"
+import trail from "collection:trail"
+import here from "location:here"
+
+flow("phone-trail", { deployment: { port: 8190 } })
+
+// Where the phone is, every ten minutes, kept by the time it was read.
+every("10m", () => {
+  const at = here.read()
+  trail[at.time] = { lat: at.latitude, lon: at.longitude, accuracy: at.accuracy }
+})
+```
+
+`here.read()` answers `{ latitude, longitude, accuracy, altitude, time, source }`: degrees,
+metres, the time of the fix (not of the read: a last-known fix may be minutes old) and which
+engine answered. It may take as long as a fix does, within its limit (§5.16.6). It derives the
+item, as a folder read derives `FileRead`. R3b holds: "run the program `termux-location`" is
+the wrong question for an approver; "read where this phone is" is the right one.
+
+#### 5.16.4 The resource and its engines (§4.2, §4.12)
+
+```
+holon location add here --from termux [--provider gps|network|passive] [--for SLUG]
+holon location add office --at 41.0082,28.9784 [--accuracy 50]
+holon location list | remove
+```
+
+- **`--from termux`** finds `termux-location` on the PATH as it binds, keeps that absolute path
+  (a program put earlier on the PATH later can't take its place), and calls it once with
+  `-p <provider> -r once`. No fix in the limit, a permission Android refused, or no Termux:API app
+  refuses the binding with the program's own words and what to do (install the app, allow
+  location for it). The host builds the command line; the flow fills none of it. R5 holds: the
+  program is one Holon names, run with arguments Holon fixes, and the item describes what it does.
+- **`--at`** is a fixed place: a server that stands somewhere, a test. It answers at once, its
+  `source` `"fixed"`.
+- **Later engines,** the same name and item: a standalone Android app, CoreLocation, GeoClue.
+- **Refused on other platforms** with the reason ("termux-location isn't here: this binding is
+  for Android in Termux"), never weaker under the same name.
+
+#### 5.16.5 Reads are the run's input; nothing lands (§4.3, §4.4, §4.5)
+
+A read is logged as an HTTP answer is: the run's record holds what came back, so a replay and
+`holon verify` need no phone. A run that runs again (`prior`, `firing.rs`) answers from its own
+record and doesn't ask the GPS twice. Reading changes nothing outside, so there is nothing to
+land at the end, and two runs may read at once (the host serialises calls to one binding's
+program, since one GPS answers one at a time).
+
+#### 5.16.6 Limits (§4.8)
+
+- `location_timeout_seconds`: default 30, ceiling 120. A fix outdoors takes seconds; indoors,
+  GPS may give none, and `network` answers instead.
+- `location_reads_per_hour`: default 60, ceiling 3,600. A GPS read costs battery; a loop
+  reading every second drains a phone in hours. Past it, the read fails with that limit named.
+
+#### 5.16.7 Secrets and privacy (§4.7)
+
+Where a person is is personal, but it is not a secret in `taint.rs`'s sense: a flow is meant to
+keep it, map it, send it on. The consent is the item (an approver sees "reads where this device
+is" before anything runs), and the run's record is sealed at rest like every other. Fork 81 asks
+whether it should be more than that.
+
+#### 5.16.8 Triggers (§4.6)
+
+None in the first slice: a clock or a route reads it. `on.location(here, …)` (moved more than so
+many metres, entered or left a place) is R3d's kind of trigger, for a later slice, with a settle
+rule (a fix that holds) and a key (the fix's time).
+
+#### 5.16.9 Verify, seeing it, the sample (§4.9–§4.11)
+
+- **Verify** recomputes the run from the logged fix, as from an HTTP answer.
+- **Seeing it:** the Admin page's resources list and `holon location list`, each with the
+  deployments that use it; the deploy bar and `holon check` say "reads where this device is
+  (here)"; the manual's permissions page and a guide, *Run holon on your phone*.
+- **The sample:** `phone-trail` above, with a route answering the trail. Run live once on a
+  phone in Termux. The e2e tests deploy it against `--at` (a fixed place, no phone, no
+  network). A Rust test binds `--from termux` against a stand-in `termux-location` (a script
+  printing JSON, first on a test's PATH), and one that fails, for the refusal's words.
+
+#### 5.16.10 The other abilities, after location
+
+Each its own resource and item, its own section when asked, by the same rules:
+
+| Ability | Item | Rule | Notes |
+|---|---|---|---|
+| notifications | `NotifySend("phone")` | R3b | an effect: shown when the run finishes, at most once (§4.4) |
+| SMS send | `SmsSend("phone")`, numbers in the grant | R3b | as mail's recipients (§5.2) |
+| SMS received | `SmsArrival("phone")` | R3d | a trigger; Termux:API lists messages, so it polls |
+| sensors (steps, light, motion) | `SensorRead("phone/steps")` | R3b | a read, as location |
+| camera, microphone | `CameraCapture("phone")` | R3b | bytes (§5.10); the strongest consent wording |
+| battery, network | none | R1 | facts about the host, shown on the Host page; not a flow's |
+
+#### 5.16.11 Slices
+
+1. **`location` with `--at`:** the item, the binding, `here.read()` both ways in the translators
+   (`lang/ts.rs`, `lower.rs`, `print.rs`), the limits, the sample, its e2e test. S.
+2. **`--from termux`:** the engine, its bind-time try and refusals, the stand-in's test, the live
+   run on a phone, the guide. S.
+3. **The suggestion** on the Host page and `holon host`. S.
+
+Then `on.location`, and the abilities of §5.16.10, when asked.
+
 ## 6. One pattern for remote files: folder backends
 
 SFTP and object storage are not new kinds of thing for a flow. They are **folders somewhere
@@ -4661,6 +4811,8 @@ Taken when a job or a user asks, each with its design here and its sample all th
   (§8, forks 15 and 16).
 - **A flow as one executable,** `holon build` (§5.15, designed), after §5.14's `holon do`, whose
   argument mapping it shares.
+- **Device abilities,** asked 2026-12-21: `location` first, bound per host, then notifications,
+  SMS, sensors and the camera (§5.16, designed).
 - **The rest:** time zones (fork 3), PDF output, SMB and Azure Blob folder backends, keys in a
   KMS or an HSM, a model resource with a budget.
 
@@ -4983,6 +5135,22 @@ Taken when a job or a user asks, each with its design here and its sample all th
     one flow listens and sends. *Lean:* yes: the use payment ops have, and it shows both halves.
 80. **The live run's queue** (§5.9.9): AWS SQS needs the owner's account and a key; ElasticMQ
     runs here, but is a copy. *Lean:* AWS, if the owner makes the key; ElasticMQ otherwise.
+81. **Is a location more than ordinary data?** (§5.16.7) It could be followed through the run as
+    a secret is, so keeping or sending it needs a second item. *Lean:* no: the item is the
+    consent, the record is sealed at rest, and a flow that reads where a phone is almost always
+    keeps or sends it; a second item would be approved every time.
+82. **Detect, or only bind?** (§5.16.2) *Lean:* bind, and detect only to suggest: a scan
+    guesses, and what deploy and each call check must be what an admin bound.
+83. **One resource per ability, or one `device` resource with many abilities?** *Lean:* one per
+    ability: the approver reads "where this phone is", not "this phone", and an admin can bind
+    location without SMS.
+84. **Which provider by default for `--from termux`** (§5.16.4). *Lean:* `gps`, falling back to
+    `network` when it gives no fix within half the limit: right outdoors, still answering indoors;
+    `source` says which.
+85. **Reads an hour** (§5.16.6): 60 by default. *Lean:* yes: one a minute is a fine trail and a
+    phone's battery survives it.
+86. **The first slice's engine** (§5.16.11). *Lean:* `--at`, so the item, the translators and
+    the e2e test land without a phone; Termux second.
 
 ## 9. What stays true
 
@@ -5021,7 +5189,7 @@ A section is cited as `host-capabilities §5.9` or by its link, `host-capabiliti
 | 2.3 who touched what | [host resources](host-resources-L4.md), revised there |
 | 2.4 a sandbox for agents | §5.8 |
 | 2.5 history | [history](history-L4.md) (designed) |
-| Tier 3 | §5.13, §5.14, §5.15 (`holon build`, designed) and new sections, as they are asked for |
+| Tier 3 | §5.13, §5.14, §5.15 (`holon build`, designed), §5.16 (device abilities, designed) and new sections, as they are asked for |
 
 **In L4s of their own, designed before then,** each a host capability this note builds on:
 [named folders](named-folders-L4.md), [databases](databases-L4.md),
