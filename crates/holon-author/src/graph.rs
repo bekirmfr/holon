@@ -254,6 +254,47 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
             place.insert(n.id.as_str(), at);
         }
     }
+    // The trigger's row holds what starts the handler's runs alone, its trigger, made at the
+    // handler's head, before any of its text: another step in no statement's stretch is a
+    // statement's. The reader folds an early `if (…) return …` into the handler's one answer,
+    // whose span starts at what the `if` returns, past its test (ts.rs `finish`, `settle`), and
+    // keeps a `const` below it a statement of its own, placed before the answer: the test, at the
+    // `if`, lay before every statement's stretch (`if (!isFinite(req.params.n)) return
+    // status(503)` above `const n = …`, stage 3 step 5a). Such a step goes on the row its value
+    // goes to, the first statement's down its wires.
+    let mut first: HashMap<usize, (u32, u32)> = HashMap::new();
+    for (id, &(b, s)) in &place {
+        if s.is_none()
+            && let Some(at) = lowered.spans.get(*id)
+        {
+            let at = (at.start.line, at.start.col);
+            first.entry(b).and_modify(|f| *f = (*f).min(at)).or_insert(at);
+        }
+    }
+    let strays: Vec<(&str, usize)> = doc
+        .nodes
+        .iter()
+        .filter_map(|n| match (place.get(n.id.as_str()), lowered.spans.get(&n.id)) {
+            (Some(&(b, None)), Some(at)) if first.get(&b).is_some_and(|f| *f < (at.start.line, at.start.col)) => Some((n.id.as_str(), b)),
+            _ => None,
+        })
+        .collect();
+    for (id, b) in strays {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut todo: std::collections::VecDeque<&str> = wires_from.get(id).into_iter().flatten().map(|w| w.target.as_str()).collect();
+        while let Some(n) = todo.pop_front() {
+            if !seen.insert(n) {
+                continue;
+            }
+            match place.get(n) {
+                Some(&(nb, Some(s))) if nb == b => {
+                    place.insert(id, (b, Some(s)));
+                    break;
+                }
+                _ => todo.extend(wires_from.get(n).into_iter().flatten().map(|w| w.target.as_str())),
+            }
+        }
+    }
     // The end a handler gives its failure outside a `try` is on the row of the line whose failure
     // it is: the first that can fail, where several can (innermost in their `coalesce`s).
     for (end, joins, from) in &ends {
@@ -583,6 +624,39 @@ mod tests {
         assert_eq!(g.bands[0].title, "every 5s");
         assert_eq!(g.bands[0].rows[1].name, "state.beats");
         assert!(g.bands[0].rows[1].effect);
+    }
+
+    /// An early `if (…) return …` as a handler's first line, with a `const` below it kept a
+    /// statement of its own: the reader folds the test into the handler's one answer, whose span
+    /// starts at what the `if` returns, so the test lay in no statement's stretch, and its steps
+    /// were drawn on the trigger's row (stage 3 step 5a, pulse's check). Each shape: the trigger's
+    /// row the trigger alone, and the test on the `if`'s line, the row of the answer it decides.
+    #[test]
+    fn an_early_returns_test_is_drawn_on_its_line_never_the_triggers() {
+        let head = "import { every, flow, route, status } from \"holon\"\nimport state from \"state\"\n\nflow(\"early\")\n\n";
+        // (The handler, the test's leaf, the line of its `if`.)
+        let shapes = [
+            ("route.get(\"/b/:n\", (req) => {\n  if (!isFinite(req.params.n)) return status(503)\n  const n = Number(req.params.n)\n  const beats = state.beats ?? 0\n  return (n >= 1 && n <= beats ? { beat: n } : undefined) ?? status(503)\n})\n", "number_test", 7),
+            ("route.post(\"/t\", (req) => {\n  if (typeof req.json?.x !== \"number\") return status(400, { error: \"an x\" })\n  const x = Math.floor(req.json.x)\n  const k = (state.n ?? 0) + 2\n  return { x, k }\n})\n", "strict_equals", 7),
+            ("route.post(\"/p\", (req) => {\n  if (req.json?.a === \"none\") return status(400)\n  const a = req.json.a\n  const b = state.b ?? 0\n  return (a > b ? { a } : undefined) ?? status(409)\n})\n", "strict_equals", 7),
+            ("route.get(\"/q/:n\", (req) => {\n  if (req.params.n === \"0\") return status(404)\n  if (!isFinite(req.params.n)) return status(400)\n  const n = Number(req.params.n)\n  const m = state.m ?? 1\n  return { n, m }\n})\n", "number_test", 8),
+        ];
+        let mut wrong = vec![];
+        for (handler, leaf, line) in shapes {
+            let text = format!("{head}{handler}");
+            let g = graph(&text, false).unwrap_or_else(|e| panic!("{handler}: {e}"));
+            let band = &g.bands[0];
+            let parts: Vec<&str> = band.rows[0].parts.iter().map(|p| p.leaf.as_str()).collect();
+            if parts.len() != 1 {
+                wrong.push(format!("{handler}: the trigger's row holds {parts:?}"));
+            }
+            let on: Vec<u32> = band.rows.iter().filter(|r| r.parts.iter().any(|p| p.leaf == leaf)).map(|r| r.line).collect();
+            let rows: Vec<(u32, Vec<&str>)> = band.rows.iter().map(|r| (r.line, r.parts.iter().map(|p| p.leaf.as_str()).collect())).collect();
+            if on != [line] {
+                wrong.push(format!("{handler}: {leaf} drawn on the rows of lines {on:?}: {rows:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// Every sample: its handlers named as the log names their runs, each trigger's row its
