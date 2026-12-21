@@ -794,6 +794,10 @@ route.websocket("/room/:name", {
             ("catch (e) in a function, its caller reading what it returns", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction read(t) {\n  try {\n    return JSON.parse(t)\n  } catch (e) {\n    return e.name\n  }\n}\n\nroute.post(\"/\", (req) => read(req.json.text))\n", None),
             ("typeof of a parse in a try", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  try {\n    return typeof JSON.parse(req.json.text)\n  } catch {\n    return \"caught\"\n  }\n})\n", None),
             ("a function that puts, in a choice of a handler, its field read", "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport marks from \"collection:marks\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction both(x) {\n  ++state.f\n  const put = marks.put(\"k\", x)\n  const did = `did ${x}`\n  return { put, did }\n}\n\nroute.post(\"/\", (req) => {\n  const got = req.json.c ? both(\"a\").did : undefined\n  return \"end\"\n})\n", None),
+            // Stage 3 step 4: `e.message` is a read that can fail, so the answer's `c ? a : b`
+            // (the catch's message or the `?.` read below the try) is written in two parts, the
+            // second on a line of its own: the condition, written in each, read back as two steps.
+            ("catch (e) answering with its message, a ?. read below the try", "import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  let mine\n  try {\n    mine = JSON.parse(req.body)\n  } catch (e) {\n    return status(400, e.message)\n  }\n  return mine?.status\n})\n", None),
         ];
         let mut wrong = Vec::new();
         for (what, src, want) in rows {

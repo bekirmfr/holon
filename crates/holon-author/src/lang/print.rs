@@ -4719,9 +4719,17 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 self.wholes.insert(n.id.clone(), whole);
             }
         }
-        // A ternary's condition, read by both its sides, is written once, in place.
+        // A ternary's condition, read by both its sides, is written once, in place: where both
+        // sides are written in it. A side written on a line of its own above it
+        // ([`Self::folded_past_its_tie`]: `const guard = !(c ?? false) ? mine?.status : undefined`,
+        // its other side reading `e.message`, a step that can fail) parts it, each part reading
+        // the condition: it keeps its own line, read by both by its name (written in each, it
+        // read back as two).
         for n in &g.nodes {
-            let Some([then, ..]) = self.ternary(n) else { continue };
+            let Some([then, taken, ..]) = self.ternary(n) else { continue };
+            if self.folded_past_its_tie(then) || self.folded_past_its_tie(taken) {
+                continue;
+            }
             if let Some(Src::Node { id, .. }) = g.incoming.get(&(then.id.clone(), "cond".to_string())) {
                 let c = g.node(id);
                 if self.pass_through(c).is_none() && self.free(c) && g.consumed_total(c) == 2 {
