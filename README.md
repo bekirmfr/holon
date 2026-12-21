@@ -274,6 +274,21 @@ A pre-release build follows pre-releases, a full release only full releases (`--
 them). `uninstall` keeps the server's data; `uninstall --purge` removes all of `~/.holon` after
 asking (`--yes` skips that).
 
+Android phones, in [Termux](https://termux.dev) (Android 7 or newer, arm64; no proot needed):
+download `holon-aarch64-linux-android.tar.xz` from the release (each release from the next one on
+holds it), then
+
+```sh
+pkg install xz-utils         # tar needs it for .tar.xz; Termux has none at first
+tar -xJf holon-aarch64-linux-android.tar.xz
+mkdir -p ~/.holon/bin && cp holon-aarch64-linux-android/holon* ~/.holon/bin/
+echo 'export PATH="$HOME/.holon/bin:$PATH"' >> ~/.bashrc && . ~/.bashrc
+holon version
+```
+
+The install scripts don't know Android, so `holon update` can't update this copy: download the
+new release's the same way.
+
 <details>
 <summary>Windows antivirus, checking a download, and older releases</summary>
 

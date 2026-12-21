@@ -1,0 +1,101 @@
+# holon for Android phones (aarch64-linux-android), run in Termux: the same binary as a release's
+# Linux ones, built with the Android NDK the runner carries, the editor built in. cargo-dist
+# can't build for Android, so this does it beside dist.
+#
+# - In a release: run by release.yml (cargo-dist's publish-jobs, dist-workspace.toml) once the
+#   release is up, and its archive and checksum uploaded to it, attested as dist's are.
+# - On a pull request labelled `android` (adding the label starts it), or by hand: built, and the
+#   archive kept as the run's artifact. std's file locks, for one, say "not supported" on Android
+#   (locks.rs, `try_lock_file`): a change near what the phone does is worth the label.
+#
+# Android 7 (API 24) or newer, as Termux needs. The binary links only Android's own libc, so
+# it runs in Termux as it is, with no proot.
+name: android
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TARGET: aarch64-linux-android
+  API: "24"
+
+jobs:
+  build:
+    if: >-
+      github.event_name != 'pull_request'
+      || (github.event.pull_request.head.repo.full_name == github.repository
+      && contains(github.event.pull_request.labels.*.name, 'android'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # The editor, built in as a release's is: the steps of .github/build-setup.yml, for this
+      # runner alone.
+      - name: Install wasm-pack
+        run: |
+          v=0.15.0
+          mkdir -p "$RUNNER_TEMP/wasm-pack" && cd "$RUNNER_TEMP/wasm-pack"
+          curl -fsSL "https://github.com/rustwasm/wasm-pack/releases/download/v$v/wasm-pack-v$v-x86_64-unknown-linux-musl.tar.gz" | tar -xz --strip-components=1
+          echo "$RUNNER_TEMP/wasm-pack" >> "$GITHUB_PATH"
+      - name: Build the core for the editor
+        run: wasm-pack build crates/holon-wasm --target web --out-dir ../../editor/wasm --no-opt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editor/package-lock.json
+      - name: Build the editor
+        run: cd editor && npm ci && npm run build
+      # The NDK's clang links holon and compiles the C in its build (ring, aws-lc, SQLite).
+      - name: Build holon for Android
+        run: |
+          rustup target add "$TARGET"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/$TARGET$API-clang"
+          export CC_aarch64_linux_android="$bin/$TARGET$API-clang"
+          export CXX_aarch64_linux_android="$bin/$TARGET$API-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo build --profile dist --locked -p holon --features embed-editor --target "$TARGET" --bins
+      # Laid out as dist lays out a Linux archive: a folder named for it, the binaries and the terms.
+      - name: Package it
+        run: |
+          name="holon-$TARGET"
+          mkdir "$name"
+          cp "target/$TARGET/dist/holon" "target/$TARGET/dist/holon-server" LICENSE LICENSE-APACHE LICENSE-MIT THIRD-PARTY-NOTICES.md "$name/"
+          file "$name/holon"
+          tar -cJf "$name.tar.xz" "$name"
+          sha256sum "$name.tar.xz" > "$name.tar.xz.sha256"
+          cat "$name.tar.xz.sha256"
+      - name: Keep it as the run's artifact
+        if: ${{ !inputs.plan }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: holon-${{ env.TARGET }}
+          path: holon-${{ env.TARGET }}.tar.xz*
+      - name: Attest it
+        if: ${{ inputs.plan }}
+        uses: actions/attest@v4
+        with:
+          subject-path: holon-${{ env.TARGET }}.tar.xz
+      - name: Upload it to the release
+        if: ${{ inputs.plan }}
+        env:
+          TAG: ${{ inputs.plan && fromJson(inputs.plan).announcement_tag }}
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "holon-$TARGET.tar.xz" "holon-$TARGET.tar.xz.sha256"

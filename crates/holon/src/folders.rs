@@ -1168,7 +1168,7 @@ pub(crate) struct Placed {
 }
 
 /// Why a link on the way to `name` is refused (on Linux, where no link is followed).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn link_refused(name: &str) -> String {
     format!("{name:?} leads outside its folder: a link on its way isn't followed")
 }
@@ -1176,7 +1176,7 @@ fn link_refused(name: &str) -> String {
 /// The folder `name` is in, under `root`, walked to a part at a time with no link followed
 /// (`openat` with `O_NOFOLLOW`), each missing one made (`mkdirat`) only if `make`: the folder
 /// opened, and the file's own name. None when a folder on the way isn't there (and isn't made).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn walk_beneath(root: &Path, name: &str, make: bool) -> Result<Option<(std::fs::File, String)>, String> {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::fs::OpenOptionsExt;
@@ -1218,7 +1218,7 @@ fn walk_beneath(root: &Path, name: &str, make: bool) -> Result<Option<(std::fs::
 }
 
 /// `name` in the folder `dir` opened: the path the kernel resolves through the open folder.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn through(dir: std::fs::File, last: &str) -> Placed {
     use std::os::fd::AsRawFd;
     Placed { path: PathBuf::from(format!("/proc/self/fd/{}/{last}", dir.as_raw_fd())), _dir: Some(dir) }
@@ -1226,7 +1226,7 @@ fn through(dir: std::fs::File, last: &str) -> Placed {
 
 /// Whether paths through an open folder work here (`/proc` mounted): where they don't, a folder
 /// is checked by its names (the fallback below), as on other systems.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn pinned_paths() -> bool {
     static PROC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *PROC.get_or_init(|| Path::new("/proc/self/fd").is_dir())
@@ -1241,7 +1241,7 @@ fn existing(root: &Path, name: &str) -> Result<Option<Placed>, ReadError> {
         let leads_out = name.starts_with('/') || name.contains('\\') || name.split('/').any(|s| s.is_empty() || s == "." || s == "..");
         return if leads_out { Err(ReadError::new("bad_name", why)) } else { Ok(None) };
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if pinned_paths() {
         // Walked to with no link followed: one on the way, or a file where a folder is, is the
         // name's fault; anything else the system's.
@@ -1274,7 +1274,7 @@ fn for_writing(root: &Path, name: &str) -> Result<Placed, String> {
     if let Some(why) = bad_file_name(name) {
         return Err(why);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     if pinned_paths() {
         let (dir, last) = walk_beneath(root, name, true)?.ok_or("no folder")?;
         let placed = through(dir, &last);
@@ -2597,7 +2597,7 @@ mod tests {
         std::os::unix::fs::symlink(inbox.join("real"), inbox.join("alias")).unwrap();
         std::os::unix::fs::symlink(inbox.join("real/a.txt"), inbox.join("a-link.txt")).unwrap();
         assert_eq!(folders.read("inbox", "real/a.txt", MAX_FILE_BYTES).unwrap().as_deref(), Some(&b"a"[..]), "the file itself reads");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             assert!(folders.read("inbox", "alias/a.txt", MAX_FILE_BYTES).unwrap_err().why.contains("link"), "a link on the way, though inside");
             assert!(folders.read("inbox", "a-link.txt", MAX_FILE_BYTES).unwrap_err().why.contains("link"), "a link as the file, though inside");
@@ -2611,7 +2611,7 @@ mod tests {
     /// On Linux a write checked and made ready lands in the folder it was checked in, even if a
     /// folder on its way is swapped for a link out of it before it lands: it goes through that
     /// folder as opened, not by its names again.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn a_folder_swapped_for_a_link_after_the_check_leads_nowhere() {
         let inbox = temp("swapped");

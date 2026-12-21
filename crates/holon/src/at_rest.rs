@@ -2035,7 +2035,7 @@ pub(crate) fn lock_folder(dir: &Path) -> Result<std::fs::File, String> {
     }
     let file = options.open(&path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
     holon_host::restrict_to_owner(&path).map_err(|e| format!("could not keep {} for its owner alone: {e}", path.display()))?;
-    match file.try_lock() {
+    match crate::locks::try_lock_file(&file, true) {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(format!("a server is running on {} (it holds {}): stop it first", dir.display(), path.display())),
         Err(std::fs::TryLockError::Error(e)) => Err(format!("could not lock {}: {e}", path.display())),

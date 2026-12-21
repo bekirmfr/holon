@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **holon runs on Android phones, in Termux, with no proot.** Each release now holds
+  `holon-aarch64-linux-android.tar.xz`, holon built for Android with the editor in it (the
+  README's Installing says how to set it up). A folder a flow uses is checked on Android as on
+  Linux: walked to with no link followed. Who notices: anyone running holon on a phone, who until
+  now needed a Linux inside proot. `holon update` can't update this copy; download the next one
+  by hand.
+
 ## 0.1.0-rc.42
 
 - **A flow's code says its deployment in one `deployment` block; `port`, `limits`, `keep` and
