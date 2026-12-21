@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three linked nodes on a dark round tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#1F2430" android:pathData="M24,2a22,22 0,1 0,0.01 0z" />
+    <path android:strokeColor="#8FB8FF" android:strokeWidth="2.5"
+        android:pathData="M14,32L24,14L34,32Z" />
+    <path android:fillColor="#8FB8FF" android:pathData="M24,9.5a4.5,4.5 0,1 0,0.01 0z" />
+    <path android:fillColor="#8FB8FF" android:pathData="M14,27.5a4.5,4.5 0,1 0,0.01 0z" />
+    <path android:fillColor="#8FB8FF" android:pathData="M34,27.5a4.5,4.5 0,1 0,0.01 0z" />
+</vector>

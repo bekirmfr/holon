@@ -1,6 +1,13 @@
-# holon for Android phones (aarch64-linux-android), run in Termux: the same binary as a release's
-# Linux ones, built with the Android NDK the runner carries, the editor built in. cargo-dist
-# can't build for Android, so this does it beside dist.
+# holon for Android phones (aarch64-linux-android): the same binary as a release's Linux ones,
+# built with the Android NDK the runner carries, the editor built in. cargo-dist can't build for
+# Android, so this does it beside dist. Two ways to carry it:
+#
+# - an archive, to run in Termux;
+# - the Holon app (android/, holon-android.apk): that same binary inside an app that runs it as a
+#   background service and shows the editor, so a phone needs nothing else. Signed with the
+#   release key when the repository holds one (android/README.md, "Signing"); otherwise with
+#   the runner's own debug key, which installs but can't update an app signed with another key,
+#   so a release carries the app only when the key is there.
 #
 # - In a release: run by release.yml (cargo-dist's publish-jobs, dist-workspace.toml) once the
 #   release is up, and its archive and checksum uploaded to it, attested as dist's are.
@@ -83,19 +90,61 @@ jobs:
           tar -cJf "$name.tar.xz" "$name"
           sha256sum "$name.tar.xz" > "$name.tar.xz.sha256"
           cat "$name.tar.xz.sha256"
+      # The app: the binary packed as its native library (android/app/build.gradle says why).
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build the app
+        env:
+          KEYSTORE: ${{ secrets.HOLON_ANDROID_KEYSTORE }}
+          HOLON_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.HOLON_ANDROID_KEYSTORE_PASSWORD }}
+          HOLON_ANDROID_KEY_ALIAS: ${{ secrets.HOLON_ANDROID_KEY_ALIAS }}
+          HOLON_ANDROID_KEY_PASSWORD: ${{ secrets.HOLON_ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp "target/$TARGET/dist/holon" android/app/src/main/jniLibs/arm64-v8a/libholon.so
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export HOLON_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+            echo "SIGNED=release" >> "$GITHUB_ENV"
+          else
+            echo "No release key: signed with the runner's debug key."
+            echo "SIGNED=debug" >> "$GITHUB_ENV"
+          fi
+          cd android && ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../holon-android.apk
+          rm -f "$RUNNER_TEMP/release.keystore"
+          cd .. && sha256sum holon-android.apk > holon-android.apk.sha256 && cat holon-android.apk.sha256
       - name: Keep it as the run's artifact
         if: ${{ !inputs.plan }}
         uses: actions/upload-artifact@v7
         with:
           name: holon-${{ env.TARGET }}
           path: holon-${{ env.TARGET }}.tar.xz*
+      # The app on its own, not zipped, so a phone downloads it from the run's page and installs it.
+      - name: Keep the app as the run's artifact
+        if: ${{ !inputs.plan }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: holon-android.apk
+          archive: false
       - name: Attest it
         if: ${{ inputs.plan }}
         uses: actions/attest@v4
         with:
-          subject-path: holon-${{ env.TARGET }}.tar.xz
+          subject-path: |
+            holon-${{ env.TARGET }}.tar.xz
+            holon-android.apk
       - name: Upload it to the release
         if: ${{ inputs.plan }}
         env:
           TAG: ${{ inputs.plan && fromJson(inputs.plan).announcement_tag }}
-        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "holon-$TARGET.tar.xz" "holon-$TARGET.tar.xz.sha256"
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "holon-$TARGET.tar.xz" "holon-$TARGET.tar.xz.sha256"
+          if [ "$SIGNED" = release ]; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" holon-android.apk holon-android.apk.sha256
+          else
+            echo "No release key: the app isn't put on the release (android/README.md, \"Signing\")."
+          fi
