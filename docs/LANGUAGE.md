@@ -3150,8 +3150,11 @@ file, a mail, a feed, a socket, an action), in a function and in a list method's
 (`{"error": "JSON.parse: the text is not valid JSON"}`). A function's failure is its call's: the
 caller's lines below the call don't run, as JavaScript's exception goes on up, and a `try` with a
 catch around the call catches it. A `try` with a `finally` and no `catch` runs the `finally` and
-lets the failure go on, so the lines after the `try` don't run, and a route answers 500. A step in
-an `if` that isn't entered doesn't run and so doesn't fail, in a function's `try` as elsewhere.
+lets the failure go on, so the lines after the `try` don't run, and a route answers 500. The
+`finally`'s own lines run in order, each where the `finally`'s steps above it didn't fail; where
+one fails, its failure is the one that goes on, whatever the try block did, as JavaScript's last
+throw is. A step in an `if` that isn't entered doesn't run and so doesn't fail, in a function's
+`try` as elsewhere.
 
 ```ts
 function read(text) {

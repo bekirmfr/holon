@@ -475,6 +475,27 @@ struct Frame {
     /// what fails in it leaves by its `failed`, which its list method gives on into that `try`
     /// (S2 3), as JavaScript's callback throws through the method.
     written_at: Option<Span>,
+    /// Each `finally` being read whose `try` block's steps that can fail were set aside (`stmt`),
+    /// innermost last: put back on the chain when its lines end ([`Lowerer::put_back`]).
+    aside: Vec<Aside>,
+}
+
+/// A `try` without a catch, its block's steps that can fail set aside while its `finally` is read
+/// (`stmt`): JavaScript runs a `finally` whether its block failed or not, and its lines in order,
+/// each where the `finally`'s steps above it didn't fail. So its lines are read on a chain of their
+/// own, past the steps above the `try` and the `finally`'s; the block's go back on the chain after
+/// them, the `finally`'s after the block's, where the lines below the `try` are past them all.
+struct Aside {
+    /// The `finally`.
+    finally: Span,
+    /// How many steps that can fail were on the chain above the `try`.
+    above: usize,
+    /// The block's steps, their spans and the links placed past them (`Frame::links`).
+    failures: Vec<Val>,
+    at: Vec<Span>,
+    links: Vec<Val>,
+    /// How many nodes the frame had placed when the `finally` began (`Frame::created`).
+    placed: usize,
 }
 
 impl Frame {
@@ -506,6 +527,7 @@ impl Frame {
             as_object: false,
             shorts: None,
             written_at: None,
+            aside: Vec::new(),
         }
     }
 }
@@ -1291,20 +1313,31 @@ impl<'a> Lowerer<'a> {
     /// didn't fail, as JavaScript's lines below a throw aren't run: what ties it is the block's
     /// chain (`chain`), the lines above's reach held to no failure.
     fn stmt(&mut self, s: &'a Stmt) -> R<()> {
-        let mut depth = self.cur().uncaught.len();
-        // In a `finally` of a `try` without a catch: past the steps that can fail above the `try`
-        // alone, as JavaScript runs a `finally` whether its block failed or not (2b). Below it the
-        // block's failure goes on: the lines there are past it again.
-        for (block, finally) in &self.finallies {
-            if within(&s.span, finally) {
-                let at = &self.cur().uncaught_at;
-                depth = depth.min(at.iter().position(|a| within(a, block)).unwrap_or(depth));
-            }
+        // Past a `finally` whose block's steps were set aside: they go back on the chain, and the
+        // `finally`'s after them (`put_back`).
+        while self.cur().aside.last().is_some_and(|a| !within(&s.span, &a.finally)) {
+            self.put_back()?;
         }
+        // The first line of a `finally` of a `try` without a catch: the block's steps that can
+        // fail are set aside (`Aside`), so its lines are past the steps above the `try` alone, as
+        // JavaScript runs a `finally` whether its block failed or not (2b), and past the
+        // `finally`'s own above them, as it runs them in order. Below it the block's failure goes
+        // on: the lines there are past it again, and past the `finally`'s. (Before stage 3 step
+        // 4f each line of a `finally` was past the steps above the `try` alone, the steps of its
+        // own line and of the lines above it in the `finally` too: a `finally` that could fail
+        // read as another flow than JavaScript runs, and was refused as written back.)
+        let starts: Vec<(Span, Span)> = self.finallies.iter().filter(|(_, f)| within(&s.span, f) && !self.cur().aside.iter().any(|a| a.finally == *f)).copied().collect();
+        for (block, finally) in starts {
+            let Some(above) = self.cur().uncaught_at.iter().position(|a| within(a, &block)) else { continue };
+            let placed = self.cur().created.len();
+            let f = self.frame();
+            let failures = f.uncaught.split_off(above);
+            let at = f.uncaught_at.split_off(above);
+            let links = f.links.split_off(above.min(f.links.len()));
+            f.aside.push(Aside { finally, above, failures, at, links, placed });
+        }
+        let depth = self.cur().uncaught.len();
         let before = self.cur().created.len();
-        // The line's own steps that can fail go on the chain right after those above it, unless
-        // it is in a `finally`, whose lines are past fewer (then they keep the line's depth).
-        let in_order = depth == self.cur().uncaught.len();
         // The chain as it stood above the line: `stmt_tied` may put what an `after` read on it.
         let known = self.cur().uncaught.len();
         self.frame().after_made.clear();
@@ -1329,7 +1362,7 @@ impl<'a> Lowerer<'a> {
             if at > 0 {
                 self.frame().chained.entry(id.clone()).or_insert(at);
             }
-            if in_order && self.uncaught_step(id) && !self.cur().uncaught[..known].iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
+            if self.uncaught_step(id) && !self.cur().uncaught[..known].iter().any(|f| matches!(f, Val::Out { id: i, .. } if i == id)) {
                 own += 1;
             }
         }
@@ -1436,8 +1469,9 @@ impl<'a> Lowerer<'a> {
             // decides it, and the run's record is withheld for it (2a's rule, the row "past" of
             // `a_runs_record_reads_the_same_whatever_its_secret`). Left lazy, the answer's 500 or
             // 200 alone would say it, under a record that is merely marked.
-            let http = matches!(&self.cur().kind, FrameKind::Route { request, .. } if self.b.data(request).is_some_and(|d| d.name == "request"));
-            if http {
+            // (A `finally`'s, when its block's are put back, `put_back`: the chain its lines are
+            // read on is theirs alone, and the lines below the `try` are past the block's too.)
+            if self.http() && self.cur().aside.is_empty() {
                 let depth = self.cur().uncaught.len();
                 self.link(depth)?;
             }
@@ -1445,9 +1479,71 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// The handler's uncaught failure, for its respond's `failed`: the first of them that arrived
-    /// (only one can, but for several on one line), none where there is none.
+    /// Whether the frame is an HTTP route's, which places its links at once (`chain_past`).
+    fn http(&self) -> bool {
+        matches!(&self.cur().kind, FrameKind::Route { request, .. } if self.b.data(request).is_some_and(|d| d.name == "request"))
+    }
+
+    /// The innermost `finally` being read ends (`Aside`): its `try` block's steps that can fail go
+    /// back on the chain, and the `finally`'s after them, so the lines below the `try` are past
+    /// them all. What the `finally`'s lines placed past its own steps is tied first, as the
+    /// block's end would tie it (`tie_block`), to the chain they were read on: the `finally`'s
+    /// steps stand past the block's on the chain from here.
+    fn put_back(&mut self) -> R<()> {
+        let Some(a) = self.frame().aside.pop() else { return Ok(()) };
+        let own: Vec<String> = self.cur().uncaught[a.above..].iter().filter_map(|f| match f {
+            Val::Out { id, .. } => Some(id.clone()),
+            Val::In(_) => None,
+        }).collect();
+        let reach = self.cur().reach.clone().expect("a block with a step that can fail has a reach");
+        let untied: Vec<String> = self.cur().created[a.placed..].iter().filter(|id| self.untied(id)).cloned().collect();
+        for id in &untied {
+            if let Some(steps) = self.cur().past_failure.get(id) {
+                if steps.iter().any(|s| own.contains(s)) {
+                    self.tie(&reach, id, a.finally)?;
+                }
+                continue;
+            }
+            let depth = self.cur().chained.get(id).copied().unwrap_or(0);
+            if depth <= a.above {
+                continue;
+            }
+            let taken = self.cur().branch_ties.get(id).cloned();
+            if taken.is_some_and(|t| self.needs_the_last_step(&t, depth)) {
+                // Tied where the block's trigger is when the block ends, wherever it stands.
+                self.frame().chained.insert(id.clone(), 0);
+                continue;
+            }
+            let link = self.link(depth)?.expect("past a step");
+            self.tie(&link, id, a.finally)?;
+        }
+        let f = self.frame();
+        let finally = f.uncaught.split_off(a.above);
+        let finally_at = f.uncaught_at.split_off(a.above);
+        f.links.truncate(a.above);
+        f.uncaught.extend(a.failures);
+        f.uncaught_at.extend(a.at);
+        if !a.links.is_empty() {
+            f.links.extend(a.links);
+        }
+        f.uncaught.extend(finally);
+        f.uncaught_at.extend(finally_at);
+        if self.http() {
+            let depth = self.cur().uncaught.len();
+            self.link(depth)?;
+        }
+        Ok(())
+    }
+
+    /// The handler's uncaught failure, for its respond's `failed`: the last of them that arrived,
+    /// as JavaScript's last throw is the one that goes on. Only one arrives, but past a `finally`
+    /// that failed where its block did, whose failure is the one that goes on (`put_back` puts
+    /// its steps past the block's), and for several on one line. (Before stage 3 step 4f, the
+    /// first.) None where there is none.
     fn uncaught_failure(&mut self, span: Span) -> R<Option<Val>> {
+        while !self.cur().aside.is_empty() {
+            self.put_back()?;
+        }
         let placed: Vec<String> = self.cur().created.clone();
         let mut all: Vec<Val> = self.cur().uncaught.clone();
         for id in placed.iter().filter(|id| self.uncaught_step(id)) {
@@ -1455,7 +1551,7 @@ impl<'a> Lowerer<'a> {
                 all.push(self.failed_of(id));
             }
         }
-        let mut it = all.into_iter().rev();
+        let mut it = all.into_iter();
         let Some(mut acc) = it.next() else { return Ok(None) };
         for f in it {
             acc = self.node_with("coalesce", &[], &[("a", f), ("b", acc)], span)?;
@@ -1480,8 +1576,6 @@ impl<'a> Lowerer<'a> {
     fn stmt_tied(&mut self, s: &'a Stmt, depth: usize) -> R<()> {
         let Some(after) = &s.after else { return self.stmt_kind(s) };
         let (before, functions, picks) = (self.cur().created.len(), self.placed, self.picked);
-        // Not in a `finally`, whose lines are past fewer steps (`stmt`).
-        let in_order = depth == self.cur().uncaught.len();
         self.stmt_kind(s)?;
         let placed: Vec<String> = self.cur().created[before..].to_vec();
         let line = placed.clone();
@@ -1549,7 +1643,7 @@ impl<'a> Lowerer<'a> {
                 }
                 let Some(at) = line.iter().position(|l| l == id) else { continue };
                 let own: Vec<String> = line[..at].iter().filter(|l| self.uncaught_step(l)).cloned().collect();
-                if !own.is_empty() && in_order {
+                if !own.is_empty() {
                     self.frame().past_failure.insert(id.clone(), own);
                 }
             }
@@ -1727,6 +1821,9 @@ impl<'a> Lowerer<'a> {
 
     /// Every sink placed in this block and not tied by `after`, tied to `v`: the block's trigger.
     fn tie_block(&mut self, v: &Val, span: Span) -> R<bool> {
+        while !self.cur().aside.is_empty() {
+            self.put_back()?;
+        }
         let untied: Vec<String> = self.cur().created.iter().filter(|id| self.untied(id)).cloned().collect();
         for id in &untied {
             // Past a step that can fail outside a `try`, to the chain its line was read under.

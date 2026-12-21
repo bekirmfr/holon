@@ -783,6 +783,9 @@ route.websocket("/room/:name", {
             ("a clock whose step fails, a line below it", "import { every, flow } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nevery(\"1m\", () => {\n  const parsed = JSON.parse(state.text)\n  state.got = parsed\n})\n", None),
             ("a function with a doing line above a step that can fail", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction read(t) {\n  ++state.inner\n  const parsed = JSON.parse(t)\n  return parsed\n}\n\nroute.post(\"/\", (req) => {\n  const got = read(req.json.text)\n  return \"end\"\n})\n", None),
             ("a try with a finally and no catch, its step failing", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  try {\n    const parsed = JSON.parse(req.json.text)\n    ++state.n\n  } finally {\n    ++state.fin\n  }\n  ++state.after\n  return \"end\"\n})\n", None),
+            // Stage 3 step 4f: a step that can fail in a `finally`, past which its lines below
+            // are (lower.rs `Aside`), its failure the one that goes on.
+            ("a try with a finally whose step can fail", "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  let p\n  let q\n  try {\n    p = JSON.parse(req.body)\n    ++state.n\n  } finally {\n    ++state.fin\n    q = decodeURIComponent(req.query.q)\n  }\n  return { p, q }\n})\n", None),
             // S2 2c: in a function, a step that can fail in a branch of a `try` with a finally (its
             // failure answered by the function's, no line tied below it) was off the chain, and the
             // finally's line read back past it.

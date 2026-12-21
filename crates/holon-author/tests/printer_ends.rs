@@ -552,4 +552,40 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "placed 3 with a request, store_write-24 (onto request-0) and store_write-36 (onto request-0)",
     "approval-mail, field-6 (onto request-0) and flow_start-22 (onto request-0)",
     "approval-mail, field-8 (onto request-0) and flow_start-22 (onto request-0)",
+    // Stage 3 step 4f (a `finally`'s own lines on a chain of their own; the printer writes a line
+    // tied where a step above it can fail, its own steps next on that chain, as `try { … }
+    // finally { line }`): these 24 pairs were refused before it as pieces beside a failure (at
+    // f9b5c3b5, "… runs whether or not … before it fails") and are refused now as another flow,
+    // none written before. In 22 one member is refused so alone above; the other, now written in
+    // a `finally`, makes the pair's text read back otherwise. Nearest's call moved onto its
+    // route's start is now written alone (in a `finally` below the list's read), and its field
+    // moved onto the guard was written alone before; price-feed's write moved onto its handler's
+    // start is written alone (step 4d) and its price's read refused alone as a piece. Together
+    // each makes a text that reads back otherwise (price-feed's two nested `finally`s, as placed
+    // 3's above): a `finally` line tied past a step the `finally`'s own lines can fail at is
+    // what the printer doesn't write yet.
+    "basic-auth, http_request-12 (onto request-0) and field-20 (onto request-0)",
+    "client-credentials, http_request-22 (onto request-0) and field-36 (onto request-0)",
+    "client-credentials, http_request-22 (onto request-0) and field-38 (onto request-0)",
+    "echoed-key, json_parse-116 (onto request-106) and field-124 (onto request-106)",
+    "echoed-key, json_parse-76 (onto request-66) and field-84 (onto request-66)",
+    "echoed-key, json_parse-76 (onto request-66) and field-86 (onto request-66)",
+    "fetch-json, field-6 (onto request-0) and field-8 (onto request-0)",
+    "fetch-json, field-6 (onto request-0) and json_parse-7 (onto request-0)",
+    "fetch-json, field-8 (onto request-0) and field-9 (onto request-0)",
+    "fetch-json, json_parse-7 (onto request-0) and field-8 (onto request-0)",
+    "fetch-json, json_parse-7 (onto request-0) and field-9 (onto request-0)",
+    "nearest, closest-23 (onto request-8) and field-31 (onto request-8)",
+    "nearest, field-20 (onto guard-26) and closest-23 (onto request-8)",
+    "price-feed, field-5 (onto on_feed-0) and collection_put-9 (onto on_feed-0)",
+    "proposal, field-7 (onto request-0) and field-9 (onto request-0)",
+    "proposal, field-7 (onto request-0) and json_parse-8 (onto request-0)",
+    "proposal, json_parse-8 (onto request-0) and field-9 (onto request-0)",
+    "tidewheel, collection_list-379 (onto request-367) and collection_get-384 (onto request-367)",
+    "tidewheel, collection_list-379 (onto request-367) and collection_get-386 (onto request-367)",
+    "tidewheel, field-89 (onto request-72) and collection_get-121 (onto request-72)",
+    "tidewheel, field-89 (onto request-72) and field-115 (onto request-72)",
+    "trading-bot, field-227 (onto action-217) and http_request-257 (onto action-217)",
+    "trading-bot, field-229 (onto action-217) and field-258 (onto action-217)",
+    "trading-bot, field-229 (onto action-217) and http_request-257 (onto action-217)",
 ];

@@ -1077,6 +1077,121 @@ fn a_try_keeps_the_last_value_reached_as_javascript_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The `try`s with a `finally` and no catch whose `finally` holds a step that can fail, each the
+/// body of a route, by name: a parse of the body in the block, a decoding of the query's `q` in the
+/// `finally`; the second with a write past the block's parse, one above the `finally`'s decoding,
+/// and one below the `try`.
+const FINALLY_FORMS: &[(&str, &str)] = &[
+    ("the finally's step alone", "let p\n  let q\n  try {\n    p = JSON.parse(req.body)\n  } finally {\n    q = decodeURIComponent(req.query.q)\n  }\n  return { p, q }"),
+    (
+        "writes in the block, in the finally and below the try",
+        "let p\n  let q\n  try {\n    p = JSON.parse(req.body)\n    state.k = \"block\"\n  } finally {\n    state.fin = \"ran\"\n    q = decodeURIComponent(req.query.q)\n  }\n  state.after = q\n  return { p, q }",
+    ),
+];
+
+/// Each request: its body and its query's `q` as the handler reads it (sent encoded). Neither step
+/// fails, the block's, the `finally`'s, and both.
+const FINALLY_REQUESTS: &[(&str, &str)] = &[(r#"{"a":1}"#, "x%20y"), ("{bad", "x%20y"), (r#"{"a":1}"#, "%E0%A4%A"), ("{bad", "%E0%A4%A")];
+
+/// What JavaScript does with each form on each request: its answer (500 and which step failed,
+/// `parse` or `decode`, where it throws), then each write it made, in order of keys.
+fn finally_in_javascript() -> Vec<Vec<String>> {
+    let made: Vec<String> = FINALLY_FORMS.iter().map(|(_, body)| format!("({{ state }}) => (req) => {{\n  {body}\n}}")).collect();
+    let source = format!(
+        r#"(requests) => {{
+  const forms = [
+{}
+  ];
+  const run = (make, req) => {{
+    const fx = [];
+    const state = new Proxy({{}}, {{ set: (t, k, v) => {{ fx.push("writes " + k + " = " + (typeof v === "string" ? JSON.stringify(v) : String(v))); t[k] = v; return true }} }});
+    let said;
+    try {{
+      said = "answers " + JSON.stringify(make({{ state }})(req));
+    }} catch (e) {{
+      said = "answers 500 " + (e instanceof SyntaxError ? "parse" : e instanceof URIError ? "decode" : e.name);
+    }}
+    return [said, ...fx.sort()].join("; ");
+  }};
+  return forms.map((make) => requests.map((req) => run(make, req)));
+}}"#,
+        made.join(",\n")
+    );
+    let requests: Vec<Value> = FINALLY_REQUESTS
+        .iter()
+        .map(|(body, q)| {
+            let decoded = Value::Text(q.to_string());
+            Value::Record(BTreeMap::from([("body".to_string(), Value::Text(body.to_string())), ("query".to_string(), Value::Record(BTreeMap::from([("q".to_string(), decoded)])))]))
+        })
+        .collect();
+    let limits = holon_core::ModuleLimits { fuel: 1_000_000_000, memory: 64 << 20 };
+    let outs = holon_module::shared().run(holon_module::JS_ENGINE, &limits, &[Some(Value::Text(source)), Some(Value::List(vec![Value::List(requests)]))]).unwrap();
+    let Some(Value::Record(answer)) = outs.into_iter().next().flatten() else { panic!("the engine answers a record") };
+    let Some(Value::List(per_form)) = answer.get("value") else { panic!("JavaScript failed: {answer:?}") };
+    let list = |v: &Value| match v {
+        Value::List(items) => items.clone(),
+        other => panic!("{other:?}"),
+    };
+    per_form.iter().map(|per| list(per).iter().map(|v| if let Value::Text(t) = v { t.clone() } else { panic!("{v:?}") }).collect()).collect()
+}
+
+/// **Guards:** a `try` with a `finally` and no catch whose `finally` holds a step that can fail
+/// runs as JavaScript runs it: the `finally` runs whether or not the block failed, its lines in
+/// order, and where both failed the `finally`'s failure is the one that goes on (a route answers
+/// 500 with its words); what each did above its failing line is kept, and nothing below the `try`
+/// runs. For a step alone in the `finally` and for writes in the block, the `finally` and below,
+/// on a request where neither fails, the block's step, the `finally`'s, and both.
+///
+/// **Why:** stage 3 step 4f (2026-12-21). Before it a step that can fail in a `finally` read as
+/// another flow (its lines past the steps above the `try` alone, the block's failure the one that
+/// went on), and its text was refused as written back; a canvas whose step a person moved onto
+/// what stands above a failure (remittance-mail's map) is written as such a `try`.
+///
+/// **If it fails:** the line names the form, the request, and what JavaScript and the flow did.
+#[test]
+fn a_finally_that_fails_runs_as_javascript() {
+    let javascript = finally_in_javascript();
+    let state = claims_state("");
+    let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"finally-fails\", { deployment: { port: 19695 } })\n".to_string();
+    for (i, (_, body)) in FINALLY_FORMS.iter().enumerate() {
+        text.push_str(&format!("\nroute.post(\"/f{i}\", (req) => {{\n  {body}\n}})\n"));
+    }
+    if let Err(e) = holon_author::lang::compile(&text) {
+        panic!("the forms' flow is refused: {e}\n{text}");
+    }
+    let slug = deploy_plain_text(&state, &text);
+    let mut wrong = Vec::new();
+    for (i, ((name, _), said)) in FINALLY_FORMS.iter().zip(&javascript).enumerate() {
+        for ((body, q), js) in FINALLY_REQUESTS.iter().zip(said) {
+            let before = log_entries(&state, &slug).iter().filter_map(|e| e["seq"].as_u64()).max();
+            let (status, answer, _) = data_call(&state, &slug, "POST", &format!("/f{i}?q={}", q.replace('%', "%25")), body);
+            let entries = log_entries(&state, &slug);
+            let ran = entries.iter().find(|e| before.is_none_or(|b| e["seq"].as_u64().is_some_and(|s| s > b))).expect("the run's entry");
+            let said = if status == 200 {
+                format!("answers {}", serde_json::from_str::<serde_json::Value>(&answer).map_or(answer.clone(), |v| v.to_string()))
+            } else if answer.contains("JSON.parse") {
+                format!("answers {status} parse")
+            } else if answer.contains("URI malformed") {
+                format!("answers {status} decode")
+            } else {
+                format!("answers {status} {answer}")
+            };
+            let mut wrote: Vec<String> = Vec::new();
+            for p in ran["performed"].as_array().into_iter().flatten() {
+                let capability = p["capability"].as_str().unwrap_or("");
+                let Some(key) = capability.strip_prefix("StateWrite(\"").and_then(|k| k.strip_suffix("\")")) else { panic!("an effect the forms don't make: {capability}") };
+                wrote.push(format!("writes {key} = {}", shown(&p["payload"])));
+            }
+            wrote.sort();
+            let did = std::iter::once(said).chain(wrote).collect::<Vec<_>>().join("; ");
+            if did != *js {
+                wrong.push(format!("{name} | {body} ?q={q} | JavaScript {js:?}, the flow {did:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A canvas's shape the text can't write, owed by name (S2 step 2a, 2026-11-25): past a step that
 /// can fail outside a `try`, the lines below are reached only where it didn't fail, and the text
 /// says that by line order alone. A doing step the canvas ties beside such a step (made whether or

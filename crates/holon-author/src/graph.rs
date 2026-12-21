@@ -192,19 +192,19 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
     let mut place: HashMap<&str, (usize, Option<usize>)> = HashMap::new();
     let into = |id: &str, input: Option<&str>| wires_into.get(id).and_then(|ws| ws.iter().find(|w| input.is_none_or(|i| w.input() == i))).map(|w| w.source.as_str());
     let is_coalesce = |id: &str| node_of.get(id).is_some_and(|m| m.data.body == crate::canvas::PlacedBody::Primitive && m.data.name == "coalesce");
-    // Each `uncaught` end, with the `coalesce`s that join the failures it takes, the first first.
+    // Each `uncaught` end, with the `coalesce`s that join the failures it takes, and the first.
     let ends: Vec<(&str, Vec<&str>, Option<&str>)> = doc
         .nodes
         .iter()
         .filter(|n| n.is_template("uncaught"))
         .map(|n| {
-            // The first failure is down the `a` side; the joins are every `coalesce` of the tree
-            // (lower.rs `uncaught_failure` nests the rest on `b`: three or more steps that can
-            // fail, such as a read below two others, S2 4).
+            // The first failure is down the `b` side; the joins are every `coalesce` of the tree
+            // (lower.rs `uncaught_failure` takes the last first, `a`, and nests those before it
+            // on `b`: three or more steps that can fail, such as a read below two others, S2 4).
             let first = into(&n.id, None);
             let mut from = first;
             while let Some(id) = from.filter(|id| is_coalesce(id)) {
-                from = into(id, Some("a"));
+                from = into(id, Some("b"));
             }
             let (mut joins, mut todo) = (Vec::new(), first.into_iter().collect::<Vec<_>>());
             while let Some(id) = todo.pop() {
@@ -255,7 +255,7 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
         }
     }
     // The end a handler gives its failure outside a `try` is on the row of the line whose failure
-    // it is: the first that can fail, where several can (their `coalesce`, first first).
+    // it is: the first that can fail, where several can (innermost in their `coalesce`s).
     for (end, joins, from) in &ends {
         if let Some(at) = from.and_then(|id| place.get(id).copied()) {
             place.insert(end, at);

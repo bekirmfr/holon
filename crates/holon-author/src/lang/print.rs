@@ -144,7 +144,38 @@ fn chain(node: &Node, sure: bool) -> &'static str {
     if node.param("missing") == "nothing" && !sure { "?." } else { "" }
 }
 
-/// Whether `s` is a JavaScript identifier, as the printer writes them (ASCII).
+/// `try { block } finally { finally }` ([`Block::chain_in_order`]), with the names either binds
+/// declared before it, each `let`: they are read below it too.
+fn try_finally(block: Vec<Stmt>, finally: Vec<Stmt>) -> (Vec<Stmt>, Stmt) {
+    let mut lets = Vec::new();
+    let mut hoist = |mut s: Stmt| -> Option<Stmt> {
+        while let Some(rest) = s.text.strip_prefix("let ") {
+            let (name, after) = rest.split_once('\n').unwrap_or((rest, ""));
+            if !is_identifier(name) {
+                break;
+            }
+            lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
+            s.text = after.to_string();
+        }
+        if s.text.is_empty() && s.nodes.is_empty() && s.kids.is_empty() {
+            return None;
+        }
+        if let Some(rest) = s.text.strip_prefix("const ")
+            && let Some((name, _)) = rest.split_once(" = ")
+            && is_identifier(name)
+        {
+            lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
+            s.text = rest.to_string();
+        }
+        Some(s)
+    };
+    let block: Vec<Stmt> = block.into_iter().filter_map(&mut hoist).collect();
+    let finally: Vec<Stmt> = finally.into_iter().filter_map(&mut hoist).collect();
+    let text = |ss: &[Stmt]| ss.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join("\n");
+    let wrapped = format!("try {{\n{}\n}} finally {{\n{}\n}}", text(&block), text(&finally));
+    (lets, Stmt { text: wrapped, kids: block.into_iter().chain(finally).collect(), ..Default::default() })
+}
+
 /// Whether `b` declares a name `s` assigns (`let rec_result` for `rec_result = rec("a")`): a
 /// `let` of no value, which the layout writes apart from the line that gives it one.
 fn declared_for(b: &Stmt, s: &Stmt) -> bool {
@@ -154,6 +185,7 @@ fn declared_for(b: &Stmt, s: &Stmt) -> bool {
     b.nodes.is_empty() && b.kids.is_empty() && b.text.strip_prefix("let ").is_some_and(|name| is_identifier(name) && assigns(s, name))
 }
 
+/// Whether `s` is a JavaScript identifier, as the printer writes them (ASCII).
 fn is_identifier(s: &str) -> bool {
     !s.is_empty() && !s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
@@ -1168,12 +1200,17 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             }
             d
         };
+        // A step can have two links: a `finally`'s own, past which its lines below are (lower.rs
+        // `Aside`), and the handler's, past the block's steps and the `finally`'s (stage 3 step
+        // 4f). Its place is the furthest, the handler's, whatever order the set hands them out
+        // in: the last one seen, it was one or the other from run to run.
         for l in links.iter().filter(|id| leaf(id, "guard")) {
             if let Some(Src::Node { id: not, .. }) = into(l, "cond")
                 && let Some(Src::Node { id: has, .. }) = into(not, "v")
                 && let Some(Src::Node { id: step, .. }) = into(has, "value")
             {
-                chain.step_at.insert(step.clone(), depth(l));
+                let d = depth(l);
+                chain.step_at.entry(step.clone()).and_modify(|at| *at = (*at).max(d)).or_insert(d);
             }
         }
         // A step tied to the block (0), to a link (its depth), or by an `if` under one,
@@ -5271,6 +5308,8 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         // Each chain step written so far, with the index in `out` of its statement.
         let mut past: Vec<(String, usize)> = Vec::new();
         let mut i = 0;
+        // A wait: an action waits on a line of its own, never in a `try` (ts.rs `WAIT_ALONE`).
+        let waits_in = |s: &Stmt| all(s).iter().any(|id| self.g.nodes.iter().any(|n| n.id == *id && n.data.body == PlacedBody::Primitive && matches!(n.data.name.as_str(), "await" | "approval")));
         let refuse = |id: Option<&str>, k: usize, past: &[(String, usize)]| {
             let failing = past.get(k).or(past.last()).map_or_else(|| "a step that can fail".to_string(), |(f, _)| step(f));
             let what = id.map_or_else(|| "a step".to_string(), step);
@@ -5359,6 +5398,56 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     i += 1;
                     continue;
                 }
+                // A `finally` that can fail: a line tied at k whose own steps come on the chain
+                // right after those of the statements from the one with step k + 1 on runs
+                // whether or not they failed, and the lines below it are past them all. Those
+                // statements are a `try` block, and it is the block's `finally` (lower.rs
+                // `Aside`: a `finally`'s lines are past the steps above the `try` and its own
+                // alone, its steps stand past the block's on the chain, and its failure is the one
+                // that goes on, as JavaScript's last throw is). Forced by the text, not a piece
+                // rule: held by agree.rs's row "a try with a finally whose step can fail" and
+                // tests/reached.rs `a_finally_that_fails_runs_as_javascript`, and written for a
+                // step a person moved onto what is above a failure (remittance-mail's map onto
+                // the `const` its `if` reads, printer_ends). Its line alone: a line below it is
+                // past its steps, as the lines below the `try` are, and gets a `try` of its own.
+                // Its line's steps are tied as the line says them, left to right, on the
+                // `finally`'s own chain, which starts at k: the first at k, each after it past the
+                // one before it (k + j: JavaScript doesn't read `was.last` in `entry.seq >
+                // was.last` where `entry.seq` failed), and what the line does past them; two steps
+                // of the line each moved onto k are two pieces, and one past the steps of the
+                // `try` too (the handler's chain) another flow. And the `try` holds no step at or
+                // above k: tied past `req.json.a` in `JSON.parse(req.json.a)`, a line isn't past
+                // that line's parse, and no `finally` says it.
+                _ if t.first().is_some_and(|&k| k < past.len())
+                    && {
+                        let k = *t.first().expect("matched");
+                        let mut own: Vec<(usize, Option<usize>)> = steps(&stmts[i]).iter().filter_map(|id| step_at.get(id).map(|&p| (p, chain.tie_at.get(id).copied()))).collect();
+                        own.sort_unstable();
+                        !own.is_empty()
+                            && own.iter().enumerate().all(|(j, &(p, tie))| p == past.len() + 1 + j && tie == Some(k + j))
+                            && t.iter().skip(1).all(|&x| x > k && x <= k + own.len())
+                            && past.iter().filter(|q| q.1 >= past[k].1).all(|q| step_at.get(&q.0).is_some_and(|&s| s > k))
+                            && !waits_in(&stmts[i])
+                            && !out[past[k].1..].iter().any(&waits_in)
+                    } =>
+                {
+                    let k = *t.first().expect("matched");
+                    let from = past[k].1;
+                    let block: Vec<Stmt> = out.drain(from..).collect();
+                    let (lets, wrapped) = try_finally(block, vec![stmts[i].clone()]);
+                    out.extend(lets);
+                    let at = out.len();
+                    out.push(wrapped);
+                    for p in past.iter_mut().filter(|p| p.1 >= from) {
+                        p.1 = at;
+                    }
+                    let returned = self.returned_only(&all(&stmts[i]));
+                    let mut own: Vec<String> = steps(&stmts[i]).into_iter().filter(|id| !returned.contains(id)).collect();
+                    own.sort_by_key(|id| step_at.get(id).copied());
+                    past.extend(own.into_iter().map(|id| (id, at)));
+                    i += 1;
+                    continue;
+                }
                 (1, Some(k)) if k < past.len() => {
                     // A `finally`: the statements from the one with step k + 1 on are its `try`,
                     // and this one and those right after it tied at k its `finally`. Forced by
@@ -5374,15 +5463,15 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     // (ts.rs `WAIT_ALONE`), so a wait moved onto its action's start, showing
                     // what a step that can fail read, is a piece too (`approval(…, { shows: {
                     // title: asked.title } })`).
-                    let waits = |s: &Stmt| all(s).iter().any(|id| self.g.nodes.iter().any(|n| n.id == *id && n.data.body == PlacedBody::Primitive && matches!(n.data.name.as_str(), "await" | "approval")));
-                    while i < stmts.len() && ties(&stmts[i]).iter().all(|&j| j == k) && (finally.is_empty() || !ties(&stmts[i]).is_empty()) && steps(&stmts[i]).is_empty() && !waits(&stmts[i]) {
+                    while i < stmts.len() && ties(&stmts[i]).iter().all(|&j| j == k) && (finally.is_empty() || !ties(&stmts[i]).is_empty()) && steps(&stmts[i]).is_empty() && !waits_in(&stmts[i]) {
                         finally.push(stmts[i].clone());
                         i += 1;
                     }
-                    // A step that can fail itself beside the failure (two independent pieces):
-                    // no `finally` holds it, as a line in one would be past the steps above the
-                    // `try` alone and the step's own failure would end what follows. No text
-                    // writes it: refused, as every shape the text doesn't make. (Taking none and
+                    // A step that can fail itself beside the failure, not right after it on the
+                    // chain (two independent pieces): no `finally` holds it, as its steps would
+                    // stand past those of the `try` around it, which a line below it is past.
+                    // (One right after is a `finally` of its own, above.) No text writes it:
+                    // refused, as every shape the text doesn't make. (Taking none and
                     // going on wrapped the same statements without end.)
                     if finally.is_empty() {
                         return Err(refuse(first_off.as_deref(), k, &past));
@@ -5394,39 +5483,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     // declared bare above where it is given (`let map` above `if (guard !==
                     // undefined) { map = … }`, [`Self::ifs`]; a caught step's `let failure`): the
                     // `finally` reads it.
-                    let mut lets = Vec::new();
-                    let mut hoist = |mut s: Stmt| -> Option<Stmt> {
-                        while let Some(rest) = s.text.strip_prefix("let ") {
-                            let (name, after) = rest.split_once('\n').unwrap_or((rest, ""));
-                            if !is_identifier(name) {
-                                break;
-                            }
-                            lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
-                            s.text = after.to_string();
-                        }
-                        if s.text.is_empty() && s.nodes.is_empty() && s.kids.is_empty() {
-                            return None;
-                        }
-                        if let Some(rest) = s.text.strip_prefix("const ")
-                            && let Some((name, _)) = rest.split_once(" = ")
-                            && is_identifier(name)
-                        {
-                            lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
-                            s.text = rest.to_string();
-                        }
-                        Some(s)
-                    };
-                    let block: Vec<Stmt> = block.into_iter().filter_map(&mut hoist).collect();
-                    let finally: Vec<Stmt> = finally.into_iter().filter_map(&mut hoist).collect();
-                    let text = |ss: &[Stmt]| ss.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join("
-");
-                    let wrapped = format!("try {{
-{}
-}} finally {{
-{}
-}}", text(&block), text(&finally));
+                    let (lets, wrapped) = try_finally(block, finally);
                     out.extend(lets);
-                    out.push(Stmt { text: wrapped, kids: block.into_iter().chain(finally).collect(), ..Default::default() });
+                    out.push(wrapped);
                     continue;
                 }
                 _ => return Err(refuse(first_off.as_deref(), t.iter().next().copied().unwrap_or(0), &past)),
