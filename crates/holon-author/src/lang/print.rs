@@ -1207,6 +1207,11 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
         };
         let tied_at = |s: &Src, step_at: &HashMap<String, usize>| match s {
             _ if tie(s, TRIGGER) => Some(0),
+            // A value that is always there (a `const`, what a step a person moved onto its
+            // handler's start is often wired from: `const c = true`) reaches what it ties where the
+            // block starts. Untied, its line was written anywhere, below a step that can fail too,
+            // and read back past it (stage 3 step 4 made `req.json.stop` one).
+            Src::Node { id, .. } if leaf(id, "const") => Some(0),
             Src::Node { id, .. } if chained(s) => Some(depth(id)),
             Src::Node { id, .. } if leaf(id, "guard") && !links.contains(id) => match into(id, "value") {
                 Some(v) if tie(v, TRIGGER) => Some(into(id, "cond").map_or(0, |c| needs(c, step_at))),
@@ -4170,7 +4175,11 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             for (to, _) in self.g.uses(&id) {
                 // Tied past this one alone, it may still fold a step tied past this one in
                 // before it (`tied_in_order`): `totals[f.name] = …` past the steps of the value.
-                if self.g.chain.tie_at.get(to).is_some_and(|&t| (t > k && !self.folds_in_order(to, k, t, own)) || (t == k && !Self::tied_in_order(&self.folded(to), own))) {
+                // Tied above it (`t < own`: a write moved onto its handler's start, the step
+                // whose value it writes below it), it can't take it on its line either: the
+                // lowering reads a line's doing past the line's own steps. On a line of its own,
+                // the doing goes in a `finally` (`chain_in_order`).
+                if self.g.chain.tie_at.get(to).is_some_and(|&t| t < own || (t > k && !self.folds_in_order(to, k, t, own)) || (t == k && !Self::tied_in_order(&self.folded(to), own))) {
                     return true;
                 }
                 let n = self.g.node(to);
@@ -5353,7 +5362,12 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     // `a_canvas_piece_beside_a_failure_waits_for_the_piece_rule`.
                     let from = past[k].1;
                     let mut finally = Vec::new();
-                    while i < stmts.len() && ties(&stmts[i]).iter().all(|&j| j == k) && (finally.is_empty() || !ties(&stmts[i]).is_empty()) && steps(&stmts[i]).is_empty() {
+                    // A wait isn't one: an action waits on a line of its own, never in a `try`
+                    // (ts.rs `WAIT_ALONE`), so a wait moved onto its action's start, showing
+                    // what a step that can fail read, is a piece too (`approval(…, { shows: {
+                    // title: asked.title } })`).
+                    let waits = |s: &Stmt| all(s).iter().any(|id| self.g.nodes.iter().any(|n| n.id == *id && n.data.body == PlacedBody::Primitive && matches!(n.data.name.as_str(), "await" | "approval")));
+                    while i < stmts.len() && ties(&stmts[i]).iter().all(|&j| j == k) && (finally.is_empty() || !ties(&stmts[i]).is_empty()) && steps(&stmts[i]).is_empty() && !waits(&stmts[i]) {
                         finally.push(stmts[i].clone());
                         i += 1;
                     }
@@ -5366,21 +5380,36 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                         return Err(refuse(first_off.as_deref(), k, &past));
                     }
                     let block: Vec<Stmt> = out.drain(from..).collect();
-                    // A name the block binds is read below it too: declared before the `try`.
+                    // A name the block or the `finally` binds is read below them too: declared
+                    // before the `try` (a step moved onto its handler's start, `const decision =
+                    // await approval(…)`, is the `finally`'s, its value read below). So is one
+                    // declared bare above where it is given (`let map` above `if (guard !==
+                    // undefined) { map = … }`, [`Self::ifs`]; a caught step's `let failure`): the
+                    // `finally` reads it.
                     let mut lets = Vec::new();
-                    let block: Vec<Stmt> = block
-                        .into_iter()
-                        .map(|mut s| {
-                            if let Some(rest) = s.text.strip_prefix("const ")
-                                && let Some((name, _)) = rest.split_once(" = ")
-                                && is_identifier(name)
-                            {
-                                lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
-                                s.text = rest.to_string();
+                    let mut hoist = |mut s: Stmt| -> Option<Stmt> {
+                        while let Some(rest) = s.text.strip_prefix("let ") {
+                            let (name, after) = rest.split_once('\n').unwrap_or((rest, ""));
+                            if !is_identifier(name) {
+                                break;
                             }
-                            s
-                        })
-                        .collect();
+                            lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
+                            s.text = after.to_string();
+                        }
+                        if s.text.is_empty() && s.nodes.is_empty() && s.kids.is_empty() {
+                            return None;
+                        }
+                        if let Some(rest) = s.text.strip_prefix("const ")
+                            && let Some((name, _)) = rest.split_once(" = ")
+                            && is_identifier(name)
+                        {
+                            lets.push(Stmt { text: format!("let {name}"), ..Default::default() });
+                            s.text = rest.to_string();
+                        }
+                        Some(s)
+                    };
+                    let block: Vec<Stmt> = block.into_iter().filter_map(&mut hoist).collect();
+                    let finally: Vec<Stmt> = finally.into_iter().filter_map(&mut hoist).collect();
                     let text = |ss: &[Stmt]| ss.iter().map(|s| s.text.clone()).collect::<Vec<_>>().join("
 ");
                     let wrapped = format!("try {{
