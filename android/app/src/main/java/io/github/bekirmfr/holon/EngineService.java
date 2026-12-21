@@ -16,6 +16,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
@@ -30,13 +32,15 @@ import java.util.Map;
  * into the app's native-library folder, which is read-only and the one place Android 10 and
  * newer let an app start a program from: nothing is downloaded, and nothing writable is run.
  *
+ * It listens on 127.0.0.1 at a port picked once, free when picked, and kept (port): 127.0.0.1 is
+ * shared by every app on the phone, so the usual 7420 may be another holon's (one in Termux), and
+ * the port can't change after, since the editor's sign-in is kept per address.
+ *
  * Everything holon keeps is in the app's private storage (HOLON_HOME), so it goes when the app is
  * uninstalled. The first admin is set up with a code this service makes and keeps (setup-code),
  * given to holon as HOLON_SETUP_CODE, so the app can show it.
  */
 public final class EngineService extends Service {
-    static final String ADDRESS = "127.0.0.1:7420";
-    static final String URL = "http://" + ADDRESS + "/";
 
     private static final String ACTION_STOP = "io.github.bekirmfr.holon.STOP";
     private static final String CHANNEL = "engine";
@@ -83,12 +87,7 @@ public final class EngineService extends Service {
 
     /** The code that sets up this phone's first admin: made once, then kept. */
     static String setupCode(Context context) {
-        File file = new File(context.getFilesDir(), "setup-code");
-        try {
-            if (file.exists()) {
-                String kept = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
-                if (!kept.isEmpty()) return kept;
-            }
+        return kept(context, "setup-code", () -> {
             // As holon makes its own (accounts.rs, new_setup_code): 8 letters and digits that
             // can't be misread, as XXXX-XXXX.
             String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -98,10 +97,40 @@ public final class EngineService extends Service {
                 if (i == 4) code.append('-');
                 code.append(alphabet.charAt(random.nextInt(alphabet.length())));
             }
-            Files.write(file.toPath(), code.toString().getBytes(StandardCharsets.UTF_8));
             return code.toString();
+        });
+    }
+
+    /** Where holon listens: 127.0.0.1 and a port the phone gave as free the first time, then kept. */
+    static String address(Context context) {
+        return "127.0.0.1:" + kept(context, "port", () -> {
+            try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                return Integer.toString(socket.getLocalPort());
+            }
+        });
+    }
+
+    static String url(Context context) {
+        return "http://" + address(context) + "/";
+    }
+
+    private interface Maker {
+        String make() throws IOException;
+    }
+
+    /** The value kept in the app's file `name`, made by `maker` the first time. */
+    private static synchronized String kept(Context context, String name, Maker maker) {
+        File file = new File(context.getFilesDir(), name);
+        try {
+            if (file.exists()) {
+                String value = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
+                if (!value.isEmpty()) return value;
+            }
+            String value = maker.make();
+            Files.write(file.toPath(), value.getBytes(StandardCharsets.UTF_8));
+            return value;
         } catch (IOException e) {
-            throw new IllegalStateException("can't keep the setup code: " + e.getMessage(), e);
+            throw new IllegalStateException("can't keep " + name + ": " + e.getMessage(), e);
         }
     }
 
@@ -111,7 +140,7 @@ public final class EngineService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        Notification notification = notification("Running on " + ADDRESS);
+        Notification notification = notification("Running on " + address(this));
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
@@ -128,7 +157,8 @@ public final class EngineService extends Service {
         File home = new File(getFilesDir(), "holon");
         //noinspection ResultOfMethodCallIgnored
         home.mkdirs();
-        ProcessBuilder builder = new ProcessBuilder(program.getAbsolutePath(), "serve", "--at", ADDRESS)
+        String address = address(this);
+        ProcessBuilder builder = new ProcessBuilder(program.getAbsolutePath(), "serve", "--at", address)
                 .directory(home)
                 .redirectErrorStream(true);
         Map<String, String> env = builder.environment();
@@ -138,7 +168,7 @@ public final class EngineService extends Service {
         env.put("HOLON_SETUP_CODE", setupCode(this));
         state = State.STARTING;
         exitedWith = "";
-        said("holon: starting " + program.getName() + " serve --at " + ADDRESS);
+        said("holon: starting " + program.getName() + " serve --at " + address);
         try {
             process = builder.start();
         } catch (IOException e) {

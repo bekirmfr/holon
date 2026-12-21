@@ -19,16 +19,20 @@ shows that code in a strip above the editor: tap it to copy.
   unpacks native libraries into the app's own read-only folder, the one place Android 10 and
   newer let an app start a program from; a program downloaded into the app's storage would be
   refused.
-- **`EngineService`** runs `holon serve --at 127.0.0.1:7420` as a foreground service, so flows
+- **`EngineService`** runs `holon serve --at 127.0.0.1:PORT` as a foreground service, so flows
   keep answering and their clocks keep firing while the app is closed or the screen is off (it
-  holds a wake lock while holon runs). Its notification says it runs, and stops it.
-- **`MainActivity`** shows the editor at `http://127.0.0.1:7420` in a web view once holon answers,
+  holds a wake lock while holon runs). Its notification says it runs, and stops it. PORT is
+  picked the first time, from those free then, and kept: every app on the phone shares
+  127.0.0.1, so 7420 may be another holon's (one in Termux), and the editor keeps its sign-in per
+  address, so the port can't change after.
+- **`MainActivity`** shows the editor at `http://127.0.0.1:PORT` in a web view once holon answers,
   and what holon wrote if it stops. Links to anything else open in the phone's browser.
 - Everything holon keeps (flows, deployments, run records, keys, secrets) is in the app's
   private storage, and goes when the app is uninstalled.
 
 A deployed flow answers on its own port on `127.0.0.1`, as on a computer: other apps on the phone
-can call it; nothing off the phone can.
+can call it; nothing off the phone can. Two holons on one phone (this app and one in Termux) can't
+deploy flows on the same port: the second deploy says the port is taken.
 
 ## Building
 

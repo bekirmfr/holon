@@ -212,8 +212,8 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request, result, data);
     }
 
-    private static boolean isHolon(Uri uri) {
-        return "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost()) && uri.getPort() == 7420;
+    private boolean isHolon(Uri uri) {
+        return "http".equals(uri.getScheme()) && ("127.0.0.1:" + uri.getPort()).equals(EngineService.address(this));
     }
 
     /** Each second: whether holon runs, and whether it answers and still needs its admin. */
@@ -226,7 +226,7 @@ public final class MainActivity extends Activity {
         }
         if (!editorShown) showStatus("Starting Holon…");
         asking.execute(() -> {
-            Boolean needsSetup = needsSetup();
+            Boolean needsSetup = needsSetup(EngineService.url(this));
             main.post(() -> answered(needsSetup));
         });
     }
@@ -237,7 +237,7 @@ public final class MainActivity extends Activity {
             editorShown = true;
             statusScroll.setVisibility(View.GONE);
             web.setVisibility(View.VISIBLE);
-            if (web.getUrl() == null) web.loadUrl(EngineService.URL);
+            if (web.getUrl() == null) web.loadUrl(EngineService.url(this));
         }
         if (needsSetup) {
             setupStrip.setText("First time here? The editor asks for a setup code to make you this phone's admin. Yours is  "
@@ -260,10 +260,10 @@ public final class MainActivity extends Activity {
     }
 
     /** holon's GET /auth/state: whether it still needs its first admin; null if it doesn't answer yet. */
-    private static Boolean needsSetup() {
+    private static Boolean needsSetup(String url) {
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(EngineService.URL + "auth/state").openConnection();
+            connection = (HttpURLConnection) new URL(url + "auth/state").openConnection();
             connection.setConnectTimeout(500);
             connection.setReadTimeout(2000);
             if (connection.getResponseCode() != 200) return null;
