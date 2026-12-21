@@ -9,6 +9,15 @@
   now needed a Linux inside proot. `holon update` can't update this copy; download the next one
   by hand.
 
+- **Holon as an Android app: install one APK, and the phone runs holon and shows the editor.**
+  No Termux and no terminal. The app carries holon inside it, runs it in the background (a
+  notification says so, and stops it), and opens the editor on the phone's screen; the first time,
+  it shows the setup code the editor asks for. Flows deployed there run on the phone, their
+  clocks too while the screen is off. Who notices: anyone who wants holon on a phone. What it
+  can't do yet: save files the editor downloads. A release carries the app (`holon-android.apk`)
+  once the repository holds a signing key for it (android/README.md, "Signing"), so each new
+  version installs over the last.
+
 ## 0.1.0-rc.42
 
 - **A flow's code says its deployment in one `deployment` block; `port`, `limits`, `keep` and

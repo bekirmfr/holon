@@ -1,0 +1,61 @@
+plugins {
+    id "com.android.application"
+}
+
+// The version is holon's own (crates/holon/Cargo.toml), so the app says which holon it carries.
+def holonVersion = (file("../../crates/holon/Cargo.toml").text =~ /(?m)^version = "([^"]+)"/)[0][1]
+// Android wants a number that grows with each release: the run's number on GitHub, else 1.
+def versionNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+
+android {
+    namespace "io.github.bekirmfr.holon"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.bekirmfr.holon"
+        // Android 7, as the holon inside it is built for (android.yml's API).
+        minSdk 24
+        targetSdk 35
+        versionCode versionNumber
+        versionName holonVersion
+        // holon is built for arm64 phones alone.
+        ndk { abiFilters "arm64-v8a" }
+    }
+
+    // Signed with the release key when the build is given one (README.md, "Signing"); otherwise
+    // with the build machine's debug key, which installs but can't update an app signed with
+    // another key.
+    def keystore = System.getenv("HOLON_ANDROID_KEYSTORE")
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("HOLON_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("HOLON_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("HOLON_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    // holon is an executable, packed as lib/arm64-v8a/libholon.so: Android unpacks native
+    // libraries into the app's own read-only folder, the one place an app may start a program
+    // from (EngineService.java). Kept unpacked and as built (no stripping again).
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += "**/libholon.so"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
