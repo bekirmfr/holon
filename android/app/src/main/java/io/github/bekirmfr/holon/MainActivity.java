@@ -120,7 +120,14 @@ public final class MainActivity extends Activity {
         setupStrip.setVisibility(View.GONE);
         setupStrip.setOnClickListener(v -> {
             ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-            clipboard.setPrimaryClip(ClipData.newPlainText("Holon setup code", EngineService.setupCode(this)));
+            ClipData clip = ClipData.newPlainText("Holon setup code", EngineService.setupCode(this));
+            // Marked sensitive, so Android 13+ doesn't show it in its clipboard preview.
+            if (Build.VERSION.SDK_INT >= 33) {
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+                clip.getDescription().setExtras(extras);
+            }
+            clipboard.setPrimaryClip(clip);
             Toast.makeText(this, "Setup code copied", Toast.LENGTH_SHORT).show();
         });
 
@@ -224,6 +231,7 @@ public final class MainActivity extends Activity {
             again.setVisibility(View.VISIBLE);
             return;
         }
+        again.setVisibility(View.GONE);
         if (!editorShown) showStatus("Starting Holon…");
         asking.execute(() -> {
             Boolean needsSetup = needsSetup(EngineService.url(this));
@@ -255,7 +263,10 @@ public final class MainActivity extends Activity {
             statusScroll.setVisibility(View.VISIBLE);
             setupStrip.setVisibility(View.GONE);
         }
-        status.setText(headline + "\n\n" + EngineService.output());
+        // Only when there's something new, so text being read or selected stays put.
+        String text = headline + "\n\n" + EngineService.output();
+        if (text.contentEquals(status.getText())) return;
+        status.setText(text);
         statusScroll.post(() -> statusScroll.fullScroll(View.FOCUS_DOWN));
     }
 
