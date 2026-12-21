@@ -39,7 +39,10 @@ function closed() {
 route.post("/schedule", (req) => {
   const offset = req.json?.offset ?? "+01:00"
   const received = req.json?.received ?? now * 1000
-  const late = date_part(received, offset, { part: "hours" }) >= 16
+  const hour = date_part(received, offset, { part: "hours" })
+  if (typeof hour !== "number")
+    return status(400, { error: "a payout is received at a date and time" })
+  const late = hour >= 16
   const today = date_text(received, offset, { format: "date" })
   const executed = business_day_add(today, late ? 1 : 0, closed())
   return {

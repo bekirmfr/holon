@@ -724,9 +724,9 @@ mod tests {
                 unit.params.retain(|p| p.name() != *k);
                 unit.params.push(Param::frozen(*k, *v));
             }
-            // A read of a part takes its reach last: here what it reads from, so it is reached
-            // where that came (as a request's parts are).
-            let reached: Vec<u32> = match crate::is_part_read(name) {
+            // A read of a part or a comparison takes its reach last: here its first input, so it
+            // is reached where that came (as a request's parts are).
+            let reached: Vec<u32> = match crate::is_part_read(name) || crate::is_comparison(name) {
                 true => from.iter().copied().chain(from.first().copied()).collect(),
                 false => from.to_vec(),
             };

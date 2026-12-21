@@ -31,8 +31,10 @@ route.post("/members/:id", (req) => {
   return "added"
 })
 
-// Adds the purchase's points to its member, and answers "recorded" whatever the write did.
+// Adds the purchase's points to its member, and answers "recorded" whatever the write did. One
+// with no amount, or one that isn't a number, adds nothing.
 route.post("/purchases", (req) => {
+  if (typeof req.json?.amount !== "number") return "recorded"
   const member = members[req.json?.member]
   members[req.json?.member] = { ...member, points: member?.points + earned(req.json?.amount) }
   return "recorded"

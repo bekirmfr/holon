@@ -907,7 +907,8 @@ impl<'a> Lowerer<'a> {
         if quiet && self.cur().branches > shorts {
             self.frame().quiet_in_branches.insert(id.clone());
         }
-        if self.cur().branches > 0 && (CALLS.contains(&leaf) || holon_core::reach_tied(leaf)) && !quiet {
+        // (One reached as placed, `a === b`, is placed so after it is made: `strict_equals`.)
+        if self.cur().branches > 0 && (CALLS.contains(&leaf) || holon_core::reach_tied(leaf)) && !quiet && !holon_core::REACHED_AS_PLACED.contains(&leaf) {
             self.frame().in_branches.insert(id.clone());
             self.frame().branch_fns.push(id.clone());
         }
@@ -1162,6 +1163,28 @@ impl<'a> Lowerer<'a> {
         Ok(self.out(&id))
     }
 
+    /// `a === b` (stage 3 step 5, core's `COMPARISONS`): a `strict_equals`, reached where its line
+    /// is, which fails where neither side arrived: placed with its reach and its failure (core's
+    /// `REACHED_AS_PLACED`), and tied as a read is, in a branch where it is taken. With a side a
+    /// `const` (`x === "admin"`, a `switch`'s case) it can't fail, that side always there: placed
+    /// as the catalog has it, computed where it is read, as before stage 3 (and as
+    /// `strict_equals(a, b)` written as its leaf is, print.rs `written_as_eq`).
+    fn strict_equals(&mut self, a: Val, b: Val, span: Span) -> R<Val> {
+        let constant = |me: &Self, v: &Val| matches!(v, Val::Out { id, .. } if me.b.data(id).is_some_and(|d| d.name == "const"));
+        let can_fail = !constant(self, &a) && !constant(self, &b);
+        let eq = self.node_with("strict_equals", &[], &[("a", a), ("b", b)], span)?;
+        if can_fail && let Val::Out { id, .. } = &eq {
+            let id = id.clone();
+            self.b.reached_as_placed(&id).or_else(|e| err(span, e))?;
+            if self.cur().branches > 0 {
+                self.frame().in_branches.insert(id.clone());
+                self.frame().branch_fns.push(id.clone());
+            }
+            return Ok(self.out(&id));
+        }
+        Ok(eq)
+    }
+
     /// Whether `v` is always there where it is read: a record a handler is given, or a record or
     /// a list the text builds (`templates::always_there`): a read of a part of it can't fail.
     fn always_there(&self, v: &Val) -> bool {
@@ -1387,18 +1410,23 @@ impl<'a> Lowerer<'a> {
         Ok(self.cur().links.get(depth - 1).cloned())
     }
 
+    /// Whether step `id`, as placed, can fail once reached: a pure step, or a call one of whose
+    /// answers is a failure (2f: another flow's action, awaited), by core's `fails_with` (a `===`
+    /// only where placed with its failure, [`Self::strict_equals`]); or a call of a function of
+    /// the flow's with a failure of its own (2b).
+    fn can_fail_placed(&self, id: &str) -> bool {
+        self.b.data(id).is_some_and(|d| match &d.body {
+            crate::canvas::PlacedBody::Primitive => holon_core::fails_with(&d.name, crate::wire::frozen_value(&d.params, "missing"), d.outputs.iter().any(|o| o.name == FAILED)),
+            crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
+            _ => false,
+        })
+    }
+
     /// Whether `id` is a step that can fail placed outside every `try` with a catch: its failure
     /// is the handler's (S2). Only in a block whose lines have a reach of their own (`reach`).
     fn uncaught_step(&self, id: &str) -> bool {
         self.cur().reach.is_some()
-            && self.b.data(id).is_some_and(|d| match &d.body {
-                // A pure step, or a call one of whose answers is a failure (2f: another flow's
-                // action, awaited).
-                crate::canvas::PlacedBody::Primitive => holon_core::fails_with(&d.name, crate::wire::frozen_value(&d.params, "missing"), d.outputs.iter().any(|o| o.name == FAILED)),
-                // A call of a function of the flow's with a failure of its own (2b).
-                crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
-                _ => false,
-            })
+            && self.can_fail_placed(id)
             && self.spans.get(id).is_some_and(|at| !self.tries.iter().any(|t| within(at, t) && !self.cur().written_at.is_some_and(|w| within(&w, t))))
     }
 
@@ -1413,11 +1441,7 @@ impl<'a> Lowerer<'a> {
             .created
             .iter()
             .filter(|id| {
-                self.b.data(id).is_some_and(|d| match &d.body {
-                    crate::canvas::PlacedBody::Primitive => holon_core::fails_with(&d.name, crate::wire::frozen_value(&d.params, "missing"), d.outputs.iter().any(|o| o.name == FAILED)),
-                    crate::canvas::PlacedBody::Composite { .. } => d.outputs.iter().any(|o| o.name == FAILED),
-                    _ => false,
-                }) && self.spans.get(*id).is_some_and(|s| within(s, &tried) && !inner.iter().any(|t| within(s, t)))
+                self.can_fail_placed(id) && self.spans.get(*id).is_some_and(|s| within(s, &tried) && !inner.iter().any(|t| within(s, t)))
             })
             .cloned()
             .collect();
@@ -1706,7 +1730,8 @@ impl<'a> Lowerer<'a> {
     /// Whether `v` has no value wherever the `depth`-th step on the chain (`Frame::uncaught`)
     /// failed or wasn't reached: that step is a read tied to where its line is reached (so past
     /// every step above it on the chain), and `v` is made of its value by steps that give nothing
-    /// for nothing (a `guard`, a comparison, a `not`, a field).
+    /// for nothing (a `guard`, a comparison but `===`, which is `false` on one missing side, a
+    /// `not`, a field).
     fn needs_the_last_step(&self, v: &Val, depth: usize) -> bool {
         // Any step on the chain, not only the last placed: a read is tied past every step above
         // it whatever is placed below it (tied at the block's end, `tie_block`, the chain may
@@ -1739,7 +1764,7 @@ impl<'a> Lowerer<'a> {
             // Each gives nothing where any of its inputs is nothing.
             let inputs: &[&str] = match d.name.as_str() {
                 "guard" => &["cond", "value"],
-                "equals" | "not_equals" | "less" | "greater" | "less_eq" | "greater_eq" => &["a", "b"],
+                "equals" | "compare" => &["a", "b"],
                 "not" => &["v"],
                 "field" => &["record"],
                 _ => &[],
@@ -2145,11 +2170,11 @@ impl<'a> Lowerer<'a> {
     /// when it needs it.
     fn does_something(&self) -> bool {
         let f = self.cur();
-        // A read of a part takes a trigger only to be read where its line is reached (stage 3
-        // step 4): `const n = f.name` alone still does nothing.
+        // A read of a part or a comparison takes a trigger only to be computed where its line is
+        // reached (stage 3 steps 4 and 5): `const n = f.name > 1` alone still does nothing.
         f.created.iter().any(|id| {
             !f.in_branches.contains(id)
-                && self.b.data(id).is_some_and(|d| (d.inputs.iter().any(|p| p.name == TRIGGER) && !holon_core::is_part_read(&d.name)) || d.outputs.iter().any(|p| p.ty == WType::Effect))
+                && self.b.data(id).is_some_and(|d| (d.inputs.iter().any(|p| p.name == TRIGGER) && !holon_core::is_part_read(&d.name) && !holon_core::is_comparison(&d.name)) || d.outputs.iter().any(|p| p.ty == WType::Effect))
         })
     }
 
@@ -3329,17 +3354,17 @@ impl<'a> Lowerer<'a> {
                 let a = self.expr(lhs)?;
                 self.fallback(a, rhs, span)
             }
-            // `===` as JavaScript's where one side is missing (false), and never where both are
-            // (nothing): `strict_equals` (stage 3, step 2).
+            // `===` as JavaScript's where one side is missing (false), and a failure where both
+            // are: `strict_equals` (stage 3, steps 2 and 5).
             BinOp::Eq => {
                 let a = self.expr(lhs)?;
                 let b = self.expr(rhs)?;
-                self.node_with("strict_equals", &[], &[("a", a), ("b", b)], span)
+                self.strict_equals(a, b, span)
             }
             BinOp::Ne => {
                 let a = self.expr(lhs)?;
                 let b = self.expr(rhs)?;
-                let eq = self.node_with("strict_equals", &[], &[("a", a), ("b", b)], span)?;
+                let eq = self.strict_equals(a, b, span)?;
                 self.node_with("not", &[], &[("v", eq)], span)
             }
             BinOp::Same => {
@@ -3446,8 +3471,9 @@ impl<'a> Lowerer<'a> {
             for p in &arm.patterns {
                 let c = self.expr(p)?;
                 // A case is the subject `===` its pattern, as JavaScript's switch compares: a
-                // missing subject matches none, and the default is taken.
-                eqs.push(self.node_with("strict_equals", &[], &[("a", s.clone()), ("b", c)], p.span)?);
+                // missing subject matches none, and the default is taken. The pattern is a
+                // literal, so the case never fails ([`Self::strict_equals`]).
+                eqs.push(self.strict_equals(s.clone(), c, p.span)?);
             }
             let m = self.any_of(eqs, span)?;
             let since = self.cur().branch_fns.len();
@@ -6379,8 +6405,9 @@ route.get("/last", () => state.last)
         ] {
             let src = format!("{head}{open}{k}{write}}})\n");
             let d = compiled(&src).doc;
-            // A read of a part takes a trigger too (stage 3 step 4), to be read where it is reached.
-            let sink = d.nodes.iter().find(|n| n.data.inputs.iter().any(|p| p.name == TRIGGER) && !holon_core::is_part_read(&n.data.name)).expect("the write");
+            // A read of a part and a comparison take a trigger too (stage 3 steps 4 and 5), to be
+            // made where they are reached.
+            let sink = d.nodes.iter().find(|n| n.data.inputs.iter().any(|p| p.name == TRIGGER) && !holon_core::pure_and_reached(&n.data.name)).expect("the write");
             let tied = d.edges.iter().find(|w| w.target == sink.id && w.input() == TRIGGER).and_then(|w| d.nodes.iter().find(|n| n.id == w.source));
             assert_eq!(tied.map(|n| n.data.name.as_str()), Some("guard"), "{open}: tied to k, the choice");
             let mut store = MapResolver::new();

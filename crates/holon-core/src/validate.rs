@@ -203,6 +203,17 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
     // hands out what it made at a second output (eval.rs `Did`).
     let (mut inputs, mut outputs) = (&unit.inputs[..], &unit.outputs[..]);
     let mut want_inputs = &entry.inputs[..];
+    // One reached as placed (`a === b`, which can fail) takes its reach last and gives its
+    // failure after its answer, past what its catalog entry has ([`crate::REACHED_AS_PLACED`]).
+    if crate::REACHED_AS_PLACED.contains(&name)
+        && inputs.len() == want_inputs.len() + 1
+        && outputs.len() == entry.outputs.len() + 1
+        && inputs.last().is_some_and(|p| p.name == crate::TRIGGER && p.ty == Type::Any)
+        && outputs.last().is_some_and(|p| p.name == crate::FAILED && p.ty == Type::Record)
+    {
+        inputs = &inputs[..inputs.len() - 1];
+        outputs = &outputs[..outputs.len() - 1];
+    }
     if crate::PASSES_EXTRA.contains(&name) {
         // One that takes its reach as a trigger anyway (a `json_parse`, which can fail) takes it
         // last too, after its extras: one trigger, its reach and its function's alike.

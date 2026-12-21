@@ -955,9 +955,17 @@ impl<R: Resolver> Walk<'_, R> {
         };
         // Following what is made, a Boolean ends it: whether a signature matches is what a
         // signature is for, however the flow compares it (`secure_equals`, `===`, a check of
-        // each of several, as Stripe's), and a route that answers only that hands out none.
+        // each of several, as Stripe's), and a route that answers only that hands out none. So
+        // does the failure of a step whose answer is that Boolean (`a === b`, `a < b`, stage 3
+        // step 5): it is the secret's where its value is
+        // ([`tests::a_failure_is_the_secrets_where_its_value_is`]), and it says only that the
+        // two couldn't be compared, by their kinds.
         let outputs = match follows {
-            Some(Follow::Made) => outputs.into_iter().zip(&unit.outputs).map(|(t, port)| if port.ty == Type::Boolean { Taint::Clean } else { t }).collect(),
+            Some(Follow::Made) => {
+                let failed = crate::failed_output(unit);
+                let answers_whether = unit.outputs.iter().enumerate().filter(|(o, _)| Some(*o) != failed).all(|(_, p)| p.ty == Type::Boolean);
+                outputs.into_iter().zip(&unit.outputs).enumerate().map(|(o, (t, port))| if port.ty == Type::Boolean || (Some(o) == failed && answers_whether) { Taint::Clean } else { t }).collect()
+            }
             _ => outputs,
         };
         // Following a reply that sent the secret back, a node the run saw give nothing a part of
@@ -2197,7 +2205,8 @@ mod tests {
         assert!(crate::DECIDED_BY_CONTENT.is_empty(), "a listed kind makes a call's failure the secret's where it is fed one: change the call rows below");
         let all = |unit: &Unit, fed: &SecretFed, at: &[u32]| (0..unit.outputs.len()).map(|o| fed.output(at, o)).collect::<Vec<_>>();
         for &(name, _, _) in crate::CAN_FAIL {
-            let unit = interface_of(name).unwrap();
+            // As placed where it can fail (a `===`'s failure is placed with it, `REACHED_AS_PLACED`).
+            let unit = crate::interface_failing(name).unwrap();
             let failed = crate::failed_output(&unit).unwrap_or_else(|| panic!("{name} can fail, and has no failed output"));
             assert_eq!(failed, 1, "{name}: its failure comes right after its value");
             let call = crate::CALLS.contains(&name);
@@ -2610,12 +2619,15 @@ mod tests {
         }
         // A comparison ends it: a route that says only whether a signature matches hands out
         // none, however it compares (in constant time, with `===`, by any leaf that answers a
-        // Boolean). Named, since it is a choice: a flow that compared a signature a part at a
+        // Boolean), its failure too where it can fail (`a === b`, `a < b`: placed so, stage 3
+        // step 5). Named, since it is a choice: a flow that compared a signature a part at a
         // time with what its caller sent would give it away slowly, and nothing here says so.
         let mut compared = 0;
         for &name in crate::GENESIS {
-            let Some(unit) = interface_of(name) else { continue };
-            if unit.outputs.len() != 1 || unit.outputs[0].ty != Type::Boolean || !child_refs(&unit).is_empty() {
+            let Some(unit) = crate::interface_failing(name) else { continue };
+            let failed = crate::failed_output(&unit);
+            let answers: Vec<&Port> = unit.outputs.iter().enumerate().filter(|(o, _)| Some(*o) != failed).map(|(_, p)| p).collect();
+            if answers.len() != 1 || answers[0].ty != Type::Boolean || !child_refs(&unit).is_empty() {
                 continue;
             }
             compared += 1;

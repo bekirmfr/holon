@@ -541,11 +541,13 @@ route.get("/live", () => live.subscribe())
 
 // Plant a whirl at a cell {x, y}, kept for the tick two from now: the answer says which.
 route.post("/touch", (req) => {
-  const x = Math.floor(req.json?.x)
-  const y = Math.floor(req.json?.y)
+  if (typeof req.json?.x !== "number" || typeof req.json?.y !== "number")
+    return status(400, { error: "a touch has an x and a y" })
+  const x = Math.floor(req.json.x)
+  const y = Math.floor(req.json.y)
   const inside = x >= 0 && x < 96 && y >= 0 && y < 96
   const k = (state.n ?? 0) + 2
-  if (inside ?? false) {
+  if (inside) {
     inputs[`${String(k).padStart(8, "0")}-${Math.floor(random * 1000000000)}`] = { x, y }
     return status(202, { tick: k })
   }

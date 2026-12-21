@@ -108,8 +108,9 @@ pub(super) const A_ONE_FIELD_RECORD_RETURNED_IS_ITS_FIELD: Debt = Debt {
 /// stage 3 step 4; a parse before it) ends the run before the write, where JavaScript has made the
 /// first write above the `if`. The one write's value is chosen by the test, so where the test fails
 /// it has none, and a write of no value is not made: what the joined value is there, not where a
-/// step is reached (its sites read as their paths say). Where a joined write is tied, and what it
-/// holds past a failing test, is the owner's to place.
+/// step is reached (its sites read as their paths say). Since stage 3 step 5 a comparison that
+/// can't be made fails too (`req.json.n > 10` on a text `n`), where JavaScript compares. Where a
+/// joined write is tied, and what it holds past a failing test, is the owner's to place.
 pub(super) const A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE: Debt = Debt {
     name: "a write above an if whose test fails is not made",
     says: "state.k written above an if and again inside it is one write, tied past the if's test, so a test that fails (req.json.c where the body isn't JSON) ends the run with nothing written, where JavaScript has written the first value",
@@ -880,7 +881,8 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
 /// for a condition that isn't there leaves (neither branch, so "two"), for every condition form of
 /// the grid and every request of it. The reading that the `if` undoes the write above it (K) was
 /// run on 0.1.0-rc.37 and didn't hold. Where the test fails (a body that isn't JSON, since stage 3
-/// step 4), the run fails as JavaScript's throws, but nothing is written: owed under
+/// step 4, as JavaScript's throws; a comparison that can't be made, since step 5, by the flow's
+/// own rule, `"50" > 10`), the run fails, but nothing is written: owed under
 /// [`A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE`].
 ///
 /// **Why:** a state write's condition lives in its value; the two writes are one key, joined after
@@ -917,7 +919,7 @@ fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
                 as_javascript += 1;
             } else if alike(read) {
                 by_rule += 1;
-            } else if failed && did == "none" && written.starts_with("threw ") {
+            } else if failed && did == "none" && (written.starts_with("threw ") || read.starts_with("threw ")) {
                 owed += 1;
             } else {
                 let did = if failed { format!("threw {did}") } else { did };

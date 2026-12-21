@@ -1291,7 +1291,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
 
 /// S2: whether `n` is a step that can fail once reached: a pure leaf of
 /// [`holon_core::FAILS_WHEN_REACHED`], or a call of a function of the flow's whose failure leaves
-/// by its `failed` output (lower.rs `uncaught_step`, 2b).
+/// by its `failed` output (lower.rs `uncaught_step`, 2b). A `===` placed with its failure is one
+/// (`a === b`, stage 3 step 5): core's `fails_with` asks.
 fn fails_on_reach(n: &Node) -> bool {
     match &n.data.body {
         // Or a call one of whose answers is a failure (2f: another flow's action, awaited).
@@ -1856,7 +1857,13 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire], rest: bool) -> Result<Ear
         .or_else(|| rest.then(|| nodes.iter().find(|n| n.is_template("request")).map(|n| Src::Node { id: n.id.clone(), output: "request".into() })).flatten());
     let always = |s: &Src| matches!(s, Src::Node { id, .. } if leaf(id, "const") && by_id[id.as_str()].param("type") == "Boolean" && by_id[id.as_str()].param("value") == "true");
     let read_by = |id: &str| -> Vec<&BlockWire> { read_from.get(id).cloned().unwrap_or_default() };
-    let waits_on = |read: &[&BlockWire]| !read.is_empty() && read.iter().all(|(_, to, input)| input == TRIGGER && (leaf(to, "await") || leaf(to, "approval") || by_id.get(to.as_str()).is_some_and(|n| n.data.body == PlacedBody::Primitive && holon_core::is_part_read(&n.data.name))));
+    // (Or the comparisons, reached as reads are: stage 3 step 5.)
+    let waits_on = |read: &[&BlockWire]| {
+        !read.is_empty()
+            && read.iter().all(|(_, to, input)| {
+                input == TRIGGER && (leaf(to, "await") || leaf(to, "approval") || by_id.get(to.as_str()).is_some_and(|n| n.data.body == PlacedBody::Primitive && (holon_core::is_part_read(&n.data.name) || holon_core::is_comparison(&n.data.name))))
+            })
+    };
     // Read by the waits (or the reads), or past a step that can fail above them by the chain's
     // hold on them, `when(has_value(link), …)` (lower.rs `tie`), which goes with the chain
     // (`without_chain_holds`).
@@ -4045,6 +4052,16 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         !(self.is_request(&node.id) || self.is_tick(&node.id) || node.is_template("respond") || matches!(node.data.name.as_str(), "await" | "approval") || self.bound.contains_key(&node.id) || self.named(node)) && self.one_value(node)
     }
 
+    /// Whether `strict_equals` `node` is written `a === b`, which ts.rs reads as it is placed
+    /// (lower.rs `strict_equals`, stage 3 step 5): with its failure where it can fail, or as the
+    /// catalog has it with a side a `const` (`x === "admin"`). One placed as the catalog has it
+    /// with two values (from the palette) never fails, which no `===` says: it is written
+    /// `strict_equals(a, b)`.
+    fn written_as_eq(&self, node: &Node) -> bool {
+        let constant = |input: &str| matches!(self.g.incoming.get(&(node.id.clone(), input.to_string())), Some(Src::Node { id, .. }) if { let c = self.g.node(id); c.data.body == PlacedBody::Primitive && c.data.name == "const" });
+        node.data.outputs.iter().any(|o| o.name == holon_core::FAILED) != (constant("a") || constant("b"))
+    }
+
     /// Whether `node`'s one output prints inline at its one consumer.
     fn inline(&self, node: &Node) -> bool {
         self.inline_where_made(node) && !self.made_before_a_branch(node)
@@ -4168,14 +4185,14 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         false
     }
 
-    /// Whether `node`, a host read or a read of a part tied where its line is reached (S2 4,
-    /// stage 3 step 4), is tied to what the statement its value folds into (through pure steps
-    /// and reads of a part of it, each read once) is tied to: the lowering ties a read on a line
+    /// Whether `node`, a host read, a read of a part or a comparison tied where its line is
+    /// reached (S2 4, stage 3 steps 4 and 5), is tied to what the statement its value folds into
+    /// (through pure steps, reads of a part of it and comparisons, each read once) is tied to: the lowering ties a read on a line
     /// to the line's own tie, so `if (g !== undefined) updates.send({ text: notes["k"] })` gives
     /// both the one tie. Bound on a line of its own instead, the line below it would be tied past
     /// it (lower.rs `chain_past`), which the canvas doesn't say.
     fn rides_its_statement(&self, node: &Node) -> bool {
-        if !holon_core::is_read(&node.data.name) && !holon_core::is_part_read(&node.data.name) {
+        if !holon_core::is_read(&node.data.name) && !holon_core::is_part_read(&node.data.name) && !holon_core::is_comparison(&node.data.name) {
             return false;
         }
         let Some(tie) = self.g.incoming.get(&(node.id.clone(), TRIGGER.to_string())) else { return false };
@@ -4185,9 +4202,10 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             let [(to, _)] = uses.as_slice() else { return false };
             let next = self.g.node(to);
             match self.g.incoming.get(&(next.id.clone(), TRIGGER.to_string())) {
-                // A read of a part of what it read, on the same line (`notes["k"].text`).
-                Some(t) if t == tie && next.data.body == PlacedBody::Primitive && holon_core::is_part_read(&next.data.name) && !self.named(next) => at = next.id.clone(),
-                Some(t) => return t == tie && !holon_core::is_read(&next.data.name) && !holon_core::is_part_read(&next.data.name),
+                // A read of a part of what it read, or a comparison of it, on the same line
+                // (`notes["k"].text`, `req.json.n > 10`).
+                Some(t) if t == tie && next.data.body == PlacedBody::Primitive && (holon_core::is_part_read(&next.data.name) || holon_core::is_comparison(&next.data.name)) && !self.named(next) => at = next.id.clone(),
+                Some(t) => return t == tie && !holon_core::is_read(&next.data.name) && !holon_core::is_part_read(&next.data.name) && !holon_core::is_comparison(&next.data.name),
                 None if next.data.body == PlacedBody::Primitive && self.g.consumed_total(next) <= 1 && !self.named(next) => at = next.id.clone(),
                 None => return false,
             }
@@ -4221,8 +4239,12 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 }
                 let n = self.g.node(to);
                 // One written on a line of its own (`folded_past_its_tie`) is a statement: what
-                // folds into it is read there, in its order.
-                if seen.insert(to.clone()) && !self.named(n) && self.g.consumed_total(n) == 1 && !self.folded_past_its_tie(n) {
+                // folds into it is read there, in its order. A `?:`'s test, read by both its arms,
+                // is one expression with them (`absorbed`, as `inline_where_made` takes it): `state.k
+                // = req.json.m ? "one" : "two"`, the write moved onto its handler's start, has the
+                // read in a `try` and the write in its `finally`. (Before stage 3 step 5 every
+                // `?:`'s test was a line of its own, `lands_in_a_branch`, which wrote that so.)
+                if seen.insert(to.clone()) && !self.named(n) && (self.g.consumed_total(n) == 1 || self.absorbed.contains(&n.id)) && !self.folded_past_its_tie(n) {
                     let k = self.g.chain.step_at.get(to).map_or(k, |&s| s.max(k));
                     todo.push((to.clone(), k));
                 }
@@ -4420,14 +4442,42 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         (CALLS.contains(&node.data.name.as_str()) || holon_core::reach_tied(&node.data.name) || PASSES_EXTRA.contains(&node.data.name.as_str())) && self.g.block_tied.contains(&node.id)
     }
 
-    /// Whether `node`'s one use, followed through the nodes that print inline, is a branch of a
+    /// Whether `node`'s use, followed through the nodes that print inline, is a branch of a
     /// choice: a `guard`'s value or what a `coalesce` falls back to. Its value's use: a call that
     /// can fail (2f, another flow's action awaited) has its failure read too, by the chain or what
     /// answers it, which says nothing of where its value is written.
+    ///
+    /// A `?:`'s test is read twice, by its first arm's `guard` and by its other arm's test,
+    /// `!(c ?? false)`, whose `guard` falls back to the first (`coalesce`'s `b`): that use is the
+    /// test's own, read where the test is, and the first arm's is asked. (Asked of whichever use's
+    /// id sorted first, a test whose `default` did landed in the fallback, so a step that takes its
+    /// reach in it was written on a line of its own, and a read beside it in the test, tied where
+    /// the line starts, below a step that can fail: a piece. Stage 3 step 5: `x > 10 && req.path
+    /// !== "/zz" ? "a" : "b"` and a `toSorted` comparator `k(x) < y ? -1 : 1`; and older, since
+    /// step 4, with a read that can fail in the test.)
     fn lands_in_a_branch(&self, node: &Node) -> bool {
-        let Some((to, input)) = self.g.value_uses(&node.id).into_iter().next() else { return false };
+        let uses = self.g.value_uses(&node.id);
+        let first = uses.iter().find(|(to, input)| !self.tests_the_other_arm(to, input)).or(uses.first());
+        first.is_some_and(|(to, input)| self.use_lands_in_a_branch(to, input))
+    }
+
+    /// Whether `to`'s `input` is the test of a `?:`'s other arm: `default(c, false)`, read by a
+    /// `not` alone, read by a `guard`'s `cond` alone ([`Self::lands_in_a_branch`]).
+    fn tests_the_other_arm(&self, to: &str, input: &str) -> bool {
+        let d = self.g.node(to);
+        let one_use = |id: &str, input: &str, leaf: &str| matches!(self.g.value_uses(id).as_slice(), [(n, i)] if i.as_str() == input && self.g.node(n).data.name == leaf);
+        input == "value"
+            && d.data.body == PlacedBody::Primitive
+            && d.data.name == "default"
+            && crate::wire::frozen_value(&d.data.params, "value") == Some("false")
+            && one_use(to, "v", "not")
+            && self.g.value_uses(to).first().is_some_and(|(n, _)| one_use(n, "cond", "guard"))
+    }
+
+    /// Whether a value read by `to`'s `input` lands in a branch ([`Self::lands_in_a_branch`]).
+    fn use_lands_in_a_branch(&self, to: &str, input: &str) -> bool {
         let next = self.g.node(to);
-        match (next.data.name.as_str(), input.as_str()) {
+        match (next.data.name.as_str(), input) {
             // Not a value held to what a wait gave (`held_to_a_wait`), which the text writes as
             // the value alone: `const guard = go.method === "POST" && order.amount > 1 ? go :
             // undefined` past the wait, held so for its read in a branch (stage 3 step 4).
@@ -6555,14 +6605,17 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 let b = self.required(node, "b", REL + 1)?;
                 Ok((format!("{a} {} {b}", node.param("op")), REL))
             }
-            // `===` is strict_equals (stage 3, step 2); a plain `equals` prints as its call.
-            "strict_equals" => {
+            // `===` is strict_equals (stage 3, step 2); a plain `equals` prints as its call, and so
+            // does a `strict_equals` `===` doesn't read back as ([`Self::written_as_eq`]).
+            "strict_equals" if self.written_as_eq(node) => {
                 let a = self.required(node, "a", EQ)?;
                 let b = self.required(node, "b", EQ + 1)?;
                 Ok((format!("{a} === {b}"), EQ))
             }
             "not" => {
-                if let Some(eq) = self.inline_source(node, "v", "strict_equals") {
+                if let Some(eq) = self.inline_source(node, "v", "strict_equals")
+                    && self.written_as_eq(eq)
+                {
                     self.touch(eq);
                     let a = self.required(eq, "a", EQ)?;
                     let b = self.required(eq, "b", EQ + 1)?;

@@ -45,7 +45,8 @@ thing that can stop one early.
 
 A value that doesn't arrive (a missing query parameter, a key that isn't stored, a signature that
 doesn't verify) is **absent**, and everything computed from it is absent too. Nothing throws but
-a read of a part of it, as in JavaScript: `a.b` on no value fails, and `a?.b` is absent.
+a read of a part of it, as in JavaScript (`a.b` on no value fails, and `a?.b` is absent), and a
+comparison that can't be made (`a > 1` with `a` missing).
 A route then answers 404, or the status its `?? status(…)` says, a write that needed the value
 doesn't happen, and a call whose body needed it isn't sent. Choosing a fallback is explicit:
 `a ?? b`.

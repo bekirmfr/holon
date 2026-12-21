@@ -411,7 +411,12 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     }
     let outputs: Vec<Option<SValue>> =
         outcome.outputs.iter().map(|o| o.as_ref().map(|v| marks.write(SValue::from_core(&folders::loggable_output(v))))).collect();
-    if json(&outputs) != json(&entry.outputs) {
+    // An output that gave nothing, last, is as none: a version whose handler can fail outside a
+    // `try` where the deployed one couldn't (`n > 10`, a comparison, since stage 3 step 5) has its
+    // uncaught failure as one output more, last of all (routes.rs), which a run that didn't fail
+    // leaves empty. Compared whole, every run of the version differed in its outputs.
+    let given = |o: &[Option<SValue>]| json(&&o[..o.iter().rposition(Option::is_some).map_or(0, |i| i + 1)]);
+    if given(&outputs) != given(&entry.outputs) {
         differs.push(if entry.kind == "request" { "its answer".into() } else { "its outputs".into() });
     }
     let performed: Vec<PerformedEntry> = host

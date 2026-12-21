@@ -650,9 +650,9 @@ declare module "holon" {
   export function divide(...args: any[]): any
 
   /**
-   * `compare(a: Any, b: Any) -> out: Boolean  {op: =}`
+   * `compare(a: Any, b: Any, trigger: Any) -> out: Boolean, failed: Record  {op: =}`
    *
-   * Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false.
+   * Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false. Reached with a side missing or null, or two values of other kinds (a text and a number), it fails ("cannot compare a text with a number"), where JavaScript would convert.
    */
   export function compare(...args: any[]): any
 
@@ -946,7 +946,7 @@ declare module "holon" {
   /**
    * `get(list: List<Any>, index: Number, trigger: Any) -> out: Any, failed: Record  {missing: fail}`
    *
-   * The item of a list at index (counting from 0); nothing past its end. Its missing setting is "nothing" where the text writes xs?.[i], "fail" where it writes xs[i]; for now both give nothing when the list is missing or null.
+   * The item of a list at index (counting from 0); nothing past its end. Its missing setting is "nothing" where the text writes xs?.[i], "fail" where it writes xs[i]; on a missing or null list, "fail" fails ("cannot read an item of nothing") and "nothing" gives nothing.
    */
   export function get(...args: any[]): any
 
@@ -1177,7 +1177,7 @@ declare module "holon" {
   /**
    * `field(record: Record, trigger: Any) -> out: Any, failed: Record  {name: id, missing: fail}`
    *
-   * One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is "nothing" where the text writes r?.name, "fail" where it writes r.name; for now both give nothing when the record is missing or null.
+   * One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is "nothing" where the text writes r?.name, "fail" where it writes r.name; on a missing or null record, "fail" fails ("cannot read \"name\" of nothing") and "nothing" gives nothing.
    */
   export function field(...args: any[]): any
 
@@ -1205,7 +1205,7 @@ declare module "holon" {
   /**
    * `lookup(record: Record, key: Text, trigger: Any) -> out: Any, failed: Record  {missing: fail}`
    *
-   * One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is "nothing" where the text writes r?.[key], "fail" where it writes r[key]; for now both give nothing when the record is missing or null.
+   * One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is "nothing" where the text writes r?.[key], "fail" where it writes r[key]; on a missing or null record, "fail" fails ("cannot read a key of nothing") and "nothing" gives nothing.
    */
   export function lookup(...args: any[]): any
 
@@ -1646,7 +1646,7 @@ declare module "holon" {
   /**
    * `strict_equals(a: Any, b: Any) -> out: Boolean`
    *
-   * Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal.
+   * Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal. Written a === b with two values (neither a literal), it takes its reach and fails there instead ("cannot compare nothing with nothing").
    */
   export function strict_equals(...args: any[]): any
 

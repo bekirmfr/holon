@@ -17,7 +17,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "multiply" => "Multiplies its numbers. Takes more inputs with +.",
         "subtract" => "Subtracts b from a: a − b.",
         "divide" => "Divides a by b: a ÷ b. Dividing by zero produces nothing.",
-        "compare" => "Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false.",
+        "compare" => "Compares two numbers, or two texts code unit by code unit as JavaScript does, with the chosen operator (=, !=, <, <=, >, >=): true or false. Reached with a side missing or null, or two values of other kinds (a text and a number), it fails (\"cannot compare a text with a number\"), where JavaScript would convert.",
         "and" => "True when every input is true. Read in order, as JavaScript's && is: the first false decides, and the inputs after it aren't run. Takes more inputs with +.",
         "or" => "True when any input is true. Read in order, as JavaScript's || is: the first true decides, and the inputs after it aren't run. Takes more inputs with +.",
         "not" => "The opposite of a true or false.",
@@ -65,7 +65,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
 
         // ── lists ──
         "list" => "A list of its inputs, in order. Takes more inputs with +.",
-        "get" => "The item of a list at index (counting from 0); nothing past its end. Its missing setting is \"nothing\" where the text writes xs?.[i], \"fail\" where it writes xs[i]; for now both give nothing when the list is missing or null.",
+        "get" => "The item of a list at index (counting from 0); nothing past its end. Its missing setting is \"nothing\" where the text writes xs?.[i], \"fail\" where it writes xs[i]; on a missing or null list, \"fail\" fails (\"cannot read an item of nothing\") and \"nothing\" gives nothing.",
         "append" => "A list with item added at the end.",
         "extend" => "A list with every item of items added at the end.",
         "length" => "How many items a list has.",
@@ -100,11 +100,11 @@ pub fn describe(name: &str) -> Option<&'static str> {
 
         // ── records ──
         "record" => "An empty record, to add fields to with with_field.",
-        "field" => "One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is \"nothing\" where the text writes r?.name, \"fail\" where it writes r.name; for now both give nothing when the record is missing or null.",
+        "field" => "One field of a record, by the name set on the node; nothing when the record hasn't it. Its missing setting is \"nothing\" where the text writes r?.name, \"fail\" where it writes r.name; on a missing or null record, \"fail\" fails (\"cannot read \\\"name\\\" of nothing\") and \"nothing\" gives nothing.",
         "with_field" => "The record with a field set to value, by the name set on the node (added, or replaced).",
         "without_field" => "The record without the named field.",
         "keys" => "The names of a record's fields, in order.",
-        "lookup" => "One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is \"nothing\" where the text writes r?.[key], \"fail\" where it writes r[key]; for now both give nothing when the record is missing or null.",
+        "lookup" => "One field of a record, by a key that arrives on a wire (a route's path param, say); nothing when it isn't there. Its missing setting is \"nothing\" where the text writes r?.[key], \"fail\" where it writes r[key]; on a missing or null record, \"fail\" fails (\"cannot read a key of nothing\") and \"nothing\" gives nothing.",
         "insert" => "The record with key set to value, the key arriving on a wire.",
         "remove" => "The record without key, the key arriving on a wire.",
         "values" => "A record's values, in key order: Object.values(r).",
@@ -185,7 +185,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "coalesce" => "Passes a on, or b when a didn't arrive: a fallback that is itself computed, where default's is a fixed value.",
         "fail" => "JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: \"Error\", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.",
         "equals" => "Whether two values are the same.",
-        "strict_equals" => "Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal.",
+        "strict_equals" => "Whether a and b are the same, as === asks. False where only one of them arrived; nothing where neither did, so two missing values never count as equal. Written a === b with two values (neither a literal), it takes its reach and fails there instead (\"cannot compare nothing with nothing\").",
 
         // ── outside the run ──
         "http_request" => "Calls the host set on the node (HTTPS, or plain HTTP with scheme set to http, which the deployment then needs granted) with the method, path, headers and body, and answers {status, headers, body}, whatever the status. One that gets no answer (it can't connect, takes too long, or the server won't send it) fails, as fetch rejects: its failure, on failed, is {name: TypeError, message: fetch failed (kind)}. Performed by the server between rounds, within the deployment's limits; the host is a permission it asks for. Holds back when a wired input didn't arrive.",

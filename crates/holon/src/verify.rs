@@ -3037,7 +3037,8 @@ impl Observer for Asserting {
         self.timer.failed(path, reason)
     }
     fn asserted(&mut self, path: &[u32], unit: &holon_core::Unit, inputs: &[Option<&Value>]) -> Option<Vec<Option<Value>>> {
-        // A pure leaf that can fail takes its reach last (core's `given_nothing`, S2): only
+        // A pure leaf that can fail takes its reach last (core's `given_nothing`, S2; a read of a
+        // part and a comparison too, stage 3 steps 4 and 5: `pure_and_reached`): only
         // whether it arrived is read, never its value (with no reviver, which is handed it). So
         // what it carries (the request record, a secret's mark in it) isn't what the step was
         // fed: it is held as `true`, which computes the same.
@@ -3047,7 +3048,7 @@ impl Observer for Asserting {
             // A read of the host's takes its reach too (S2 step 4): whether it was reached, never
             // what reached it.
             holon_core::UnitBody::Primitive { name }
-                if ((holon_core::given_nothing(name).is_some() && !holon_core::tied_as_a_call(name, &unit.params)) || holon_core::is_read(name))
+                if ((holon_core::pure_and_reached(name) && !holon_core::tied_as_a_call(name, &unit.params)) || holon_core::is_read(name))
                     && unit.inputs.last().is_some_and(|p| p.name == holon_core::TRIGGER)
                     && inputs.len() == unit.inputs.len()
                     && inputs.last().is_some_and(Option::is_some) =>

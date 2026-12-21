@@ -122,9 +122,11 @@ pub(super) const CONDITIONS: &[(&str, &str, &str)] = &[
 ];
 
 /// How a flow reads what JavaScript computes with `undefined`, as JavaScript: nothing in, nothing
-/// out. `!` of nothing is nothing; a comparison takes two numbers or two texts, and anything else
-/// gives nothing; equality with one side nothing is false (`!==` true), as JavaScript's, and of two
-/// nothings is nothing: two missing values never count as equal (stage 3, step 2). `&&` and `||`
+/// out. `!` of nothing is nothing; a comparison takes two numbers or two texts, and with anything
+/// else it fails, a throw nothing caught (`CMP`, "cannot compare …", stage 3 step 5), where
+/// JavaScript compares; equality with one side nothing is false (`!==` true), as JavaScript's, and
+/// of two nothings fails so too: two missing values never count as equal (stage 3, steps 2 and 5;
+/// the grid's tests each have a constant side, which never fails). `&&` and `||`
 /// read left to right and stop at the side that decides, as JavaScript's do (`false && nothing` is
 /// false, `true || nothing` true), but a side they reach that is nothing makes them nothing
 /// (`nothing || true` is nothing, where JavaScript's is true). Where they are a value and not a
@@ -134,10 +136,11 @@ pub(super) const CONDITIONS: &[(&str, &str, &str)] = &[
 pub(super) const AS_A_FLOW_READS: &str = r#"
     const N = (x) => x === undefined ? undefined : !x;
     const alike = (a, b) => typeof a === typeof b && (typeof a === "number" || typeof a === "string");
-    const GT = (a, b) => alike(a, b) ? a > b : undefined;
-    const LE = (a, b) => alike(a, b) ? a <= b : undefined;
-    const EQ = (a, b) => a === undefined && b === undefined ? undefined : a === b;
-    const NE = (a, b) => a === undefined && b === undefined ? undefined : a !== b;
+    const CMP = () => { throw new Error("cannot compare") };
+    const GT = (a, b) => alike(a, b) ? a > b : CMP();
+    const LE = (a, b) => alike(a, b) ? a <= b : CMP();
+    const EQ = (a, b) => a === undefined && b === undefined ? CMP() : a === b;
+    const NE = (a, b) => a === undefined && b === undefined ? CMP() : a !== b;
     const AND = (a, b) => a === undefined ? undefined : !a ? false : b === undefined ? undefined : !!b;
     const OR = (a, b) => a === undefined ? undefined : !!a ? true : b === undefined ? undefined : !!b;
     const B = (x) => typeof x === "boolean" ? x : undefined;
@@ -779,9 +782,10 @@ fn javascript_does(handlers: &[&Case], requests: &[usize]) -> Vec<Vec<(Did, Did)
     }};
     let threw = false, boomed = false, said = "";
     // As a flow reads it, a throw outside a try ends the handler as a return of nothing, and its
-    // run is a failed one, saying why (S2 2f): the grid's own throws, each by its words, and a
-    // read of a part of nothing (stage 3 step 4), whose words begin "cannot read".
-    try {{ make(env)(req) }} catch (e) {{ const read = e instanceof TypeError; boomed = asFlow && (read || ["boom", "no", "JSON.parse"].includes(e && e.message)); said = !boomed ? "" : read ? "cannot read" : e.message; threw = !boomed }}
+    // run is a failed one, saying why (S2 2f): the grid's own throws, each by its words, a read of
+    // a part of nothing (stage 3 step 4), whose words begin "cannot read", and a comparison that
+    // can't be made (`CMP`, stage 3 step 5), whose words begin "cannot compare".
+    try {{ make(env)(req) }} catch (e) {{ const read = e instanceof TypeError; boomed = asFlow && (read || ["boom", "no", "JSON.parse", "cannot compare"].includes(e && e.message)); said = !boomed ? "" : read ? "cannot read" : e.message; threw = !boomed }}
     for (const k of Object.keys(state)) fx.push(k);
     return {{ marks: fx.sort().join(""), threw, boomed, said }};
   }};

@@ -2583,11 +2583,12 @@ fn has_cycle(n: usize, edges: &[Edge]) -> bool {
 }
 
 /// Whether leaf `name` is held back where an input wired to it doesn't arrive ([`held`]): a step
-/// that does something (it takes a trigger; not a pure step that can fail, which, reached and
-/// handed nothing, says whether that is its failure) and one with optional ports (an
-/// `http_request`'s headers and body), whose wired port left absent means it doesn't fire.
+/// that does something (it takes a trigger; not a pure step that takes its reach, which, reached
+/// and handed nothing, says whether that is its failure: core's `pure_and_reached`) and one with
+/// optional ports (an `http_request`'s headers and body), whose wired port left absent means it
+/// doesn't fire.
 pub fn holds_back(name: &str) -> bool {
-    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && crate::given_nothing(name).is_none() && !crate::is_part_read(name))
+    primitives::has_optional_ports(name) || (crate::takes_a_trigger(name) && !crate::pure_and_reached(name))
 }
 
 /// Whether a step is held back: core doesn't run it, and every output is absent. Its trigger is
@@ -3560,13 +3561,13 @@ mod tests {
         // A throw fails with what it is handed, not fixed words: its own test below. A read of the
         // host's fails by what the host says (`read_failure`), not by what it is handed: its own
         // test is holon's, which reads every kind off the host's source. A read of a part names
-        // what it reads: its own test below.
-        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n) && !crate::is_part_read(n)).collect();
+        // what it reads, and a comparison the kinds it was handed: their own tests below.
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n) && !crate::is_part_read(n) && !crate::is_comparison(n)).collect();
         assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
         // Each says its own failure by its leaf's rule, which both evaluators ask; a call and a
         // read are answered by the host, and a throw's message is what it is handed.
         for (name, _, _) in crate::CAN_FAIL {
-            assert_eq!(crate::failing(name).is_some(), pure.contains(name) || crate::is_part_read(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
+            assert_eq!(crate::failing(name).is_some(), pure.contains(name) || crate::is_part_read(name) || crate::is_comparison(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
         }
         for (name, params, failing, passing) in cases {
             let base = crate::interface_of(name).unwrap();
@@ -3704,6 +3705,85 @@ mod tests {
             let under = eval(&root, &held, &r).into_vec();
             assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} ({missing}) not reached: lazily and eagerly");
             assert!(under.iter().all(Option::is_none), "{name} ({missing}) handed {handed:?}, not reached: nothing, and no failure: {under:?}");
+        }
+    }
+
+    /// **Guards:** a comparison (`compare`: `<`, `<=`, `>`, `>=`; `strict_equals`: `===`),
+    /// reached, fails where its comparison can't be made, in words naming the kinds it was handed
+    /// (never a value): `compare` on a side missing or null, or on two values that aren't two
+    /// numbers or two texts; `strict_equals` only on two missing sides (one missing is `false`,
+    /// as JavaScript's `undefined === x`). Not reached, nothing and no failure. Alone, under a
+    /// composite and by the eager oracle.
+    /// **Why:** stage 3, step 5: a comparison that can't be made fails, where it gave a quiet
+    /// nothing a route answered 404 on (the design's decision 8; "Never equal", 2026-12-18).
+    /// **If it fails:** a comparison fails where it can be made, gives a quiet nothing where it
+    /// can't, or an evaluator computes one without its failure.
+    #[test]
+    fn a_comparison_that_cannot_be_made_fails() {
+        let t = |s: &str| Value::Text(s.into());
+        let null = Value::Sum { arm: 1, payload: Box::new(Value::List(vec![])) };
+        let b = Value::Boolean;
+        // Each comparison, its operator, what it is handed (`None` where nothing came) and what
+        // it gives: its value, and its failure's message.
+        type Case = (&'static str, &'static str, [Option<Value>; 2], Option<Value>, Option<&'static str>);
+        let cases: Vec<Case> = vec![
+            ("compare", ">", [Some(num(5.0)), Some(num(3.0))], Some(b(true)), None),
+            ("compare", "<=", [Some(num(5.0)), Some(num(3.0))], Some(b(false)), None),
+            ("compare", "<", [Some(t("a")), Some(t("b"))], Some(b(true)), None),
+            ("compare", ">", [None, Some(num(3.0))], None, Some("cannot compare nothing with a number")),
+            ("compare", ">", [Some(num(3.0)), None], None, Some("cannot compare a number with nothing")),
+            ("compare", ">", [None, None], None, Some("cannot compare nothing with nothing")),
+            ("compare", ">", [Some(null.clone()), Some(num(1.0))], None, Some("cannot compare null with a number")),
+            ("compare", ">", [Some(t("5000")), Some(num(1000.0))], None, Some("cannot compare a text with a number")),
+            ("compare", ">=", [Some(b(true)), Some(num(1.0))], None, Some("cannot compare a boolean with a number")),
+            ("compare", "<", [Some(Value::List(vec![])), Some(Value::Record(BTreeMap::new()))], None, Some("cannot compare a list with a record")),
+            ("strict_equals", "", [Some(t("a")), Some(t("a"))], Some(b(true)), None),
+            ("strict_equals", "", [Some(t("a")), Some(num(1.0))], Some(b(false)), None),
+            ("strict_equals", "", [None, Some(t("a"))], Some(b(false)), None),
+            ("strict_equals", "", [Some(null.clone()), None], Some(b(false)), None),
+            ("strict_equals", "", [None, None], None, Some("cannot compare nothing with nothing")),
+        ];
+        for (name, op, handed, value, message) in cases {
+            // `===` takes its reach and gives its failure as the translator places `a === b`, not
+            // as the catalog has it, which never fails.
+            if crate::REACHED_AS_PLACED.contains(&name) {
+                let catalog = crate::interface_of(name).unwrap();
+                assert!(crate::failed_output(&catalog).is_none() && !crate::takes_trigger(&catalog), "{name}: neither as the catalog has it");
+            }
+            let base = crate::interface_failing(name).unwrap();
+            let mut params = base.params.clone();
+            if !op.is_empty() {
+                params.retain(|p| p.name() != "op");
+                params.push(Param::frozen("op", op));
+            }
+            let unit = Unit { params, ..base };
+            let failed = crate::failed_output(&unit).expect("a comparison gives its failure");
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                let eager_under = crate::eager::eval_eager(&root, inputs, &r);
+                assert_eq!(alone, under, "{name} {op} on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} {op} on {inputs:?}: lazily and eagerly");
+                assert_eq!(under, eager_under, "{name} {op} on {inputs:?}: under a composite, lazily and eagerly");
+                alone
+            };
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            let reached: Vec<Option<Value>> = handed.iter().cloned().chain([Some(Value::Boolean(true))]).collect();
+            let outs = ways(&reached);
+            let failure = message.map(|m| crate::failure("TypeError", m));
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (value, failure), "{name} {op} handed {handed:?}, reached");
+            let mut held = reached.clone();
+            *held.last_mut().unwrap() = None;
+            let under = eval(&root, &held, &r).into_vec();
+            assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} {op} not reached: lazily and eagerly");
+            assert!(under.iter().all(Option::is_none), "{name} {op} handed {handed:?}, not reached: nothing, and no failure: {under:?}");
         }
     }
 

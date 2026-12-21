@@ -563,6 +563,22 @@ impl FlowBuilder {
         Ok(())
     }
 
+    /// A leaf reached as placed (core's `REACHED_AS_PLACED`: `a === b`, which can fail) placed so:
+    /// its reach taken last, its failure given after its answer.
+    pub fn reached_as_placed(&mut self, node: &str) -> Result<(), String> {
+        let n = self.find(node)?;
+        if !holon_core::REACHED_AS_PLACED.contains(&n.data.name.as_str()) {
+            return Err(format!("{} takes its reach as its catalog entry has it", n.data.name));
+        }
+        if n.data.inputs.last().is_none_or(|p| p.name != TRIGGER) {
+            n.data.inputs.push(WPort { name: TRIGGER.into(), ty: WType::Any });
+        }
+        if !n.data.outputs.iter().any(|p| p.name == holon_core::FAILED) {
+            n.data.outputs.push(WPort { name: holon_core::FAILED.into(), ty: WType::Record });
+        }
+        Ok(())
+    }
+
     /// Start building the holon `name`'s own flow: nodes and wires go to it until it ends.
     pub fn begin_holon(&mut self, name: &str) {
         self.frames.push(Frame::new(format!("{name}.")));

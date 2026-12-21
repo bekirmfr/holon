@@ -5241,9 +5241,9 @@ fn leaf(name: &str, params: Vec<Param>, inputs: Vec<(&str, Type)>, out: Type) ->
         inputs: inputs
             .into_iter()
             .map(|(n, ty)| Port { name: n.into(), ty })
-            // A pure step that can fail takes its reach last (S2 step 2), and so does a read of a
-            // part (stage 3 step 4), tied by `endpoint`.
-            .chain((holon_core::given_nothing(name).is_some() || holon_core::is_part_read(name)).then(|| Port { name: holon_core::TRIGGER.into(), ty: Type::Any }))
+            // A pure step that can fail takes its reach last (S2 step 2), and so do a read of a
+            // part and a comparison (stage 3 steps 4 and 5), tied by `endpoint`.
+            .chain(holon_core::pure_and_reached(name).then(|| Port { name: holon_core::TRIGGER.into(), ty: Type::Any }))
             .collect(),
         // A step that can fail gives its failure on a second output (core's `CAN_FAIL`).
         outputs: std::iter::once(Port { name: "out".into(), ty: out })

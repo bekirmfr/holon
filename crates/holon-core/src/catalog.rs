@@ -247,6 +247,18 @@ pub fn family_values(name: &str, param: &str) -> Option<&'static [&'static str]>
     FAMILIES.iter().find(|(leaf, p, _)| *leaf == name && *p == param).map(|(_, _, values)| *values)
 }
 
+/// Leaf `name`'s interface as placed where it can fail: its catalog entry's ([`interface_of`]),
+/// and for one reached as placed ([`REACHED_AS_PLACED`], `a === b`) its reach taken last and its
+/// failure given after its answer, as the translator places it.
+pub fn interface_failing(name: &str) -> Option<Unit> {
+    let mut unit = interface_of(name)?;
+    if REACHED_AS_PLACED.contains(&name) {
+        unit.inputs.push(Port { name: TRIGGER.into(), ty: Type::Any });
+        unit.outputs.push(Port { name: FAILED.into(), ty: Type::Record });
+    }
+    Some(unit)
+}
+
 /// The canonical genesis interface for `name`, or `None` if it is not a genesis primitive
 /// (fail-closed, mirroring [`crate::capabilities_of`]).
 pub fn interface_of(name: &str) -> Option<Unit> {
@@ -752,12 +764,13 @@ pub fn interface_of(name: &str) -> Option<Unit> {
     // A write, a call out or a wait takes its trigger last: what starts it, never read (eval drops
     // it), so a sink belongs to whatever started the run that reaches it (docs/L4s/triggers-L4.md
     // §3), and a wait is asked only where it is reached.
-    if takes_a_trigger(name) {
+    // (One reached as placed takes neither as the catalog has it: [`REACHED_AS_PLACED`].)
+    if takes_a_trigger(name) && !REACHED_AS_PLACED.contains(&name) {
         unit.inputs.push(port(TRIGGER, Any));
     }
     // A step that can fail says so on a second output, after its value: its failure, `{name,
     // message}`, where it failed (the text-means-JavaScript design of 2026-11-24, decision 1).
-    if can_fail(name).is_some() {
+    if can_fail(name).is_some() && !REACHED_AS_PLACED.contains(&name) {
         unit.outputs.push(port(FAILED, Type::Record));
     }
     Some(unit)
@@ -814,6 +827,9 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     ("field", "TypeError", "a read"),
     ("lookup", "TypeError", "a read"),
     ("get", "TypeError", "a read"),
+    // A comparison ([`COMPARISONS`]): its own rule words its failure ([`Failing::Compares`]).
+    ("compare", "TypeError", "a comparison"),
+    ("strict_equals", "TypeError", "a comparison"),
 ];
 
 /// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
@@ -881,6 +897,37 @@ pub enum Part {
     Item,
 }
 
+/// The comparisons: `compare` (`<`, `<=`, `>`, `>=`, and the canvas's `=` and `!=`) and
+/// `strict_equals` (`===`, `!==`). Reached, each fails where its comparison can't be made, in words
+/// that name the kinds of what it was handed, never a value (stage 3, step 5: the design's decision
+/// 8, the owner 2026-11-24, "Yes, it fails", knowingly stricter than JavaScript, which converts):
+/// `compare` where a side is missing or null, or the two aren't two numbers or two texts
+/// (`cannot compare a text with a number`); `strict_equals` only where neither side arrived (the
+/// owner, 2026-12-18: "Never equal"; one side missing is `false`, as JavaScript's `undefined ===
+/// x`). Each takes its reach ([`takes_a_trigger`]): not reached, it gives nothing and no failure.
+/// A `strict_equals` does only as placed so ([`REACHED_AS_PLACED`]).
+pub const COMPARISONS: &[&str] = &["compare", "strict_equals"];
+
+/// The leaves that take their reach and give their failure only where they are placed so, as a
+/// list's method gives its function's failure only where it is placed with `failed`
+/// ([`PASSES_EXTRA`]): `strict_equals`, whose catalog entry has neither and never fails (two
+/// missing sides give nothing). The translator places `a === b` so, its two sides values that may
+/// both be missing; `x === "admin"`, a side always there, can't fail, and is placed as the catalog
+/// has it, as `strict_equals(a, b)` is (lower.rs `strict_equals`).
+pub const REACHED_AS_PLACED: &[&str] = &["strict_equals"];
+
+/// Whether leaf `name` is a comparison ([`COMPARISONS`]).
+pub fn is_comparison(name: &str) -> bool {
+    COMPARISONS.contains(&name)
+}
+
+/// Whether leaf `name` is a pure step that takes its reach: one of [`FAILS_WHEN_REACHED`], a read
+/// of a part ([`PART_READS`]) or a comparison ([`COMPARISONS`]). Each computes a value, or its
+/// failure where it is reached; none does anything, so none is held back or made for what it does.
+pub fn pure_and_reached(name: &str) -> bool {
+    given_nothing(name).is_some() || is_part_read(name) || is_comparison(name)
+}
+
 /// The message pure step `name` fails with where it is reached and handed nothing, if it is one
 /// ([`FAILS_WHEN_REACHED`]).
 pub fn given_nothing(name: &str) -> Option<&'static str> {
@@ -905,6 +952,28 @@ pub enum Failing {
     /// (`cannot read "amount" of nothing`, `… of null`), unless its `missing` setting is `nothing`;
     /// handed anything else, what it gave is its value, nothing for a part that isn't there.
     Reads { error: &'static str, part: Part },
+    /// A comparison ([`COMPARISONS`]): `compare` fails where it gave nothing (a side missing or
+    /// null, or two kinds it can't compare), `strict_equals` (`both`) only where neither side
+    /// arrived; the words name each side's kind (`cannot compare a text with a number`).
+    Compares { error: &'static str, both: bool },
+}
+
+/// What a comparison's failure calls a value it was handed ([`Failing::Compares`]): its kind,
+/// never the value.
+fn kind_of(v: Option<&crate::Value>) -> &'static str {
+    use crate::Value;
+    match v {
+        None => "nothing",
+        Some(v) if v.is_null() => "null",
+        Some(Value::Number(_)) => "a number",
+        Some(Value::Text(_)) => "a text",
+        Some(Value::Boolean(_)) => "a boolean",
+        Some(Value::List(_)) => "a list",
+        Some(Value::Record(_)) => "a record",
+        Some(Value::Bytes(_)) => "bytes",
+        Some(Value::Sum { .. }) => "a choice",
+        Some(Value::Effect { .. }) => "an effect",
+    }
 }
 
 /// The rule pure leaf `name` fails by, once reached ([`Failing`]): none for a leaf that can't
@@ -918,6 +987,8 @@ pub fn failing(name: &str) -> Option<Failing> {
         "field" => Some(Failing::Reads { error, part: Part::Field }),
         "lookup" => Some(Failing::Reads { error, part: Part::Key }),
         "get" => Some(Failing::Reads { error, part: Part::Item }),
+        "compare" => Some(Failing::Compares { error, both: false }),
+        "strict_equals" => Some(Failing::Compares { error, both: true }),
         _ => Some(Failing::GivesNothing { error, nothing: given_nothing(name)?, message }),
     }
 }
@@ -947,6 +1018,17 @@ impl Failing {
                     Part::Item => "an item".to_string(),
                 };
                 Some(failure(error, &format!("cannot read {what} of {of}")))
+            }
+            Failing::Compares { error, both } => {
+                let made = match both {
+                    true => given.iter().any(Option::is_some),
+                    false => gave.is_some(),
+                };
+                if made {
+                    return None;
+                }
+                let side = |i: usize| kind_of(given.get(i).copied().flatten());
+                Some(failure(error, &format!("cannot compare {} with {}", side(0), side(1))))
             }
         }
     }
@@ -1036,15 +1118,15 @@ pub fn call_fails(leaf: &str) -> &'static [&'static str] {
 /// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
 /// every answer as its value: no line ends at it.
 pub fn fails_once_run(name: &str) -> bool {
-    given_nothing(name).is_some() || is_part_read(name) || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+    given_nothing(name).is_some() || is_part_read(name) || is_comparison(name) || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
 /// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]) but
-/// a read whose `missing` setting (`missing`, as placed) is `nothing` ([`reads_quietly`]), or a
-/// list's method placed with an output `failed` (`has_failed`), which gives on its function's
-/// failure (eval.rs `Did`, S2 3).
+/// a read whose `missing` setting (`missing`, as placed) is `nothing` ([`reads_quietly`]) and one
+/// reached as placed ([`REACHED_AS_PLACED`]) placed without an output `failed` (`has_failed`),
+/// or a list's method placed with one, which gives on its function's failure (eval.rs `Did`, S2 3).
 pub fn fails_with(name: &str, missing: Option<&str>, has_failed: bool) -> bool {
-    (fails_once_run(name) && !reads_quietly(name, missing)) || (has_failed && PASSES_EXTRA.contains(&name))
+    (fails_once_run(name) && !reads_quietly(name, missing) && (has_failed || !REACHED_AS_PLACED.contains(&name))) || (has_failed && PASSES_EXTRA.contains(&name))
 }
 
 /// Whether a read placed as leaf `name` with its `missing` setting `missing` reads quietly, as
@@ -1241,18 +1323,19 @@ pub const WAITS: &[&str] = &["await", "approval"];
 /// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), a pure
 /// step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a failure)
 /// from "nobody asked" (nothing), a read of the host's ([`READS`]), asked only where it is
-/// reached, so it fails only there, or a read of a part of a value ([`PART_READS`]), which fails
-/// only where it is reached too.
+/// reached, so it fails only there, or a read of a part of a value ([`PART_READS`]) or a
+/// comparison ([`COMPARISONS`]), each of which fails only where it is reached too.
 pub fn takes_a_trigger(name: &str) -> bool {
-    TRIGGERED.contains(&name) || WAITS.contains(&name) || given_nothing(name).is_some() || is_read(name) || is_part_read(name)
+    TRIGGERED.contains(&name) || WAITS.contains(&name) || pure_and_reached(name) || is_read(name)
 }
 
 /// Whether leaf `name` is tied to its reach as a step that can fail is, where it is placed in a
 /// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]), a read of the
-/// host's ([`READS`]) or of a part of a value ([`PART_READS`], whatever its setting). None is made
-/// for what it does: each is a value, computed where it is read.
+/// host's ([`READS`]), of a part of a value ([`PART_READS`], whatever its setting), or a
+/// comparison ([`COMPARISONS`]). None is made for what it does: each is a value, computed where it
+/// is read.
 pub fn reach_tied(name: &str) -> bool {
-    given_nothing(name).is_some() || is_read(name) || is_part_read(name)
+    pure_and_reached(name) || is_read(name)
 }
 
 /// The sinks that answer: each asks the far side to do something and gives back what it said.

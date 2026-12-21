@@ -7204,8 +7204,9 @@ fn leaf(leaf: &str, params: &[(&str, &str)], args: Vec<Expr>, span: Span) -> Exp
 
 /// The same, with arguments that may be named: a higher-order leaf's `fn`.
 /// Whether `e` holds a step that can fail (a parse; a read of a part, `a.b` or `a[k]`, stage 3
-/// step 4): handed nothing, it fails, so where it isn't reached it must not be made. A read off
-/// what is always there ([`There`]: `req.json`, `req.query.x`) can't.
+/// step 4; a comparison, step 5): handed nothing, it fails, so where it isn't reached it must not
+/// be made. A read off what is always there ([`There`]: `req.json`, `req.query.x`) can't, nor a
+/// `===` one side of which is written as a value ([`compares_to_nothing`]).
 fn can_fail(e: &Expr, there: &There) -> bool {
     let mut found = false;
     walk(&mut e.clone(), &mut |x| {
@@ -7213,11 +7214,34 @@ fn can_fail(e: &Expr, there: &There) -> bool {
             ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
             ExprKind::Call { callee, .. } => holon_core::given_nothing(super::lower::alias(&callee.text)).is_some(),
             ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
+            ExprKind::Binary { .. } => compares_to_nothing(x),
             _ => false,
         };
         true
     });
     found
+}
+
+/// Whether `e` is a comparison that can fail where it is reached (stage 3, step 5: core's
+/// `COMPARISONS`): `<`, `<=`, `>`, `>=` always (a side missing, null or of a kind that doesn't
+/// compare), `===` and `!==` only where neither side is written as a value (`a === b`: both
+/// missing; `x === "admin"` never fails). The lowering places it by the step a side comes from,
+/// a `const` (lower.rs `strict_equals`), as a name bound to a literal is too: for that one this
+/// says "may fail" where nothing is placed to, which only keeps a binding, or a `try`, whose
+/// catch then never runs.
+fn compares_to_nothing(e: &Expr) -> bool {
+    fn written(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Number { .. } | ExprKind::Duration { .. } | ExprKind::Text(_) | ExprKind::Bool(_) => true,
+            ExprKind::Paren(x) => written(x),
+            _ => false,
+        }
+    }
+    match &e.kind {
+        ExprKind::Binary { op: BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, .. } => true,
+        ExprKind::Binary { op: BinOp::Eq | BinOp::Ne, lhs, rhs } => !written(lhs) && !written(rhs),
+        _ => false,
+    }
 }
 
 fn leaf_with(leaf: &str, params: &[(&str, &str)], args: Vec<Arg>, span: Span) -> Expr {
@@ -7907,6 +7931,8 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
         // A read of a part, `a.b` or `a[k]`, fails off a value that is missing or null (stage 3
         // step 4); `a?.b` never does, nor one off what is always there ([`There`]).
         ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
+        // A comparison that can't be made (step 5).
+        ExprKind::Binary { .. } => compares_to_nothing(x),
         ExprKind::Method { receiver, .. } if calls.contains(&receiver.text) => holon_core::fails_once_run("flow_call"),
         // A request to a host fails where it got no answer, as JavaScript's `fetch` rejects
         // (core's `call_failure`): in a `try` its catch runs there, on its own line too (the

@@ -2399,9 +2399,9 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 | `a \|\| b` | `or(a, b)` | variadic: `a \|\| b \|\| c` is one node; booleans only; read left to right, the first `true` decides and what follows it isn't run |
 | `a && b` | `and(a, b)` | variadic; booleans only; the first `false` decides, and what follows it isn't run |
 | `a \| b`, `a ^ b`, `a & b` | `bitwise{op: or, xor, and}(a, b)` | on int32s; each its own level, in that order, below `===` |
-| `a === b`, `a !== b` | `strict_equals(a, b)`, `not(strict_equals(a, b))` | structural, any two values, never coerced; `false` (`!==` `true`) where one side is absent, absent where both are; `==` and `!=` mean the same, and `fmt` writes `===` |
+| `a === b`, `a !== b` | `strict_equals(a, b)`, `not(strict_equals(a, b))`; with neither side a literal, the `strict_equals` takes its reach and gives its failure | structural, any two values, never coerced; `false` (`!==` `true`) where one side is absent; where both are, it fails, reached ("cannot compare nothing with nothing"), so two missing values never count as equal; a side written as a literal (`x === "admin"`, a `switch`'s case) is always there, and that comparison never fails; `==` and `!=` mean the same, and `fmt` writes `===` |
 | `x === undefined`, `x !== undefined` | `not(has_value(x))`, `has_value(x)` | whether `x` is present, a `null` too |
-| `a < b`, `<=`, `>`, `>=` | `compare{op}(a, b)` | two numbers, or two texts in UTF-16 code-unit order; a number and a text give nothing |
+| `a < b`, `<=`, `>`, `>=` | `compare{op}(a, b)`, reached where its line is (its trigger) | two numbers, or two texts in UTF-16 code-unit order; reached with a side missing or null, or a number and a text, it fails ("cannot compare a text with a number"), where JavaScript converts |
 | `a << b`, `a >> b`, `a >>> b` | `bitwise{op: shl, shr, ushr}(a, b)` | `>>>` gives a uint32 |
 | `a + b`, `a - b` | `add(a, b)`, `subtract(a, b)` | `+` adds numbers, and with a text on either side joins both as `String(x)` writes them, left to right (`1 + 2 + "a"` is `"3a"`); `-` on numbers only; `add` variadic |
 | `a * b`, `a / b`, `a % b` | `multiply(a, b)`, `divide(a, b)`, `remainder(a, b)` | `multiply` variadic; `%` is fmod, with `a`'s sign |
@@ -2890,6 +2890,14 @@ Absence is not a value: it cannot be stored, compared or passed to a function. `
 text's word for it, written only as a branch and in `x !== undefined`; `null` is refused. `none()`
 is a value (the optional's empty arm) and is unrelated.
 
+A comparison that can't be made fails too, stricter than JavaScript, which converts or answers
+`false`: `a < b` (and `<=`, `>`, `>=`) with a side missing or null, or a number and a text, is a
+failure, "cannot compare nothing with a number" (a step that fails, §6.5a), named `TypeError`.
+`a === b` fails where neither side came, "cannot compare nothing with nothing", so two missing
+values never count as equal; where only one did it is `false`, as JavaScript's. A side written as
+a literal is always there: `x === "admin"`, and a `switch`'s case, never fail. Where a missing
+value should compare as something, the text says which: `(n ?? 0) > 3`.
+
 ### 6.4 `?:` is a choice
 
 `c ? a : b` is `guard(c, a) ?? guard(!(c ?? false), b)`: `a` when `c` is `true`, otherwise `b`. So
@@ -2912,9 +2920,9 @@ route.post("/pay", (req) => {
 })
 ```
 
-With `amount` missing, or a text (`"5000"`, which no number is greater than or less than), the
-comparison has no value: the route answers 404 and starts no payout. JavaScript reads `undefined >
-1000` as false, and would pay. Where a missing value should count as false, the text says so:
+With `amount` missing, or a text (`"5000"`), the comparison can't be made and fails (§6.3): the
+route answers 500, "cannot compare nothing with a number", and starts no payout. JavaScript reads
+`undefined > 1000` as false, and would pay. Where a missing value should count as false, the text says so:
 `if (got.expired ?? false) return …`, as an event that arrived has no `expired`. Under the hood the
 else is guarded by `!c`, where `?:`'s is guarded by `!(c ?? false)`, and what follows a branch that
 returns by its not having returned, which has no value either. A `switch` that returns from a case

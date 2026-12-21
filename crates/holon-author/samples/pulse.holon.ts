@@ -22,9 +22,11 @@ every("5s", () => {
   state.last_beat = now
 })
 
-// The nth beat, once it has come; before, 503.
+// The nth beat, once it has come; before, 503. A beat that isn't a number (/beat/abc) never
+// comes: Number gives NaN for it in JavaScript and nothing in a flow, and the check asks both.
 route.get("/beat/:n", (req) => {
   const n = Number(req.params.n)
+  if (typeof n !== "number" || Number.isNaN(n)) return status(503)
   const beats = state.beats ?? 0
   return (
     (n >= 1 && n <= beats ? { beat: n, of: beats, last_beat: state.last_beat } : undefined) ??
