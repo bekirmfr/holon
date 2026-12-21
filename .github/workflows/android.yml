@@ -95,7 +95,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # Its open-source cache (the default is a proprietary one).
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
       - name: Build the app
         env:
           KEYSTORE: ${{ secrets.HOLON_ANDROID_KEYSTORE }}
