@@ -4,8 +4,16 @@ plugins {
 
 // The version is holon's own (crates/holon/Cargo.toml), so the app says which holon it carries.
 def holonVersion = (file("../../crates/holon/Cargo.toml").text =~ /(?m)^version = "([^"]+)"/)[0][1]
-// Android wants a number that grows with each release: the run's number on GitHub, else 1.
-def versionNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+// Android installs an update only if its number is the same or higher, so the number comes from
+// the version, the same for every build of it: MMmmpp then the release candidate (rc.42 -> 42),
+// 99 for the release itself, so 0.1.0-rc.42 is 10042 and 0.1.0 is 10099.
+def versionNumber = {
+    def m = (holonVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/)
+    if (!m.matches()) throw new GradleException("can't number version " + holonVersion)
+    def rc = m.group(4) ? (m.group(4) as int) : 99
+    if (m.group(4) && rc > 98) throw new GradleException("release candidate past 98: " + holonVersion)
+    return ((((m.group(1) as int) * 100 + (m.group(2) as int)) * 100 + (m.group(3) as int)) * 100) + rc
+}()
 
 android {
     namespace "io.github.bekirmfr.holon"
@@ -52,6 +60,12 @@ android {
             useLegacyPackaging true
             keepDebugSymbols += "**/libholon.so"
         }
+    }
+
+    // A call newer than minSdk fails the build (it would crash on the older phones), not only
+    // warns.
+    lint {
+        fatal "NewApi"
     }
 
     compileOptions {

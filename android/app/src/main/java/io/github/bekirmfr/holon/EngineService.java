@@ -14,14 +14,16 @@ import android.os.PowerManager;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -68,7 +70,13 @@ public final class EngineService extends Service {
     /** The last lines holon wrote, oldest first. */
     static String output() {
         synchronized (output) {
-            return String.join("\n", output);
+            // Not String.join, which Android has only from 8.
+            StringBuilder text = new StringBuilder();
+            for (String line : output) {
+                if (text.length() > 0) text.append('\n');
+                text.append(line);
+            }
+            return text.toString();
         }
     }
 
@@ -118,16 +126,31 @@ public final class EngineService extends Service {
         String make() throws IOException;
     }
 
-    /** The value kept in the app's file `name`, made by `maker` the first time. */
+    private static final Map<String, String> keptValues = new HashMap<>();
+
+    /**
+     * The value kept in the app's file `name`, made by `maker` the first time; read once, then
+     * held. Plain streams, not java.nio.file, which Android has only from 8.
+     */
     private static synchronized String kept(Context context, String name, Maker maker) {
+        String held = keptValues.get(name);
+        if (held != null) return held;
         File file = new File(context.getFilesDir(), name);
         try {
+            String value = "";
             if (file.exists()) {
-                String value = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim();
-                if (!value.isEmpty()) return value;
+                try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+                    String line = in.readLine();
+                    if (line != null) value = line.trim();
+                }
             }
-            String value = maker.make();
-            Files.write(file.toPath(), value.getBytes(StandardCharsets.UTF_8));
+            if (value.isEmpty()) {
+                value = maker.make();
+                try (FileOutputStream out = new FileOutputStream(file)) {
+                    out.write(value.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            keptValues.put(name, value);
             return value;
         } catch (IOException e) {
             throw new IllegalStateException("can't keep " + name + ": " + e.getMessage(), e);
