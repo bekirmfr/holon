@@ -6822,7 +6822,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             "map" | "fold" | "any" | "all" | "filter" | "find" | "find_index" | "find_last" | "find_last_index" | "sort_by" => self.map(node, None),
             "at" | "indices" | "entries" | "includes" | "last_index_of" | "reverse" | "sort" | "to_spliced" | "with_item" | "fill" | "copy_within" | "flat" | "is_list" | "unique" => self.list_form(node),
             "slice" if matches!(node.param("mode"), "end" | "substring") => self.list_form(node),
-            "math" | "max" | "min" | "aggregate" | "atan2" | "power" | "remainder" | "bitwise" | "number_test" | "to_number" | "number_format" => self.number_form(node),
+            "math" | "max" | "min" | "aggregate" | "atan2" | "power" | "remainder" | "negate" | "bitwise" | "number_test" | "to_number" | "number_format" => self.number_form(node),
             "concat" => self.concat(node),
             "as_text" => atom(format!("`${{{}}}`", self.required(node, "value", 0)?)),
             "record" => atom("{}".into()),
@@ -7316,6 +7316,13 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 let a = self.required(node, "a", MUL)?;
                 let b = self.required(node, "b", MUL + 1)?;
                 Ok((format!("{a} % {b}"), MUL))
+            }
+            // `-x`; a side that begins with a sign is put in parentheses, `-(-x)`, never `--x`. Of
+            // a number written in place it is called by name: `-5` reads back as the number.
+            "negate" if self.arg_wired(node, "x") && self.inline_source(node, "x", "const").is_none_or(|c| matches!(c.param("type"), "Text" | "Boolean")) => {
+                let x = self.required(node, "x", UNARY)?;
+                let x = if x.starts_with(['-', '+']) { format!("({x})") } else { x };
+                Ok((format!("-{x}"), UNARY))
             }
             "bitwise" if self.all_wired(node, &["a", "b"]) => {
                 let (op, prec) = match node.param("op") {
@@ -8411,6 +8418,18 @@ export const t = action((x) => {
         assert!(text.contains("parseInt(input.text, 16)"), "{text}");
         assert!(text.contains("Math.hypot(x, y)"), "{text}");
         assert!(!text.contains("from \"holon\"\nimport") && text.starts_with("import { action, flow } from \"holon\"\n"), "no leaf is imported:\n{text}");
+    }
+
+    /// **Guards:** `-x` prints back as written, its parentheses where JavaScript needs them: around
+    /// a sum, around a negation of a negation (`-(-a)`, never `--a`), and around a negation raised
+    /// to a power.
+    /// **Why:** stage 3, 2026-12-22: `-x` is its own step (`negate`), so its failure says "cannot
+    /// negate"; it was `x * -1`, written back as that.
+    /// **If it fails:** the text written back.
+    #[test]
+    fn a_negation_prints_back_as_written() {
+        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.post(\"/\", (req) => {\n  const a = req.json.a\n  return { n: -a, twice: -(-a), squared: (-a) ** 2, sum: -(a + 1), product: -a * 3 }\n})\n";
+        prints_back(src);
     }
 
     /// A file served prints back as the folder's `serve`, its handle its own.

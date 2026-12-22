@@ -71,6 +71,7 @@ ops! {
     "atan2" => Atan2,
     "power" => Power,
     "remainder" => Remainder,
+    "negate" => Negate,
     "bitwise" => Bitwise,
     "number_test" => NumberTest,
     "to_number" => ToNumber,
@@ -836,6 +837,11 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
         Op::Atan2 => bin_numbers(inputs).and_then(|(y, x)| crate::numbers::number(libm::atan2(y, x))),
         Op::Power => bin_numbers(inputs).and_then(|(a, b)| crate::numbers::number(libm::pow(a, b))),
         Op::Remainder => bin_numbers(inputs).and_then(|(a, b)| if b == 0.0 { None } else { crate::numbers::number(libm::fmod(a, b)) }),
+        // JavaScript's `-x`: exact, `-0` for `0`.
+        Op::Negate => match inputs {
+            [Value::Number(x)] => Some(Value::Number(-*x)),
+            _ => None,
+        },
         Op::Bitwise => {
             let (a, b) = bin_numbers(inputs)?;
             crate::numbers::bitwise(param(params, "op")?, a, b)

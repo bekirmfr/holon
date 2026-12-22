@@ -5045,10 +5045,13 @@ impl<'s, 't> Reader<'s, 't> {
                 js::UnaryOperator::LogicalNot => ok(ExprKind::Not(Box::new(self.cond(&u.argument)?))),
                 js::UnaryOperator::UnaryNegation => match self.unwrap(&u.argument) {
                     js::Expression::NumericLiteral(n) => ok(ExprKind::Number { value: -n.value, text: holon_core::number_text(-n.value) }),
-                    // `x * -1`, exact at `-0` where `0 - x` isn't; in parentheses, one node.
+                    // Its own step, exact at `-0`, whose failure says what was written ("cannot
+                    // negate nothing"; stage 3, the owner 2026-12-22: "Use \"cannot negate\"").
+                    // (Until then `x * -1`, whose failure read "cannot multiply nothing and a
+                    // number" where no multiplication was written.)
                     _ => {
                         let x = self.expr(&u.argument)?;
-                        ok(ExprKind::Paren(Box::new(binary_at(BinOp::Mul, x, minus_one(span), span))))
+                        Ok(leaf("negate", &[], vec![x], span))
                     }
                 },
                 js::UnaryOperator::UnaryPlus => match self.unwrap(&u.argument) {

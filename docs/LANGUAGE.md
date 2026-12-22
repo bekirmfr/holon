@@ -1725,7 +1725,7 @@ it reaches it as an input after the item (§5.9): `tax` here.
   however it is spelled: `1e3`, `1_000` and `0x3e8` are one number, `1000`, and `0.10` is `0.1`,
   in the flow as JavaScript writes the value; a key `1e3` is the key `"1000"`, as in JavaScript.
   A minus before a number is part of it (`-1`); before any other value it is
-  `x * -1` (§5.6). No infinity, no NaN, since `const` refuses them.
+  `negate(x)` (§5.6). No infinity, no NaN, since `const` refuses them.
 - **Texts:** `"…"` or `'…'` with JavaScript's escapes, and template literals, `` `Hello, ${name}` ``,
   whose `${…}` parts are any expression (§5.5).
 - **Durations** are texts where one is asked: `every("10s", …)`, `event("paid", { expires: "1d" })`.
@@ -2407,7 +2407,7 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 | `a * b`, `a / b`, `a % b` | `multiply(a, b)`, `divide(a, b)`, `remainder(a, b)`, reached where their line is | `multiply` variadic; `%` is fmod, with `a`'s sign; on numbers only: reached with a side missing, null or not a number, it fails ("cannot multiply a number and nothing"), where JavaScript converts or gives `NaN`, and so does a division by zero ("cannot divide a number by zero"), where JavaScript gives `Infinity` or `NaN` |
 | `a ** b` | `power(a, b)`, reached where its line is | right-associative; its left is never a unary expression, so `(-2) ** b`; it fails as `*` does, and for zero to a negative power or a negative number to a fraction ("cannot raise zero to a negative power"), where JavaScript gives `Infinity` or `NaN` |
 | `!a` | `not(a)` | |
-| `-a` | `multiply(a, -1)` | in parentheses, one node; exact at `-0`, where `0 - a` isn't. A minus before a number literal is the literal (`-1`) |
+| `-a` | `negate(a)`, reached where its line is | exact at `-0`, where `0 - a` isn't; it fails as `*` does, "cannot negate nothing" (until stage 3, 2026-12-22, `multiply(a, -1)`, whose failure read "cannot multiply nothing and a number"). A minus before a number literal is the literal (`-1`) |
 | `+a` | `to_number(a)` | `Number(a)` |
 | `~a` | `bitwise{op: xor}(a, -1)` | |
 | `typeof a` | `default{type: Text, value: undefined}(type_of(a))` | §5.3; `fmt` writes it back as `typeof a` |

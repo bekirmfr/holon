@@ -326,7 +326,7 @@ else, and what followed ran: such a guard let the request through.)
 | `a << b`, `a >> b`, `a >>> b` | shifts, on 32-bit integers; `>>>` gives one without a sign |
 | `a + b`, `a - b`, `a * b`, `a / b` | arithmetic, on numbers; `+` with a text on either side joins the two, a number written as JavaScript writes it: `"n=" + 1` is `"n=1"`. A side missing or null, or one that isn't a number (but a text `+` joins), fails ("cannot multiply a number and nothing"), where JavaScript converts or gives `NaN`; so does dividing by zero ("cannot divide a number by zero"), where JavaScript gives `Infinity` |
 | `a % b`, `a ** b` | the remainder, with `a`'s sign, and `a` to the power `b`; `**` groups right to left. They fail as `/` does, and `**` for zero to a negative power or a negative number to a fraction |
-| `-a`, `+a`, `~a` | `a * -1`; `a` as a number, `Number(a)`; the bits of `a` flipped |
+| `-a`, `+a`, `~a` | `a` with its sign turned, failing as `*` does ("cannot negate nothing"); `a` as a number, `Number(a)`; the bits of `a` flipped |
 | `n++`, `n--`, `++n`, `--n` | `n` changed as the statement does, before the statement it is in: `n++` is the value it had, `++n` the one it has after, read left to right (`[i++, i++, i]` is `[0, 1, 2]`); none yet, or a `null`, counts as 0. Refused after `?`, `&&`, `\|\|` or `??` and in a function written in place, where a statement of its own does it |
 | `f(…)` | a call (see [Calls](#calls)) |
 | `a.name`, `a?.name` | an output named `name`, else the field `name` of a record. `?.` is kept as you wrote it: on the canvas it is the same step, with its `missing` setting at `nothing` (`fail` for a plain `.`). On a missing or null `a`, `a.name` fails ("cannot read "name" of nothing") and `a?.name` gives nothing |

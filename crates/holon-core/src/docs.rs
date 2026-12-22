@@ -37,6 +37,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "atan2" => "The angle from the x axis to the point (x, y), in radians: Math.atan2(y, x).",
         "power" => "a to the power b, as Math.pow(a, b). Reached with a side missing, null or not a number, or where JavaScript gives NaN or Infinity, it fails (\"cannot raise zero to a negative power\").",
         "remainder" => "What is left of a after dividing by b, with a's sign: a % b. Reached with a side missing, null or not a number, or b zero, it fails (\"cannot divide a number by zero\").",
+        "negate" => "The number with its sign turned, as JavaScript's -x: -0 for 0. Reached with x missing, null or not a number, it fails (\"cannot negate nothing\"), where JavaScript would convert.",
         "bitwise" => "A 32-bit integer operation on two numbers, chosen by op: and, or, xor, shl, shr, ushr (JavaScript's &, |, ^, <<, >>, >>>) or imul (Math.imul).",
         "number_test" => "Whether a value is a finite number, an integer, a safe integer or NaN, chosen by test. With coerce \"none\" only a number can pass (Number.isFinite); with \"number\" the value is read as a number first (isFinite, isNaN).",
         "to_number" => "A value read as a number, by grammar: number (Number(x)), float (parseFloat) or int (parseInt, in radix when it is wired). Produces nothing when it doesn't read as a finite number.",

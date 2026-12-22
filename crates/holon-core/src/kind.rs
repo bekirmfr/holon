@@ -317,7 +317,7 @@ pub fn capabilities_of(name: &str, params: &[Param]) -> Option<Capabilities> {
         "const"
         | "add" | "multiply" | "subtract" | "divide"
         | "compare" | "and" | "or" | "not" | "select"
-        | "math" | "max" | "min" | "aggregate" | "atan2" | "power" | "remainder" | "bitwise" | "number_test" | "to_number" | "number_format"
+        | "math" | "max" | "min" | "aggregate" | "atan2" | "power" | "remainder" | "negate" | "bitwise" | "number_test" | "to_number" | "number_format"
         | "concat" | "uppercase" | "lowercase" | "text_length" | "slice" | "index_of" | "split"
         | "text_at" | "code_at" | "from_codes" | "text_contains" | "trim" | "pad" | "repeat" | "replace" | "normalize"
         | "uri_encode" | "uri_decode" | "is_well_formed"
@@ -1040,7 +1040,7 @@ mod tests {
         const PURE: &[&str] = &[
             "const", "add", "multiply",
             "subtract", "divide", "compare", "and", "or", "not", "select",
-            "math", "max", "min", "aggregate", "atan2", "power", "remainder", "bitwise", "number_test", "to_number", "number_format",
+            "math", "max", "min", "aggregate", "atan2", "power", "remainder", "negate", "bitwise", "number_test", "to_number", "number_format",
             "concat", "uppercase", "lowercase", "text_length", "slice", "index_of", "split",
             "text_at", "code_at", "from_codes", "text_contains", "trim", "pad", "repeat", "replace", "normalize", "uri_encode", "uri_decode", "is_well_formed",
             "list", "get", "append", "length", "sum",

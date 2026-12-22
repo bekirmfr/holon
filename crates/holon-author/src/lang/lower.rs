@@ -4665,6 +4665,7 @@ every("10s", async () => {
             ("isNaN(x.s)", "number_test", "test=nan,coerce=number"),
             ("isFinite(x.s)", "number_test", "test=finite,coerce=number"),
             ("+x.s", "to_number", "grammar=number"),
+            ("-n", "negate", ""),
             ("Number(x.s)", "to_number", "grammar=number"),
             ("parseFloat(x.s)", "to_number", "grammar=float"),
             ("Number.parseInt(x.s, 16)", "to_number", "grammar=int"),
@@ -4678,24 +4679,23 @@ every("10s", async () => {
         for (expr, leaf, params) in cases {
             assert_eq!(placed(expr, leaf), *params, "{expr}");
         }
-        // `-x` is `x * -1`; the constants are their literals; `Number.isNaN` is false.
+        // The constants are their literals; `Number.isNaN` is false.
         for (expr, value) in [("Math.PI", "3.141592653589793"), ("Number.MAX_SAFE_INTEGER", "9007199254740991"), ("Number.MIN_VALUE", "5e-324"), ("Number.isNaN(n)", "false")] {
             let d = compiled(&number_flow(&format!("  return {{ v: {expr}, n }}"))).doc;
             assert!(d.nodes.iter().any(|c| c.data.name == "const" && c.param("value") == value), "{expr}: {:?}", leaves(&d));
         }
     }
 
-    /// Each form lowers to the unit its spelled-out form does: `-x` to `x * -1`, `~x` to
-    /// `x ^ -1`, a compound assignment to its operator.
+    /// Each form lowers to the unit its spelled-out form does: `~x` to `x ^ -1`, a compound
+    /// assignment to its operator; `-x` is its own step, never `x * -1` (stage 3, 2026-12-22: its
+    /// failure says "cannot negate").
     #[test]
     fn a_number_form_is_the_unit_of_what_it_stands_for() {
         let same = [
-            ("return -n", "return n * -1"),
             ("return ~n", "return n ^ -1"),
             ("return +x.s", "return Number(x.s)"),
             ("return Math.pow(n, 2)", "return n ** 2"),
             ("return Number.parseFloat(x.s)", "return parseFloat(x.s)"),
-            ("return -(n * 2) * 3", "return ((n * 2) * -1) * 3"),
             ("n %= 3\n  return n", "n = n % 3\n  return n"),
             ("n **= 2\n  return n", "n = n ** 2\n  return n"),
             ("n &= 3\n  n |= 4\n  n ^= 5\n  return n", "n = n & 3\n  n = n | 4\n  n = n ^ 5\n  return n"),
@@ -4705,9 +4705,12 @@ every("10s", async () => {
             let (a, b) = (compiled(&number_flow(&format!("  {form}"))), compiled(&number_flow(&format!("  {spelled}"))));
             assert_eq!(hash_of(&a.doc), hash_of(&b.doc), "{form} is {spelled}");
         }
-        // `-(n * 2) * 3` keeps its negation one node, as written.
+        // `-(n * 2) * 3`: a negation of the product, multiplied, as written.
         let d = compiled(&number_flow("  return -(n * 2) * 3")).doc;
-        assert_eq!(leaves(&d).iter().filter(|l| *l == "multiply").count(), 3);
+        assert_eq!(leaves(&d).iter().filter(|l| *l == "multiply").count(), 2);
+        assert_eq!(leaves(&d).iter().filter(|l| *l == "negate").count(), 1);
+        let (a, b) = (compiled(&number_flow("  return -n")), compiled(&number_flow("  return n * -1")));
+        assert_ne!(hash_of(&a.doc), hash_of(&b.doc), "-n is its own step");
     }
 
     fn list_flow(body: &str) -> String {
@@ -7415,6 +7418,48 @@ route.get("/x", () => {
             _ => None,
         };
         assert_eq!(status, Some(number(500.0)), "{out:?}");
+    }
+
+    /// **Guards:** `-x` with `x` missing, null or not a number fails, in words that say what was
+    /// written ("cannot negate nothing"), and with a number gives it with its sign turned, `-0`
+    /// for `0`.
+    /// **Why:** stage 3, the owner 2026-12-22 ("Use \"cannot negate\""): `-x` was `x * -1`, and
+    /// its failure read "cannot multiply nothing and a number" where no multiplication was written.
+    /// **If it fails:** the body sent, and what the route answered.
+    #[test]
+    fn a_negation_that_cannot_be_made_says_so() {
+        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.post(\"/\", (req) => {\n  try {\n    return { n: -req.json.n }\n  } catch (e) {\n    return e.message\n  }\n})\n";
+        crate::lang::compile(src).unwrap_or_else(|e| panic!("{e}"));
+        let doc = compiled(src).doc;
+        let mut store = MapResolver::new();
+        text::restore(&doc, &mut store, &Names::new());
+        let server = crate::flow::derive_server(&doc.nodes, &doc.edges, &mut store, "8000", doc.unit_settings());
+        let unit = store.resolve(&parse_hash(&server.endpoints[0].hash).unwrap()).unwrap();
+        let text = |s: &str| holon_core::Value::Text(s.into());
+        let number = |n: f64| Some(holon_core::Value::Record([("n".to_string(), holon_core::Value::Number(n))].into_iter().collect()));
+        for (body, said) in [
+            (r#"{"n":2}"#, number(-2.0)),
+            (r#"{"n":-0.5}"#, number(0.5)),
+            (r#"{}"#, Some(text("cannot negate nothing"))),
+            (r#"{"n":null}"#, Some(text("cannot negate null"))),
+            (r#"{"n":"2"}"#, Some(text("cannot negate a text"))),
+        ] {
+            let out = holon_core::eval(unit, &[Some(crate::golden::request("POST", "/", body))], &store).into_vec();
+            let answered = match out.first().cloned().flatten() {
+                Some(holon_core::Value::Record(r)) => r.get("body").cloned(),
+                _ => None,
+            };
+            assert_eq!(answered, said, "{body}: {out:?}");
+        }
+        let zero = holon_core::eval(unit, &[Some(crate::golden::request("POST", "/", r#"{"n":0}"#))], &store).into_vec();
+        let n = match zero.first().cloned().flatten() {
+            Some(holon_core::Value::Record(r)) => match r.get("body") {
+                Some(holon_core::Value::Record(b)) => b.get("n").cloned(),
+                _ => None,
+            },
+            _ => None,
+        };
+        assert!(matches!(n, Some(holon_core::Value::Number(z)) if z == 0.0 && z.is_sign_negative()), "-0 for 0: {zero:?}");
     }
 
     /// The function `f` of a flow, as core evaluates it, given its inputs by name.

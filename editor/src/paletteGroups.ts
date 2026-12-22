@@ -19,7 +19,7 @@ export const CATALOG_GROUPS: readonly { name: string; items: ReadonlySet<string>
     name: "number",
     items: new Set([
       "math", "max", "min", "aggregate", "atan2", "power", "remainder",
-      "bitwise", "number_test", "to_number", "number_format",
+      "negate", "bitwise", "number_test", "to_number", "number_format",
     ]),
   },
   {

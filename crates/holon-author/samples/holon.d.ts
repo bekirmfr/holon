@@ -776,6 +776,13 @@ declare module "holon" {
   export function remainder(...args: any[]): any
 
   /**
+   * `negate(x: Number, trigger: Any) -> out: Number, failed: Record`
+   *
+   * The number with its sign turned, as JavaScript's -x: -0 for 0. Reached with x missing, null or not a number, it fails ("cannot negate nothing"), where JavaScript would convert.
+   */
+  export function negate(...args: any[]): any
+
+  /**
    * `bitwise(a: Number, b: Number) -> out: Number  {op: and}`
    *
    * A 32-bit integer operation on two numbers, chosen by op: and, or, xor, shl, shr, ushr (JavaScript's &, |, ^, <<, >>, >>>) or imul (Math.imul).

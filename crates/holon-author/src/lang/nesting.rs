@@ -1064,7 +1064,7 @@ mod tests {
     /// layout bound
     /// ([`format::MAX_LAYOUT_NESTING`]); sums, powers and negations with the parentheses fmt adds.
     /// The forms not here are written back as deep as the reader takes them.
-    const WRITTEN_BACK: &[(&str, usize)] = &[("writes", 41), ("calls", 21), ("templates", 21), ("powers", 62), ("negations", 122), ("sums", 123), ("ifs", 61)];
+    const WRITTEN_BACK: &[(&str, usize)] = &[("writes", 41), ("calls", 21), ("templates", 21), ("powers", 62), ("negations", 63), ("sums", 123), ("ifs", 61)];
 
     /// Guards: the round trip's own bound is what [`WRITTEN_BACK`] says, form by form: one level
     /// shallower is taken, and at it the text is refused cleanly (`agree::TOO_DEEP`) though the

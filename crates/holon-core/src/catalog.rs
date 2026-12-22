@@ -21,9 +21,9 @@ pub const GENESIS: &[&str] = &[
     // pure — language core (16)
     "const", "add", "multiply", "subtract", "divide", "compare", "and", "or", "not", "select",
     "cons", "head", "tail", "is_empty", "fold", "map",
-    // pure — numbers (11): JavaScript's Math, Number and numeric operators (numbers.rs), a family
+    // pure — numbers (12): JavaScript's Math, Number and numeric operators (numbers.rs), a family
     // of functions told apart by a frozen param (`FAMILIES`)
-    "math", "max", "min", "aggregate", "atan2", "power", "remainder", "bitwise", "number_test", "to_number",
+    "math", "max", "min", "aggregate", "atan2", "power", "remainder", "negate", "bitwise", "number_test", "to_number",
     "number_format",
     // pure — text (19): JavaScript's string methods and the URI functions (texts.rs), counting
     // UTF-16 code units; `slice` and `index_of` take a list too, as JavaScript names them on both
@@ -297,6 +297,9 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // ── pure — numbers ── a family's function is a frozen param, at its first value.
         "math" => prim(vec![port("x", Number)], vec![Param::frozen("fn", "abs")], Number),
         "max" | "min" | "power" | "remainder" => prim(vec![port("a", Number), port("b", Number)], vec![], Number),
+        // JavaScript's `-x` (stage 3, the owner 2026-12-22: "Use \"cannot negate\""): its own
+        // step, so a failure names what was written, not the `x * -1` it was made as before.
+        "negate" => prim(vec![port("x", Number)], vec![], Number),
         "aggregate" => prim(vec![port("xs", Type::List(Box::new(Number)))], vec![Param::frozen("fn", "max")], Number),
         "atan2" => prim(vec![port("y", Number), port("x", Number)], vec![], Number),
         "bitwise" => prim(vec![port("a", Number), port("b", Number)], vec![Param::frozen("op", "and")], Number),
@@ -838,6 +841,7 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     ("divide", "TypeError", "a calculation"),
     ("remainder", "TypeError", "a calculation"),
     ("power", "TypeError", "a calculation"),
+    ("negate", "TypeError", "a calculation"),
 ];
 
 /// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
@@ -929,17 +933,17 @@ pub fn is_comparison(name: &str) -> bool {
     COMPARISONS.contains(&name)
 }
 
-/// The calculations: `add` (`+`), `subtract` (`-`), `multiply` (`*`, and `-x` as `x * -1`),
-/// `divide` (`/`), `remainder` (`%`) and `power` (`**`, `Math.pow`). Reached, each fails where its
+/// The calculations: `add` (`+`), `subtract` (`-`), `multiply` (`*`), `divide` (`/`), `remainder`
+/// (`%`), `power` (`**`, `Math.pow`) and `negate` (`-x`). Reached, each fails where its
 /// calculation can't be made, in words that name the kinds of what it was handed, never a value
 /// (stage 3, step 6: the design's decision 8, the owner 2026-11-24, "Yes, it fails", knowingly
 /// stricter than JavaScript, which converts, and has NaN and Infinity, which a flow hasn't): a side
-/// missing or null (`cannot multiply a number and nothing`), two kinds it can't calculate with
+/// missing or null (`cannot multiply a number and nothing`, `cannot negate nothing`), two kinds it can't calculate with
 /// (`cannot multiply a number and a text`; `add` joins a text with a number or a boolean, as
 /// JavaScript's `+` does), a division by zero (`cannot divide a number by zero`), a result past the
 /// largest number. Each takes its reach ([`takes_a_trigger`]): not reached, it gives nothing and
 /// no failure.
-pub const ARITHMETIC: &[&str] = &["add", "subtract", "multiply", "divide", "remainder", "power"];
+pub const ARITHMETIC: &[&str] = &["add", "subtract", "multiply", "divide", "remainder", "power", "negate"];
 
 /// Whether leaf `name` is a calculation ([`ARITHMETIC`]).
 pub fn is_arithmetic(name: &str) -> bool {
@@ -1084,6 +1088,8 @@ fn cannot_calculate(leaf: &str, given: &[Option<&crate::Value>]) -> String {
         "subtract" => format!("cannot subtract {b} from {a}"),
         "multiply" => format!("cannot multiply {a} and {b}"),
         "power" => format!("cannot raise {a} to {b}"),
+        // One side: what it was handed (a negation of a number never fails).
+        "negate" => format!("cannot negate {a}"),
         _ => format!("cannot divide {a} by {b}"),
     };
     // The sides as the calculation reaches them: what the ones before gave, and the next.
@@ -1540,8 +1546,8 @@ mod tests {
         // and a queue's (queue_send, queue_message), and a file as a route's answer (file_serve); and
         // approval, a waiting point people decide; and has_value, whether a value arrived; and drop_null,
         // a value where it is not null, what `??` reads; and strict_equals, `===`, false where one
-        // side is missing.
-        assert_eq!(GENESIS.len(), 198);
+        // side is missing; and negate, `-x`.
+        assert_eq!(GENESIS.len(), 199);
     }
 
     #[test]

@@ -70,7 +70,7 @@ the eleven number leaves. The operators are mapped but for `void`, `instanceof` 
 | `a / b` | `divide` | differs | by zero: nothing, where JavaScript gives `Infinity` or `NaN` |
 | `a % b` | `remainder` | mapped | fmod, with `a`'s sign; by zero: nothing |
 | `a ** b` | `power` | mapped | right-associative; `Math.pow(a, b)` too; nothing where JavaScript gives `NaN` or an infinity |
-| `-x` | `const`; `multiply` | mapped | a number literal is itself (`-1`); any other value is `x * -1`, one node, exact at `-0` where `0 - x` isn't |
+| `-x` | `const`; `negate` | mapped | a number literal is itself (`-1`); any other value is `negate(x)`, exact at `-0` where `0 - x` isn't, failing as `*` does ("cannot negate nothing"; until stage 3, 2026-12-22, `x * -1`) |
 | `+x` | `to_number` | mapped | `Number(x)` |
 | `~x` | `bitwise {op: xor}` | mapped | `x ^ -1` |
 | `typeof x` | `type_of`, `default` | mapped | `type_of(x) ?? "undefined"`; a record, a list and `null` are `"object"` |
@@ -416,7 +416,8 @@ pages share are made one (a leaf taking a list or a text, so the reader needn't 
   JavaScript does, `json_stringify {indent, keys, fn}`, `json_parse {fn}`, `base64 {bytes}`.
 
 **What only the reader needs to read**, over leaves that exist: the `Math` and `Number` constants
-(each bit-checked) and `-x` as `x * -1` (exact at `-0`), both read now, as are `++`, `--` and the
+(each bit-checked) and `-x` as `x * -1` (exact at `-0`), both read now (`-x` has its own leaf,
+`negate`, since stage 3, 2026-12-22, so its failure says "cannot negate"), as are `++`, `--` and the
 compound assignments, and `concat`, `Array.from(xs)` and `Array.of`; `.length` and `xs[i]` by
 the value's type (read now, a function's port by its annotation too), `{ [k]: v }` (read now), `Object.freeze` and `structuredClone` as the value
 itself (read now), a date's `getTime` (read now).
