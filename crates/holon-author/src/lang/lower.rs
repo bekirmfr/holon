@@ -3468,15 +3468,22 @@ impl<'a> Lowerer<'a> {
                         let before = if i == 1 {
                             vals[0].clone()
                         } else {
-                            let ports = Self::variadic_ports(&[WPort::new("a", WType::Boolean), WPort::new("b", WType::Boolean)], i);
+                            let ports = Self::variadic_ports(&[WPort::new("a", WType::Any), WPort::new("b", WType::Any)], i);
                             let inputs: Vec<(&str, Val)> = ports.iter().map(String::as_str).zip(vals.iter().cloned()).collect();
                             self.node_with(leaf, &[], &inputs, o.span)?
                         };
                         // Whether the run goes on to the operand is the truth of those before it,
                         // as JavaScript reads it: what the printer writes back for the tie (a
-                        // guard of a true or false) then reads as the same steps.
+                        // guard of a true or false) then reads as the same steps. Those before it
+                        // with no value count as false, as `undefined` does: `||` goes on, `&&`
+                        // doesn't (stage 3, "As JavaScript").
                         let before = if self.boolean(&before) { before } else { self.node_with("is_truthy", &[], &[("value", before)], o.span)? };
-                        let reached = if op == BinOp::And { before } else { self.node_with("not", &[], &[("v", before)], o.span)? };
+                        let reached = if op == BinOp::And {
+                            before
+                        } else {
+                            let held = self.node_with("default", &[("value".into(), "false".into()), ("type".into(), "Boolean".into())], &[("value", before)], o.span)?;
+                            self.node_with("not", &[], &[("v", held)], o.span)?
+                        };
                         self.taken_when(since, &reached, o.span)?;
                     }
                     vals.push(v);
@@ -3486,7 +3493,7 @@ impl<'a> Lowerer<'a> {
                 {
                     return err(span, format!("{d}(…) is a decimal written as text, so + would join the texts: decimal_add(a, b) adds decimals exactly"));
                 }
-                let first_ty = if leaf == "and" || leaf == "or" { WType::Boolean } else { WType::Number };
+                let first_ty = if leaf == "and" || leaf == "or" { WType::Any } else { WType::Number };
                 let ports = Self::variadic_ports(&[WPort::new("a", first_ty.clone()), WPort::new("b", first_ty)], vals.len());
                 let inputs: Vec<(&str, Val)> = ports.iter().map(String::as_str).zip(vals).collect();
                 self.node_with(leaf, &[], &inputs, span)
@@ -3727,18 +3734,23 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Whether `v` is known to be a Boolean: its node gives one, or chooses among Booleans (`a ??
-    /// b`, `c ? a : b`, the left of `??` read through `drop_null`), so a condition reads it as it is,
-    /// without `is_truthy`.
+    /// b`, `c ? a : b`, the left of `??` read through `drop_null`, `a && b` and `a || b`, which
+    /// give the side that decides), so a condition reads it as it is, without `is_truthy`.
     fn boolean(&self, v: &Val) -> bool {
         if self.typed(v) == Some(&WType::Boolean) {
             return true;
         }
         let Val::Out { id, .. } = v else { return false };
         let Some(d) = self.b.data(id) else { return false };
+        let sides: Vec<&str>;
         let chosen: &[&str] = match d.name.as_str() {
             "coalesce" => &["a", "b"],
             "guard" | "drop_null" => &["value"],
             "select" => &["if_true", "if_false"],
+            "and" | "or" => {
+                sides = d.inputs.iter().map(|p| p.name.as_str()).filter(|p| *p != TRIGGER).collect();
+                &sides
+            }
             _ => return false,
         };
         chosen.iter().all(|port| {
@@ -7362,6 +7374,47 @@ route.get("/x", () => {
             };
             assert_eq!(answered, Some(answer), "{body}: {out:?}");
         }
+    }
+
+    /// **Guards:** `&&` and `||` give the side that decides, whatever its kind, as JavaScript's
+    /// do: `name || "anonymous"` falls back where the name is missing, `null` or empty, `a && b`
+    /// gives `a` where it counts as false and `b` where it counts as true, and what follows the
+    /// side that decides isn't made; the text is written back as written.
+    /// **Why:** stage 3, the owner 2026-12-22 ("As JavaScript"): they took true or false only, a
+    /// literal after `||` was refused with "use `??`", and a side of another kind left them with
+    /// no value.
+    /// **If it fails:** the body sent, and what the route answered.
+    #[test]
+    fn and_and_or_give_the_side_that_decides() {
+        let src = "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.post(\"/\", (req) => ({\n  name: req.json.name || \"anonymous\",\n  both: req.json.a && req.json.b,\n  more: req.json.ok || req.json.n * 2,\n}))\n";
+        crate::lang::compile(src).unwrap_or_else(|e| panic!("{e}"));
+        let doc = compiled(src).doc;
+        let mut store = MapResolver::new();
+        text::restore(&doc, &mut store, &Names::new());
+        let server = crate::flow::derive_server(&doc.nodes, &doc.edges, &mut store, "8000", doc.unit_settings());
+        let unit = store.resolve(&parse_hash(&server.endpoints[0].hash).unwrap()).unwrap();
+        let (text, number) = (|s: &str| holon_core::Value::Text(s.into()), holon_core::Value::Number);
+        let answer = |fields: Vec<(&str, holon_core::Value)>| Some(holon_core::Value::Record(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()));
+        for (body, said) in [
+            (r#"{"name":"","a":"yes","b":5,"ok":true}"#, answer(vec![("name", text("anonymous")), ("both", number(5.0)), ("more", holon_core::Value::Boolean(true))])),
+            (r#"{"name":"ann","a":0,"b":5,"ok":false,"n":2}"#, answer(vec![("name", text("ann")), ("both", number(0.0)), ("more", number(4.0))])),
+            (r#"{"name":null,"a":"","b":5,"ok":"x"}"#, answer(vec![("name", text("anonymous")), ("both", text("")), ("more", text("x"))])),
+            (r#"{"a":[],"b":"b","ok":"x"}"#, answer(vec![("name", text("anonymous")), ("both", text("b")), ("more", text("x"))])),
+        ] {
+            let out = holon_core::eval(unit, &[Some(crate::golden::request("POST", "/", body))], &store).into_vec();
+            let answered = match out.first().cloned().flatten() {
+                Some(holon_core::Value::Record(r)) => r.get("body").cloned(),
+                _ => None,
+            };
+            assert_eq!(answered, said, "{body}: {out:?}");
+        }
+        // `ok` counts as false, so `n * 2` is made, and with `n` missing it can't be: the run fails.
+        let out = holon_core::eval(unit, &[Some(crate::golden::request("POST", "/", r#"{"ok":0}"#))], &store).into_vec();
+        let status = match out.first().cloned().flatten() {
+            Some(holon_core::Value::Record(r)) => r.get("status").cloned(),
+            _ => None,
+        };
+        assert_eq!(status, Some(number(500.0)), "{out:?}");
     }
 
     /// The function `f` of a flow, as core evaluates it, given its inputs by name.

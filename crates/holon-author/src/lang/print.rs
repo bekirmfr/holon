@@ -6915,13 +6915,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     let same = matches!(self.g.incoming.get(&(node.id.clone(), p.name.clone())), Some(Src::Node { id, .. }) if !self.bound.contains_key(id) && self.g.node(id).data.name == d.name && self.inline(self.g.node(id)));
                     let v = self.arg(node, &p.name)?.ok_or_else(|| format!("{}: its {} isn't wired", d.name, p.name))?;
                     let min = if i == 0 && !same { prec } else { prec + 1 };
-                    let mut text = wrap(v, min);
-                    // ts.rs refuses a literal after `||` or `&&`: in parentheses, it is read the same.
-                    let refused = matches!(d.name.as_str(), "and" | "or") && i > 0 && (text.starts_with(['"', '`', '{', '[']) || text.starts_with(|c: char| c.is_ascii_digit()));
-                    if refused {
-                        text = format!("({text})");
-                    }
-                    parts.push(text);
+                    parts.push(wrap(v, min));
                 }
                 Ok((parts.join(&format!(" {op} ")), prec))
             }
@@ -7224,17 +7218,23 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     }
 
     /// Whether what feeds `node`'s `input` is a Boolean as the lowering knows one: a node's output
-    /// of that type, or a choice among Booleans (`a ?? b`, `c ? a : b`).
+    /// of that type, or a choice among Booleans (`a ?? b`, `c ? a : b`, `a && b`, `a || b`), as
+    /// lower.rs's `boolean` knows it.
     fn boolean(&self, node: &Node, input: &str) -> bool {
         if self.known(node, input, WType::Boolean) {
             return true;
         }
         let Some(Src::Node { id, .. }) = self.g.incoming.get(&(node.id.clone(), input.to_string())) else { return false };
         let src = self.g.node(id);
+        let sides: Vec<&str>;
         let chosen: &[&str] = match src.data.name.as_str() {
             "coalesce" => &["a", "b"],
             "guard" | "drop_null" => &["value"],
             "select" => &["if_true", "if_false"],
+            "and" | "or" => {
+                sides = src.data.inputs.iter().map(|p| p.name.as_str()).filter(|p| *p != TRIGGER).collect();
+                &sides
+            }
             _ => return false,
         };
         chosen.iter().all(|p| self.boolean(src, p))

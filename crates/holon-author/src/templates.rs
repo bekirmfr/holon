@@ -500,7 +500,10 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 acc(),
             );
             // ({want, ok}, piece) → ok once any piece equals want (`v1=<expected>`), each compared
-            // in constant time: what the header's pieces fold into for the signature check.
+            // in constant time: what the header's pieces fold into for the signature check. `ok`
+            // is read as a true or false (`is_truthy`, which it is): read off the record that
+            // holds `want`, it would be taken for the signature itself where `||` passes it on as
+            // JavaScript's does (stage 3), and a true or false of it ends what is made of it.
             let mut leaf = |prim: &str, p: Vec<Param>, ins: Option<Vec<Port>>| add_leaf(store, prim, p, ins);
             let any_children = vec![
                 leaf("field", vec![frozen("name", "want"), frozen("missing", "nothing")], None)?, // 0
@@ -508,6 +511,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 leaf("field", vec![frozen("name", "ok"), frozen("missing", "nothing")], None)?,   // 2
                 leaf("or", vec![], None)?,                          // 3
                 leaf("with_field", vec![frozen("name", "ok")], None)?, // 4
+                leaf("is_truthy", vec![], None)?,                   // 5: ok, a true or false
             ];
             let any_match = composite(store, 
                 any_children,
@@ -516,7 +520,8 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                     e(B, 1, 1, 0),
                     e(0, 0, 1, 1),
                     e(B, 0, 2, 0),
-                    e(2, 0, 3, 0),
+                    e(2, 0, 5, 0),
+                    e(5, 0, 3, 0),
                     e(1, 0, 3, 1),
                     e(B, 0, 4, 0),
                     e(3, 0, 4, 1),
@@ -561,6 +566,7 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 leaf("const", vec![frozen("value", "false"), frozen("type", "Boolean")], None)?, // 23
                 leaf("with_field", vec![frozen("name", "ok")], None)?, // 24: {want, ok: false}
                 leaf("fold", vec![fn_of(&any_match)], None)?,          // 25: … over every piece of the header
+                leaf("is_truthy", vec![], None)?,                      // 26: a v1 signature matches, a true or false
             ];
             let edges = vec![
                 e(B, 0, 0, 0),
@@ -591,7 +597,8 @@ pub fn build_reading(name: &str, params: &[WParam], reads_json: bool, store: &mu
                 e(13, 0, 14, 1),
                 e(14, 0, 16, 0),
                 e(15, 0, 16, 1),
-                e(12, 0, 17, 0),
+                e(12, 0, 26, 0),
+                e(26, 0, 17, 0),
                 e(16, 0, 17, 1),
                 e(8, 0, 18, 0),
                 e(B, 0, 18, 1),

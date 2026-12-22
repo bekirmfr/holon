@@ -92,31 +92,31 @@ pub enum Seen {
     Unknown,
 }
 
-/// JavaScript's ToBoolean of a value.
+/// JavaScript's ToBoolean of a value, as core's `is_truthy` computes it: `null` (a `Sum`'s `none`)
+/// counts as false too.
 pub fn truthy(v: &holon_core::Value) -> bool {
     use holon_core::Value as V;
     match v {
         V::Boolean(b) => *b,
         V::Number(n) => *n != 0.0 && !n.is_nan(),
         V::Text(t) => !t.is_empty(),
+        V::Sum { arm, .. } => *arm == 0,
         _ => true,
     }
 }
 
 /// The parts of `test` a run computes: what is left of it under the few forms the Reader makes
 /// tests of (`!`, `&&`, `||`, `??`, `when`, `?:`, `===`, `same_value`, literals), which
-/// [`value`] reads itself (a `&&` or `||` the run computed whole, read as it computed it).
+/// [`value`] reads itself.
 pub fn parts(test: &Expr, out: &mut Vec<Expr>) {
     use super::ast::{BinOp, ExprKind as K};
     match &test.kind {
         K::Bool(_) | K::Number { .. } | K::Text(_) => {}
         K::Paren(x) | K::Not(x) | K::Truthy(x) => parts(x, out),
-        K::Binary { op: op @ (BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::Fallback | BinOp::When | BinOp::Eq | BinOp::Ne | BinOp::Same), lhs, rhs } => {
-            // `&&` and `||` are also read whole where the run computed them: as a value they take
-            // Booleans (Holon's reading), which their forms alone can't tell from a condition's.
-            if matches!(op, BinOp::And | BinOp::Or) && !out.contains(test) {
-                out.push(test.clone());
-            }
+        // (`&&` and `||` were also read whole where the run computed them until stage 3, when, as
+        // values, they took Booleans and gave nothing for anything else, which their forms alone
+        // couldn't tell from a condition's. They read as JavaScript's now, as their forms say.)
+        K::Binary { op: BinOp::And | BinOp::Or | BinOp::Coalesce | BinOp::Fallback | BinOp::When | BinOp::Eq | BinOp::Ne | BinOp::Same, lhs, rhs } => {
             parts(lhs, out);
             parts(rhs, out);
         }
@@ -157,10 +157,13 @@ pub fn value(test: &Expr, part: &mut dyn FnMut(&Expr) -> Seen) -> Seen {
             other => other,
         },
         K::Binary { op, lhs, rhs } => match op {
-            BinOp::And | BinOp::Or if part(test) != Seen::Unknown => part(test),
+            // JavaScript's: the side that decides, of any kind (`&&` the left where it counts as
+            // false, `||` where it counts as true), else the right; a left with no value counts as
+            // false, as `undefined` does (stage 3).
             BinOp::And | BinOp::Or => match value(lhs, part) {
-                Seen::Value(v) if truthy(&v) == (*op == BinOp::Or) => boolean(truthy(&v)),
+                Seen::Value(v) if truthy(&v) == (*op == BinOp::Or) => Seen::Value(v),
                 Seen::Value(_) => value(rhs, part),
+                Seen::Absent if *op == BinOp::Or => value(rhs, part),
                 other => other,
             },
             // `??` as written: a null counts as missing, as in JavaScript.

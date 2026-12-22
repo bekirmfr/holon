@@ -1167,18 +1167,21 @@ fn choose<'a>(which: Which, n: usize, at: impl Fn(usize) -> Option<In<'a>>) -> C
             },
             Some(first) => Chosen::Done(first, Some(0)),
         },
-        // Left to right, as JavaScript's `&&` and `||`: an input decides when it is the one that
-        // decides (`false` for `and`, `true` for `or`) or the last, and what follows it isn't
-        // needed. One reached that is absent, or isn't a Boolean, makes it absent, as the leaf is.
+        // Left to right, as JavaScript's `&&` and `||`: an input decides when it counts as false
+        // (`and`) or as true (`or`), as JavaScript's `Boolean(x)` reads it, or when it is the
+        // last, and it is passed on whatever its kind; what follows it isn't needed. An absent
+        // input counts as false, as `undefined` does: it decides an `and`, which is absent, and an
+        // `or` goes on past it (stage 3, the owner 2026-12-22: "As JavaScript").
         Which::And | Which::Or => {
             let decides = which == Which::Or;
             for p in 0..n {
+                let last = p + 1 == n;
                 match at(p) {
                     None => return Chosen::Need(p),
                     Some(In::Pending) => return Chosen::Done(In::Pending, None),
-                    Some(v @ In::Value(Value::Boolean(b))) if *b == decides || p + 1 == n => return Chosen::Done(v, None),
-                    Some(In::Value(Value::Boolean(_))) => {}
-                    Some(_) => return Chosen::Done(In::Absent, None),
+                    Some(In::Absent) if !decides || last => return Chosen::Done(In::Absent, None),
+                    Some(v @ In::Value(x)) if crate::lists::truthy(x) == decides || last => return Chosen::Done(v, Some(p)),
+                    Some(In::Absent | In::Value(_)) => {}
                 }
             }
             Chosen::Done(In::Absent, None)
@@ -1547,7 +1550,7 @@ struct Gives {
 }
 
 /// Whether a node builds its output on what it reads at port `p`, so that giving it the value
-/// saves a copy: a choice's value, a leaf that keeps its input ([`primitives::keeps`]), what a
+/// saves a copy: a choice's value (any of an `and`'s or `or`'s inputs may be), a leaf that keeps its input ([`primitives::keeps`]), what a
 /// composite is handed, a `map`'s list, a `fold`'s accumulator and list, and the list of a
 /// higher-order leaf that answers with its items (`filter`, `find`, `find_last`, `sort_by`,
 /// `group_by`).
@@ -1555,6 +1558,7 @@ fn builds(kind: &NodeKind, p: usize) -> bool {
     match (kind.choice, kind.body) {
         (Some(Which::Guard), _) => p == 1,
         (Some(Which::Coalesce), _) => p < 2,
+        (Some(Which::And | Which::Or), _) => true,
         (None, Body::Leaf { op: Some(op), .. }) => !kind.takes_trigger && primitives::keeps(op, p),
         (None, Body::Composite) => true,
         (None, Body::Map) => p == 0,
@@ -1990,12 +1994,18 @@ impl<'r> Prepared<'r> {
     }
 
     /// The port a choice that lends decided on, decided again: a `guard`'s value, a `coalesce`'s
-    /// first input if that is a value, else its second. What it reads doesn't change after the
-    /// choice (a value lent is never moved), so the choice comes out as it did.
+    /// first input if that is a value, else its second, an `and`'s or `or`'s input that decided.
+    /// What it reads doesn't change after the choice (a value lent is never moved, and a choice
+    /// that lends is never done with what it reads, [`may_give`](Prepared::may_give)), so the
+    /// choice comes out as it did.
     fn lent_port(&self, c: usize, scratch: &[Option<Slots>], inputs: &[Option<Cow<'_, Value>>]) -> usize {
         match self.kinds[c].choice {
             Some(Which::Coalesce) if !matches!(self.read(c, 0, scratch, inputs), In::Value(_)) => 1,
             Some(Which::Coalesce) => 0,
+            Some(which @ (Which::And | Which::Or)) => match choose(which, self.resolved[c].inputs.len(), |p| Some(self.read(c, p, scratch, inputs))) {
+                Chosen::Done(_, Some(p)) => p,
+                _ => unreachable!("a choice that lends decided on a value"),
+            },
             _ => 1,
         }
     }
@@ -4599,7 +4609,6 @@ mod tests {
         let x = Value::Text("x".into());
         for (name, present) in [
             ("and", t.clone()),
-            ("or", Value::Boolean(false)),
             ("add", num(1.0)),
             ("multiply", num(2.0)),
             ("concat", x.clone()),
@@ -4610,6 +4619,11 @@ mod tests {
             assert_eq!(eval(&leaf, &[None, Some(present)], &r).into_vec(), vec![None], "{name}(<absent>, v)");
             assert_eq!(eval(&leaf, &[None, None], &r).into_vec(), vec![None], "{name}(<absent>, <absent>)");
         }
+        // `or` is JavaScript's `||`: an absent input counts as false, so it goes on past it.
+        let or = prim("or", 2, Type::Any);
+        assert_eq!(eval(&or, &[Some(Value::Boolean(false)), None], &r).into_vec(), vec![None], "or(false, <absent>)");
+        assert_eq!(eval(&or, &[None, Some(Value::Boolean(false))], &r).into_vec(), vec![Some(Value::Boolean(false))], "or(<absent>, false)");
+        assert_eq!(eval(&or, &[None, None], &r).into_vec(), vec![None], "or(<absent>, <absent>)");
         // Inside a composite, an unwired declared port is absent too.
         let mut r = MapResolver::new();
         let hand = r.insert(prim("and", 2, Type::Boolean)).unwrap();
@@ -6060,20 +6074,29 @@ mod tests {
         assert_eq!(choice_next("coalesce", &[Some(Slot::Absent), None]), Some(Choice::Need(1)));
         assert_eq!(choice_next("coalesce", &[Some(Slot::Absent), Some(Slot::Pending)]), Some(Choice::Done(Slot::Pending)));
         assert_eq!(choice_next("coalesce", &[Some(Slot::Pending), None]), Some(Choice::Done(Slot::Pending)));
-        // `and` and `or`: in order, each input only while those before haven't decided.
+        // `and` and `or`, JavaScript's `&&` and `||`: in order, each input only while those before
+        // haven't decided, and the one that decides, of any kind, or the last, passed on. An
+        // absent input counts as false.
         let (b, a, p) = (|x: bool| Some(Slot::Value(Value::Boolean(x))), Some(Slot::Absent), Some(Slot::Pending));
+        let s = |x: &str| Some(Slot::Value(Value::Text(x.into())));
         assert_eq!(choice_next("and", &[None, None, None]), Some(Choice::Need(0)));
         assert_eq!(choice_next("and", &[b(true), None, None]), Some(Choice::Need(1)));
         assert_eq!(choice_next("and", &[b(false), None, None]), Some(Choice::Done(Slot::Value(Value::Boolean(false)))), "false decides");
         assert_eq!(choice_next("and", &[b(true), b(true), b(true)]), Some(Choice::Done(Slot::Value(Value::Boolean(true)))));
-        assert_eq!(choice_next("and", &[b(true), a.clone(), None]), Some(Choice::Done(Slot::Absent)), "an absent input reached");
+        assert_eq!(choice_next("and", &[b(true), a.clone(), None]), Some(Choice::Done(Slot::Absent)), "an absent input reached decides");
         assert_eq!(choice_next("and", &[a.clone(), None]), Some(Choice::Done(Slot::Absent)));
-        assert_eq!(choice_next("and", &[b(true), v.clone()]), Some(Choice::Done(Slot::Absent)), "an input not a boolean");
+        assert_eq!(choice_next("and", &[b(true), v.clone()]), Some(Choice::Done(Slot::Value(num(1.0)))), "the last, whatever its kind");
+        assert_eq!(choice_next("and", &[s("yes"), None]), Some(Choice::Need(1)), "a text that isn't empty counts as true");
+        assert_eq!(choice_next("and", &[Some(Slot::Value(num(0.0))), None]), Some(Choice::Done(Slot::Value(num(0.0)))), "0 counts as false, and is passed on");
         assert_eq!(choice_next("and", &[p.clone(), None]), Some(Choice::Done(Slot::Pending)));
         assert_eq!(choice_next("or", &[b(false), None]), Some(Choice::Need(1)));
         assert_eq!(choice_next("or", &[b(true), None]), Some(Choice::Done(Slot::Value(Value::Boolean(true)))), "true decides");
         assert_eq!(choice_next("or", &[b(false), b(false)]), Some(Choice::Done(Slot::Value(Value::Boolean(false)))));
-        assert_eq!(choice_next("or", &[b(false), a]), Some(Choice::Done(Slot::Absent)));
+        assert_eq!(choice_next("or", &[b(false), a.clone()]), Some(Choice::Done(Slot::Absent)));
+        assert_eq!(choice_next("or", &[a.clone(), None]), Some(Choice::Need(1)), "absent counts as false: on to the next");
+        assert_eq!(choice_next("or", &[a, s("anonymous")]), Some(Choice::Done(Slot::Value(Value::Text("anonymous".into())))));
+        assert_eq!(choice_next("or", &[s(""), s("none")]), Some(Choice::Done(Slot::Value(Value::Text("none".into())))), "an empty text counts as false");
+        assert_eq!(choice_next("or", &[s("ann"), None]), Some(Choice::Done(Slot::Value(Value::Text("ann".into())))));
         assert_eq!(choice_next("or", &[b(false), p]), Some(Choice::Done(Slot::Pending)));
         assert_eq!(choice_next("add", &[None, None]), None);
     }

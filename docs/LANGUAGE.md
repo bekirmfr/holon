@@ -2396,8 +2396,8 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 | `c ? a : b` | `coalesce(guard(cond: c, value: a), guard(cond: not(default{false}(c)), value: b))` | `a` if `c` is `true`, else `b`; the side chosen is the answer, absent if it is (§6.4) |
 | `c ? a : undefined` | `guard(cond: c, value: a)` | absent unless `c` is `true` |
 | `a ?? b` | `coalesce(drop_null(a), b)`; with a literal `b`, `default{type, value}(drop_null(a))` | `a` when present and not `null`, else `b`. The two leaves have one meaning; `default` is the one-node form for a literal (a number, text, boolean, or a record/list literal with only literals inside, frozen as `Json`) |
-| `a \|\| b` | `or(a, b)` | variadic: `a \|\| b \|\| c` is one node; booleans only; read left to right, the first `true` decides and what follows it isn't run |
-| `a && b` | `and(a, b)` | variadic; booleans only; the first `false` decides, and what follows it isn't run |
+| `a \|\| b` | `or(a, b)` | variadic: `a \|\| b \|\| c` is one node; JavaScript's: read left to right, the first side that counts as true is the answer, whatever its kind, and what follows it isn't run; with none, the last. A side with no value counts as false: `name \|\| "anonymous"` is `"anonymous"` with `name` missing, `null` or `""` |
+| `a && b` | `and(a, b)` | variadic; JavaScript's: the first side that counts as false (`false`, `0`, `NaN`, `""`, `null`, or no value) is the answer, and what follows it isn't run; with none, the last |
 | `a \| b`, `a ^ b`, `a & b` | `bitwise{op: or, xor, and}(a, b)` | on int32s; each its own level, in that order, below `===` |
 | `a === b`, `a !== b` | `strict_equals(a, b)`, `not(strict_equals(a, b))`; with neither side a literal, the `strict_equals` takes its reach and gives its failure | structural, any two values, never coerced; `false` (`!==` `true`) where one side is absent; where both are, it fails, reached ("cannot compare nothing with nothing"), so two missing values never count as equal; a side written as a literal (`x === "admin"`, a `switch`'s case) is always there, and that comparison never fails; `==` and `!=` mean the same, and `fmt` writes `===` |
 | `x === undefined`, `x !== undefined` | `not(has_value(x))`, `has_value(x)` | whether `x` is present, a `null` too |
@@ -2428,24 +2428,28 @@ sample uses it to keep the time of its first beat: `state.first_beat = state.fir
 Variadic flattening applies only to a chain of the *same* operator: `a && b && c` is one `and`
 with three inputs; `(a && b) && c`, with explicit parentheses, is two nodes, and `fmt` keeps the
 parentheses. They are the author saying "two". `+` joins texts as JavaScript's does; a template
-literal is the other spelling, `concat(a, b)` the explicit call. `||` or `&&` with a text,
-number, record or list literal on its right (`a || "none"`) is refused with "use `??`", as that
-is JavaScript's fallback and not logic.
+literal is the other spelling, `concat(a, b)` the explicit call. `a || "none"` falls back as
+JavaScript's does, for any value that counts as false, an empty text and `0` among them; `a ??
+"none"` only where `a` is missing or `null`. (Until stage 3, 2026-12-22, a literal on the right of
+`||` or `&&` was refused, with "use `??`".)
 
 `&&` and `||` read their operands as JavaScript's do: left to right, stopping at the first that
-decides (`false` for `&&`, `true` for `||`), and what follows it isn't run (§6.4). So `ok &&
-record(x)` writes only when `ok` is `true`, and `false && x` is `false`, `true || x` `true`, whatever
-`x` is, absent included. An operand they reach that is absent makes them absent, as one that isn't
-a Boolean does: `x || true` with `x` absent has no value, where JavaScript's is `true`. (Until
+decides (one that counts as false for `&&`, as true for `||`), which is their answer, whatever its
+kind, and what follows it isn't run (§6.4); where none decides, the last is the answer. So `ok &&
+record(x)` writes only where `ok` holds, `false && x` is `false` and `true || x` `true`, whatever `x`
+is, absent included, and `"yes" && 5` is `5`. An operand with no value counts as false, as
+`undefined` does: `x || true` with `x` absent is `true`, and `x && y` has no value. (Until
 2026-11-11 they read every operand, and an absent one on either side made them absent: `ok &&
-record(x)` wrote whatever `ok` was.)
+record(x)` wrote whatever `ok` was. Until stage 3, 2026-12-22, they took Booleans only: an operand
+of another kind they reached made them absent, and so did an absent one, `x || true` too.)
 
 A condition reads a value that isn't a Boolean as JavaScript does. `if (c)`, `c ? a : b` and `!c`
 read `c` through `is_truthy`, JavaScript's `Boolean(c)`: `false`, `0`, `NaN` and `""` don't hold,
 anything else does, an empty list or record included. So `if (!s) throw …` throws for an empty
-text. `&&` and `||` inside a condition read their operands so too, as JavaScript's do there;
-elsewhere they take Booleans and give one. A condition that is a Boolean already (a comparison, a
-`!`, `&&` of them) is read as it is, with no `is_truthy`. An absent `c` is still absent: `!c` has
+text. `&&` and `||` inside a condition read their operands so too, and give the condition a
+Boolean, as JavaScript's `if` reads their answer; elsewhere they give the side that decides. A
+condition that is a Boolean already (a comparison, a `!`, `&&` of them) is read as it is, with no
+`is_truthy`. An absent `c` is still absent: `!c` has
 no value (JavaScript's `!undefined` is `true`), `c ? a : b` is `b`, and an `if` on it runs neither
 branch (§6.4).
 
@@ -2945,9 +2949,9 @@ Only what the choice needs is run (lazy choices, `docs/L4s/lazy-choices-L4.md`):
 is `true`, and `b` only when it isn't. So a branch not taken asks the host
 nothing: its requests aren't sent, its `await`s don't park the run, its reads aren't made, and a
 function in it isn't entered. `x ?? y` is the same rule: `y` only when `x` is absent, and so are
-`x && y`, `y` only when `x` is `true`, and `x || y`, `y` only when `x` is `false` (§5.6). This
-changes no value, only what runs, but for `&&` and `||`, which now decide without the operand they
-don't run (`false && absent` is `false`). While `c` (or `x`) waits on an answer from the host, the choice waits
+`x && y`, `y` only when `x` counts as true, and `x || y`, `y` only when `x` counts as false or
+has no value (§5.6). This changes no value, only what runs, but for `&&` and `||`, which now decide
+without the operand they don't run (`false && absent` is `false`). While `c` (or `x`) waits on an answer from the host, the choice waits
 too, and decides in the next round. A function's inputs are computed before it is entered, as a
 call's arguments are: `h(go, await api.get(…))` sends the request even if `h` only uses it when
 `go`.
@@ -3475,7 +3479,6 @@ The error catalogue the reader and the lowering produce, each with the span it p
 | `f` has no input or param `p` / `p` given twice | the name |
 | input `p` can't be left out | the call |
 | a value nobody uses: bind it, or remove it | the statement |
-| `\|\|` takes booleans | the expression |
 | `notes` is read after this run writes to it | the read |
 | `state.k` written twice, in an `if (… !== undefined)` and elsewhere | the second write |
 | `status(…)` and `respond(…)` are a route's answer: return them | the expression |

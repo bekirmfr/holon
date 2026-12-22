@@ -79,7 +79,7 @@ the eleven number leaves. The operators are mapped but for `void`, `instanceof` 
 | `a === b`, `a == b` | `equals` | mapped; differs on records and lists | `==` is `===` (no coercion); records and lists compare by value |
 | `a !== b`, `a != b` | `equals`, `not` | mapped | |
 | `a < b`, `<=`, `>`, `>=` | `compare {op}` | mapped | two numbers, or two texts in UTF-16 code-unit order; a number and a text: nothing (JavaScript converts) |
-| `a && b`, `a \|\| b` | `and`, `or` | mapped for booleans, and in a condition | a literal on the right is refused: "takes booleans: a value for where one is absent is ??"; in a condition (`if`, `?:`, `!`) each operand is read through `is_truthy`; other values elsewhere: differs |
+| `a && b`, `a \|\| b` | `and`, `or` | mapped | the side that decides, whatever its kind, and the sides after it aren't run (stage 3, 2026-12-22); an absent side counts as false, as `undefined` does; in a condition (`if`, `?:`, `!`) the answer is read through `is_truthy` |
 | `!x` | `not`, of `is_truthy(x)` where `x` isn't known to be a Boolean | mapped | an absent `x` gives nothing, where JavaScript gives `true` |
 | `a ?? b` | `default` (b a literal), `coalesce` | mapped | `b` is computed only when `a` is absent |
 | `c ? a : b` | a `guard` on each side of `c`, then `coalesce` | mapped | only the branch taken runs, and it is the answer; `c ? a : undefined` is the first `guard` alone |

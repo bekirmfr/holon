@@ -102,23 +102,24 @@ const EFFECTS: &[(&str, &str, &str)] = &[
     ("x", "throw new Error(\"boom\")", ""),
 ];
 
-/// The forms a condition takes, over fields a request may lack: as written, as a flow reads it
-/// (`AS_A_FLOW_READS`), and as a flow reads it where it is a value and not a condition (the left
-/// of `&&`), where `&&` and `||` take Booleans and nothing else.
-pub(super) const CONDITIONS: &[(&str, &str, &str)] = &[
-    ("req.json.c", "J.c", "J.c"),
-    ("!req.json.c", "N(J.c)", "N(J.c)"),
-    ("req.json.n > 10", "GT(J.n, 10)", "GT(J.n, 10)"),
-    ("req.json.n <= 10", "LE(J.n, 10)", "LE(J.n, 10)"),
-    ("req.json.s === \"x\"", "EQ(J.s, \"x\")", "EQ(J.s, \"x\")"),
-    ("req.json.s !== \"x\"", "NE(J.s, \"x\")", "NE(J.s, \"x\")"),
-    ("req.json.c && req.json.d", "AND(J.c, J.d)", "ANDV(J.c, J.d)"),
-    ("req.json.c || req.json.d", "OR(J.c, J.d)", "ORV(J.c, J.d)"),
-    ("!(req.json.n > 10)", "N(GT(J.n, 10))", "N(GT(J.n, 10))"),
+/// The forms a condition takes, over fields a request may lack: as written, and as a flow reads it
+/// (`AS_A_FLOW_READS`). (A third, as a flow reads it where it is a value and not a condition, the
+/// left of `&&`, went with stage 3's `&&` and `||` as JavaScript's: it was the same but where
+/// `&&` and `||` took Booleans and nothing else.)
+pub(super) const CONDITIONS: &[(&str, &str)] = &[
+    ("req.json.c", "J.c"),
+    ("!req.json.c", "N(J.c)"),
+    ("req.json.n > 10", "GT(J.n, 10)"),
+    ("req.json.n <= 10", "LE(J.n, 10)"),
+    ("req.json.s === \"x\"", "EQ(J.s, \"x\")"),
+    ("req.json.s !== \"x\"", "NE(J.s, \"x\")"),
+    ("req.json.c && req.json.d", "J.c && J.d"),
+    ("req.json.c || req.json.d", "J.c || J.d"),
+    ("!(req.json.n > 10)", "N(GT(J.n, 10))"),
     // A read in the test (the collection answers nothing for every key), and a flow function's
     // call that only computes.
-    ("notes[req.json.k] === \"v\"", "EQ(notes[J.k], \"v\")", "EQ(notes[J.k], \"v\")"),
-    ("check(req.json.k)", "EQ(J.k, \"a\")", "EQ(J.k, \"a\")"),
+    ("notes[req.json.k] === \"v\"", "EQ(notes[J.k], \"v\")"),
+    ("check(req.json.k)", "EQ(J.k, \"a\")"),
 ];
 
 /// How a flow reads what JavaScript computes with `undefined`, as JavaScript: nothing in, nothing
@@ -126,13 +127,9 @@ pub(super) const CONDITIONS: &[(&str, &str, &str)] = &[
 /// else it fails, a throw nothing caught (`CMP`, "cannot compare …", stage 3 step 5), where
 /// JavaScript compares; equality with one side nothing is false (`!==` true), as JavaScript's, and
 /// of two nothings fails so too: two missing values never count as equal (stage 3, steps 2 and 5;
-/// the grid's tests each have a constant side, which never fails). `&&` and `||`
-/// read left to right and stop at the side that decides, as JavaScript's do (`false && nothing` is
-/// false, `true || nothing` true), but a side they reach that is nothing makes them nothing
-/// (`nothing || true` is nothing, where JavaScript's is true). Where they are a value and not a
-/// condition (`ANDV`, `ORV`; `ANDL` and `ORL` with the right side run only when reached), they take
-/// Booleans: anything else is nothing. In a condition, a side is read as JavaScript reads it
-/// (`ANDC`, `ORC`, the right side run only when reached).
+/// the grid's tests each have a constant side, which never fails). `&&` and `||` are JavaScript's
+/// own (stage 3, the owner 2026-12-22: "As JavaScript"): left to right, the side that decides, of
+/// any kind, and what follows it not run; nothing counts as false (`nothing || true` is true).
 pub(super) const AS_A_FLOW_READS: &str = r#"
     const N = (x) => x === undefined ? undefined : !x;
     const alike = (a, b) => typeof a === typeof b && (typeof a === "number" || typeof a === "string");
@@ -141,16 +138,6 @@ pub(super) const AS_A_FLOW_READS: &str = r#"
     const LE = (a, b) => alike(a, b) ? a <= b : CMP();
     const EQ = (a, b) => a === undefined && b === undefined ? CMP() : a === b;
     const NE = (a, b) => a === undefined && b === undefined ? CMP() : a !== b;
-    const AND = (a, b) => a === undefined ? undefined : !a ? false : b === undefined ? undefined : !!b;
-    const OR = (a, b) => a === undefined ? undefined : !!a ? true : b === undefined ? undefined : !!b;
-    const B = (x) => typeof x === "boolean" ? x : undefined;
-    const ANDL = (a, f) => B(a) === undefined ? undefined : !a ? false : B(f());
-    const ORL = (a, f) => B(a) === undefined ? undefined : a ? true : B(f());
-    const ANDV = (a, b) => ANDL(a, () => b);
-    const ORV = (a, b) => ORL(a, () => b);
-    const T = (x) => x === undefined ? undefined : !!x;
-    const ANDC = (a, f) => a === undefined ? undefined : !a ? false : T(f());
-    const ORC = (a, f) => a === undefined ? undefined : a ? true : T(f());
     const PARSED = (t) => { try { return JSON.parse(t) } catch (e) { return undefined } };
 "#;
 
@@ -187,12 +174,14 @@ pub(super) fn grid_size() -> GridSize {
 }
 
 /// The requests (of `REQUESTS`, from 0) the small set runs the route's grid on: none of the
-/// conditions holding, fields of other kinds than the conditions take (`"c":"yes"`, where "a
-/// function right of && or || is called by its kind" shows, S2 2g), and a body that isn't JSON.
-/// Between them every kind of finding the full set shows, shows (measured 2026-11-23, and again
-/// 2026-11-26); the full set checks so every time it runs, on its own runs on these requests, and
-/// fails naming a kind they lose.
-const SMALL_REQUESTS: &[usize] = &[1, 3, 7];
+/// conditions holding, none of the fields there (`{}`, where a flow's own rule shows under every
+/// condition: an `if` on nothing runs neither branch), fields of other kinds than the conditions
+/// take (`"c":"yes"`, `"n":"50"`: `&&` and `||` give them, as JavaScript's do), and a body that
+/// isn't JSON. Between them every kind of finding the full set shows, shows (measured 2026-11-23,
+/// and again 2026-11-26; `{}` added by stage 3's `&&` and `||`, when the rule for them as values,
+/// which showed a flow's own rule on `"c":"yes"` and on none holding, went); the full set checks
+/// so every time it runs, on its own runs on these requests, and fails naming a kind they lose.
+const SMALL_REQUESTS: &[usize] = &[1, 2, 3, 7];
 
 /// The requests (of `REQUESTS`) `block`'s grid runs at `size`.
 fn grid_requests(block: Block, size: GridSize) -> Vec<usize> {
@@ -299,16 +288,11 @@ fn cases() -> Vec<Case> {
             }
             // A shape with no condition is one case, not one a condition.
             let conditions = if template.contains("{C}") { CONDITIONS } else { &CONDITIONS[..1] };
-            for (condition, read, as_value) in conditions {
+            for (condition, read) in conditions {
                 let fill = |c: &str| template.replace("{C}", c).replace("{E}", statement).replace("{V}", value);
-                // The right of `&&` and `||` is run only when the left doesn't decide.
-                let read = match *shape {
-                    "after &&" => format!("const got = ANDL({as_value}, () => {value})\nreturn \"end\""),
-                    "after ||" => format!("const got = ORL({as_value}, () => {value})\nreturn \"end\""),
-                    "after && in an if" => format!("if (ANDC({read}, () => {value})) {{\n++state.o\n}}\nreturn \"end\""),
-                    "after || in an if" => format!("if (ORC({read}, () => {value})) {{\n++state.o\n}}\nreturn \"end\""),
-                    _ => fill(read),
-                };
+                // (`&&` and `||` are JavaScript's own, the right run only where the left doesn't
+                // decide: written as they are.)
+                let read = fill(read);
                 // A subject that isn't there matches no case, so the default runs, as in
                 // JavaScript (stage 3, step 2: a case is `===`, false where one side is missing).
                 let read = read.replace("req.json.", "J.");
@@ -923,32 +907,16 @@ fn flow_does(state: &AppState, slug: &str, block: Block, at: (usize, usize, usiz
     marks.concat()
 }
 
-/// Found by the full grids (S2 2g, 2026-11-26), older than S2: on d6d0fdab, before S2's first
-/// step, the same twelve runs of every handler kind's grid, and twelve site runs read as made
-/// where not reached. `const got = x && f()` (or `x || f()`), `x` neither true nor false (`"yes"`,
-/// `0`), `f` one of the grid's functions the language takes there: the run calls `f` as
-/// JavaScript does (C3 ties the right side to `is_truthy(x)`), but the grid's rule for `&&` and
-/// `||` as a value (`ANDL`, `ORL`: Booleans only, anything else nothing and nothing called) and
-/// reached's definition (`lang/reached.rs`) both read the right side as not run. No run differs
-/// from JavaScript, so it has no row in `reached.rs` (whose rows are each a run that differs): the
-/// difference is between the run and the two readings of it, owned by text-means-javascript S3
-/// (operators on kinds that don't fit), which says what `&&` on such a value is.
-/// A read on the right (`rd`, `x && notes["k"]`) is one too since S2 step 4: it is asked where
-/// its line is reached, as JavaScript asks it, so `"yes" && notes["k"]` asks it as `f()` is called.
-pub(super) const A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT: Debt = Debt {
-    name: "a function right of && or || is called as JavaScript calls it",
-    says: "where the left of a && or || used as a value is neither true nor false (\"yes\", 0), the function on the right is called as JavaScript calls it, where the grid's rule for && and || as values and reached's definition read it as not called",
-};
-
 /// Where a flow doesn't yet do what it reads as, and why: debts, each to be paid by a change to
 /// the language and then struck from here. A difference outside these fails the test, and so does
 /// one of these that no longer differs anywhere. The debts are reached's (`reached.rs`, one smallest
-/// flow each), but the one above, whose runs do as JavaScript. (S and the started half, what a
-/// failed try's functions and starts kept against its promise, were struck by C7: a try keeps what
-/// it did, as JavaScript's does.)
-const DEBTS: &[&Debt] = &[
-    &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT,
-];
+/// flow each). (S and the started half, what a failed try's functions and starts kept against its
+/// promise, were struck by C7: a try keeps what it did, as JavaScript's does. "A function right of
+/// && or || is called as JavaScript calls it", found by the full grids, S2 2g, 2026-11-26, whose
+/// runs did as JavaScript where the grid's rule for `&&` and `||` as values, Booleans only, and
+/// reached's definition read the right side as not run, was struck by stage 3: `&&` and `||` are
+/// JavaScript's, the side that decides of any kind, and both readings say so.)
+const DEBTS: &[&Debt] = &[];
 
 /// Where the compiler refuses a handler with a fault of its own (a graph that can't run), known and
 /// owned elsewhere: by shape and effect, and why. Each is left out as a refusal is, and one that
@@ -988,33 +956,14 @@ const ROUND_TRIP_DEBTS: &[(&str, Option<Block>, Owes)] = &[
 
 /// The debt a run that differs is owed under, by its case and request and the difference, mark by
 /// mark: what the flow made that it reads as not making (`made`), and what it didn't make that it
-/// reads as making (`missed`). Each debt names one difference; any other fails.
-fn debt(case: &Case, request: &str, made: &str, missed: &str) -> Option<Vec<&'static Debt>> {
-    let (mut made, mut missed) = (made.to_string(), missed.to_string());
-    let mut owed: Vec<&'static Debt> = Vec::new();
-    // Each debt that applies to the cell explains the marks of its kinds the flow made or missed.
-    let mut explain = |applies: bool, debt: &'static Debt, made_kinds: &str, missed_kinds: &str| {
-        if !applies {
-            return;
-        }
-        let (m, x) = (made.len(), missed.len());
-        made.retain(|c| !made_kinds.contains(c));
-        missed.retain(|c| !missed_kinds.contains(c));
-        if (made.len(), missed.len()) != (m, x) {
-            owed.push(debt);
-        }
-    };
-    let (shape, mark) = (case.shape, case.mark);
-    // The reads' three (an arm's test read past a return, a read asked where its statement isn't
-    // reached, a read nothing goes on to use not asked) were struck by S2 4 (2026-11-27): a read
-    // can fail, so it is tied to where its line is reached and asked there.
-    // A function the language takes right of `&&` / `||` as a value, the left neither true nor
-    // false (requests 3 and 4): called, as JavaScript calls it, where the grid's rule for the value
-    // calls nothing; what it does is made (its write, put, send, start, request), and a read on
-    // the right is asked (`n`).
-    let neither = REQUESTS[3..=4].contains(&request);
-    explain(matches!(shape, "after &&" | "after ||") && matches!(mark, "g" | "fr" | "ft" | "fu" | "fy" | "fe" | "rd") && case.condition == "req.json.c" && neither, &A_FUNCTION_RIGHT_OF_AND_OR_IS_CALLED_AS_JAVASCRIPT_CALLS_IT, "gscfpn", "");
-    (made.is_empty() && missed.is_empty() && !owed.is_empty()).then_some(owed)
+/// reads as making (`missed`). Each debt names one difference; any other fails. None stands: the
+/// last, a function right of `&&` or `||`, was struck by stage 3 (`DEBTS`), and the reads' three
+/// (an arm's test read past a return, a read asked where its statement isn't reached, a read
+/// nothing goes on to use not asked) by S2 4 (2026-11-27): a read can fail, so it is tied to where
+/// its line is reached and asked there. A debt found again explains the marks of its kinds here,
+/// as the reads' did, by case and request.
+fn debt(_case: &Case, _request: &str, _made: &str, _missed: &str) -> Option<Vec<&'static Debt>> {
+    None
 }
 
 /// The grid's server: a local host may be called, and a mail (`ops`) and a queue (`jobs`) are
@@ -1673,7 +1622,7 @@ enum Kind {
 impl Kind {
     /// Every kind the grid can show.
     fn all() -> impl Iterator<Item = Kind> {
-        DEBTS.iter().map(|d| Kind::Debt(d.name)).chain(CONDITIONS.iter().map(|(c, _, _)| Kind::OwnRule(c)))
+        DEBTS.iter().map(|d| Kind::Debt(d.name)).chain(CONDITIONS.iter().map(|(c, _)| Kind::OwnRule(c)))
     }
 }
 

@@ -657,16 +657,16 @@ declare module "holon" {
   export function compare(...args: any[]): any
 
   /**
-   * `and(a: Boolean, b: Boolean) -> out: Boolean`
+   * `and(a: Any, b: Any) -> out: Any`
    *
-   * True when every input is true. Read in order, as JavaScript's && is: the first false decides, and the inputs after it aren't run. Takes more inputs with +.
+   * JavaScript's &&: the first input that counts as false (false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.
    */
   export function and(...args: any[]): any
 
   /**
-   * `or(a: Boolean, b: Boolean) -> out: Boolean`
+   * `or(a: Any, b: Any) -> out: Any`
    *
-   * True when any input is true. Read in order, as JavaScript's || is: the first true decides, and the inputs after it aren't run. Takes more inputs with +.
+   * JavaScript's ||: the first input that counts as true (anything but false, 0, NaN, an empty text, null, or nothing), or the last if none does. Read in order: the one that decides is passed on, and the inputs after it aren't run. Takes more inputs with +.
    */
   export function or(...args: any[]): any
 

@@ -832,7 +832,7 @@ fn one_key_in_javascript() -> Vec<Vec<(String, String)>> {
     let names = "state, notes, check";
     let made: Vec<String> = CONDITIONS
         .iter()
-        .map(|(written, read, _)| {
+        .map(|(written, read)| {
             let read = neither(&format!("state.k = \"two\"\nif ({read}) {{\nstate.k = \"one\"\n}}"));
             format!("[({{ {names} }}) => (req) => {{\nstate.k = \"two\"\nif ({written}) {{\nstate.k = \"one\"\n}}\n}}, ({{ {names} }}) => (req) => {{\nconst J = req.json;\nlet IFC;\n{read}\n}}]")
         })
@@ -897,13 +897,13 @@ fn one_key_written_before_an_if_and_inside_it_holds_its_value() {
     use super::semantics::{CONDITIONS, REQUESTS};
     let state = claims_state("");
     let mut text = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"one-key\", { deployment: { port: 19640 } })\n\nfunction check(x) {\n  return x === \"a\"\n}\n".to_string();
-    for (i, (condition, _, _)) in CONDITIONS.iter().enumerate() {
+    for (i, (condition, _)) in CONDITIONS.iter().enumerate() {
         text.push_str(&format!("\nroute.post(\"/k{i}\", (req) => {{\n  state.k = \"two\"\n  if ({condition}) {{\n    state.k = \"one\"\n  }}\n  return \"end\"\n}})\n"));
     }
     let slug = deploy_plain_text(&state, &text);
     let javascript = one_key_in_javascript();
     let (mut as_javascript, mut by_rule, mut owed, mut wrong) = (0, 0, 0, Vec::new());
-    for (i, ((condition, _, _), said)) in CONDITIONS.iter().zip(&javascript).enumerate() {
+    for (i, ((condition, _), said)) in CONDITIONS.iter().zip(&javascript).enumerate() {
         for (request, (written, read)) in REQUESTS.iter().zip(said) {
             let before = log_entries(&state, &slug).iter().filter_map(|e| e["seq"].as_u64()).max();
             data_call(&state, &slug, "POST", &format!("/k{i}"), request);

@@ -505,9 +505,19 @@ impl Ret {
         match (self, next) {
             (Ret::Always, _) | (_, Ret::Always) => Ret::Always,
             (Ret::Never, r) | (r, Ret::Never) => r,
-            (Ret::When(a), Ret::When(b)) => Ret::When(binary(BinOp::Or, a, b)),
+            (Ret::When(a), Ret::When(b)) => Ret::When(either(a, b)),
         }
     }
+}
+
+/// `a`, or else `b`, as two tests of whether a return was taken join: none where `a` has none,
+/// as the run stops there and nothing after it runs (§6.4). `!(!a && !b)`, as `&&` and `!` keep a
+/// test with no value as none, where `||` counts it as false, as JavaScript's does (stage 3), and
+/// would run on past a return whose test had none.
+fn either(a: Expr, b: Expr) -> Expr {
+    let neither = binary(BinOp::And, no_case(&a), no_case(&b));
+    let span = neither.span;
+    Expr { kind: ExprKind::Not(Box::new(Expr { kind: ExprKind::Paren(Box::new(neither)), span })), span }
 }
 
 /// What picks among branches: an `if`'s condition, or a switch's subject and each case's
@@ -4539,28 +4549,22 @@ impl<'s, 't> Reader<'s, 't> {
         if self.answers_with(e).is_some() {
             return fail(span, "status(…) and respond(…) are a route's answer: return them");
         }
-        let literal = matches!(self.unwrap(&l.right), js::Expression::StringLiteral(_) | js::Expression::NumericLiteral(_) | js::Expression::TemplateLiteral(_) | js::Expression::ObjectExpression(_) | js::Expression::ArrayExpression(_));
-        if l.operator != js::LogicalOperator::Coalesce && literal {
-            return fail(span, format!("{} takes booleans: a value for where one is absent is ??, x ?? \"none\"", l.operator.as_str()));
-        }
         let op = match l.operator {
             js::LogicalOperator::Or => BinOp::Or,
             js::LogicalOperator::And => BinOp::And,
             js::LogicalOperator::Coalesce => BinOp::Coalesce,
         };
         let lhs = operand(self, &l.left)?;
-        // The right is read where the left lets it run: `&&` where the left holds, `||` where it
-        // has a value and doesn't hold (a left with no value makes the whole nothing, the right
-        // not run, §6.4: Holon's reading, where JavaScript runs the right), `??` where it has no
-        // value. As a value and not a condition, `&&` and `||` take Booleans: the right runs where
-        // the left is `true` (`&&`) or `false` (`||`), and a left of another kind makes the whole
-        // nothing, where JavaScript reads it as truthy or not.
-        let boolean = |b: bool| Expr { kind: ExprKind::Binary { op: BinOp::Same, lhs: Box::new(lhs.clone()), rhs: Box::new(Expr { kind: ExprKind::Bool(b), span: lhs.span }) }, span: lhs.span };
+        // The right is read where the left lets it run, as JavaScript runs it (stage 3, the owner
+        // 2026-12-22: "As JavaScript"): `&&` where the left counts as true, `||` where it counts as
+        // false, and a left with no value counts as false, as `undefined` does; `??` where it has
+        // no value. As a value the left is any kind, read as `Boolean(x)` reads it (`Truthy`); as
+        // a condition it is read so already.
+        let truth = if as_value { Expr { kind: ExprKind::Truthy(Box::new(lhs.clone())), span: lhs.span } } else { lhs.clone() };
         let runs = match op {
-            BinOp::And if as_value => boolean(true),
-            BinOp::Or if as_value => boolean(false),
-            BinOp::And => lhs.clone(),
-            BinOp::Or => no_case(&lhs),
+            BinOp::And => truth,
+            BinOp::Or if sure(&truth) => no_case(&truth),
+            BinOp::Or => otherwise(&truth),
             _ => Expr { kind: ExprKind::Not(Box::new(has_value(lhs.clone()))), span: lhs.span },
         };
         let rhs = self.arm(runs, |me| me.unsure(MAY_NOT_RUN, |s| operand(s, &l.right)))?;
@@ -7470,12 +7474,13 @@ fn never_fails(v: &Expr) -> bool {
     }
 }
 
-/// Whether `x` is a Boolean as written: `true` or `false`, a `!`, a comparison, or `&&` and `||`,
-/// which take Booleans and give one.
+/// Whether `x` is a Boolean as written: `true` or `false`, a `!`, a comparison, or `&&` and `||`
+/// of those, which give the side that decides, as JavaScript's do.
 fn boolean_as_written(x: &Expr) -> bool {
     match &x.kind {
         ExprKind::Bool(_) | ExprKind::Not(_) | ExprKind::Truthy(_) => true,
-        ExprKind::Binary { op, .. } => matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Same | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or),
+        ExprKind::Binary { op: BinOp::And | BinOp::Or, lhs, rhs } => boolean_as_written(lhs) && boolean_as_written(rhs),
+        ExprKind::Binary { op, .. } => matches!(op, BinOp::Eq | BinOp::Ne | BinOp::Same | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge),
         ExprKind::Paren(inner) => boolean_as_written(inner),
         _ => false,
     }
@@ -7542,8 +7547,8 @@ fn ret_if(c: &Expr, a: &Ret, b: &Ret) -> Ret {
         (Ret::Never, Ret::Always) => Ret::When(no_case(c)),
         (Ret::When(x), Ret::Never) => Ret::When(binary(BinOp::And, c.clone(), x.clone())),
         (Ret::Never, Ret::When(y)) => Ret::When(binary(BinOp::And, no_case(c), y.clone())),
-        (Ret::Always, Ret::When(y)) => Ret::When(binary(BinOp::Or, c.clone(), y.clone())),
-        (Ret::When(x), Ret::Always) => Ret::When(binary(BinOp::Or, no_case(c), x.clone())),
+        (Ret::Always, Ret::When(y)) => Ret::When(either(c.clone(), y.clone())),
+        (Ret::When(x), Ret::Always) => Ret::When(either(no_case(c), x.clone())),
         (Ret::When(x), Ret::When(y)) => Ret::When(choose(&Choice::If(c.clone()), vec![Some(x.clone())], Some(y.clone()), None, c.span).expect("both sides have one")),
     }
 }
@@ -8910,7 +8915,6 @@ route.post("/n", (req) => order(req.json))
             ("route.post(\"/\", (req) => {\n  if (req.json.a) {\n    break\n  }\n  return 1\n})\n", "7:5: break ends a case, last in it"),
             ("route.post(\"/\", (req) => {\n  const xs = [1]\n  const ys = xs\n  ys.push(2)\n  return ys\n})\n", "8:3: \"ys\" is held elsewhere too (by another name, a record or a write), which a change in place would change behind it: copy it first, const copy = [...ys] or { ...ys }"),
             ("route.post(\"/\", (req) => {\n  let a = 1;\n  [notes[req.json.id]] = [a]\n  return a\n})\n", "7:4: a pattern that writes is refused: bind the name, then write it"),
-            ("route.get(\"/\", (req) => req.query.name || \"anon\")\n", "5:25: || takes booleans: a value for where one is absent is ??, x ?? \"none\""),
             ("route.post(\"/\", (req) => {\n  notes[req.json.id] = req.json\n  return notes[req.json.id]\n})\n", "7:10: notes is read after this run writes to it, and a write is made when the run ends: use the value written"),
             ("route.post(\"/\", (req) => {\n  return 1\n  notes[req.json.id] = 2\n})\n", "7:3: nothing after a return runs: remove it"),
             ("route.post(\"/\", (req) => {\n  const n = 1\n  n = 2\n  return n\n})\n", "7:3: \"n\" is a const: declare it with let to give it a new value"),

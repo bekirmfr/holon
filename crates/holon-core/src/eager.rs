@@ -102,15 +102,17 @@ fn primitive(name: &str, unit: &Unit, inputs: &[Option<Value>], resolver: &impl 
         _ if crate::ASKS_HOST.contains(&name) => None,
         _ if crate::SOURCED.contains(&name) => crate::sourced_value(unit, resolver.sourced(unit)),
         "coalesce" => inputs.iter().flatten().next().cloned(),
-        // In order, to the input that decides (`false` for `and`, `true` for `or`) or the last:
-        // what follows it may be absent. One before it absent or not a Boolean, absent.
+        // JavaScript's `&&` and `||`: in order, to the input that decides (one that counts as false
+        // for `and`, as true for `or`) or the last, passed on whatever its kind: what follows it
+        // may be absent. An absent one counts as false: it decides an `and`, absent.
         "and" | "or" => {
             let decides = name == "or";
             for (p, v) in inputs.iter().enumerate() {
+                let last = p + 1 == inputs.len();
                 match v {
-                    Some(Value::Boolean(b)) if *b == decides || p + 1 == inputs.len() => return Some(Value::Boolean(*b)),
-                    Some(Value::Boolean(_)) => {}
-                    _ => return None,
+                    None if !decides || last => return None,
+                    Some(x) if crate::lists::truthy(x) == decides || last => return Some(x.clone()),
+                    None | Some(_) => {}
                 }
             }
             None

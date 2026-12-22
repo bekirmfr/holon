@@ -290,7 +290,8 @@ pub fn interface_of(name: &str) -> Option<Unit> {
             vec![Param::frozen("op", "=")],
             Boolean,
         ),
-        "and" | "or" => prim(vec![port("a", Boolean), port("b", Boolean)], vec![], Boolean),
+        // JavaScript's `&&` and `||`: any values in, the one that decides out (stage 3).
+        "and" | "or" => prim(vec![port("a", Any), port("b", Any)], vec![], Any),
         "not" => prim(vec![port("v", Boolean)], vec![], Boolean),
 
         // ── pure — numbers ── a family's function is a frozen param, at its first value.
@@ -1653,6 +1654,11 @@ mod tests {
         assert_eq!(compute("multiply", &[&n(2.0), &n(3.0), &n(4.0)], &[]), Some(n(24.0)));
         assert_eq!(compute("and", &[&b(true), &b(true), &b(false)], &[]), Some(b(false)));
         assert_eq!(compute("or", &[&b(false), &b(false), &b(true)], &[]), Some(b(true)));
+        // As JavaScript's `&&` and `||`: the input that decides, of any kind, or the last.
+        assert_eq!(compute("and", &[&t("yes"), &n(5.0)], &[]), Some(n(5.0)));
+        assert_eq!(compute("and", &[&n(0.0), &t("never")], &[]), Some(n(0.0)));
+        assert_eq!(compute("or", &[&t(""), &n(0.0), &t("none")], &[]), Some(t("none")));
+        assert_eq!(compute("or", &[&t("ann"), &t("anonymous")], &[]), Some(t("ann")));
         assert_eq!(compute("max", &[&n(1.0), &n(7.0), &n(3.0)], &[]), Some(n(7.0)));
         assert_eq!(compute("min", &[&n(1.0), &n(7.0), &n(-3.0)], &[]), Some(n(-3.0)));
         assert_eq!(

@@ -857,8 +857,10 @@ pub(crate) fn compute_op(op: Op, name: &str, inputs: &[&Value], params: &[Param]
         },
 
         // ── logic ──
-        Op::And => fold_bools(inputs, true, |a, b| a && b),
-        Op::Or => fold_bools(inputs, false, |a, b| a || b),
+        // JavaScript's `&&` and `||`: the first input that decides (one that counts as false for
+        // `&&`, as true for `||`), or the last, of any kind (stage 3).
+        Op::And => inputs.iter().find(|v| !lists::truthy(v)).or(inputs.last()).map(|v| (*v).clone()),
+        Op::Or => inputs.iter().find(|v| lists::truthy(v)).or(inputs.last()).map(|v| (*v).clone()),
         Op::Not => {
             let [v] = inputs else { return None };
             as_bool(v).map(|x| Value::Boolean(!x))
@@ -2646,13 +2648,6 @@ fn fold_numbers(inputs: &[&Value], init: f64, f: fn(f64, f64) -> f64) -> Option<
         acc = f(acc, as_number(v)?);
     }
     Some(acc)
-}
-fn fold_bools(inputs: &[&Value], init: bool, f: fn(bool, bool) -> bool) -> Option<Value> {
-    let mut acc = init;
-    for v in inputs {
-        acc = f(acc, as_bool(v)?);
-    }
-    Some(Value::Boolean(acc))
 }
 fn bin_numbers(inputs: &[&Value]) -> Option<(f64, f64)> {
     let [a, b] = inputs else { return None };

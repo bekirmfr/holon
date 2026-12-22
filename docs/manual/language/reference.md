@@ -318,7 +318,7 @@ else, and what followed ran: such a guard let the request through.)
 | `c ? a : b` | `a` when `c` holds, otherwise `b` (`c` with no value too); if the side chosen has no value, neither has the whole |
 | `c ? a : undefined` | `a` when `c` holds; otherwise no value |
 | `a ?? b` | `a`, or `b` when `a` has no value or is `null`, as in JavaScript: `req.json.n ?? 0` is 0 for `{"n": null}` as for `{}` |
-| `a \|\| b`, `a && b`, `!a` | logic: `!a` is `true` where `a` doesn't hold; `&&` and `\|\|` take booleans, but in a condition read their operands as a condition does; a text or number after `\|\|` is refused, with "use `??`". They read left to right and stop at the side that decides: `false && x` is `false` and `true \|\| x` is `true`, whatever `x` is, and `x` isn't run. A side they reach that has no value gives the whole none: `a \|\| b` with `a` missing has none, where JavaScript's is `b` (give it its value first: `(a ?? false) \|\| b`) |
+| `a \|\| b`, `a && b`, `!a` | logic, as JavaScript's: `!a` is `true` where `a` doesn't hold. `&&` and `\|\|` read left to right and stop at the side that decides, which is the answer, whatever its kind: `&&` the first that counts as false (`false`, `0`, `NaN`, `""`, `null`, or no value), `\|\|` the first that counts as true; with none, the last. So `false && x` is `false` and `true \|\| x` is `true`, whatever `x` is, and `x` isn't run; `req.query.name \|\| "anonymous"` is `"anonymous"` where the name is missing or empty (`??` only where it is missing or `null`) |
 | `a \| b`, `a ^ b`, `a & b` | bitwise or, xor and and, on 32-bit integers |
 | `a === b`, `a !== b` | structural equality of any two values, never converted: `1` is not `"1"`. Where one side has no value, `===` is `false` and `!==` is `true`, as in JavaScript; where neither has one, the comparison fails ("cannot compare nothing with nothing"), so two missing values never count as equal (a header left out and a secret not set yet are no match). A side written as a literal (`x === "admin"`) is always there, so that comparison never fails. `==` and `!=` mean the same, and `fmt` writes `===` |
 | `x === undefined`, `x !== undefined` | whether `x` has a value: `true` or `false`, never none. A `null` is a value |
@@ -1195,7 +1195,6 @@ broken.holon.ts:5:23: unknown name "nope"
 | input `p` can't be left out | the call |
 | `Text` doesn't fit `Number` | the argument |
 | a value nobody uses | the statement |
-| `\|\|` takes booleans | the expression |
 | a collection is read after this run writes to it | the read |
 | `status(…)` and `respond(…)` are a route's answer: return them | the expression |
 | an action answers with a value alone | the `status(…)` or `respond(…)` |

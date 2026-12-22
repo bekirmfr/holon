@@ -1035,7 +1035,8 @@ impl<R: Resolver> Walk<'_, R> {
         }
         match &target.body {
             UnitBody::Primitive { name } if matches!(name.as_str(), "guard" | "select") => port.name == "cond",
-            // A true or false made of their inputs, nothing more: they steer as what fed them.
+            // A true or false made of their inputs (`not`), or one of their inputs as it is (`and`
+            // and `or`, JavaScript's, stage 3): they steer as what they feed does.
             UnitBody::Primitive { name } if matches!(name.as_str(), "not" | "and" | "or") => {
                 let outs = table.get(to).map(Vec::as_slice).unwrap_or_default();
                 !outs.is_empty() && outs.iter().all(|s| *s)
