@@ -22,7 +22,8 @@
 //!
 //! [`format`]: crate::lang::format
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
 use holon_core::{family_values, function_takes, interface_of, MapResolver, Resolver, UnitBody, BOUNDARY, CALLS, DID, PASSES_EXTRA, TRIGGER, VARIADIC};
 use oxc_allocator::Allocator;
@@ -492,26 +493,41 @@ thread_local! {
 /// `a * 2 + req.json.k` once a calculation could fail, was written as another flow.) A guard met
 /// twice is a loop a rewired canvas can make, which reaches nothing.
 fn reaches(src: &Src, by_id: &HashMap<&str, &Node>, wires: &Wired) -> bool {
+    reaches_kept(src, by_id, wires, &mut HashMap::new())
+}
+
+/// [`reaches`], each guard's answer kept in `kept` for the next ask over the same wires. A
+/// route's links each hold the one above (`guard(!has_value(failed), link)`), so asked of every
+/// link alone the walk went back up the chain each time: the chain's length squared in all,
+/// 200 lines of `a * 2 + req.json.k` asking it over 2 million times (stage 3's printer speed
+/// step). A guard on a walk that met a guard twice reaches nothing, as that guard's own walk would
+/// meet it again.
+fn reaches_kept(src: &Src, by_id: &HashMap<&str, &Node>, wires: &Wired, kept: &mut HashMap<String, bool>) -> bool {
     let into = |to: &str, input: &str| wires.last_into(to, input);
     let mut at = src;
     let mut seen: HashSet<&str> = HashSet::new();
-    loop {
+    let mut walked: Vec<&str> = Vec::new();
+    let answer = loop {
         match at {
-            Src::In(p) => return p == TRIGGER,
+            Src::In(p) => break p == TRIGGER,
             Src::Node { id, output } => {
                 if id == crate::composites::BOUNDARY_IN {
-                    return output == TRIGGER;
+                    break output == TRIGGER;
                 }
-                let Some(n) = by_id.get(id.as_str()) else { return false };
+                let Some(n) = by_id.get(id.as_str()) else { break false };
                 if n.data.body == PlacedBody::Primitive && n.data.name == "guard" {
-                    if !seen.insert(id.as_str()) {
-                        return false;
+                    if let Some(&known) = kept.get(id.as_str()) {
+                        break known;
                     }
-                    let Some(v) = into(id, "value") else { return false };
+                    if !seen.insert(id.as_str()) {
+                        break false;
+                    }
+                    walked.push(id.as_str());
+                    let Some(v) = into(id, "value") else { break false };
                     at = v;
                     continue;
                 }
-                return match output.as_str() {
+                break match output.as_str() {
                     "request" => n.is_template("request") || n.is_template("websocket"),
                     "now" => n.is_template("every"),
                     "file" => n.is_template("on_file"),
@@ -522,7 +538,9 @@ fn reaches(src: &Src, by_id: &HashMap<&str, &Node>, wires: &Wired) -> bool {
                 };
             }
         }
-    }
+    };
+    kept.extend(walked.into_iter().map(|g| (g.to_string(), answer)));
+    answer
 }
 
 /// Steps the text leaves out, each with the step whose line it is on, if any (`place_beside`).
@@ -682,46 +700,86 @@ impl<'g> Group<'g> {
         for (id, output, _) in outs.iter().filter(|(_, output, port)| !(output == holon_core::FAILED && port == holon_core::FAILED)) {
             *consumers.entry((id.clone(), output.clone())).or_default() += 1;
         }
-        // Kahn's order, ties by the nodes' own order.
+        // Kahn's order, ties by the nodes' own order: of the nodes ready, the first in the nodes'
+        // order (a heap, as the ready list sorted again for each node taken gave it).
+        //
+        // With `chained`, a step tied past the k-th step that can fail comes after the first k
+        // (`Chain`): the links that said so are gone with the chain, and the nodes' own order
+        // needn't say it (a list method in an `if` is placed after the `if`'s tie, below the lines
+        // after the `if`, S2 3). Where that would close a loop (a rewired canvas), the wires' order
+        // alone. A node tied at k waits until every step on the chain at k or above is taken,
+        // counted depth by depth: as an edge from each such step to each such node, 200 lines of
+        // `a * 2 + req.json.k` made a million edges (the printer speed step). The nodes ready are
+        // the same at each turn, so the order is. A step tied at or past its own place waits for
+        // the others by edges of its own, as it can't wait for itself.
         let index: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
-        let kahn = |edges: &[(String, String)]| {
-            let mut indeg = vec![0usize; nodes.len()];
-            let mut succ: Vec<Vec<usize>> = vec![vec![]; nodes.len()];
-            for (from, to) in edges {
-                let (f, t) = (index[from.as_str()], index[to.as_str()]);
+        let kahn = |edges: &[(String, String)], chained: bool| {
+            let n = nodes.len();
+            let mut indeg = vec![0usize; n];
+            let mut succ: Vec<Vec<usize>> = vec![vec![]; n];
+            let mut pairs: Vec<(usize, usize)> = edges.iter().map(|(from, to)| (index[from.as_str()], index[to.as_str()])).collect();
+            // Each step on the chain's depth, the steps left at each depth, and each node waiting
+            // for the depths at or above its tie, by its tie.
+            let mut depth_of: Vec<Option<usize>> = vec![None; n];
+            let mut left: BTreeMap<usize, usize> = BTreeMap::new();
+            let mut tied: Vec<(usize, usize)> = Vec::new();
+            let mut waits = vec![false; n];
+            if chained {
+                for (step, &s) in &chain.step_at {
+                    if let Some(&i) = index.get(step.as_str()) {
+                        depth_of[i] = Some(s);
+                        *left.entry(s).or_default() += 1;
+                    }
+                }
+                for (id, &t) in &chain.tie_at {
+                    let Some(&v) = index.get(id.as_str()) else { continue };
+                    if depth_of[v].is_some_and(|s| s <= t) {
+                        pairs.extend(chain.step_at.iter().filter(|(step, s)| **s <= t && *step != id).filter_map(|(step, _)| index.get(step.as_str())).map(|&u| (u, v)));
+                    } else if left.range(..=t).next().is_some() {
+                        waits[v] = true;
+                        tied.push((t, v));
+                    }
+                }
+                tied.sort_unstable();
+            }
+            for (f, t) in pairs {
                 indeg[t] += 1;
                 succ[f].push(t);
             }
-            let mut ready: Vec<usize> = (0..nodes.len()).filter(|&i| indeg[i] == 0).collect();
-            let mut order = Vec::new();
-            while !ready.is_empty() {
-                ready.sort_unstable_by(|a, b| b.cmp(a));
-                let i = ready.pop().unwrap();
+            let mut ready: BinaryHeap<Reverse<usize>> = (0..n).filter(|&i| indeg[i] == 0 && !waits[i]).map(Reverse).collect();
+            let (mut order, mut released) = (Vec::with_capacity(n), 0);
+            loop {
+                let first_left = left.keys().next().copied();
+                while released < tied.len() && first_left.is_none_or(|d| tied[released].0 < d) {
+                    let v = tied[released].1;
+                    waits[v] = false;
+                    if indeg[v] == 0 {
+                        ready.push(Reverse(v));
+                    }
+                    released += 1;
+                }
+                let Some(Reverse(i)) = ready.pop() else { break };
                 order.push(nodes[i].id.clone());
+                if let Some(s) = depth_of[i]
+                    && let Some(c) = left.get_mut(&s)
+                {
+                    *c -= 1;
+                    if *c == 0 {
+                        left.remove(&s);
+                    }
+                }
                 for &s in &succ[i] {
                     indeg[s] -= 1;
-                    if indeg[s] == 0 {
-                        ready.push(s);
+                    if indeg[s] == 0 && !waits[s] {
+                        ready.push(Reverse(s));
                     }
                 }
             }
             order
         };
-        // A step tied past the k-th step that can fail comes after the first k (`Chain`): the
-        // links that said so are gone with the chain, and the nodes' own order needn't say it (a
-        // list method in an `if` is placed after the `if`'s tie, below the lines after the `if`,
-        // S2 3). Where those edges would close a loop (a rewired canvas), the wires' order alone.
-        let mut chained = edges.clone();
-        for (id, &t) in &chain.tie_at {
-            for (step, &s) in &chain.step_at {
-                if s <= t && step != id && ids.contains(step.as_str()) && ids.contains(id.as_str()) {
-                    chained.push((step.clone(), id.clone()));
-                }
-            }
-        }
-        let order = match kahn(&chained) {
+        let order = match kahn(&edges, true) {
             order if order.len() == nodes.len() => order,
-            _ => kahn(&edges),
+            _ => kahn(&edges, false),
         };
         let mut read_by: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
         for ((to, input), src) in &incoming {
@@ -1070,36 +1128,46 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     // writes both by order alone, as JavaScript's lines below a throw aren't run: they go, with
     // their tests, and a tie to one is the block's.
     let failed_out = |src: &Src| matches!(src, Src::Node { id, output } if output == holon_core::FAILED && by_id.get(id.as_str()).is_some_and(|n| fails_on_reach(n)));
-    let link = |id: &str| -> Option<[String; 3]> {
+    let link = |id: &str, kept: &mut HashMap<String, bool>| -> Option<[String; 3]> {
         if !leaf(id, "guard") {
             return None;
         }
         let Some(Src::Node { id: not, .. }) = into(id, "cond") else { return None };
         let Some(Src::Node { id: has, .. }) = into(not, "v") else { return None };
-        (leaf(not, "not") && feeds(not) == 1 && leaf(has, "has_value") && feeds(has) == 1 && into(has, "value").is_some_and(failed_out) && into(id, "value").is_some_and(|v| reaches(v, &by_id, &later)))
+        (leaf(not, "not") && feeds(not) == 1 && leaf(has, "has_value") && feeds(has) == 1 && into(has, "value").is_some_and(failed_out) && into(id, "value").is_some_and(|v| reaches_kept(v, &by_id, &later, kept)))
             .then(|| [id.to_string(), not.clone(), has.clone()])
     };
-    let links: HashSet<String> = nodes.iter().filter_map(|n| link(&n.id)).flatten().collect();
+    // Each node's link, found once: asked again below of each node and of each tie to one, it was
+    // found again each time, and each time `reaches` walked back up the chain (the printer speed
+    // step: the chain's length squared, then cubed).
+    let link_of: HashMap<String, [String; 3]> = {
+        let mut kept = HashMap::new();
+        nodes.iter().filter_map(|n| link(&n.id, &mut kept).map(|l| (n.id.clone(), l))).collect()
+    };
+    let links: HashSet<String> = link_of.values().flatten().cloned().collect();
     let chained = |src: &Src| matches!(src, Src::Node { id, .. } if links.contains(id) && leaf(id, "guard"));
     // A link or a hold of the chain left read by nothing (`without_chain_holds`): it goes, and the
     // printer refuses the canvas (`Chain::leftover`).
     gone.extend(left.iter().flat_map(|(ids, _)| ids.iter().cloned()));
     let leftover: Option<String> = left.first().and_then(|(_, step)| by_id.get(step.as_str())).map(|s| s.data.name.clone());
+    // The coalesces of failures: each of whose two sides is a step's failure or one of these. Found
+    // from the first on, each new one asking only what reads it: a scan of every node for each
+    // one found was the chain's length squared (the printer speed step).
+    let of_failures = |id: &str, failures: &HashSet<String>| {
+        let part = |s: Option<&Src>| s.is_some_and(|s| failed_out(s) || matches!(s, Src::Node { id, .. } if failures.contains(id)));
+        leaf(id, "coalesce") && part(into(id, "a")) && part(into(id, "b"))
+    };
     let mut failures: HashSet<String> = HashSet::new();
-    loop {
-        let found: Vec<String> = nodes
-            .iter()
-            .filter(|n| leaf(&n.id, "coalesce") && !failures.contains(&n.id))
-            .filter(|n| {
-                let part = |s: Option<&Src>| s.is_some_and(|s| failed_out(s) || matches!(s, Src::Node { id, .. } if failures.contains(id)));
-                part(into(&n.id, "a")) && part(into(&n.id, "b"))
-            })
-            .map(|n| n.id.clone())
-            .collect();
-        if found.is_empty() {
-            break;
+    let mut todo: Vec<String> = nodes.iter().filter(|n| of_failures(&n.id, &failures)).map(|n| n.id.clone()).collect();
+    while let Some(f) = todo.pop() {
+        if !failures.insert(f.clone()) {
+            continue;
         }
-        failures.extend(found);
+        for (_, to, _) in wired.from(&f) {
+            if !failures.contains(to) && of_failures(to, &failures) {
+                todo.push(to.clone());
+            }
+        }
     }
     // What answers a handler's uncaught failure: a route's respond, through its `failed`, or
     // another handler's `uncaught` node (lower.rs `uncaught_exit`, 2f), which the text writes as
@@ -1108,24 +1176,27 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     gone.extend(nodes.iter().filter(|n| n.is_template("uncaught")).map(|n| n.id.clone()));
     // Only those the respond takes or the function's `failed` output gives: one read otherwise
     // is what a `catch (e)` binds (lower.rs `caught`, 2e), written as the text reads it.
-    let answered = |id: &str| -> bool {
-        let (mut todo, mut seen) = (vec![id.to_string()], HashSet::new());
+    // (Found back from what answers them, through the failures that lead there, once: walked from
+    // each failure on, each walk went down the rest of the chain, its length squared.)
+    let answered: HashSet<String> = {
+        let answers_here = |id: &str| outs.iter().any(|(n, o, port)| n == id && o == "out" && port == holon_core::FAILED) || later.from(id).any(|(_, to, input)| takes_failure(to, input));
+        let (mut found, mut todo): (HashSet<String>, Vec<String>) = (HashSet::new(), failures.iter().filter(|f| answers_here(f)).cloned().collect());
         while let Some(id) = todo.pop() {
-            if outs.iter().any(|(n, o, port)| *n == id && o == "out" && port == holon_core::FAILED) {
-                return true;
+            if !found.insert(id.clone()) {
+                continue;
             }
-            for (_, to, input) in later.from(&id) {
-                if takes_failure(to, input) {
-                    return true;
-                }
-                if failures.contains(to) && seen.insert(to.clone()) {
-                    todo.push(to.clone());
+            for (s, _, _) in later.to(&id) {
+                if let Src::Node { id: from, .. } = s
+                    && failures.contains(from)
+                    && !found.contains(from)
+                {
+                    todo.push(from.clone());
                 }
             }
         }
-        false
+        found
     };
-    let failures: HashSet<String> = failures.iter().filter(|f| answered(f)).cloned().collect();
+    let failures: HashSet<String> = failures.into_iter().filter(|f| answered.contains(f)).collect();
     gone.extend(links.iter().cloned());
     for (to, _, parts) in &chain_held {
         if parts.iter().all(|p| !gone.contains(p)) {
@@ -1135,7 +1206,7 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     }
     // Each link is on the line of the step it holds to not failing; the failures the respond
     // takes, on the respond's (`place_beside`).
-    for parts in nodes.iter().filter_map(|n| link(&n.id)) {
+    for parts in nodes.iter().filter_map(|n| link_of.get(&n.id)) {
         let step = into(&parts[2], "value").and_then(|s| match s {
             Src::Node { id, .. } => Some(id.clone()),
             Src::In(_) => None,
@@ -1176,38 +1247,62 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
     // `link`, placed only where something ties to it), its failure leaving by what answers it: the
     // respond, through the failures it takes, or the function's `failed` output. It is on the
     // chain all the same: a line tied above it is written above it.
-    let answers = |id: &str, output: &str| -> bool {
-        let (mut todo, mut seen) = (vec![(id.to_string(), output.to_string())], HashSet::new());
-        while let Some((id, output)) = todo.pop() {
-            if outs.iter().any(|(n, o, port)| *n == id && *o == output && port == holon_core::FAILED) {
-                return true;
+    let answers_here = |id: &str, output: &str| {
+        outs.iter().any(|(n, o, port)| n == id && o == output && port == holon_core::FAILED)
+            || later.from(id).any(|(s, to, input)| matches!(s, Src::Node { output: o, .. } if o == output) && takes_failure(to, input))
+    };
+    // The coalesces whose value reaches what answers it, through coalesces: found back from there
+    // once, not walked down from each step that can fail, each walk the rest of the chain (the
+    // printer speed step).
+    let coalesces_answered: HashSet<&str> = {
+        let (mut found, mut todo): (HashSet<&str>, Vec<&str>) = (HashSet::new(), nodes.iter().filter(|n| leaf(&n.id, "coalesce") && answers_here(&n.id, "out")).map(|n| n.id.as_str()).collect());
+        while let Some(id) = todo.pop() {
+            if !found.insert(id) {
+                continue;
             }
-            for (s, to, input) in later.from(&id) {
-                if matches!(s, Src::Node { output: o, .. } if *o == output) {
-                    if takes_failure(to, input) {
-                        return true;
-                    }
-                    if leaf(to, "coalesce") && seen.insert(to.clone()) {
-                        todo.push((to.clone(), "out".to_string()));
-                    }
+            for (s, _, _) in later.to(id) {
+                if let Src::Node { id: from, output } = s
+                    && output == "out"
+                    && leaf(from, "coalesce")
+                    && !found.contains(from.as_str())
+                {
+                    todo.push(from.as_str());
                 }
             }
         }
-        false
+        found
+    };
+    let answers = |id: &str, output: &str| {
+        answers_here(id, output) || later.from(id).any(|(s, to, _)| matches!(s, Src::Node { output: o, .. } if o == output) && coalesces_answered.contains(to.as_str()))
     };
     chain.answered = nodes.iter().filter(|n| fails_on_reach(n) && answers(&n.id, holon_core::FAILED)).map(|n| n.id.clone()).collect();
     {
-        let depth = |id: &str| -> usize {
-            let (mut id, mut d) = (id.to_string(), 0);
-            while links.contains(&id) && leaf(&id, "guard") {
-                d += 1;
-                match into(&id, "value") {
-                    Some(Src::Node { id: v, .. }) => id = v.clone(),
-                    _ => break,
+        // How many links hold `id`: it and the links above it, each a link's value. Found once for
+        // each link, from the one above it: walked up from each link and each tie to one, it
+        // was the chain's length squared (the printer speed step).
+        let mut depths: HashMap<&str, usize> = HashMap::new();
+        for l in links.iter().filter(|id| leaf(id, "guard")) {
+            let (mut at, mut up, mut on) = (l.as_str(), Vec::new(), HashSet::new());
+            let mut d = loop {
+                if let Some(&d) = depths.get(at) {
+                    break d;
                 }
+                let link = links.contains(at) && leaf(at, "guard");
+                if !link || !on.insert(at) {
+                    break 0;
+                }
+                up.push(at);
+                match into(at, "value") {
+                    Some(Src::Node { id: v, .. }) => at = v.as_str(),
+                    _ => break 0,
+                }
+            };
+            for g in up.into_iter().rev() {
+                d += 1;
+                depths.insert(g, d);
             }
-            d
-        };
+        }
+        let depth = |id: &str| -> usize { depths.get(id).copied().unwrap_or(0) };
         // A step can have two links: a `finally`'s own, past which its lines below are (lower.rs
         // `Aside`), and the handler's, past the block's steps and the `finally`'s (stage 3 step
         // 4f). Its place is the furthest, the handler's, whatever order the set hands them out
@@ -1272,8 +1367,8 @@ fn without_block_ties<'n>(nodes: Vec<&'n Node>, wires: Vec<BlockWire>, outs: &[(
             }
             if let Src::Node { id: l, .. } = s
                 && chained(s)
-                && let Some([_, _, has]) = link(l)
-                && let Some(Src::Node { id: step, .. }) = into(&has, "value")
+                && let Some([_, _, has]) = link_of.get(l)
+                && let Some(Src::Node { id: step, .. }) = into(has, "value")
             {
                 chain.held_past.insert(to.clone(), step.clone());
             }
