@@ -2152,12 +2152,15 @@ fn early_answers(nodes: &[&Node], wires: &[BlockWire], rest: bool) -> Result<Ear
         inputs.extend(v.as_ref().map(|_| WPort::new("value", WType::Any)));
         inputs.extend(statuses[i].as_ref().map(|_| WPort::new("status", WType::Any)));
         let id = stand_in_ids[i].clone();
-        kept.push((t.clone(), id.clone(), "cond".into()));
+        // Each through what stands in for it: a test held to where its row is reached (a read on
+        // the right of its `&&`, `if (b === 0 && req.json.op === "div")` below another row,
+        // `guard(L, and)`) is the test, the place of the row holding it.
+        kept.push((resolve(t), id.clone(), "cond".into()));
         if let Some(v) = v {
-            kept.push((v.clone(), id.clone(), "value".into()));
+            kept.push((resolve(v), id.clone(), "value".into()));
         }
         if let Some(st) = &statuses[i] {
-            kept.push((st.clone(), id.clone(), "status".into()));
+            kept.push((resolve(st), id.clone(), "status".into()));
         }
         stand_ins.push((Node::placed(&id, Default::default(), crate::canvas::NodeData::new(EARLY_RETURN, PlacedBody::Template, inputs, vec![], said.clone())), g.clone()));
     }
@@ -2329,6 +2332,18 @@ impl EarlyAnswers {
                 })
                 .collect()
         };
+        // And the steps that can fail it is past on the chain (`Chain`), which no wire says once the
+        // links are gone: a row's test reading `b` past `const a = req.json.a`, a read that can
+        // fail above it, has `a` above that row too (`if (t1) return …`, `const a`, `const b`,
+        // `if (b === 0) return …`). Pulled up with what the test reads alone, `b` came above `a`,
+        // and `a` past the row in a `finally`: another flow. A route's rows alone: an action's
+        // stand right above its wait with no line between them (ts.rs refuses one), and a read in
+        // their answers is on the chain past the reads after the wait (refund-review's `r.order`
+        // past `reviewed.method`), which would come above the rows with it.
+        let past_on_chain = |id: &str| -> Vec<String> {
+            let Some(&t) = g.chain.tie_at.get(id).filter(|_| self.rest) else { return vec![] };
+            g.chain.step_at.iter().filter(|(s, k)| **k <= t && s.as_str() != id).map(|(s, _)| s.clone()).collect()
+        };
         let mut order: Vec<String> = g.order[..at].to_vec();
         let mut placed: HashSet<String> = order.iter().cloned().collect();
         for (s, _) in &self.stand_ins {
@@ -2337,6 +2352,7 @@ impl EarlyAnswers {
             while let Some(id) = todo.pop() {
                 if !placed.contains(&id) && need.insert(id.clone()) {
                     todo.extend(reads(&id));
+                    todo.extend(past_on_chain(&id));
                 }
             }
             for id in &g.order[at..] {
@@ -9763,18 +9779,22 @@ route.get("/", () => "ok")
         }
     }
 
-    /// **Guards:** a route's early returns print back as written (stage 3 step 4b): a row of
-    /// `if (test) return answer` above the rest, whatever is below it (a read, a write, two calls,
-    /// a `switch` whose cases return, a store's read among them, a `?:`, a read in the last
+    /// **Guards:** a route's early returns print back as written (stage 3 step 4b): a row of `if
+    /// (test) return answer` above the rest, whatever is below it (a read, a write, two calls, a
+    /// `switch` whose cases return, a store's read among them, a `?:`, a read in the last
     /// `return`), the answer as each return says it (a status alone, a status and a body, a value);
-    /// what is below prints as it does with no return above it. The canvas alone (no names) prints
-    /// the same flow back, with the row but where `ALONE_NO_ROW` says. **Why:** since stage 3 step
-    /// 4 every read past a return is tied to the returns not taken, and the printer wrote such a
-    /// route as the guards of that branch (`const not = !has_value(req.json)`, `if (guard !==
-    /// undefined) { title = req.json.title }`): the same flow, but no one's text, shown by the
-    /// canvas, explain and both editors; a switch answering below it was refused. **If it fails:**
+    /// what is below prints as it does with no return above it. So do two rows with reads between
+    /// them, the second's test reading one (alone or beside a read on either side of its `&&`). The
+    /// canvas alone (no names) prints the same flow back, with the row but where `ALONE_NO_ROW`
+    /// says. **Why:** since stage 3 step 4 every read past a return is tied to the returns not
+    /// taken, and the printer wrote such a route as the guards of that branch (`const not =
+    /// !has_value(req.json)`, `if (guard !== undefined) { title = req.json.title }`): the same
+    /// flow, but no one's text, shown by the canvas, explain and both editors; a switch answering
+    /// below it was refused. And since step 6 a calculation can fail: reads between two rows above
+    /// a `switch` that calculates were refused (the gap the stage's step 6 found). **If it fails:**
     /// a shape ts.rs gives a route's returns changed (`early_answers` with `rest`), or the
-    /// printer's form of a line below them did.
+    /// printer's form of a line below them did, or the order it writes the steps above a row in
+    /// (`above_the_wait`).
     #[test]
     fn a_routes_early_returns_print_back_as_written() {
         let rows = [
@@ -9852,7 +9872,41 @@ route.get("/", () => "ok")
                 }
             }
         }
-        assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), rows.len() * rests.len(), wrong.join("\n\n"));
+        // Two rows with reads between them, above a `switch` whose cases can fail (stage 3 step
+        // 6): the second's test reads one of them, alone or on either side of its `&&`. Each read
+        // keeps its place on the chain of the steps that can fail, above the row past it (the
+        // printer wrote `b` above `a`, and `a` past the row in a `finally`: another flow); a read
+        // on the right of the `&&` is reached where the row is (it dropped the rows).
+        let switch = "  const k = req.json.k\n  switch (k) {\n    case \"add\":\n      return a + b\n    case \"div\":\n      return a / b\n    default:\n      return 3\n  }\n";
+        let first = "  if (req.json.a === 1) return status(400)\n";
+        let wholes = [
+            ("reads between two rows, the second's test reading one", format!("{first}  const a = req.json.a\n  const b = req.json.b\n  if (b === 0) return status(409)\n{switch}")),
+            ("reads between two rows, one left of the second's &&", format!("{first}  const a = req.json.a\n  const b = req.json.b\n  if (req.json.k === \"div\" && b === 0) return status(409)\n{switch}")),
+            ("reads between two rows, a read right of the second's &&", format!("{first}  const a = req.json.a\n  const b = req.json.b\n  if (b === 0 && req.json.k === \"div\") return status(409)\n{switch}")),
+            ("a read right of the second row's &&", format!("{first}  const b = req.json.b\n  if (b === 0 && req.json.k === \"div\") return status(409)\n  return b\n")),
+        ];
+        for (case, body) in &wholes {
+            let src = text(body);
+            let l = match compile(&src) {
+                Ok(l) => l,
+                Err(e) => {
+                    wrong.push(format!("{case}: doesn't compile: {e}\n{src}"));
+                    continue;
+                }
+            };
+            match print(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), &l.names) {
+                Ok(t) if t == src => {}
+                Ok(t) => wrong.push(format!("{case}: printed otherwise:\n{t}\nwritten:\n{src}")),
+                Err(e) => wrong.push(format!("{case}: refused: {e}")),
+            }
+            match print(Some("f"), &l.doc, &mut MapResolver::new(), &Names::new(), &BTreeMap::new()) {
+                Ok(t) if compile(&t).map(|b| hash_of(&b.doc)).ok() != Some(hash_of(&l.doc)) => wrong.push(format!("{case}: the canvas alone prints another flow:\n{t}")),
+                Ok(t) if !t.lines().any(|line| line.starts_with("  if (") && line.contains(") return ")) => wrong.push(format!("{case}: the canvas alone prints no row:\n{t}")),
+                Ok(_) => {}
+                Err(e) => wrong.push(format!("{case}: the canvas alone is refused: {e}")),
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), rows.len() * rests.len() + wholes.len(), wrong.join("\n\n"));
     }
 
     /// Whether a handler's returns are written as rows is its own: one route whose rows read back
