@@ -4,16 +4,19 @@
       "kind": "request",
       "nodes": [
         "add-5",
-        "as_text-8",
-        "concat-9",
+        "as_text-11",
+        "concat-12",
+        "const-10",
         "const-4",
-        "const-7",
         "default-3",
         "drop_null-2",
+        "guard-8",
+        "has_value-6",
+        "not-7",
         "request-0",
-        "respond-10",
+        "respond-13",
         "store_read-1",
-        "store_write-6"
+        "store_write-9"
       ],
       "paths": [
         [
@@ -59,6 +62,18 @@
         [
           0,
           10
+        ],
+        [
+          0,
+          11
+        ],
+        [
+          0,
+          12
+        ],
+        [
+          0,
+          13
         ]
       ],
       "route": "GET /hit"
@@ -66,14 +81,18 @@
     {
       "kind": "trigger",
       "nodes": [
-        "action-20",
-        "add-25",
-        "const-24",
-        "default-23",
-        "drop_null-22",
-        "respond-27",
-        "store_read-21",
-        "store_write-26"
+        "action-27",
+        "add-32",
+        "const-31",
+        "default-30",
+        "drop_null-29",
+        "guard-37",
+        "has_value-35",
+        "not-36",
+        "respond-34",
+        "store_read-28",
+        "store_write-33",
+        "uncaught-38"
       ],
       "paths": [
         [
@@ -107,6 +126,22 @@
         [
           0,
           7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          11
         ]
       ],
       "route": "action bump"
@@ -114,18 +149,18 @@
     {
       "kind": "resume",
       "nodes": [
-        "action-28",
-        "await-29",
-        "field-32",
-        "guard-31",
-        "guard-36",
-        "guard-38",
-        "has_value-30",
-        "has_value-34",
-        "has_value-37",
-        "not-35",
-        "store_write-33",
-        "uncaught-39"
+        "action-39",
+        "await-40",
+        "field-43",
+        "guard-42",
+        "guard-47",
+        "guard-49",
+        "has_value-41",
+        "has_value-45",
+        "has_value-48",
+        "not-46",
+        "store_write-44",
+        "uncaught-50"
       ],
       "paths": [
         [
@@ -182,230 +217,17 @@
     {
       "kind": "tick",
       "nodes": [
-        "add-45",
-        "const-44",
-        "default-43",
-        "drop_null-42",
-        "every-40",
-        "store_read-41",
-        "store_write-46"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ],
-        [
-          0,
-          6
-        ]
-      ],
-      "route": "every 1s"
-    },
-    {
-      "kind": "file",
-      "nodes": [
-        "add-52",
-        "const-51",
-        "default-50",
-        "drop_null-49",
-        "on_file-47",
-        "store_read-48",
-        "store_write-53"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ],
-        [
-          0,
-          6
-        ]
-      ],
-      "route": "on file inbox"
-    },
-    {
-      "kind": "mail",
-      "nodes": [
-        "add-59",
-        "const-58",
-        "default-57",
-        "drop_null-56",
-        "on_mail-54",
-        "store_read-55",
-        "store_write-60"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ],
-        [
-          0,
-          6
-        ]
-      ],
-      "route": "on mail remit"
-    },
-    {
-      "kind": "feed",
-      "nodes": [
-        "add-66",
-        "const-65",
-        "default-64",
-        "drop_null-63",
-        "on_feed-61",
-        "store_read-62",
-        "store_write-67"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ],
-        [
-          0,
-          6
-        ]
-      ],
-      "route": "on feed prices"
-    },
-    {
-      "kind": "queue",
-      "nodes": [
-        "add-73",
-        "const-72",
-        "default-71",
-        "drop_null-70",
-        "on_queue-68",
-        "store_read-69",
-        "store_write-74"
-      ],
-      "paths": [
-        [
-          0,
-          0
-        ],
-        [
-          0,
-          1
-        ],
-        [
-          0,
-          2
-        ],
-        [
-          0,
-          3
-        ],
-        [
-          0,
-          4
-        ],
-        [
-          0,
-          5
-        ],
-        [
-          0,
-          6
-        ]
-      ],
-      "route": "on queue events"
-    },
-    {
-      "kind": "websocket",
-      "nodes": [
-        "add-16",
-        "const-15",
-        "default-14",
-        "drop_null-13",
-        "field-18",
-        "respond-19",
-        "store_read-12",
-        "store_write-17",
-        "websocket-11"
+        "add-56",
+        "const-55",
+        "default-54",
+        "drop_null-53",
+        "every-51",
+        "guard-60",
+        "has_value-58",
+        "not-59",
+        "store_read-52",
+        "store_write-57",
+        "uncaught-61"
       ],
       "paths": [
         [
@@ -443,6 +265,339 @@
         [
           0,
           8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ]
+      ],
+      "route": "every 1s"
+    },
+    {
+      "kind": "file",
+      "nodes": [
+        "add-67",
+        "const-66",
+        "default-65",
+        "drop_null-64",
+        "guard-71",
+        "has_value-69",
+        "not-70",
+        "on_file-62",
+        "store_read-63",
+        "store_write-68",
+        "uncaught-72"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ]
+      ],
+      "route": "on file inbox"
+    },
+    {
+      "kind": "mail",
+      "nodes": [
+        "add-78",
+        "const-77",
+        "default-76",
+        "drop_null-75",
+        "guard-82",
+        "has_value-80",
+        "not-81",
+        "on_mail-73",
+        "store_read-74",
+        "store_write-79",
+        "uncaught-83"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ]
+      ],
+      "route": "on mail remit"
+    },
+    {
+      "kind": "feed",
+      "nodes": [
+        "add-89",
+        "const-88",
+        "default-87",
+        "drop_null-86",
+        "guard-93",
+        "has_value-91",
+        "not-92",
+        "on_feed-84",
+        "store_read-85",
+        "store_write-90",
+        "uncaught-94"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ]
+      ],
+      "route": "on feed prices"
+    },
+    {
+      "kind": "queue",
+      "nodes": [
+        "add-100",
+        "const-99",
+        "default-98",
+        "drop_null-97",
+        "guard-104",
+        "has_value-102",
+        "not-103",
+        "on_queue-95",
+        "store_read-96",
+        "store_write-101",
+        "uncaught-105"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ]
+      ],
+      "route": "on queue events"
+    },
+    {
+      "kind": "websocket",
+      "nodes": [
+        "add-19",
+        "const-18",
+        "default-17",
+        "drop_null-16",
+        "field-21",
+        "guard-25",
+        "has_value-23",
+        "not-24",
+        "respond-22",
+        "store_read-15",
+        "store_write-20",
+        "uncaught-26",
+        "websocket-14"
+      ],
+      "paths": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          0,
+          5
+        ],
+        [
+          0,
+          6
+        ],
+        [
+          0,
+          7
+        ],
+        [
+          0,
+          8
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          11
+        ],
+        [
+          0,
+          12
         ]
       ],
       "route": "WebSocket /ws message"
@@ -450,97 +605,128 @@
   ],
   "trace": {
     "GET /hit": [
-      "respond-10",
-      "store_write-6",
+      "store_write-9",
+      "add-5",
       "default-3",
       "request-0",
       "const-4",
-      "as_text-8",
-      "add-5",
-      "const-7",
+      "as_text-11",
+      "guard-8",
+      "has_value-6",
+      "const-10",
+      "respond-13",
       "drop_null-2",
-      "concat-9",
+      "not-7",
+      "concat-12",
       "store_read-1"
     ],
     "WebSocket /ws message": [
-      "websocket-11",
-      "field-18",
-      "respond-19",
-      "default-14",
-      "const-15",
-      "store_write-17",
-      "add-16",
-      "drop_null-13",
-      "store_read-12"
+      "websocket-14",
+      "field-21",
+      "respond-22",
+      "add-19",
+      "default-17",
+      "const-18",
+      "guard-25",
+      "has_value-23",
+      "store_write-20",
+      "uncaught-26",
+      "drop_null-16",
+      "not-24",
+      "store_read-15"
     ],
     "action bump": [
-      "respond-27",
-      "store_read-21",
-      "default-23",
-      "store_write-26",
-      "const-24",
-      "add-25",
-      "drop_null-22",
-      "action-20"
+      "respond-34",
+      "add-32",
+      "store_read-28",
+      "default-30",
+      "store_write-33",
+      "const-31",
+      "guard-37",
+      "has_value-35",
+      "uncaught-38",
+      "drop_null-29",
+      "not-36",
+      "action-27"
     ],
     "action later": [
-      "store_write-33",
-      "field-32",
-      "await-29",
-      "guard-31",
-      "guard-36",
-      "guard-38",
-      "has_value-37",
-      "has_value-30",
-      "has_value-34",
-      "uncaught-39",
-      "not-35",
-      "action-28"
+      "store_write-44",
+      "field-43",
+      "await-40",
+      "guard-42",
+      "guard-47",
+      "guard-49",
+      "has_value-48",
+      "has_value-41",
+      "has_value-45",
+      "uncaught-50",
+      "not-46",
+      "action-39"
     ],
     "every 1s": [
-      "store_write-46",
-      "every-40",
-      "default-43",
-      "const-44",
-      "add-45",
-      "store_read-41",
-      "drop_null-42"
+      "store_write-57",
+      "add-56",
+      "every-51",
+      "default-54",
+      "const-55",
+      "guard-60",
+      "has_value-58",
+      "store_read-52",
+      "uncaught-61",
+      "drop_null-53",
+      "not-59"
     ],
     "on feed prices": [
-      "store_write-67",
-      "on_feed-61",
-      "default-64",
-      "store_read-62",
-      "const-65",
-      "add-66",
-      "drop_null-63"
+      "store_write-90",
+      "on_feed-84",
+      "add-89",
+      "default-87",
+      "store_read-85",
+      "const-88",
+      "guard-93",
+      "has_value-91",
+      "uncaught-94",
+      "drop_null-86",
+      "not-92"
     ],
     "on file inbox": [
-      "store_read-48",
-      "default-50",
-      "const-51",
-      "store_write-53",
-      "on_file-47",
-      "add-52",
-      "drop_null-49"
+      "store_read-63",
+      "add-67",
+      "default-65",
+      "const-66",
+      "store_write-68",
+      "guard-71",
+      "on_file-62",
+      "has_value-69",
+      "uncaught-72",
+      "drop_null-64",
+      "not-70"
     ],
     "on mail remit": [
-      "on_mail-54",
-      "store_read-55",
-      "default-57",
-      "const-58",
-      "add-59",
-      "store_write-60",
-      "drop_null-56"
+      "on_mail-73",
+      "store_read-74",
+      "add-78",
+      "default-76",
+      "const-77",
+      "guard-82",
+      "has_value-80",
+      "store_write-79",
+      "uncaught-83",
+      "drop_null-75",
+      "not-81"
     ],
     "on queue events": [
-      "store_read-69",
-      "store_write-74",
-      "default-71",
-      "const-72",
-      "on_queue-68",
-      "add-73",
-      "drop_null-70"
+      "store_read-96",
+      "store_write-101",
+      "add-100",
+      "default-98",
+      "const-99",
+      "guard-104",
+      "on_queue-95",
+      "has_value-102",
+      "uncaught-105",
+      "drop_null-97",
+      "not-103"
     ]
   }
 }

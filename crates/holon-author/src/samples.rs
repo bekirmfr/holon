@@ -205,8 +205,8 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "basket",
         title: "Basket (a collection read inside a function)",
-        description: "Prices a basket from a price list kept in a collection: each line's function reads its item's price, so the read happens once per item, each answered on its own, recorded and replayed. An item with no price answers 404 instead of a made-up total.",
-        shows: &["map", "fold", "collections", "reads inside a function"],
+        description: "Prices a basket from a price list kept in a collection: each line's function reads its item's price, so each read is its own, answered, recorded and replayed. An item with no price answers 404 instead of a made-up total: the route checks every item has one before it multiplies, as a calculation on nothing would fail.",
+        shows: &["map", "some", "fold", "collections", "reads inside a function"],
         port: Some("8113"),
         secrets: &[],
         optional: &[],
@@ -241,8 +241,8 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "calc",
         title: "Calculator (a switch)",
-        description: "Answers a + b, a - b, a * b or a / b by the op it is sent: a switch chooses one case, the others don't run, and a case chosen that has no value (a division by zero) answers 400 instead of some other case's value.",
-        shows: &["switch", "lazy choices", "missing"],
+        description: "Answers a + b, a - b, a * b or a / b by the op it is sent: a switch chooses one case and the others don't run. A calculation that can't be made fails, so the route checks what it is sent first: an a or b that isn't a number, or a division by zero, answers 400.",
+        shows: &["switch", "lazy choices", "typeof"],
         port: Some("8116"),
         secrets: &[],
         optional: &[],
@@ -253,7 +253,7 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "loan",
         title: "Loan payments (JavaScript's numbers)",
-        description: "The monthly payment on a loan, computed as JavaScript computes it: parseFloat and parseInt read the query, ** compounds the rate, Math.round rounds to the cent, toFixed writes the cents, and Math.floor and % split the term. A part that isn't a number has no value, where JavaScript gives NaN, so the route answers 400.",
+        description: "The monthly payment on a loan, computed as JavaScript computes it: parseFloat and parseInt read the query, ** compounds the rate, Math.round rounds to the cent, toFixed writes the cents, and Math.floor and % split the term. A part that isn't a number has no value, where JavaScript gives NaN, and a calculation on it would fail, so the route checks the three parts first and answers 400.",
         shows: &["number leaves", "Math", "parseFloat", "parseInt", "**", "%", "toFixed", "missing"],
         port: Some("8173"),
         secrets: &[],
@@ -1182,13 +1182,13 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "loyalty",
         title: "Loyalty points (what a run held and didn't make)",
-        description: "A purchase adds points to its member and answers \"recorded\" whatever became of the write. A purchase for a member nobody added, one without an amount, or one whose amount the points function refuses makes no write, and its run says so: each write it held and didn't make, and where that began (a read that found nothing, a field the request lacked, a step that failed), under the line that would have made it, in holon runs --run N and the editor's run view.",
-        shows: &["what a run didn't make", "holon runs --run N", "a function that throws", "collections", "a spread"],
+        description: "A purchase adds points to its member and answers \"recorded\" whatever became of the write. A purchase for a member nobody added, one without an amount, or one whose amount the points function refuses makes no write, and its run says so: each write it held and didn't make, and where that began (a read that found nothing, a field the request lacked, a step that failed), in holon runs --run N and the editor's run view. The route catches the sum that fails, so it still answers.",
+        shows: &["what a run didn't make", "holon runs --run N", "a function that throws", "try and catch", "collections", "a spread"],
         port: Some("8203"),
         secrets: &[],
         optional: &[],
         browsers: None,
-        try_it: r#"curl -X POST -d '{"name":"Ada"}' http://127.0.0.1:8203/members/ada, then curl -X POST -d '{"member":"ada","amount":120}' http://127.0.0.1:8203/purchases ("recorded"; GET /members/ada has 12 points), then -d '{"member":"bob","amount":50}' ("recorded", and nothing written): holon runs loyalty --run 3 says, under the write, "not made: collection_get "members" found nothing at members[bob]""#,
+        try_it: r#"curl -X POST -d '{"name":"Ada"}' http://127.0.0.1:8203/members/ada, then curl -X POST -d '{"member":"ada","amount":120}' http://127.0.0.1:8203/purchases ("recorded"; GET /members/ada has 12 points), then -d '{"member":"bob","amount":50}' ("recorded", and nothing written): holon runs loyalty --run 3 says the write wasn't made, "not made: collection_get "members" found nothing at members[bob]", and why the sum failed"#,
         text: include_str!("../samples/loyalty.holon.ts"),
     },
     Sample {

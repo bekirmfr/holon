@@ -1905,6 +1905,7 @@ impl<'s, 't> Reader<'s, 't> {
                 s.after = Some(trigger);
             }
         }
+        self.place_in_arms(stmts);
         for h in std::mem::take(&mut self.frame.hidden) {
             // A value a `try` tests stays bound where it is made: written back into its test, a
             // call in it would move into the test's `&&`, a branch, and be made only where the
@@ -2536,6 +2537,39 @@ impl<'s, 't> Reader<'s, 't> {
         Ok(())
     }
 
+    /// A `switch` case's value of a local made of steps that can fail and of nothing that does
+    /// something (`r = 1 / v`, a calculation since stage 3 step 6; a comparison, a read of a
+    /// part), tied to its case alone and read once, by the value the `switch` joins (`join`):
+    /// written back into that case, where lower.rs ties its steps to the case being taken
+    /// (`taken_when`), as it ties a ternary's arm's. Bound on a line of its own, tied to
+    /// the case, the printer wrote what the lowering made of it so: `const guard = op === "inv" ?
+    /// true : undefined` and an `if` of its own above the `switch`, not the `switch` as written.
+    /// One tied to more than its case (an outer `if`'s condition, the returns above it, a wait)
+    /// stays bound: the join's case holds its own condition alone.
+    fn place_in_arms(&self, stmts: &mut Vec<Stmt>) {
+        'again: loop {
+            for i in 0..stmts.len() {
+                let StmtKind::Bind { name, value } = &stmts[i].kind else { continue };
+                let Some(Expr { kind: ExprKind::Binary { op: BinOp::When, lhs, rhs: cond }, .. }) = &stmts[i].after else { continue };
+                if !matches!(lhs.kind, ExprKind::Bool(true)) || !can_fail(value, &self.frame.there) || self.contains_sink(value) || self.calls_function(value) || self.holds_read(value) {
+                    continue;
+                }
+                let (name, value, cond) = (name.text.clone(), value.clone(), (**cond).clone());
+                if uses(stmts, &name) != 1 {
+                    continue;
+                }
+                for j in i + 1..stmts.len() {
+                    let StmtKind::Bind { value: joined, .. } = &mut stmts[j].kind else { continue };
+                    if into_arm(joined, &name, &cond, &value) {
+                        stmts.remove(i);
+                        continue 'again;
+                    }
+                }
+            }
+            return;
+        }
+    }
+
     /// A binding of a call that does something, made under a condition: tied to it if nothing
     /// reads the binding ([`Self::settle`]).
     /// So is a step that can fail (a parse, S2), in every handler and function, in a `try` too:
@@ -2991,8 +3025,12 @@ impl<'s, 't> Reader<'s, 't> {
                 // A read of a part in the key fails where JavaScript throws, which it does only
                 // where the write is reached (stage 3 step 4): `if (c) notes[b.id] = v` reads no
                 // `b.id` where `c` doesn't hold. Held to the conditions as the value is, the key
-                // is `notes[c ? b.id : undefined]`, its read in the branch (lower.rs `branch`).
-                let key = if reads_a_part(&key) { self.guarded(key) } else { key };
+                // is `notes[c ? b.id : undefined]`, its read in the branch (lower.rs `branch`). So
+                // is any other step in it that can fail: a comparison (step 5), a calculation
+                // (step 6: tidewheel's `inputs[`…${Math.floor(random * 1000000000)}`]` in an `if`
+                // below a `return`, made and failed on every path, where JavaScript makes it only
+                // where the write is reached).
+                let key = if reads_a_part(&key) || can_fail(&key, &self.frame.there) { self.guarded(key) } else { key };
                 // Held to its key and value not failing, as a call is to its operands
                 // (`operands_first`): `notes[c ?? "k"] = v` writes nothing where `c`'s read failed.
                 let before = self.made_now();
@@ -4741,7 +4779,7 @@ impl<'s, 't> Reader<'s, 't> {
                 let plain = self.local_name(&ts);
                 if n != plain {
                     self.free(&plain, stmts);
-                    rename(stmts, &n, &plain);
+                    self.rename(stmts, &n, &plain);
                 }
                 return Ok(vec![plain]);
             }
@@ -4770,7 +4808,7 @@ impl<'s, 't> Reader<'s, 't> {
         for (i, key) in fields.iter().map(|(key, ..)| key.clone()).collect::<Vec<_>>().into_iter().enumerate() {
             if !bound_here[i] && self.is_binding(&key, stmts) {
                 let other = self.hidden_name(&key);
-                rename(stmts, &key, &other);
+                self.rename(stmts, &key, &other);
                 for (_, value, _) in &mut fields {
                     rename_expr(value, &key, &other);
                 }
@@ -4790,7 +4828,7 @@ impl<'s, 't> Reader<'s, 't> {
     fn output(&mut self, name: &str, mut value: Expr, span: Span, stmts: &mut Vec<Stmt>) {
         if self.is_binding(name, stmts) {
             let other = self.hidden_name(name);
-            rename(stmts, name, &other);
+            self.rename(stmts, name, &other);
             rename_expr(&mut value, name, &other);
         }
         stmts.push(Stmt { kind: StmtKind::Bind { name: Name { text: name.into(), span }, value }, span, after: None });
@@ -4800,7 +4838,22 @@ impl<'s, 't> Reader<'s, 't> {
     fn free(&mut self, name: &str, stmts: &mut [Stmt]) {
         if self.is_binding(name, stmts) {
             let other = self.hidden_name(name);
-            rename(stmts, name, &other);
+            self.rename(stmts, name, &other);
+        }
+    }
+
+    /// [`rename`], and the ties owed to bindings by name ([`Frame::guarded_calls`], given where
+    /// the body is settled): renamed after they were noted, a tie went to the binding that took
+    /// the name, so a `switch` case's `r = 1 / v`, renamed where `return r` takes `r` for the
+    /// value the cases join, was left untied and its tie put on the join (stage 3 step 6, a
+    /// calculation that can fail; a comparison's since step 5).
+    fn rename(&mut self, stmts: &mut [Stmt], from: &str, to: &str) {
+        rename(stmts, from, to);
+        for (name, trigger) in &mut self.frame.guarded_calls {
+            if name == from {
+                *name = to.to_string();
+            }
+            rename_expr(trigger, from, to);
         }
     }
 
@@ -7204,16 +7257,19 @@ fn leaf(leaf: &str, params: &[(&str, &str)], args: Vec<Expr>, span: Span) -> Exp
 
 /// The same, with arguments that may be named: a higher-order leaf's `fn`.
 /// Whether `e` holds a step that can fail (a parse; a read of a part, `a.b` or `a[k]`, stage 3
-/// step 4; a comparison, step 5): handed nothing, it fails, so where it isn't reached it must not
-/// be made. A read off what is always there ([`There`]: `req.json`, `req.query.x`) can't, nor a
-/// `===` one side of which is written as a value ([`compares_to_nothing`]).
+/// step 4; a comparison, step 5; a calculation, step 6): handed nothing, it fails, so where it
+/// isn't reached it must not be made. A read off what is always there ([`There`]: `req.json`,
+/// `req.query.x`) can't, nor a `===` one side of which is written as a value
+/// ([`compares_to_nothing`]).
 fn can_fail(e: &Expr, there: &There) -> bool {
+    let fails = |leaf: &str| holon_core::given_nothing(leaf).is_some() || holon_core::is_arithmetic(leaf);
     let mut found = false;
     walk(&mut e.clone(), &mut |x| {
         found |= match &x.kind {
-            ExprKind::Leaf { leaf, .. } => holon_core::given_nothing(super::lower::alias(&leaf.text)).is_some(),
-            ExprKind::Call { callee, .. } => holon_core::given_nothing(super::lower::alias(&callee.text)).is_some(),
+            ExprKind::Leaf { leaf, .. } => fails(super::lower::alias(&leaf.text)),
+            ExprKind::Call { callee, .. } => fails(super::lower::alias(&callee.text)),
             ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
+            ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => true,
             ExprKind::Binary { .. } => compares_to_nothing(x),
             _ => false,
         };
@@ -7556,6 +7612,46 @@ fn choose(choice: &Choice, arms: Vec<Option<Expr>>, els: Option<Expr>, prior: Op
             }
             Some(Expr { kind: ExprKind::Match { subject: Box::new(subject.clone()), arms: out, els: els.map(Box::new), open: at }, span: at })
         }
+    }
+}
+
+/// Whether `a` and `b` are written alike, wherever: the same names, literals and operators.
+fn alike(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Paren(x), _) => alike(x, b),
+        (_, ExprKind::Paren(y)) => alike(a, y),
+        (ExprKind::Binary { op: o1, lhs: l1, rhs: r1 }, ExprKind::Binary { op: o2, lhs: l2, rhs: r2 }) => o1 == o2 && alike(l1, l2) && alike(r1, r2),
+        (ExprKind::Not(x), ExprKind::Not(y)) => alike(x, y),
+        (ExprKind::Field { base: b1, name: n1, optional: o1 }, ExprKind::Field { base: b2, name: n2, optional: o2 }) => n1.text == n2.text && o1 == o2 && alike(b1, b2),
+        _ => same(a, b),
+    }
+}
+
+/// `value` written into the case of `e` (a `switch`'s join, `Match`) that reads `name` alone,
+/// where that case is taken exactly where `cond` holds: where the subject is one of the case's
+/// patterns, or none of them for the `default`. Whether it was. (Not an `if`'s join, which the
+/// printer writes as a ternary, a `try`'s among them: a `catch`'s value folded into its join's
+/// arm read back as another flow, dexpaprika's `response = { …, body: JSON.stringify(…) }`.)
+fn into_arm(e: &mut Expr, name: &str, cond: &Expr, value: &Expr) -> bool {
+    let named = |x: &Expr| matches!(&x.kind, ExprKind::Name(n) if n == name);
+    match &mut e.kind {
+        ExprKind::Match { subject, arms, els, .. } => {
+            let case = |patterns: &mut dyn Iterator<Item = &Expr>, at: Span| patterns.map(|p| binary_at(BinOp::Eq, (**subject).clone(), p.clone(), at)).reduce(|a, b| binary_at(BinOp::Or, a, b, at));
+            if let Some(arm) = arms.iter().position(|arm| named(&arm.value) && case(&mut arm.patterns.iter(), arm.value.span).is_some_and(|c| alike(&c, cond))) {
+                arms[arm].value = value.clone();
+                return true;
+            }
+            // The `default`: where the subject is none of the cases' patterns.
+            if let Some(b) = els
+                && named(b)
+                && case(&mut arms.iter().flat_map(|a| &a.patterns), b.span).is_some_and(|c| alike(&Expr { kind: ExprKind::Not(Box::new(c)), span: b.span }, cond))
+            {
+                **b = value.clone();
+                return true;
+            }
+            false
+        }
+        _ => false,
     }
 }
 
@@ -7931,7 +8027,8 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
         // A read of a part, `a.b` or `a[k]`, fails off a value that is missing or null (stage 3
         // step 4); `a?.b` never does, nor one off what is always there ([`There`]).
         ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
-        // A comparison that can't be made (step 5).
+        // A calculation (step 6) or a comparison (step 5) that can't be made.
+        ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => true,
         ExprKind::Binary { .. } => compares_to_nothing(x),
         ExprKind::Method { receiver, .. } if calls.contains(&receiver.text) => holon_core::fails_once_run("flow_call"),
         // A request to a host fails where it got no answer, as JavaScript's `fetch` rejects

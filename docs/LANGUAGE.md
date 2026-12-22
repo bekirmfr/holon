@@ -186,7 +186,7 @@ derived from the leaves, never from the words.
 | `class`, `this`, `new`, generators, `eval` | A flow is a module of functions and records; computing that needs all of JavaScript goes in a `js()` function |
 | Generics, type parameters, types beyond the nine | The checker is wire-time compatibility over nine types (§6.8). A type system is a different project |
 | Imports of code, packages | An import names something outside a run. Reuse across files is the marketplace's job (a published holon placed by hash), not an import of code (the `marketplace` sample). Revisit when people share holons across flows |
-| Globals: `fetch`, `Date`, `setTimeout`, `process` | A flow uses only what it imports, so the top of the file is the whole of what it touches. `JSON`, `Object`'s record functions, `Math`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `String`, the URI functions, `btoa`, `atob`, `structuredClone`, and `Date` in UTC (`new Date(t)` read by its methods, `Date.UTC`, `Date.parse`) are there, as the leaves that do them (§5.3, §5.6). `new Date()` and `Date.now()` are the time now, which is the clock's: `now * 1000`, `now` imported from `"holon:clock"`. `NaN` and `Infinity` aren't values: a leaf gives nothing where JavaScript gives one |
+| Globals: `fetch`, `Date`, `setTimeout`, `process` | A flow uses only what it imports, so the top of the file is the whole of what it touches. `JSON`, `Object`'s record functions, `Math`, `Number`, `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `String`, the URI functions, `btoa`, `atob`, `structuredClone`, and `Date` in UTC (`new Date(t)` read by its methods, `Date.UTC`, `Date.parse`) are there, as the leaves that do them (§5.3, §5.6). `new Date()` and `Date.now()` are the time now, which is the clock's: `now * 1000`, `now` imported from `"holon:clock"`. `NaN` and `Infinity` aren't values: a leaf gives nothing where JavaScript gives one, and a calculation fails (§6.3) |
 | `\|\|` and `&&` on anything but booleans | `a \|\| "none"` is JavaScript's fallback, and Holon's logic is on booleans: the fallback is `??` |
 | Common-subexpression elimination | The text's structure is the graph's. Sharing is explicit (a binding), so the canvas shows what was written |
 | A key written twice in one object, `{ status: "ok", status: "done" }` | JavaScript keeps the last without a word, so the first reads as if it counted; TypeScript refuses it (its error 1117). Refused wherever an object is written, at the second: `key "status" is written twice on lines 3 and 5: keep the one you mean` (§5.5) |
@@ -2403,9 +2403,9 @@ Lowest to highest precedence, as TypeScript has them; binary operators are left-
 | `x === undefined`, `x !== undefined` | `not(has_value(x))`, `has_value(x)` | whether `x` is present, a `null` too |
 | `a < b`, `<=`, `>`, `>=` | `compare{op}(a, b)`, reached where its line is (its trigger) | two numbers, or two texts in UTF-16 code-unit order; reached with a side missing or null, or a number and a text, it fails ("cannot compare a text with a number"), where JavaScript converts |
 | `a << b`, `a >> b`, `a >>> b` | `bitwise{op: shl, shr, ushr}(a, b)` | `>>>` gives a uint32 |
-| `a + b`, `a - b` | `add(a, b)`, `subtract(a, b)` | `+` adds numbers, and with a text on either side joins both as `String(x)` writes them, left to right (`1 + 2 + "a"` is `"3a"`); `-` on numbers only; `add` variadic |
-| `a * b`, `a / b`, `a % b` | `multiply(a, b)`, `divide(a, b)`, `remainder(a, b)` | `multiply` variadic; `%` is fmod, with `a`'s sign |
-| `a ** b` | `power(a, b)` | right-associative; its left is never a unary expression, so `(-2) ** b` |
+| `a + b`, `a - b` | `add(a, b)`, `subtract(a, b)`, reached where their line is (their trigger) | `+` adds numbers, and with a text on either side joins both as `String(x)` writes them, left to right (`1 + 2 + "a"` is `"3a"`); `-` on numbers only; `add` variadic; reached with a side missing or null, or of a kind it can't take (a list, a record, a boolean beside numbers), or past the largest number, it fails ("cannot add nothing and a number"), where JavaScript converts or gives `NaN` (§6.3) |
+| `a * b`, `a / b`, `a % b` | `multiply(a, b)`, `divide(a, b)`, `remainder(a, b)`, reached where their line is | `multiply` variadic; `%` is fmod, with `a`'s sign; on numbers only: reached with a side missing, null or not a number, it fails ("cannot multiply a number and nothing"), where JavaScript converts or gives `NaN`, and so does a division by zero ("cannot divide a number by zero"), where JavaScript gives `Infinity` or `NaN` |
+| `a ** b` | `power(a, b)`, reached where its line is | right-associative; its left is never a unary expression, so `(-2) ** b`; it fails as `*` does, and for zero to a negative power or a negative number to a fraction ("cannot raise zero to a negative power"), where JavaScript gives `Infinity` or `NaN` |
 | `!a` | `not(a)` | |
 | `-a` | `multiply(a, -1)` | in parentheses, one node; exact at `-0`, where `0 - a` isn't. A minus before a number literal is the literal (`-1`) |
 | `+a` | `to_number(a)` | `Number(a)` |
@@ -2687,7 +2687,8 @@ time), and every one counts toward the run's `max_requests` (50 by default, 1,00
 before the round is sent: a list of 10,000 items whose function asks a host fails the run with
 nothing sent. Two differences from JavaScript are left: an item whose function starts something and
 then fails stops the items after it only once the start is answered, so theirs are already asked;
-and a `reduce` whose function adds a start's handle to a text stops at the first item.
+and a `reduce` whose function adds a start's handle to a text fails at the first item, as a
+handle is nothing in a flow and a sum with nothing fails (§6.3).
 
 ### 5.10 Effects and statements
 
@@ -2898,6 +2899,16 @@ values never count as equal; where only one did it is `false`, as JavaScript's. 
 a literal is always there: `x === "admin"`, and a `switch`'s case, never fail. Where a missing
 value should compare as something, the text says which: `(n ?? 0) > 3`.
 
+A calculation that can't be made fails the same way, decided with the comparisons (2026-11-24):
+`+`, `-`, `*`, `/`, `%` and `**` reached with a side missing or null, or of a kind they don't take,
+are a failure, "cannot multiply a number and nothing" (a step that fails, §6.5a), named
+`TypeError`, where JavaScript converts or gives `NaN`: `price * qty` with `qty` missing or `"2"`
+answers 500 outside a `try`, and the catch's answer inside one. `+` with a text and a missing
+side fails too, where JavaScript writes `"undefined"`. A division by zero fails, "cannot divide a
+number by zero", where JavaScript gives `Infinity`, and so does a result past the largest number:
+a flow has no `NaN` and no `Infinity`. Where a missing value should count as something, the text
+says which: `price * (qty ?? 1)`.
+
 ### 6.4 `?:` is a choice
 
 `c ? a : b` is `guard(c, a) ?? guard(!(c ?? false), b)`: `a` when `c` is `true`, otherwise `b`. So
@@ -2997,17 +3008,19 @@ import { flow, route, status } from "holon"
 flow("calc", { deployment: { port: 8116 } })
 
 route.post("/calc", (req) => {
-  const a = req.json.a
-  const b = req.json.b
+  const a = req.json?.a
+  const b = req.json?.b
+  if (typeof a !== "number" || typeof b !== "number" || (req.json.op === "div" && b === 0))
+    return status(400)
   switch (req.json.op) {
     case "add":
-      return a + b ?? status(400)
+      return a + b
     case "sub":
-      return a - b ?? status(400)
+      return a - b
     case "mul":
-      return a * b ?? status(400)
+      return a * b
     case "div":
-      return a / b ?? status(400)
+      return a / b
   }
   return status(400)
 })
@@ -3021,8 +3034,9 @@ to test a condition, use `?:` or `if`. Several cases may share a body (`case "s"
 is no fall-through into another body. A case that breaks, like a subject no case equals, goes on
 after the `switch`.
 
-What makes it a choice: **the chosen case's absence is the switch's.** With `b = 0`, `a / b` has no
-value, and the `"div"` case has none either, so the route answers 400. A chain of `?:` chooses so
+What makes it a choice: **the chosen case's answer is the switch's.** A case with no value leaves
+the switch with none, and a case that fails fails it: `a / b` with `b = 0` can't be made (§6.3),
+which is why the route checks `b` before the switch. A chain of `?:` chooses so
 too (§6.4); it differs from the switch where the subject is absent. The cases not chosen
 don't matter at all, and don't run (§6.4): `"add"` answers `a + b` whatever `a / b` would be. So a
 case may send a request or `await`; only the chosen case's are asked. With the subject absent, the
@@ -3033,7 +3047,7 @@ subject absent, if a case returns, nothing after the `switch` runs, as after an 
 It is sugar: it lowers to `guard(equals(s, p), a)` for each case, chained by `??`, and the
 `default` guarded by none of the cases matching, so a failed case can't fall through to it
 (`docs/L4s/match-L4.md`, which calls it `match`, its name before the switch). The calc route's
-returns fold into one answer: the case's value, `missing: 400`. A `switch` that assigns a `let` in
+returns fold into one answer: the case's value, its status chosen with it (400 past the switch). A `switch` that assigns a `let` in
 each case chooses the name's value the same way.
 
 ### 6.5a `try` is a choice too

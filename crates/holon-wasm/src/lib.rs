@@ -2141,13 +2141,16 @@ fn check_primitive_catalog() {
     let cat = catalog_wunits();
     // Every leaf core has crosses the mirror intact, however many that is.
     assert_eq!(cat.len(), genesis_units().len());
-    // A known interface survives core→WUnit: subtract = (a:Number, b:Number) -> Number.
+    // A known interface survives core→WUnit: subtract = (a:Number, b:Number, trigger) -> Number,
+    // its trigger last, as a calculation can fail and is made only where it is reached (stage 3
+    // step 6).
     let subtract = cat
         .iter()
         .find(|w| matches!(&w.body, WBody::Primitive { name } if name == "subtract"))
         .expect("subtract in catalog");
-    assert_eq!(subtract.inputs.len(), 2);
-    assert!(subtract.inputs.iter().all(|p| p.ty == WType::Number));
+    assert_eq!(subtract.inputs.len(), 3);
+    assert!(subtract.inputs[..2].iter().all(|p| p.ty == WType::Number));
+    assert_eq!((subtract.inputs[2].name.as_str(), &subtract.inputs[2].ty), (holon_core::TRIGGER, &WType::Any));
     assert_eq!(subtract.outputs[0].ty, WType::Number);
     // A higher-order leaf keeps its function param: map carries an open `fn`.
     let map = cat

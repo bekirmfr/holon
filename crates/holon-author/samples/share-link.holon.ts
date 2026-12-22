@@ -17,11 +17,12 @@ flow("share-link", { deployment: { port: 8177 } })
 
 // The link: the title's slug, the id in six digits, the tag escaped (news when none is given).
 route.get("/link", (req) => {
+  if (req.query.title === undefined || req.query.id === undefined) return status(400)
   const title = req.query.title.trim()
   const words = title.toLowerCase().replaceAll("&", "and").split(" ")
   const slug = words.filter((word) => word !== "").join("-")
   const path = "/a/" + req.query.id.padStart(6, "0") + "/" + slug
   const url = `https://example.com${path}?tag=${encodeURIComponent(req.query.tag ?? "news")}`
   const link = { title, length: title.length, slug, url, secure: url.startsWith("https://") }
-  return link ?? status(400)
+  return link
 })

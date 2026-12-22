@@ -1421,7 +1421,7 @@ function Canvas({
   // The flow's text beside the canvas (useTextPane.ts, TextPane.tsx), and in view mode the run
   // shown in it.
   const replayed = view.replayed;
-  const textRun = useMemo(() => (replayed ? { order: replayed.order, traces: replayed.traces, step: flow.step } : null), [replayed, flow.step]);
+  const textRun = useMemo(() => (replayed ? { order: replayed.order, held: replayed.held, traces: replayed.traces, step: flow.step } : null), [replayed, flow.step]);
   // A node the text's cursor picks is brought into the canvas's view when none of what it picked
   // shows, at the zoom it is at; the Statements level follows the cursor itself.
   const flowStore = useStoreApi<PrimitiveNodeType>();

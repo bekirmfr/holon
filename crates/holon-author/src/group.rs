@@ -239,7 +239,8 @@ mod tests {
             assert_eq!(refused.contains("has routes"), routed, "{name}: {refused}");
             assert!(routed || refused.contains(&label), "{name}: the refusal names its handler, {label}: {refused}");
         }
-        // A flow of no handler is placed, its free ports the node's.
+        // A flow of no handler is placed, its free ports the node's: `add`'s two sides and the
+        // trigger it is reached by, as a calculation that can fail is (stage 3 step 6).
         let mut b = FlowBuilder::new();
         b.node("add", &[], None).unwrap();
         let mut doc = b.finish(Default::default());
@@ -249,6 +250,6 @@ mod tests {
         }
         crate::text::restore(&doc, &mut store, &Default::default());
         let placed = flow_as_node("sum", &std::mem::take(&mut doc.nodes), &doc.edges, &mut store, "n", Position::default(), None).expect("placed");
-        assert_eq!((placed.data.name.as_str(), placed.data.inputs.len(), placed.data.outputs.len()), ("sum", 2, 1));
+        assert_eq!((placed.data.name.as_str(), placed.data.inputs.len(), placed.data.outputs.len()), ("sum", 3, 1));
     }
 }

@@ -26,34 +26,34 @@ A fixed value set on the node: a number, true or false, text, or JSON. The type 
 ### `add`
 
 ```
-add(a: Any, b: Any) -> out: Any
+add(a: Any, b: Any, trigger: Any) -> out: Any, failed: Record
 ```
 
-Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +.
+Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +. Reached with a side missing or null, or one it can't add (a list, a boolean beside numbers), it fails ("cannot add a number and nothing"), as it does past the largest number.
 
 ### `multiply`
 
 ```
-multiply(a: Number, b: Number) -> out: Number
+multiply(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-Multiplies its numbers. Takes more inputs with +.
+Multiplies its numbers. Takes more inputs with +. Reached with a side missing, null or not a number, it fails ("cannot multiply a number and a text"), where JavaScript would convert.
 
 ### `subtract`
 
 ```
-subtract(a: Number, b: Number) -> out: Number
+subtract(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-Subtracts b from a: a − b.
+Subtracts b from a: a − b. Reached with a side missing, null or not a number, it fails ("cannot subtract nothing from a number").
 
 ### `divide`
 
 ```
-divide(a: Number, b: Number) -> out: Number
+divide(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-Divides a by b: a ÷ b. Dividing by zero produces nothing.
+Divides a by b: a ÷ b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero"), where JavaScript gives Infinity.
 
 ### `compare`
 
@@ -186,18 +186,18 @@ The angle from the x axis to the point (x, y), in radians: Math.atan2(y, x).
 ### `power`
 
 ```
-power(a: Number, b: Number) -> out: Number
+power(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-a to the power b, as Math.pow(a, b). Produces nothing where JavaScript gives NaN or Infinity (0 to a negative power, a negative number to a fraction).
+a to the power b, as Math.pow(a, b). Reached with a side missing, null or not a number, or where JavaScript gives NaN or Infinity, it fails ("cannot raise zero to a negative power").
 
 ### `remainder`
 
 ```
-remainder(a: Number, b: Number) -> out: Number
+remainder(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record
 ```
 
-What is left of a after dividing by b, with a's sign: a % b. Dividing by zero produces nothing.
+What is left of a after dividing by b, with a's sign: a % b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero").
 
 ### `bitwise`
 

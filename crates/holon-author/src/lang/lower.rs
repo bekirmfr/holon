@@ -478,6 +478,9 @@ struct Frame {
     /// Each `finally` being read whose `try` block's steps that can fail were set aside (`stmt`),
     /// innermost last: put back on the chain when its lines end ([`Lowerer::put_back`]).
     aside: Vec<Aside>,
+    /// The holds of the values bound by name under an `after` ([`Lowerer::hold`]): one read by
+    /// nothing is taken out when the frame ends ([`Lowerer::end_frame`]).
+    name_holds: Vec<String>,
 }
 
 /// A `try` without a catch, its block's steps that can fail set aside while its `finally` is read
@@ -528,6 +531,7 @@ impl Frame {
             shorts: None,
             written_at: None,
             aside: Vec::new(),
+            name_holds: Vec::new(),
         }
     }
 }
@@ -1155,7 +1159,9 @@ impl<'a> Lowerer<'a> {
         let Val::Out { id, .. } = &v else { unreachable!() };
         let id = id.clone();
         if inputs.len() > 2 && VARIADIC.contains(&leaf) {
-            self.b.arity(&id, inputs.len()).or_else(|e| err(span, e))?;
+            // A reach kept last (a calculation's, stage 3 step 6) is one of the inputs it grows to.
+            let reach = self.b.data(&id).is_some_and(|d| d.inputs.last().is_some_and(|p| p.name == TRIGGER));
+            self.b.arity(&id, inputs.len() + usize::from(reach)).or_else(|e| err(span, e))?;
         }
         for (port, val) in inputs {
             self.connect(val, &id, port, span)?;
@@ -1248,7 +1254,8 @@ impl<'a> Lowerer<'a> {
                 known.insert(port, true);
                 continue;
             }
-            let sources: Option<Vec<(&str, &str)>> = (d.name == "add").then(|| d.inputs.iter().map(|p| self.b.source(id, &p.name)).collect()).flatten();
+            // (Its sides: not its reach, a calculation's since stage 3 step 6.)
+            let sources: Option<Vec<(&str, &str)>> = (d.name == "add").then(|| d.inputs.iter().filter(|p| p.name != TRIGGER).map(|p| self.b.source(id, &p.name)).collect()).flatten();
             let Some(sources) = sources else {
                 known.insert(port, false);
                 continue;
@@ -1832,8 +1839,43 @@ impl<'a> Lowerer<'a> {
         {
             b.0 = held.clone();
         }
+        if let Val::Out { id, .. } = &held {
+            self.frame().name_holds.push(id.clone());
+        }
         self.frame().env.insert(name.text.clone(), held);
         Ok(())
+    }
+
+    /// The frame ends, its holon still open in the builder: in a handler, a hold of a bound value
+    /// that nothing read (`hold`, `const got = c ? rec(k) : 0` with `got` never read) is taken out
+    /// first. Read by nothing, it is a step no text makes, and the twin of any other step read by
+    /// nothing: beside a route's link past its last step that can fail (placed at once,
+    /// `chain_past`), two guards no output reaches, which nothing tells apart, and the deploy
+    /// refused the flow (stage 3 step 6: `rec` writes with `++`, a calculation that can fail, so
+    /// it can fail). Only in a handler: a function's or a holon's answer is wired out once its
+    /// frame has ended, so a hold it answers is read by nothing yet here.
+    fn end_frame(&mut self) -> Option<Frame> {
+        let handler = matches!(
+            self.cur().kind,
+            FrameKind::Route { .. }
+                | FrameKind::Every { .. }
+                | FrameKind::OnFile
+                | FrameKind::OnMail
+                | FrameKind::OnFeed
+                | FrameKind::OnQueue
+                | FrameKind::Action { .. }
+                | FrameKind::Message { .. }
+                | FrameKind::Close
+        );
+        let holds = std::mem::take(&mut self.frame().name_holds);
+        for id in holds.into_iter().filter(|_| handler) {
+            if self.b.drop_if_unread(&id) {
+                self.names.remove(&id);
+                self.spans.remove(&id);
+                self.frame().created.retain(|c| *c != id);
+            }
+        }
+        self.frames.pop()
     }
 
     /// Whether node `id` takes a trigger (a sink, a call, or a holon with one) that nothing feeds
@@ -2170,11 +2212,12 @@ impl<'a> Lowerer<'a> {
     /// when it needs it.
     fn does_something(&self) -> bool {
         let f = self.cur();
-        // A read of a part or a comparison takes a trigger only to be computed where its line is
-        // reached (stage 3 steps 4 and 5): `const n = f.name > 1` alone still does nothing.
+        // A read of a part or an operator (a comparison, a calculation) takes a trigger only to be
+        // computed where its line is reached (stage 3 steps 4 to 6): `const n = f.name > 1` alone
+        // still does nothing.
         f.created.iter().any(|id| {
             !f.in_branches.contains(id)
-                && self.b.data(id).is_some_and(|d| (d.inputs.iter().any(|p| p.name == TRIGGER) && !holon_core::is_part_read(&d.name) && !holon_core::is_comparison(&d.name)) || d.outputs.iter().any(|p| p.ty == WType::Effect))
+                && self.b.data(id).is_some_and(|d| (d.inputs.iter().any(|p| p.name == TRIGGER) && !holon_core::is_part_read(&d.name) && !holon_core::is_operator(&d.name)) || d.outputs.iter().any(|p| p.ty == WType::Effect))
         })
     }
 
@@ -2290,7 +2333,7 @@ impl<'a> Lowerer<'a> {
             let request = request.clone();
             self.answer_nothing(&request, "request", r.method.span.to(r.path.span))?;
         }
-        let frame = self.frames.pop().expect("the route's frame");
+        let frame = self.end_frame().expect("the route's frame");
         // A streamed call is forwarded to the caller: the route says so where it answers.
         let streams: Vec<&String> = frame.created.iter().filter(|id| self.b.data(id).is_some_and(|d| d.name == "http_stream" && !piped(d))).collect();
         if streams.len() > 1 {
@@ -2335,7 +2378,7 @@ impl<'a> Lowerer<'a> {
         self.tie_block(&tick, e.head)?;
         self.uncaught_exit(e.head)?;
         let does = self.does_something();
-        let frame = self.frames.pop().expect("the block's frame");
+        let frame = self.end_frame().expect("the block's frame");
         if !does {
             return err(e.head, "the handler does nothing: write something in it (state, a collection, a channel)");
         }
@@ -2375,7 +2418,7 @@ impl<'a> Lowerer<'a> {
         self.tie_block(&file, o.head)?;
         self.uncaught_exit(o.head)?;
         let does = self.does_something();
-        let frame = self.frames.pop().expect("the block's frame");
+        let frame = self.end_frame().expect("the block's frame");
         if !does {
             return err(o.head, "the handler does nothing: write something in it (a folder, state, a channel)");
         }
@@ -2407,7 +2450,7 @@ impl<'a> Lowerer<'a> {
         self.tie_block(&message, o.head)?;
         self.uncaught_exit(o.head)?;
         let does = self.does_something();
-        let frame = self.frames.pop().expect("the block's frame");
+        let frame = self.end_frame().expect("the block's frame");
         if !does {
             return err(o.head, "the handler does nothing: write something in it (state, a collection, a channel)");
         }
@@ -2439,7 +2482,7 @@ impl<'a> Lowerer<'a> {
         self.tie_block(&event, o.head)?;
         self.uncaught_exit(o.head)?;
         let does = self.does_something();
-        let frame = self.frames.pop().expect("the block's frame");
+        let frame = self.end_frame().expect("the block's frame");
         if !does {
             return err(o.head, "the handler does nothing: write something in it (state, a collection, a channel)");
         }
@@ -2471,7 +2514,7 @@ impl<'a> Lowerer<'a> {
         self.tie_block(&message, o.head)?;
         self.uncaught_exit(o.head)?;
         let does = self.does_something();
-        let frame = self.frames.pop().expect("the block's frame");
+        let frame = self.end_frame().expect("the block's frame");
         if !does {
             return err(o.head, "the handler does nothing: write something in it (state, a collection, a queue)");
         }
@@ -2521,7 +2564,7 @@ impl<'a> Lowerer<'a> {
                 // A call's answer is the far side's: the block's is nothing, as one that writes.
                 self.answer_nothing(&id, "request", head)?;
             }
-            let frame = self.frames.pop().expect("the block's frame");
+            let frame = self.end_frame().expect("the block's frame");
             if let Some(stream) = frame.created.iter().find(|id| self.b.data(id).is_some_and(|d| d.name == "http_stream" && !piped(d))) {
                 let at = self.spans.get(stream).copied().unwrap_or(head);
                 return err(at, "a streamed call is a route's: a websocket's block answers with a value, or (open) a subscription");
@@ -2578,7 +2621,7 @@ impl<'a> Lowerer<'a> {
         {
             self.answer_nothing(&id, "input", a.head)?;
         }
-        let frame = self.frames.pop().expect("the block's frame");
+        let frame = self.end_frame().expect("the block's frame");
         let FrameKind::Action { responded, .. } = frame.kind else { unreachable!() };
         if responded.is_none() && !does {
             return err(a.head, "the action does nothing: return something, or write something (state, a collection, a channel)");
@@ -2664,7 +2707,7 @@ impl<'a> Lowerer<'a> {
         if result.is_ok() {
             implicit_trigger = !def.inputs.iter().any(|p| p.name.text == TRIGGER) && self.cur().wiring_in.iter().any(|(port, _, _)| port == TRIGGER);
         }
-        let frame = self.frames.pop().expect("the holon's frame");
+        let frame = self.end_frame().expect("the holon's frame");
         self.in_progress.remove(name);
         result?;
         let FrameKind::Holon { bound, effects, .. } = frame.kind else { unreachable!() };
@@ -2872,9 +2915,11 @@ impl<'a> Lowerer<'a> {
         self.b.wire(&engine, "result", &error, TRIGGER).or_else(|e| err(def.span, e))?;
         let words = format!("{}: ", holon_core::module_failed_words(Some(crate::modules::JS_ENGINE), "threw"));
         let prefix = self.b.node("const", &[("value".into(), words), ("type".into(), "Text".into())], None).or_else(|e| err(def.span, e))?;
+        // Its message, the words and the error joined, made where the error is there.
         let message = self.b.node("add", &[], None).or_else(|e| err(def.span, e))?;
         self.b.wire(&prefix, "out", &message, "a").or_else(|e| err(def.span, e))?;
         self.b.wire(&error, "out", &message, "b").or_else(|e| err(def.span, e))?;
+        self.b.wire(&error, "out", &message, TRIGGER).or_else(|e| err(def.span, e))?;
         let threw = self.b.node("fail", &[], None).or_else(|e| err(def.span, e))?;
         self.b.wire(&message, "out", &threw, "message").or_else(|e| err(def.span, e))?;
         self.b.wire(&error, "out", &threw, TRIGGER).or_else(|e| err(def.span, e))?;
@@ -3016,7 +3061,7 @@ impl<'a> Lowerer<'a> {
                 Err(e) => v = Err(e),
             }
         }
-        let frame = self.frames.pop().expect("the function's frame");
+        let frame = self.end_frame().expect("the function's frame");
         let v = v?;
         let Val::Out { id, outputs, port, .. } = &v else {
             return err(body.span, "a function's body can't be a parameter passed straight through: put a node between");
@@ -3275,7 +3320,7 @@ impl<'a> Lowerer<'a> {
         }
         // A name a function uses from around it: looked up there, and taken in as an input.
         if matches!(self.cur().kind, FrameKind::Lambda { .. }) {
-            let inner = self.frames.pop().expect("the function's frame");
+            let inner = self.end_frame().expect("the function's frame");
             let outside = self.name(n, span);
             let ty = outside.as_ref().ok().and_then(|v| self.typed(v)).cloned();
             self.frames.push(inner);
@@ -4325,7 +4370,7 @@ impl<'a> Lowerer<'a> {
                     let out = self.out(&id);
                     self.whole(out, e.span)
                 })();
-                let frame = self.frames.pop().expect("the function's frame");
+                let frame = self.end_frame().expect("the function's frame");
                 let Val::Out { id: rec, outputs, port, .. } = placed? else { unreachable!("a record") };
                 let output = outputs.get(port).map(|o| o.name.clone()).unwrap_or_else(|| "out".into());
                 let inputs: Vec<HolonPort> = h.inputs.iter().map(|p| HolonPort { name: p.name.clone(), unit: None }).collect();
@@ -5174,8 +5219,10 @@ export const ops = action(() => {
         .doc;
         let names = leaves(&d);
         assert_eq!(&names[4..15], ["add", "add", "add", "subtract", "compare", "strict_equals", "strict_equals", "not", "not", "and", "or"]);
-        assert_eq!(d.nodes[4].data.inputs.len(), 3, "a + b + c is one add with three inputs");
-        assert_eq!(d.nodes[6].data.inputs.len(), 2, "(a + b) + c is two");
+        // Each beside the trigger it is reached by (a calculation that can fail, stage 3 step 6).
+        let sides = |n: usize| d.nodes[n].data.inputs.iter().filter(|p| p.name != TRIGGER).count();
+        assert_eq!(sides(4), 3, "a + b + c is one add with three inputs");
+        assert_eq!(sides(6), 2, "(a + b) + c is two");
         assert_eq!(d.nodes[8].param("op"), "<");
     }
 
@@ -5448,7 +5495,9 @@ export const t = action(() => {
 "#,
         )
         .doc;
-        assert_eq!(leaves(&d), ["action", "const", "twice", "const", "const", "list", "map", "list", "respond"]);
+        // `n + n` can fail (stage 3 step 6), and so can `twice`: the line below its call is past
+        // it, and the action's failure is the first of the two calls' (`uncaught`).
+        assert_eq!(leaves(&d), ["action", "const", "twice", "const", "const", "list", "map", "list", "respond", "has_value", "not", "guard", "coalesce", "uncaught"]);
         // The document's units are the closure: the composites and the leaves inside them.
         let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
         let composites = d
@@ -5460,8 +5509,9 @@ export const t = action(() => {
             .count();
         assert_eq!(composites, 3, "twice, the reduce's function, total");
         // `n + n` uses the input twice: one add with its two inputs fed by one shared pass-through.
+        // (And the trigger it is reached by, a function whose step can fail, stage 3 step 6.)
         let twice = &d.nodes[2];
-        assert_eq!(twice.data.inputs.len(), 1);
+        assert_eq!(twice.data.inputs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["n", TRIGGER]);
         assert_eq!(d.nodes[6].param("fn").len(), 64);
         // A port may be named after a leaf or `out`.
         let named = compiled(
@@ -5736,7 +5786,8 @@ export const t = action(() => {
         .doc;
         let ins = |name: &str| d.nodes.iter().find(|n| n.data.name == name).unwrap().data.inputs.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
         assert_eq!(ins("keep"), ["v", TRIGGER]);
-        assert_eq!(ins("twice"), ["n"]);
+        // `n * 2` can fail (stage 3 step 6): `twice` is reached, as a function that can fail is.
+        assert_eq!(ins("twice"), ["n", TRIGGER]);
         // A tie on a statement with nothing to tie is said.
         let e = error(
             r#"import { flow, route } from "holon"
@@ -6179,8 +6230,13 @@ route.get("/n", () => state.n ?? 0)
             d.edges.iter().find(|w| w.target == n.id && w.input() == input).map(|w| (w.source.clone(), w.output().to_string()))
         };
         let tick = Some((every.id.clone(), "now".to_string()));
-        assert_eq!(from("store_write", TRIGGER), tick, "the write is tied to the tick");
-        assert_eq!(from("channel_send", TRIGGER), tick);
+        // The count's `+` can fail (stage 3 step 6): it is made at the tick, and the write and
+        // the line below it past it, on a link that holds the tick.
+        assert_eq!(from("add", TRIGGER), tick, "the count is made at the tick");
+        let link = from("store_write", TRIGGER).expect("the write is tied");
+        assert_eq!(from("channel_send", TRIGGER), Some(link.clone()), "the send past the count too");
+        let guard = d.nodes.iter().find(|n| n.id == link.0).expect("the link");
+        assert!(guard.data.name == "guard" && d.edges.iter().any(|w| w.target == guard.id && w.input() == "value" && Some((w.source.clone(), w.output().to_string())) == tick), "a link that holds the tick");
         assert_eq!(from("channel_send", "pack"), tick, "now");
 
         let mut store = MapResolver::new();
@@ -6688,10 +6744,15 @@ route.post("/b", (r) => status(201, r.json) ?? status(400), { resumes: "paid" })
         assert_eq!(route("route.get(\"/a\", (req) => status(204, \"x\"))"), (5, 38, "a 204 answers with no body".into()));
         assert_eq!(route("route.get(\"/a\", (req) => {\n  1 + 1\n  return 2\n})"), (6, 3, "a value nobody uses: bind it, or remove it".into()));
         // A write that reads nothing of the request is tied to it by its trigger: a route counts
-        // its hits (docs/L4s/triggers-L4.md §3).
+        // its hits (docs/L4s/triggers-L4.md §3). Past the count's `+`, which can fail (stage 3
+        // step 6), on a link that holds the request.
         let d = compiled("import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/a\", (req) => {\n  state.hits = (state.hits ?? 0) + 1\n  return 2\n})\n").doc;
-        let tie = d.edges.iter().find(|w| w.target.starts_with("store_write") && w.input() == "trigger").expect("the write is tied");
-        assert!(tie.source.starts_with("request") && tie.output() == "request", "{tie:?}");
+        let into = |to: &str, input: &str| d.edges.iter().find(|w| w.target.starts_with(to) && w.input() == input).unwrap_or_else(|| panic!("{to}'s {input} is wired"));
+        let add = into("add", "trigger");
+        assert!(add.source.starts_with("request") && add.output() == "request", "{add:?}");
+        let tie = into("store_write", "trigger");
+        let held = into(&tie.source, "value");
+        assert!(tie.source.starts_with("guard") && held.source.starts_with("request") && held.output() == "request", "{tie:?} {held:?}");
         // A value that never touches the request isn't in the route's group: said, not dropped.
         assert_eq!(
             error("import { flow, length, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.get(\"/a\", (req) => {\n  const n = length([1, 2])\n  return 2\n})\n"),
@@ -7243,6 +7304,66 @@ route.get("/x", () => {
         holon_core::eval(unit, &inputs, &store).into_vec().remove(0)
     }
 
+    /// **Guards:** a step that can fail in a write's key (a calculation, a comparison) is made
+    /// only where the write is reached, as JavaScript makes it: not under an `if` not taken, nor
+    /// below a `return` taken; where the write is reached it fails the run.
+    /// **Why:** stage 3 step 6: tidewheel's `inputs[`…${Math.floor(random * 1000000000)}`] = …`,
+    /// in an `if` below a `return`, had its key made on every path, and the multiplication's
+    /// failure answered requests the `return` answered 400 (a read of a part there was held to
+    /// the write's conditions since step 4).
+    /// **If it fails:** the body sent, and what the route answered.
+    #[test]
+    fn a_step_in_a_writes_key_is_made_only_where_the_write_is_reached() {
+        let src = "import { flow, route, status } from \"holon\"\nimport marks from \"collection:marks\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nroute.post(\"/\", (req) => {\n  if (req.json.stop) return status(400)\n  const n = req.json.n\n  if (req.json.go) {\n    marks[`a${n * 2}`] = 1\n    marks[`b${n > 1}`] = 2\n  }\n  return \"end\"\n})\n";
+        let doc = compiled(src).doc;
+        let mut store = MapResolver::new();
+        text::restore(&doc, &mut store, &Names::new());
+        let server = crate::flow::derive_server(&doc.nodes, &doc.edges, &mut store, "8000", doc.unit_settings());
+        let unit = store.resolve(&parse_hash(&server.endpoints[0].hash).unwrap()).unwrap();
+        // A key that reads no part (a local, as tidewheel's): where `n` is missing its steps fail,
+        // which the first two requests, whose writes aren't reached, never see. JavaScript writes
+        // `aNaN` and `bfalse` for the last; a flow has no NaN, and a calculation that can't be
+        // made fails (decision 8).
+        // (`stop` and `go` given: a condition that is missing runs neither branch, §6.4.)
+        for (body, status) in [(r#"{"stop":true,"go":true}"#, 400.0), (r#"{"stop":false,"go":false}"#, 200.0), (r#"{"stop":false,"go":true,"n":2}"#, 200.0), (r#"{"stop":false,"go":true}"#, 500.0)] {
+            let out = holon_core::eval(unit, &[Some(crate::golden::request("POST", "/", body))], &store).into_vec();
+            let answered = match out.first().cloned().flatten() {
+                Some(holon_core::Value::Record(r)) => r.get("status").cloned(),
+                _ => None,
+            };
+            assert_eq!(answered, Some(holon_core::Value::Number(status)), "{body}: {out:?}");
+        }
+    }
+
+    /// **Guards:** a name bound under a condition (a step that can fail in a branch of its value)
+    /// and read by nothing leaves no step of its own in a handler, so a flow holding one deploys;
+    /// in a function, the same name returned is its answer.
+    /// **Why:** stage 3 step 6: the reached grid's `const got = notes[k] === "v" ? rec(k) : 0`,
+    /// `got` never read, once `rec`'s `++` could fail: the name's hold and the route's link past
+    /// `rec` were two guards nothing read, twins the deploy refused ("the same value is computed
+    /// twice and never used"). A function's answer is wired out once its body ends, so its hold
+    /// is read then.
+    /// **If it fails:** the refusal, or the body sent and what the route answered.
+    #[test]
+    fn a_name_bound_under_a_condition_and_never_read_leaves_no_step() {
+        let src = "import { flow, route } from \"holon\"\nimport state from \"state\"\nimport notes from \"collection:notes\"\n\nflow(\"f\", { deployment: { port: 8000 } })\n\nfunction rec(x) {\n  ++state.f\n  return x + \"!\"\n}\n\nfunction f(k, c) {\n  const got = c ? rec(k) : 0\n  return got\n}\n\nroute.post(\"/\", (req) => {\n  if (req.json.stop) return \"stopped\"\n  const got = notes[req.json.k] === \"v\" ? rec(req.json.k) : 0\n  return f(req.json.k, req.json.c)\n})\n";
+        crate::agent::plan(src).unwrap_or_else(|e| panic!("{e}"));
+        let doc = compiled(src).doc;
+        let mut store = MapResolver::new();
+        text::restore(&doc, &mut store, &Names::new());
+        let server = crate::flow::derive_server(&doc.nodes, &doc.edges, &mut store, "8000", doc.unit_settings());
+        let unit = store.resolve(&parse_hash(&server.endpoints[0].hash).unwrap()).unwrap();
+        let (text, number) = (|s: &str| holon_core::Value::Text(s.into()), holon_core::Value::Number);
+        for (body, answer) in [(r#"{"stop":true}"#, text("stopped")), (r#"{"stop":false,"k":"a","c":true}"#, text("a!")), (r#"{"stop":false,"k":"a","c":false}"#, number(0.0))] {
+            let out = holon_core::eval(unit, &[Some(crate::golden::request("POST", "/", body))], &store).into_vec();
+            let answered = match out.first().cloned().flatten() {
+                Some(holon_core::Value::Record(r)) => r.get("body").cloned(),
+                _ => None,
+            };
+            assert_eq!(answered, Some(answer), "{body}: {out:?}");
+        }
+    }
+
     /// The function `f` of a flow, as core evaluates it, given its inputs by name.
     fn ran(src: &str, given: &[(&str, holon_core::Value)]) -> Option<holon_core::Value> {
         let doc = compiled(src).doc;
@@ -7400,11 +7521,22 @@ route.get("/x", () => {
             eval_observed(unit, &given(40), &store, &mut none);
             assert!(none.exhausted, "{body}: no steps and it didn't run out");
             // Where an application that gives nothing makes the leaf give nothing, one step short
-            // gives nothing: it stopped there, not went on. (`group_by`, `json_parse` and
-            // `json_stringify` read nothing as a value: an item left out, a `null`; the round
-            // fails all the same, on `exhausted`.)
+            // of the steps that make the value gives none: it stopped there, not went on.
+            // (`group_by`, `json_parse` and `json_stringify` read nothing as a value: an item left
+            // out, a `null`; the round fails all the same, on `exhausted`.) Those are all its
+            // steps but where the function's failures are joined after its value (a `coalesce`
+            // each, stage 3 step 6: `(x + 1) * 2 - 3` joins three's): the fewest that make it,
+            // found by halving.
             if !["group_by", "json_parse", "json_stringify"].contains(&leaf) {
-                assert!(gave.iter().all(Option::is_none), "{body}: one step short, it still gave {gave:?}: it went on past the budget");
+                let value = |budget: u64| eval_observed(unit, &given(40), &store, &mut Budgeted::new(budget)).into_vec().into_iter().next().flatten();
+                let (mut lo, mut hi) = (0, many);
+                while hi - lo > 1 {
+                    let mid = lo + (hi - lo) / 2;
+                    if value(mid) == plain[0] { hi = mid } else { lo = mid }
+                }
+                let short = value(hi - 1);
+                assert!(short.is_none(), "{body}: one step short of the {hi} that make its value, it still gave {short:?}: it went on past the budget");
+                assert!(hi == many || gave.first().is_some_and(|v| *v == plain[0]), "{body}: its last steps join its failures, after its value");
             }
         }
         // Each node of the function is a step too: three more nodes, three more steps an item.

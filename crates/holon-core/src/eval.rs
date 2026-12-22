@@ -1488,7 +1488,8 @@ enum Step {
     /// given a value, so the run looks for one, and only for it.
     Build(u32),
     /// This pass-through guard's condition is evaluated: go on only if it is `true`, as it is
-    /// made to be; if not (an observer stood in for it), the walk carries on from here.
+    /// made to be; if not (an observer stood in for it), the walk carries on from here. For a
+    /// `coalesce`, its first side: go on only if it is absent, as when nothing failed.
     Check(u32),
 }
 
@@ -1676,10 +1677,11 @@ impl<'r> Prepared<'r> {
     }
 
     /// It, to be run many times (a `map`'s or `fold`'s function): with its walk worked out ahead
-    /// ([`Plan`]) when it has no choice, and what [`Many`] keeps.
+    /// ([`Plan`]) when it has no choice but pass-throughs and `coalesce`s ([`plan_of`](Prepared::plan_of)),
+    /// and what [`Many`] keeps.
     #[inline(never)]
     fn planned(mut self) -> Prepared<'r> {
-        if (0..self.kinds.len()).all(|ci| self.kinds[ci].choice.is_none() || self.passes(ci)) {
+        if (0..self.kinds.len()).all(|ci| self.kinds[ci].choice.is_none() || self.passes(ci) || self.kinds[ci].choice == Some(Which::Coalesce)) {
             self.plan = Some(self.plan_of());
         }
         let n = self.resolved.len();
@@ -1721,7 +1723,11 @@ impl<'r> Prepared<'r> {
     /// The order the walk ([`run_in`](Prepared::run_in)) evaluates its children in, worked out by
     /// its own rule without evaluating anything: from the roots, depth first, a child once every
     /// child feeding it is, its inputs pulled in port order. Without a choice nothing a value
-    /// says changes it.
+    /// says changes it. A `coalesce` is a choice: it pulls its first side whatever that holds,
+    /// and its second only where the first is absent. The plan takes it as absent, as a
+    /// function's failures folded to the first are (`coalesce(a.failed, coalesce(b.failed, …))`,
+    /// stage 3 step 6), and checks so before pulling the second; where its second is in by then,
+    /// it pulls nothing either way, and isn't checked.
     fn plan_of(&self) -> Plan {
         let incoming = &self.shape.incoming;
         let n = self.resolved.len();
@@ -1740,8 +1746,14 @@ impl<'r> Prepared<'r> {
                 _ => None,
             };
             // A pass-through guard's condition is checked once it is in, before its value is
-            // pulled: where the walk's choice reads it.
-            if self.kinds[ci].choice.is_some() && !checked[ci] && unevaluated(0).is_none() {
+            // pulled: where the walk's choice reads it. A `coalesce`'s first side likewise, before
+            // its second is pulled, where that isn't in already.
+            let check = match self.kinds[ci].choice {
+                Some(Which::Guard) => true,
+                Some(Which::Coalesce) => (1..k).any(|p| unevaluated(p).is_some()),
+                _ => false,
+            };
+            if check && !checked[ci] && unevaluated(0).is_none() {
                 checked[ci] = true;
                 order.push(Step::Check(ci as u32));
             }
@@ -2072,6 +2084,13 @@ impl<'r> Prepared<'r> {
             let (ci, builder) = match step {
                 Step::Eval(ci) => (ci as usize, false),
                 Step::Build(ci) => (ci as usize, true),
+                Step::Check(g) if self.kinds[g as usize].choice == Some(Which::Coalesce) => {
+                    // Its first side absent, as made: if not, the walk takes it from here.
+                    if self.read(g as usize, 0, scratch, inputs) != In::Absent {
+                        return self.run_in(scratch, n_outputs, inputs, resolver, observer, path);
+                    }
+                    continue;
+                }
                 Step::Check(g) => {
                     let cond = match self.shape.incoming.source(g as usize, 0) {
                         Source::Child(c, 0) => scratch[c as usize].as_ref().and_then(|outs| outs.first()),
@@ -2085,6 +2104,33 @@ impl<'r> Prepared<'r> {
                     continue;
                 }
             };
+            if self.kinds[ci].choice == Some(Which::Coalesce) {
+                // A `coalesce`, what it reads in by the plan's order ([`plan_of`](Prepared::plan_of)):
+                // what the walk's choice takes, as the walk takes it. A side it needs not in (never
+                // so by the plan's order), the walk carries on from here (R3).
+                let decided = {
+                    let at = |p: usize| match self.shape.incoming.source(ci, p) {
+                        Source::Input(fp) => Some(In::of_value(inputs.get(fp as usize).and_then(|v| v.as_deref()))),
+                        Source::Child(fc, fp) => self.output(fc as usize, fp as usize, scratch, inputs),
+                        Source::Unwired | Source::Missing(..) => Some(In::Absent),
+                    };
+                    match choose(Which::Coalesce, self.resolved[ci].inputs.len(), at) {
+                        Chosen::Done(In::Value(_), Some(p)) => Some(Ok(p)),
+                        Chosen::Need(_) => None,
+                        Chosen::Done(slot, _) => Some(Err(slot.owned())),
+                    }
+                };
+                let outs = match decided {
+                    None => return self.run_in(scratch, n_outputs, inputs, resolver, observer, path),
+                    Some(Ok(p)) => {
+                        let outs = self.chosen(ci, p, scratch, inputs, false, !observer.reads_produced());
+                        self.decided(ci, outs, observer, path)
+                    }
+                    Some(Err(slot)) => self.decided(ci, smallvec![slot], observer, path),
+                };
+                scratch[ci] = Some(outs);
+                continue;
+            }
             if self.kinds[ci].choice.is_some() {
                 // A pass-through guard, its condition `true`: its value, as the walk's choice
                 // gives it. Its condition and its value are in by the plan's order; if either
@@ -3562,12 +3608,12 @@ mod tests {
         // host's fails by what the host says (`read_failure`), not by what it is handed: its own
         // test is holon's, which reads every kind off the host's source. A read of a part names
         // what it reads, and a comparison the kinds it was handed: their own tests below.
-        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n) && !crate::is_part_read(n) && !crate::is_comparison(n)).collect();
+        let pure: Vec<&str> = crate::CAN_FAIL.iter().map(|(n, _, _)| *n).filter(|n| !crate::CALLS.contains(n) && *n != "fail" && !crate::is_read(n) && !crate::is_part_read(n) && !crate::is_operator(n)).collect();
         assert_eq!(cases.iter().map(|c| c.0).collect::<Vec<_>>(), pure, "a case for every pure step that can fail, in the table's order");
         // Each says its own failure by its leaf's rule, which both evaluators ask; a call and a
         // read are answered by the host, and a throw's message is what it is handed.
         for (name, _, _) in crate::CAN_FAIL {
-            assert_eq!(crate::failing(name).is_some(), pure.contains(name) || crate::is_part_read(name) || crate::is_comparison(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
+            assert_eq!(crate::failing(name).is_some(), pure.contains(name) || crate::is_part_read(name) || crate::is_operator(name), "{name}: a rule of its own exactly where it is a pure step that can fail");
         }
         for (name, params, failing, passing) in cases {
             let base = crate::interface_of(name).unwrap();
@@ -3784,6 +3830,97 @@ mod tests {
             let under = eval(&root, &held, &r).into_vec();
             assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} {op} not reached: lazily and eagerly");
             assert!(under.iter().all(Option::is_none), "{name} {op} handed {handed:?}, not reached: nothing, and no failure: {under:?}");
+        }
+    }
+
+    /// **Guards:** a calculation (`add`, `subtract`, `multiply`, `divide`, `remainder`, `power`),
+    /// reached, fails where it can't be made, in words naming the kinds it was handed (never a
+    /// value), or why two numbers gave none: a side missing or null, two kinds it can't calculate
+    /// with (`add` joins a text with a number, as JavaScript's `+`), a division by zero, a power
+    /// JavaScript gives NaN or Infinity for, a result past the largest number. Its sides are taken
+    /// left to right, as JavaScript's `1 + 2 + nothing` is. Not reached, nothing and no failure.
+    /// Alone, under a composite and by the eager oracle.
+    /// **Why:** stage 3, step 6: a calculation that can't be made fails, where it gave a quiet
+    /// nothing a route answered 404 on (the design's decision 8, the owner 2026-11-24, "Yes, it
+    /// fails"; a flow has no NaN and no Infinity).
+    /// **If it fails:** a calculation fails where it can be made, gives a quiet nothing where it
+    /// can't, names the wrong sides, or an evaluator computes one without its failure.
+    #[test]
+    fn a_calculation_that_cannot_be_made_fails() {
+        let t = |s: &str| Value::Text(s.into());
+        let null = Value::Sum { arm: 1, payload: Box::new(Value::List(vec![])) };
+        let big = f64::MAX;
+        // Each calculation, what it is handed (`None` where nothing came) and what it gives: its
+        // value, and its failure's message.
+        type Case = (&'static str, Vec<Option<Value>>, Option<Value>, Option<&'static str>);
+        let cases: Vec<Case> = vec![
+            ("add", vec![Some(num(2.0)), Some(num(3.0))], Some(num(5.0)), None),
+            ("add", vec![Some(t("a")), Some(num(1.0))], Some(t("a1")), None),
+            ("add", vec![Some(num(1.0)), Some(num(2.0)), Some(t("a"))], Some(t("3a")), None),
+            ("add", vec![Some(num(1.0)), None], None, Some("cannot add a number and nothing")),
+            ("add", vec![None, Some(num(1.0))], None, Some("cannot add nothing and a number")),
+            ("add", vec![Some(null.clone()), Some(num(1.0))], None, Some("cannot add null and a number")),
+            ("add", vec![Some(num(1.0)), Some(Value::Boolean(true))], None, Some("cannot add a number and a boolean")),
+            ("add", vec![Some(Value::List(vec![])), Some(num(1.0))], None, Some("cannot add a list and a number")),
+            ("add", vec![Some(num(1.0)), Some(num(2.0)), None], None, Some("cannot add a number and nothing")),
+            ("add", vec![Some(num(big)), Some(num(big))], None, Some("cannot add: the result is too large")),
+            ("subtract", vec![Some(num(5.0)), Some(num(3.0))], Some(num(2.0)), None),
+            ("subtract", vec![Some(num(5.0)), None], None, Some("cannot subtract nothing from a number")),
+            ("subtract", vec![Some(t("5")), Some(num(1.0))], None, Some("cannot subtract a number from a text")),
+            ("subtract", vec![Some(num(-big)), Some(num(big))], None, Some("cannot subtract: the result is too large")),
+            ("multiply", vec![Some(num(2.0)), Some(num(3.0)), Some(num(4.0))], Some(num(24.0)), None),
+            ("multiply", vec![Some(num(2.0)), Some(t("3"))], None, Some("cannot multiply a number and a text")),
+            ("multiply", vec![None, Some(num(-1.0))], None, Some("cannot multiply nothing and a number")),
+            ("multiply", vec![Some(num(big)), Some(num(2.0))], None, Some("cannot multiply: the result is too large")),
+            ("divide", vec![Some(num(6.0)), Some(num(3.0))], Some(num(2.0)), None),
+            ("divide", vec![Some(num(1.0)), Some(num(0.0))], None, Some("cannot divide a number by zero")),
+            ("divide", vec![Some(num(1.0)), Some(null.clone())], None, Some("cannot divide a number by null")),
+            ("divide", vec![Some(num(big)), Some(num(0.5))], None, Some("cannot divide: the result is too large")),
+            ("remainder", vec![Some(num(5.0)), Some(num(3.0))], Some(num(2.0)), None),
+            ("remainder", vec![Some(num(5.0)), Some(num(0.0))], None, Some("cannot divide a number by zero")),
+            ("power", vec![Some(num(2.0)), Some(num(10.0))], Some(num(1024.0)), None),
+            ("power", vec![Some(num(0.0)), Some(num(-1.0))], None, Some("cannot raise zero to a negative power")),
+            ("power", vec![Some(num(-8.0)), Some(num(0.5))], None, Some("cannot raise a negative number to a fraction")),
+            ("power", vec![Some(num(10.0)), Some(num(400.0))], None, Some("cannot raise: the result is too large")),
+            ("power", vec![Some(t("2")), Some(num(2.0))], None, Some("cannot raise a text to a number")),
+        ];
+        for (name, handed, value, message) in cases {
+            let mut unit = crate::interface_of(name).unwrap();
+            assert!(crate::takes_trigger(&unit) && crate::failed_output(&unit).is_some(), "{name}: takes its reach and gives its failure as the catalog has it");
+            // A variadic one grows its inputs before its reach, as the "+" does.
+            while unit.inputs.len() - 1 < handed.len() {
+                let names: Vec<&str> = unit.inputs[..unit.inputs.len() - 1].iter().map(|p| p.name.as_str()).collect();
+                let next = crate::validate::next_port_name(&names);
+                let at = unit.inputs.len() - 1;
+                unit.inputs.insert(at, Port { name: next, ty: Type::Any });
+            }
+            let failed = crate::failed_output(&unit).expect("a calculation gives its failure");
+            let mut r = MapResolver::new();
+            let h = r.insert(unit.clone()).unwrap();
+            let n_in = unit.inputs.len() as u32;
+            let mut edges: Vec<Edge> = (0..n_in).map(|i| edge(BOUNDARY, i, 0, i)).collect();
+            edges.extend((0..unit.outputs.len() as u32).map(|o| edge(0, o, BOUNDARY, o)));
+            let root = Unit { body: UnitBody::Composite { children: vec![h], edges }, params: vec![], inputs: unit.inputs.clone(), outputs: unit.outputs.clone() };
+            let ways = |inputs: &[Option<Value>]| {
+                let alone = eval(&unit, inputs, &r).into_vec();
+                let under = eval(&root, inputs, &r).into_vec();
+                let eager = crate::eager::eval_eager(&unit, inputs, &r);
+                let eager_under = crate::eager::eval_eager(&root, inputs, &r);
+                assert_eq!(alone, under, "{name} on {inputs:?}: alone and under a composite");
+                assert_eq!(alone, eager, "{name} on {inputs:?}: lazily and eagerly");
+                assert_eq!(under, eager_under, "{name} on {inputs:?}: under a composite, lazily and eagerly");
+                alone
+            };
+            assert_eq!(unit.inputs.last().map(|p| p.name.as_str()), Some(crate::TRIGGER), "{name} takes its reach last");
+            let reached: Vec<Option<Value>> = handed.iter().cloned().chain([Some(Value::Boolean(true))]).collect();
+            let outs = ways(&reached);
+            let failure = message.map(|m| crate::failure("TypeError", m));
+            assert_eq!((outs[0].clone(), outs[failed].clone()), (value, failure), "{name} handed {handed:?}, reached");
+            let mut held = reached.clone();
+            *held.last_mut().unwrap() = None;
+            let under = eval(&root, &held, &r).into_vec();
+            assert_eq!(under, crate::eager::eval_eager(&root, &held, &r), "{name} not reached: lazily and eagerly");
+            assert!(under.iter().all(Option::is_none), "{name} handed {handed:?}, not reached: nothing, and no failure: {under:?}");
         }
     }
 
@@ -4064,13 +4201,20 @@ mod tests {
     /// shared through a pass-through guard (a `guard` on a `const` `true`, as the language
     /// shares an input). Each: the unit, its children, its edges, its outputs' count, and the
     /// children that are a guard's condition.
-    fn random_composites(r: &mut MapResolver, count: usize, mut each: impl FnMut(&Unit, &[Hash], &[Edge], usize, &[u32])) {
+    fn random_composites(r: &mut MapResolver, count: usize, each: impl FnMut(&Unit, &[Hash], &[Edge], usize, &[u32])) {
+        random_composites_with(r, count, false, each)
+    }
+
+    /// [`random_composites`], with `coalesce`s among the children where `coalesces` says.
+    fn random_composites_with(r: &mut MapResolver, count: usize, coalesces: bool, mut each: impl FnMut(&Unit, &[Hash], &[Edge], usize, &[u32])) {
         let leaves = [
             r.insert(prim("subtract", 2, Type::Number)).unwrap(),
             r.insert(prim("add", 2, Type::Number)).unwrap(),
             r.insert(prim("divide", 2, Type::Number)).unwrap(),
             r.insert(prim("guard", 2, Type::Number)).unwrap(),
+            r.insert(prim("coalesce", 2, Type::Number)).unwrap(),
         ];
+        let kinds = if coalesces { 5 } else { 4 };
         let truth = r
             .insert(Unit {
                 body: UnitBody::Primitive { name: "const".into() },
@@ -4088,7 +4232,7 @@ mod tests {
         };
         for _ in 0..count {
             let n = 1 + next(8) as usize;
-            let mut children: Vec<Hash> = (0..n).map(|_| leaves[next(4) as usize]).collect();
+            let mut children: Vec<Hash> = (0..n).map(|_| leaves[next(kinds) as usize]).collect();
             // A random order: a child takes inputs only from children before it in it.
             let mut rank: Vec<usize> = (0..n).collect();
             for i in (1..n).rev() {
@@ -4157,6 +4301,29 @@ mod tests {
             walk_and_plan_agree(unit, children, edges, *n_out, &r, Events::default);
         }
         assert!(guarded > 1000, "pass-throughs tried: {guarded}");
+    }
+
+    /// **Guards:** a composite whose choices are pass-throughs and `coalesce`s has a plan, and run
+    /// down it does what the walk does: the same events in the same order, and the same
+    /// outputs, on 3,000 random graphs, a `coalesce`'s first side a value in some (the plan
+    /// hands the run to the walk there) and absent in others (unwired, or a division by zero).
+    /// **Why:** stage 3 step 6: a function with two steps that can fail folds their failures with
+    /// `coalesce`s (`(x) => ({ sq: (x - mean) * (x - mean) })`), which left a `map`'s or `fold`'s
+    /// function walked, correct but slower.
+    /// **If it fails:** a plan pulls a `coalesce`'s second side where the walk wouldn't, or
+    /// takes it otherwise.
+    #[test]
+    fn a_coalesce_is_planned_and_runs_as_walked() {
+        let mut r = MapResolver::new();
+        let mut cases = Vec::new();
+        random_composites_with(&mut r, 3000, true, |u, c, e, n, _| cases.push((u.clone(), c.to_vec(), e.to_vec(), n)));
+        let coalesce = r.insert(prim("coalesce", 2, Type::Number)).unwrap();
+        let mut tried = 0;
+        for (unit, children, edges, n_out) in &cases {
+            tried += usize::from(children.contains(&coalesce));
+            walk_and_plan_agree(unit, children, edges, *n_out, &r, Events::default);
+        }
+        assert!(tried > 1000, "with a coalesce: {tried}");
     }
 
     /// A resolver that keeps each composite's children resolved, as the server's does (holon's

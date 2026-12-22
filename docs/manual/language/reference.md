@@ -48,10 +48,10 @@ then reads the flow: it completes `route.post` and a host's `get`, shows a leaf'
 hover, and marks a misspelled method or option, a path without its `/`, a duration without its
 unit, an import source Holon hasn't, and a request read before it is awaited. A value is `any` to
 it, as Holon's absence goes through `.`. Where the two disagree, Holon's compiler decides. One
-place they always do: TypeScript calls the right side of `{ total } ?? status(400)` or
-`a / b ?? status(400)` unreachable ("the left operand is never nullish"), as in JavaScript a record
-or a quotient is never `undefined`. In Holon a record with a field that has no value has none, and
-so does a division by zero, so that `??` is reached; no setting tells TypeScript so.
+place they always do: TypeScript calls the right side of `{ total } ?? status(400)` unreachable
+("the left operand is never nullish"), as in JavaScript a record is never `undefined`. In Holon a
+record with a field that has no value has none, so that `??` is reached; no setting tells
+TypeScript so.
 
 `holon fmt` lays a file out as Prettier does, at 100 columns and without semicolons, keeping its
 comments and blank lines, `js()` bodies included. It keeps the parentheses Prettier would take out
@@ -177,7 +177,8 @@ handler; functions and top-level `const`s are visible to the whole file.
 mistake says to import what it uses. `JSON`, `Object`'s record functions, `Math`, `Number`,
 `parseInt`, `parseFloat`, `isNaN`, `isFinite`, `structuredClone` and `Date` in UTC are there, as
 the leaves that do them (see [Numbers](#numbers), [Records](#records) and [Dates](#dates)). `NaN`
-and `Infinity` aren't values: where JavaScript gives one, a leaf gives no value.
+and `Infinity` aren't values: where JavaScript gives one, a leaf gives no value, and a calculation
+fails.
 
 | Literal | Examples | Notes |
 |---|---|---|
@@ -306,7 +307,8 @@ branch runs, and since one of them returns, nothing after the `if` runs either. 
 404 (or what its `?? status(…)` says) and does nothing; JavaScript's `undefined` is false there,
 and it would go on. A comparison that can't be made fails instead: `req.json.amount > 1000` with
 `amount` missing, or a text, answers 500 ("cannot compare nothing with a number"), and nothing
-after it runs either. A name an
+after it runs either. So does a calculation that can't be made: `price * qty` with `qty` missing
+answers 500 ("cannot multiply a number and nothing"). A name an
 `if` changes keeps the value it had before it. Where a missing value should count as false, say
 so: `if (got.expired ?? false)`. (Until 2026-11-11 an `if` on a condition with no value took its
 else, and what followed ran: such a guard let the request through.)
@@ -322,8 +324,8 @@ else, and what followed ran: such a guard let the request through.)
 | `x === undefined`, `x !== undefined` | whether `x` has a value: `true` or `false`, never none. A `null` is a value |
 | `a < b`, `<=`, `>`, `>=` | comparison, of two numbers or of two texts (in UTF-16 code units, as JavaScript compares them). A side missing or null, or a number and a text, fails ("cannot compare a text with a number"), where JavaScript converts or answers `false` |
 | `a << b`, `a >> b`, `a >>> b` | shifts, on 32-bit integers; `>>>` gives one without a sign |
-| `a + b`, `a - b`, `a * b`, `a / b` | arithmetic, on numbers; `+` with a text on either side joins the two, a number written as JavaScript writes it: `"n=" + 1` is `"n=1"` |
-| `a % b`, `a ** b` | the remainder, with `a`'s sign, and `a` to the power `b`; `**` groups right to left |
+| `a + b`, `a - b`, `a * b`, `a / b` | arithmetic, on numbers; `+` with a text on either side joins the two, a number written as JavaScript writes it: `"n=" + 1` is `"n=1"`. A side missing or null, or one that isn't a number (but a text `+` joins), fails ("cannot multiply a number and nothing"), where JavaScript converts or gives `NaN`; so does dividing by zero ("cannot divide a number by zero"), where JavaScript gives `Infinity` |
+| `a % b`, `a ** b` | the remainder, with `a`'s sign, and `a` to the power `b`; `**` groups right to left. They fail as `/` does, and `**` for zero to a negative power or a negative number to a fraction |
 | `-a`, `+a`, `~a` | `a * -1`; `a` as a number, `Number(a)`; the bits of `a` flipped |
 | `n++`, `n--`, `++n`, `--n` | `n` changed as the statement does, before the statement it is in: `n++` is the value it had, `++n` the one it has after, read left to right (`[i++, i++, i]` is `[0, 1, 2]`); none yet, or a `null`, counts as 0. Refused after `?`, `&&`, `\|\|` or `??` and in a function written in place, where a statement of its own does it |
 | `f(…)` | a call (see [Calls](#calls)) |
@@ -370,9 +372,10 @@ does is refused, with "do it in a `js()` function".
 
 ### Numbers
 
-A number is a finite double. Where JavaScript would give `NaN` or an infinity (`Math.log(0)`,
-`parseInt("x")`, `0 ** -1`), the leaf gives no value, so a flow tests for one with `x !==
-undefined` or gives a fallback with `??`. A number leaf given a text gives no value too: convert
+A number is a finite double. Where JavaScript would give `NaN` or an infinity from a function
+(`Math.log(0)`, `parseInt("x")`), the leaf gives no value, so a flow tests for one with `x !==
+undefined` or gives a fallback with `??`; from a calculation (`1 / 0`, `0 ** -1`, `"a" * 2`,
+`Math.pow(0, -1)`), it fails (see [Expressions](#expressions)). A number leaf given a text gives no value too: convert
 it first, `Number(s)`.
 
 | Form | Meaning |

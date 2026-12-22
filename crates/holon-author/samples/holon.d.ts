@@ -622,30 +622,30 @@ declare module "holon" {
   }
 
   /**
-   * `add(a: Any, b: Any) -> out: Any`
+   * `add(a: Any, b: Any, trigger: Any) -> out: Any, failed: Record`
    *
-   * Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +.
+   * Adds its numbers, as JavaScript's + does; with a text among them, joins them, writing a number or a boolean as text (1 + 2 + "a" is "3a"). Takes more inputs with +. Reached with a side missing or null, or one it can't add (a list, a boolean beside numbers), it fails ("cannot add a number and nothing"), as it does past the largest number.
    */
   export function add(...args: any[]): any
 
   /**
-   * `multiply(a: Number, b: Number) -> out: Number`
+   * `multiply(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * Multiplies its numbers. Takes more inputs with +.
+   * Multiplies its numbers. Takes more inputs with +. Reached with a side missing, null or not a number, it fails ("cannot multiply a number and a text"), where JavaScript would convert.
    */
   export function multiply(...args: any[]): any
 
   /**
-   * `subtract(a: Number, b: Number) -> out: Number`
+   * `subtract(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * Subtracts b from a: a − b.
+   * Subtracts b from a: a − b. Reached with a side missing, null or not a number, it fails ("cannot subtract nothing from a number").
    */
   export function subtract(...args: any[]): any
 
   /**
-   * `divide(a: Number, b: Number) -> out: Number`
+   * `divide(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * Divides a by b: a ÷ b. Dividing by zero produces nothing.
+   * Divides a by b: a ÷ b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero"), where JavaScript gives Infinity.
    */
   export function divide(...args: any[]): any
 
@@ -762,16 +762,16 @@ declare module "holon" {
   export function atan2(...args: any[]): any
 
   /**
-   * `power(a: Number, b: Number) -> out: Number`
+   * `power(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * a to the power b, as Math.pow(a, b). Produces nothing where JavaScript gives NaN or Infinity (0 to a negative power, a negative number to a fraction).
+   * a to the power b, as Math.pow(a, b). Reached with a side missing, null or not a number, or where JavaScript gives NaN or Infinity, it fails ("cannot raise zero to a negative power").
    */
   export function power(...args: any[]): any
 
   /**
-   * `remainder(a: Number, b: Number) -> out: Number`
+   * `remainder(a: Number, b: Number, trigger: Any) -> out: Number, failed: Record`
    *
-   * What is left of a after dividing by b, with a's sign: a % b. Dividing by zero produces nothing.
+   * What is left of a after dividing by b, with a's sign: a % b. Reached with a side missing, null or not a number, or b zero, it fails ("cannot divide a number by zero").
    */
   export function remainder(...args: any[]): any
 

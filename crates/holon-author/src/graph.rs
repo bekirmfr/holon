@@ -408,7 +408,9 @@ pub fn graph(source: &str, every: bool) -> Result<Graph, String> {
                         name: part.name.clone(),
                         does: part.leaf.clone(),
                         text: if said.is_empty() { text.clone() } else { said.join(" ") },
-                        mark: lowered.spans.get(*id).copied().unwrap_or(mark),
+                        // The failure's end and its joins are written at the handler's span:
+                        // marked at the statement whose row they are on.
+                        mark: if moved(id) { mark } else { lowered.spans.get(*id).copied().unwrap_or(mark) },
                         head: false,
                         effect: effectful(&part.leaf),
                         kind: Kind::of_leaf(&part.leaf),

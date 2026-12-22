@@ -5,8 +5,7 @@
 // member nobody added, or one whose points can't be worked out, makes no write. The run's record
 // says so: each write it held and didn't make, and where that began (a read that found nothing, a
 // field the request lacked, a step that failed). `holon runs loyalty --run N` and the editor's run
-// view show it on the line that would have made the write. A write the flow's own `if` left out
-// isn't said: that was the flow's choice.
+// view show it. A write the flow's own `if` left out isn't said: that was the flow's choice.
 //
 // Try it: deploy it (holon deploy loyalty.holon.ts), then
 //   curl -X POST http://127.0.0.1:8203/members/ada -d '{"name":"Ada"}'
@@ -31,12 +30,15 @@ route.post("/members/:id", (req) => {
   return "added"
 })
 
-// Adds the purchase's points to its member, and answers "recorded" whatever the write did. One
-// with no amount, or one that isn't a number, adds nothing.
+// Adds the purchase's points to its member, and answers "recorded" whatever the write did. For a
+// member nobody added, or an amount that is missing or isn't a number, the sum of nothing and the
+// points fails, and so does an amount the points function refuses: the catch takes either, and
+// the write isn't made.
 route.post("/purchases", (req) => {
-  if (typeof req.json?.amount !== "number") return "recorded"
   const member = members[req.json?.member]
-  members[req.json?.member] = { ...member, points: member?.points + earned(req.json?.amount) }
+  try {
+    members[req.json?.member] = { ...member, points: member?.points + earned(req.json?.amount) }
+  } catch (_) {}
   return "recorded"
 })
 

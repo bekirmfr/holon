@@ -4,7 +4,8 @@
 // months, computed as JavaScript computes it: parseFloat and parseInt read the query's texts, **
 // compounds the rate, Math.round rounds to the cent, toFixed writes the cents, and Math.floor and
 // % split the term into years and months. A part that isn't a number has no value, where
-// JavaScript would give NaN, so the route answers 400.
+// JavaScript would give NaN, and a calculation on it would fail, so the route checks the three
+// parts first and answers 400.
 //
 // Try it: deploy it, then
 //   curl "http://127.0.0.1:8173/payment?amount=250000&rate=6.5&months=360"
@@ -17,8 +18,10 @@ flow("loan", { deployment: { port: 8173 } })
 // The payment, the total paid, the interest in it and the term; 400 when a part isn't a number.
 route.get("/payment", (req) => {
   const amount = parseFloat(req.query.amount)
-  const monthly = parseFloat(req.query.rate) / 100 / 12
+  const rate = parseFloat(req.query.rate)
   const months = parseInt(req.query.months)
+  if (amount === undefined || rate === undefined || months === undefined) return status(400)
+  const monthly = rate / 100 / 12
   const payment =
     monthly === 0 ? amount / months : (amount * monthly) / (1 - 1 / (1 + monthly) ** months)
   const cents = Math.round(payment * 100)
@@ -29,5 +32,5 @@ route.get("/payment", (req) => {
     interest: (total - amount).toFixed(2),
     term: `${Math.floor(months / 12)}y ${months % 12}m`,
   }
-  return loan ?? status(400)
+  return loan
 })

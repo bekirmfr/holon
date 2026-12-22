@@ -830,6 +830,13 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     // A comparison ([`COMPARISONS`]): its own rule words its failure ([`Failing::Compares`]).
     ("compare", "TypeError", "a comparison"),
     ("strict_equals", "TypeError", "a comparison"),
+    // A calculation ([`ARITHMETIC`]): its own rule words its failure ([`Failing::Computes`]).
+    ("add", "TypeError", "a calculation"),
+    ("subtract", "TypeError", "a calculation"),
+    ("multiply", "TypeError", "a calculation"),
+    ("divide", "TypeError", "a calculation"),
+    ("remainder", "TypeError", "a calculation"),
+    ("power", "TypeError", "a calculation"),
 ];
 
 /// The failure `fail` gives, `throw new Error(message)`'s: `{name: "Error", message}`, the
@@ -921,11 +928,36 @@ pub fn is_comparison(name: &str) -> bool {
     COMPARISONS.contains(&name)
 }
 
+/// The calculations: `add` (`+`), `subtract` (`-`), `multiply` (`*`, and `-x` as `x * -1`),
+/// `divide` (`/`), `remainder` (`%`) and `power` (`**`, `Math.pow`). Reached, each fails where its
+/// calculation can't be made, in words that name the kinds of what it was handed, never a value
+/// (stage 3, step 6: the design's decision 8, the owner 2026-11-24, "Yes, it fails", knowingly
+/// stricter than JavaScript, which converts, and has NaN and Infinity, which a flow hasn't): a side
+/// missing or null (`cannot multiply a number and nothing`), two kinds it can't calculate with
+/// (`cannot multiply a number and a text`; `add` joins a text with a number or a boolean, as
+/// JavaScript's `+` does), a division by zero (`cannot divide a number by zero`), a result past the
+/// largest number. Each takes its reach ([`takes_a_trigger`]): not reached, it gives nothing and
+/// no failure.
+pub const ARITHMETIC: &[&str] = &["add", "subtract", "multiply", "divide", "remainder", "power"];
+
+/// Whether leaf `name` is a calculation ([`ARITHMETIC`]).
+pub fn is_arithmetic(name: &str) -> bool {
+    ARITHMETIC.contains(&name)
+}
+
+/// Whether leaf `name` is an operator that can fail: a comparison ([`COMPARISONS`]) or a
+/// calculation ([`ARITHMETIC`]). Each is a value made of its sides, tied where its line is
+/// reached, as a read of a part is.
+pub fn is_operator(name: &str) -> bool {
+    is_comparison(name) || is_arithmetic(name)
+}
+
 /// Whether leaf `name` is a pure step that takes its reach: one of [`FAILS_WHEN_REACHED`], a read
-/// of a part ([`PART_READS`]) or a comparison ([`COMPARISONS`]). Each computes a value, or its
-/// failure where it is reached; none does anything, so none is held back or made for what it does.
+/// of a part ([`PART_READS`]) or an operator ([`COMPARISONS`], [`ARITHMETIC`]). Each computes a
+/// value, or its failure where it is reached; none does anything, so none is held back or made
+/// for what it does.
 pub fn pure_and_reached(name: &str) -> bool {
-    given_nothing(name).is_some() || is_part_read(name) || is_comparison(name)
+    given_nothing(name).is_some() || is_part_read(name) || is_operator(name)
 }
 
 /// The message pure step `name` fails with where it is reached and handed nothing, if it is one
@@ -956,6 +988,10 @@ pub enum Failing {
     /// null, or two kinds it can't compare), `strict_equals` (`both`) only where neither side
     /// arrived; the words name each side's kind (`cannot compare a text with a number`).
     Compares { error: &'static str, both: bool },
+    /// A calculation ([`ARITHMETIC`]): it fails where it gave nothing, in words that name what it
+    /// is (`leaf`) and the kinds of the two sides it couldn't calculate with (`cannot multiply a
+    /// number and a text`), or why two numbers gave none (`cannot divide a number by zero`).
+    Computes { error: &'static str, leaf: &'static str },
 }
 
 /// What a comparison's failure calls a value it was handed ([`Failing::Compares`]): its kind,
@@ -989,6 +1025,7 @@ pub fn failing(name: &str) -> Option<Failing> {
         "get" => Some(Failing::Reads { error, part: Part::Item }),
         "compare" => Some(Failing::Compares { error, both: false }),
         "strict_equals" => Some(Failing::Compares { error, both: true }),
+        leaf if is_arithmetic(leaf) => ARITHMETIC.iter().find(|a| **a == leaf).map(|&leaf| Failing::Computes { error, leaf }),
         _ => Some(Failing::GivesNothing { error, nothing: given_nothing(name)?, message }),
     }
 }
@@ -1030,7 +1067,58 @@ impl Failing {
                 let side = |i: usize| kind_of(given.get(i).copied().flatten());
                 Some(failure(error, &format!("cannot compare {} with {}", side(0), side(1))))
             }
+            Failing::Computes { .. } if gave.is_some() => None,
+            Failing::Computes { error, leaf } => Some(failure(error, &cannot_calculate(leaf, given))),
         }
+    }
+}
+
+/// Why calculation `leaf` ([`ARITHMETIC`]), handed `given`, gave nothing ([`Failing::Computes`]).
+/// Its sides are taken left to right, as JavaScript's `1 + 2 + "a"` is: the first two it couldn't
+/// calculate with are named by their kinds; where both were numbers, why they gave none.
+fn cannot_calculate(leaf: &str, given: &[Option<&crate::Value>]) -> String {
+    use crate::Value;
+    let verb = |a: &str, b: &str| match leaf {
+        "add" => format!("cannot add {a} and {b}"),
+        "subtract" => format!("cannot subtract {b} from {a}"),
+        "multiply" => format!("cannot multiply {a} and {b}"),
+        "power" => format!("cannot raise {a} to {b}"),
+        _ => format!("cannot divide {a} by {b}"),
+    };
+    // The sides as the calculation reaches them: what the ones before gave, and the next.
+    let mut so_far: Option<Value> = given.first().copied().flatten().cloned();
+    for next in given.iter().skip(1).copied() {
+        let made = match (&so_far, next) {
+            (Some(a), Some(b)) => crate::primitives::compute(leaf, &[a, b], &[]),
+            _ => None,
+        };
+        match made {
+            Some(v) => so_far = Some(v),
+            None => {
+                let (a, b) = (so_far.as_ref(), next);
+                return match (a, b) {
+                    (Some(Value::Number(x)), Some(Value::Number(y))) => out_of_range(leaf, *x, *y),
+                    _ => verb(kind_of(a), kind_of(b)),
+                };
+            }
+        }
+    }
+    // One side only (a step placed with its other input unwired): it is the one that is missing.
+    verb(kind_of(so_far.as_ref()), "nothing")
+}
+
+/// Why two numbers gave no number for calculation `leaf`: a division by zero, a power JavaScript
+/// gives NaN or Infinity for, or a result past the largest number.
+fn out_of_range(leaf: &str, a: f64, b: f64) -> String {
+    match leaf {
+        "divide" | "remainder" if b == 0.0 => "cannot divide a number by zero".into(),
+        "power" if a == 0.0 && b < 0.0 => "cannot raise zero to a negative power".into(),
+        "power" if a < 0.0 && b.fract() != 0.0 => "cannot raise a negative number to a fraction".into(),
+        "add" => "cannot add: the result is too large".into(),
+        "subtract" => "cannot subtract: the result is too large".into(),
+        "multiply" => "cannot multiply: the result is too large".into(),
+        "power" => "cannot raise: the result is too large".into(),
+        _ => "cannot divide: the result is too large".into(),
     }
 }
 
@@ -1118,7 +1206,7 @@ pub fn call_fails(leaf: &str) -> &'static [&'static str] {
 /// it fails, and a `catch (e)` around it reads its failure. A call whose table is empty gives
 /// every answer as its value: no line ends at it.
 pub fn fails_once_run(name: &str) -> bool {
-    given_nothing(name).is_some() || is_part_read(name) || is_comparison(name) || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
+    given_nothing(name).is_some() || is_part_read(name) || is_operator(name) || is_request(name) || is_read(name) || (CALLS.contains(&name) && can_fail(name).is_some() && !call_fails(name).is_empty())
 }
 
 /// Whether a step placed as leaf `name` fails once run: a leaf that does ([`fails_once_run`]) but
@@ -1323,17 +1411,17 @@ pub const WAITS: &[&str] = &["await", "approval"];
 /// Whether leaf `name` takes a [`TRIGGER`]: a sink ([`TRIGGERED`]), a wait ([`WAITS`]), a pure
 /// step that can fail ([`FAILS_WHEN_REACHED`]), whose reach tells "handed nothing" (a failure)
 /// from "nobody asked" (nothing), a read of the host's ([`READS`]), asked only where it is
-/// reached, so it fails only there, or a read of a part of a value ([`PART_READS`]) or a
-/// comparison ([`COMPARISONS`]), each of which fails only where it is reached too.
+/// reached, so it fails only there, or a read of a part of a value ([`PART_READS`]) or an
+/// operator ([`COMPARISONS`], [`ARITHMETIC`]), each of which fails only where it is reached too.
 pub fn takes_a_trigger(name: &str) -> bool {
     TRIGGERED.contains(&name) || WAITS.contains(&name) || pure_and_reached(name) || is_read(name)
 }
 
 /// Whether leaf `name` is tied to its reach as a step that can fail is, where it is placed in a
 /// branch or below a line that can fail: a pure one ([`FAILS_WHEN_REACHED`]), a read of the
-/// host's ([`READS`]), of a part of a value ([`PART_READS`], whatever its setting), or a
-/// comparison ([`COMPARISONS`]). None is made for what it does: each is a value, computed where it
-/// is read.
+/// host's ([`READS`]), of a part of a value ([`PART_READS`], whatever its setting), or an operator
+/// ([`COMPARISONS`], [`ARITHMETIC`]). None is made for what it does: each is a value, computed
+/// where it is read.
 pub fn reach_tied(name: &str) -> bool {
     pure_and_reached(name) || is_read(name)
 }
@@ -1621,8 +1709,9 @@ mod tests {
         let konst = interface_of("const").unwrap();
         assert_eq!(eval(&konst, &[], &r).into_vec(), vec![Some(n(0.0))]);
 
+        // `add` gives its sum, and no failure: a calculation can fail (stage 3 step 6).
         let add = interface_of("add").unwrap();
-        assert_eq!(eval(&add, &[Some(n(2.0)), Some(n(3.0))], &r).into_vec(), vec![Some(n(5.0))]);
+        assert_eq!(eval(&add, &[Some(n(2.0)), Some(n(3.0)), Some(Value::Boolean(true))], &r).into_vec(), vec![Some(n(5.0)), None]);
 
         let not = interface_of("not").unwrap();
         assert_eq!(eval(&not, &[Some(Value::Boolean(true))], &r).into_vec(), vec![Some(Value::Boolean(false))]);

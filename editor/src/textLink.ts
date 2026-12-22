@@ -21,17 +21,22 @@ export function pickAt(spans: Map<string, TextRange>, at: number): string[] {
 }
 
 /** What to dim: each character whose innermost node (the smallest range over it) didn't run. Of
- *  several nodes written over the same range, one that ran keeps it lit. Characters no node is
- *  written over (keywords between statements, comments) are never dimmed. */
-export function dimmed(spans: Map<string, TextRange>, ran: (id: string) => boolean): TextRange[] {
+ *  several nodes written over the same range, one that ran keeps it lit, unless one is a step the
+ *  run didn't reach (`unreached`): what is placed for that step there (its tie, the links past the
+ *  steps before it) runs to find so. Characters no node is written over (keywords between
+ *  statements, comments) are never dimmed. */
+export function dimmed(spans: Map<string, TextRange>, ran: (id: string) => boolean, unreached: (id: string) => boolean = () => false): TextRange[] {
   const groups = new Map<string, { r: TextRange; ran: boolean }>();
+  const off = new Set<string>();
   for (const [id, r] of spans) {
     if (r.to <= r.from) continue;
     const k = `${r.from}:${r.to}`;
     const g = groups.get(k) ?? { r, ran: false };
     g.ran ||= ran(id);
+    if (unreached(id)) off.add(k);
     groups.set(k, g);
   }
+  for (const k of off) groups.get(k)!.ran = false;
   // Widest first, so each narrower range overwrites the ones around it.
   const sorted = [...groups.values()].sort((a, b) => b.r.to - b.r.from - (a.r.to - a.r.from));
   const end = sorted.reduce((m, g) => Math.max(m, g.r.to), 0);

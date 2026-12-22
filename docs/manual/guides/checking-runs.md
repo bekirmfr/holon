@@ -10,19 +10,18 @@ explains why this works.
 A run makes its writes, sends, log lines and calls, and starts actions, from values. When one of
 those values doesn't arrive, the effect isn't made, and the run can still answer as if nothing had
 happened. Its line in the log names each effect it held and didn't make, and where the absence
-began. `holon runs <slug> --run N` shows that under the line that would have made the effect. Here
-is a run of the sample **loyalty** (`holon new --sample loyalty`), whose purchases always answer
-"recorded":
+began. `holon runs <slug> --run N` shows that under the line that would have made the effect, or,
+in a handler that catches a failure, under the handler's first line. Here is a run of the sample
+**loyalty** (`holon new --sample loyalty`), whose purchases always answer "recorded": for a member
+nobody added, the sum of nothing and the points fails, its `catch` takes the failure, and the
+points write isn't made:
 
 ```
-16  route.post("/purchases", (req) => {
-      ⇒ req.json = { amount: 50, member: "bob" }
-17    const member = members[req.json.member]
-        ⇒ nothing: collection_get "members" gave nothing
-18    members[req.json.member] = { ...member, points: member.points + earned(req.json.amount) }
-        ⇒ not made: collection_get "members" found nothing at members[bob]
-19    return "recorded"
-        ⇒ { body: "recorded", status: 200 }
+17  route.post("/purchases", (req) => {
+      ⇒ { body: "recorded", status: 200 }
+      ⇒ not made: collection_get "members" found nothing at members[bob]
+      ⇒ add gave nothing: TypeError: cannot add nothing and a number
+18    const member = members[req.json?.member]
 ```
 
 What it says, and when:
@@ -43,8 +42,8 @@ An effect the flow itself chose to leave out isn't named. That covers an `if` no
 flow tested (`if (x !== undefined)`). A throw in the handler's own body is its answer, a `return`
 of nothing (a route's 404), so what comes after it isn't named either. A function that throws,
 with no `catch` around it, fails instead: it gives nothing, and neither does anything fed by it.
-**loyalty**'s `earned` throws on an amount of 0, and the points write is named "not made: earned
-failed: an amount is more than 0". A run that failed, or waits, names none: its failure, or its
+**loyalty**'s `earned` throws on an amount of 0, its `catch` takes the throw, and the points write
+is named "not made: earned failed: an amount is more than 0". A run that failed, or waits, names none: its failure, or its
 wait, is what it says. The editor's
 view mode shows the same notes, in the same words
 ([View mode](editor.md#view-mode-replaying-runs)).

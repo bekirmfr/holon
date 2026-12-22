@@ -49,9 +49,11 @@ pub(super) struct Debt {
 // line fails as step A's list methods do (core's `json_out`, through `Did::failure`).
 /// New in the list grid (2026-11-22): a fold stops calling its function once the result so far
 /// is nothing.
+// Stage 3 step 6 (decision 8): a sum that can't be made fails, so the text and the handle added
+// fail at the first item, where they gave nothing; the fold stops there all the same.
 pub(super) const A_FOLD_STOPS_AT_NOTHING: Debt = Debt {
-    name: "a fold stops at a result that is nothing",
-    says: "a reduce whose function gives nothing for an item (text and a start's handle added) makes no start for the items after it, where JavaScript goes on (its sum is a text)",
+    name: "a fold stops at a start's handle",
+    says: "a reduce whose function adds a start's handle to a text (a handle is nothing in a flow, and a sum with nothing fails) fails at the first item, after its one start, where JavaScript goes on (its sum is a text)",
 };
 // R173 (a list's function starts where the run doesn't go) was struck by C3: the list call takes
 // a trigger, tied as any step that does something.
@@ -408,7 +410,7 @@ fn rows() -> Vec<Row> {
             request: r#"{"a":"a","b":"b"}"#,
             answer: true,
             javascript: "answers \"end\"; starts ping, ping; writes pinged = 1, pinged = 2",
-            today: Today::Differs(&A_FOLD_STOPS_AT_NOTHING, "answers \"end\"; starts ping; writes pinged = 1"),
+            today: Today::Differs(&A_FOLD_STOPS_AT_NOTHING, "answers 500; starts ping; writes pinged = 1"),
             long: None,
         },
         Row {

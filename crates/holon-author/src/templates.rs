@@ -371,15 +371,16 @@ fn add_leaf(store: &mut MapResolver, prim: &str, params: Vec<Param>, inputs: Opt
 
 /// A template's composite of `children` wired by `edges`. A read of a part it places
 /// ([`holon_core::PART_READS`], each `missing: nothing`: a template reads what it knows is there)
-/// takes its reach where what it reads came, so it is reached exactly where that came; so does a
-/// comparison ([`holon_core::COMPARISONS`]: Stripe's "recent enough"), where its first side came,
-/// computed only where that came, as it was.
+/// takes its reach where what it reads came, so it is reached exactly where that came; so does an
+/// operator, a comparison ([`holon_core::COMPARISONS`]: Stripe's "recent enough") or a calculation
+/// ([`holon_core::ARITHMETIC`]), where its first side came, computed only where that came, as it
+/// was.
 fn composite(store: &MapResolver, children: Vec<Hash>, mut edges: Vec<Edge>, inputs: Vec<Port>, outputs: Vec<Port>) -> Unit {
     for (i, h) in children.iter().enumerate() {
         let Some(u) = store.resolve(h) else { continue };
         let UnitBody::Primitive { name } = &u.body else { continue };
         let (i, trigger) = (i as u32, u.inputs.len().saturating_sub(1) as u32);
-        if !(holon_core::is_part_read(name) || holon_core::is_comparison(name)) || edges.iter().any(|e| e.to_child == i && e.to_port == trigger) {
+        if !(holon_core::is_part_read(name) || holon_core::is_operator(name)) || edges.iter().any(|e| e.to_child == i && e.to_port == trigger) {
             continue;
         }
         if let Some(from) = edges.iter().find(|e| e.to_child == i && e.to_port == 0).map(|e| (e.from_child, e.from_port)) {

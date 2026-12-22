@@ -97,25 +97,28 @@ import { flow, route, status } from "holon"
 flow("calc", { deployment: { port: 8104 } })
 
 route.post("/calc", (req) => {
-  const a = req.json.a
-  const b = req.json.b
+  const a = req.json?.a
+  const b = req.json?.b
+  if (typeof a !== "number" || typeof b !== "number" || (req.json.op === "div" && b === 0))
+    return status(400)
   switch (req.json.op) {
     case "add":
-      return a + b ?? status(400)
+      return a + b
     case "sub":
-      return a - b ?? status(400)
+      return a - b
     case "mul":
-      return a * b ?? status(400)
+      return a * b
     case "div":
-      return a / b ?? status(400)
+      return a / b
   }
   return status(400)
 })
 ```
 
-`switch` picks the case equal to the value. Only the chosen case runs. If it has no value
-(dividing by zero has none), the route answers 400; it never falls through into another case. An
-op no case names reaches the last `return`, and answers 400 too.
+`switch` picks the case equal to the value. Only the chosen case runs, and it never falls through
+into another case. A calculation that can't be made, such as dividing by zero, fails the run (it
+answers 500), so the route checks what it was sent first and answers 400. An op no case names
+reaches the last `return`, and answers 400 too.
 
 Three smaller forms:
 

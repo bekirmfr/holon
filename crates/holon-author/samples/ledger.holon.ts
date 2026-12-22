@@ -15,13 +15,14 @@ import { now } from "holon:clock"
 
 flow("ledger", { deployment: { port: 8131 } })
 
-// Adds the posted amount to the account's balance and answers it (400 without an amount).
+// Adds the posted amount to the account's balance and answers it, or 400 when the amount isn't a
+// number.
 route.post("/accounts/:id", (req) => {
-  if (req.json === undefined) return status(400)
+  if (typeof req.json?.amount !== "number") return status(400)
   const account = req.params.id
   const balance = (balances[account] ?? 0) + req.json.amount
   balances[account] = balance
-  return { balance, posted_at: now } ?? status(400)
+  return { balance, posted_at: now }
 })
 
 // An account's balance.

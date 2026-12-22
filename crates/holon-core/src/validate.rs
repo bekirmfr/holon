@@ -214,6 +214,24 @@ fn leaf_port_mistakes(name: &str, unit: &Unit) -> Vec<ValidationError> {
         inputs = &inputs[..inputs.len() - 1];
         outputs = &outputs[..outputs.len() - 1];
     }
+    // A variadic leaf that takes its reach (`add`, `multiply`: a calculation, which can fail,
+    // stage 3 step 6) takes it last, after the inputs the "+" grows.
+    if crate::VARIADIC.contains(&name)
+        && !crate::PASSES_EXTRA.contains(&name)
+        && let Some((last, rest)) = want_inputs.split_last()
+        && last.name == crate::TRIGGER
+    {
+        match inputs.split_last() {
+            Some((p, before)) if p.name == crate::TRIGGER => {
+                if p.ty != Type::Any {
+                    errors.push(mistake(format!("has its trigger typed {:?}, where it is Any", p.ty)));
+                }
+                inputs = before;
+            }
+            _ => errors.push(mistake("takes no trigger, where it takes its reach last".to_string())),
+        }
+        want_inputs = rest;
+    }
     if crate::PASSES_EXTRA.contains(&name) {
         // One that takes its reach as a trigger anyway (a `json_parse`, which can fail) takes it
         // last too, after its extras: one trigger, its reach and its function's alike.
@@ -664,9 +682,10 @@ mod tests {
         }
         assert_eq!(seen, VARIADIC.len(), "every variadic leaf is a genesis leaf, once");
         // `add` is the catalog's Any + Any: typed as numbers it isn't its entry, and the
-        // refusal says which port and what the catalog has.
-        let errors = validate(&num_binop("add"), &r).unwrap_err();
-        assert_eq!(errors[0].to_string(), "add has input 0 \"a\": Number, where the catalog has \"a\": Any");
+        // refusal says which port and what the catalog has (and, placed without its reach, that
+        // it takes one: a calculation can fail, stage 3 step 6).
+        let errors: Vec<String> = validate(&num_binop("add"), &r).unwrap_err().iter().map(|e| e.to_string()).collect();
+        assert!(errors.contains(&"add has input 0 \"a\": Number, where the catalog has \"a\": Any".to_string()), "{errors:?}");
         // A `const` or `default` typed as its literal, its ports with it; not as another.
         for name in ["const", "default"] {
             let honest = interface_of(name).unwrap();

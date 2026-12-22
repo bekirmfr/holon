@@ -1,8 +1,9 @@
 // Basket: a collection read inside a function.
 //
 // Prices a basket from a price list kept in a collection. Each line's function reads its item's
-// price, so the read happens once per item, each answered on its own, recorded and replayed. An
-// item with no price answers 404 instead of a made-up total.
+// price, so each read is its own, answered, recorded and replayed. An item with no price answers
+// 404 instead of a made-up total: the route checks every item has one before it multiplies, as
+// a calculation on nothing would fail.
 //
 // Try it: deploy it, then
 //   curl -X PUT -d '{"price":4}' http://127.0.0.1:8113/prices/tea
@@ -22,9 +23,12 @@ route.put("/prices/:item", (req) => {
   return { item: req.params.item, price: req.json.price }
 })
 
-// Prices each line from the list, then adds the lines up.
+// Checks every item has a price (404 if one hasn't), then prices each line from the list and
+// adds the lines up.
 route.post("/basket", (req) => {
   if (req.json === undefined) return status(400, { error: "a basket has items" })
+  if (req.json.items.some((item) => prices[item.name] === undefined))
+    return status(404, { error: "an item has no price" })
   const lines = req.json.items.map((item) => ({
     name: item.name,
     total: prices[item.name] * item.qty,

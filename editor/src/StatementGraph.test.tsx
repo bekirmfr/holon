@@ -77,10 +77,13 @@ describe("the statement graph", () => {
     const before = sample("leaderboard");
     const g = holonGraph(before);
     // A statement added before the last route's answer: that row is new, the rest are as they were.
+    // One that can't fail: a line with a step that can fail (`req.params.player + "!"`, since
+    // stage 3 step 6) is tied past the steps above it, and its tie and its failure land in their
+    // rows.
     const band = g.bands.length - 1;
     const answer = g.bands[band].rows.at(-1)!;
     const lines = before.split("\n");
-    const after = [...lines.slice(0, answer.line - 1), '  const extra = req.params.player + "!"', ...lines.slice(answer.line - 1)].join("\n");
+    const after = [...lines.slice(0, answer.line - 1), "  const extra = `${req.params.player}!`", ...lines.slice(answer.line - 1)].join("\n");
     const changed = holonGraph(after);
     const fresh = newRows(changed, g);
     expect([...fresh].map((k) => k.split(".").map(Number)).map(([b, r]) => changed.bands[b].rows[r].name)).toEqual(["extra"]);

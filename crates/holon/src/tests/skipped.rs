@@ -42,7 +42,9 @@ const ORIGINS: &[(&str, &str, &str, &str, Option<&str>)] = &[
     ("a function that throws", "{S}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, None),
     ("a function that throws in a try", "try {\n{S}\n} catch {\nreturn \"bad\"\n}\nreturn \"end\"", "checked(req.json.n)", r#"{"n":0}"#, Some("failed")),
     ("a map, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.map((i) => i.n)", r#"{"items":[{"m":1}]}"#, Some("missing")),
-    ("a fold, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.reduce((a, i) => a + i.n, 0)", r#"{"items":[{"m":1}]}"#, Some("missing")),
+    // A fold that passes on an item's missing field (the last item's `n`). One that adds it
+    // (`a + i.n`) fails since stage 3 step 6, a sum that can't be made, as a throw does.
+    ("a fold, as far as the record sees", "{S}\nreturn \"end\"", "req.json.items.reduce((a, i) => i.n, 0)", r#"{"items":[{"m":1}]}"#, Some("missing")),
     // A function given a value too large for the record to keep and a state read for the first
     // time: the note names the read, not the large value's step (whose outputs the record lacks).
     ("a read beside a value too large to record", "{S}\nreturn \"end\"", "both(req.json.pad, state.none)", "{BIG}", Some("read")),
