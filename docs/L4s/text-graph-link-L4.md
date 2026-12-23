@@ -38,8 +38,10 @@ the build differs from the plan, the decision says so (*Built:*). Builds on the 
    - **What didn't run is dimmed**, the way the canvas dims it: the arms of a `match` not
      chosen, the branch of an `if` not taken, the right side of a `??` not needed. *Built:* of
      a `match` arm not chosen it is the value that dims (`a + b`), not its pattern: the
-     comparison with `"add"` ran, to find it wasn't the one. A route the run wasn't for dims
-     whole: none of it ran.
+     comparison with `"add"` ran, to find it wasn't the one. A case below the one taken is
+     never tested, as in JavaScript: the guard choosing it didn't run, so what is written
+     between its pattern and its value (`: return -a`) dims with the value. The `case` words and
+     the switch's braces never dim. A route the run wasn't for dims whole: none of it ran.
    - **The step is marked.** Stepping through the run (the bottom pane's timeline, the step
      buttons) marks the range of the node at that step, and scrolls to it.
    - **Values beside expressions.** A small note after an expression says what it made, in the
@@ -104,9 +106,10 @@ how the editor shows any flow, and the samples that show it best already exist (
 - **Picking** (vitest, against the real core): the cursor on each part of `respond { signature:
   hmac_sha256(secret.signing_key, req.body), body_base64: base64(req.body) }` picks the node
   under it; a `match` arm picks all its nodes; a canvas selection marks those ranges.
-- **Dimming** (vitest): `calc` replayed for `{"op": "div", "a": 1, "b": 0}` dims exactly `a + b`,
-  `a - b` and `a * b`; the patterns, the `div` arm and the `match` aren't dimmed, and the divide
-  ran and made no value (so the route answered 400).
+- **Dimming** (vitest): `calc` replayed for `{"op": "div", "a": 1, "b": 4}` dims exactly `a + b`,
+  `a - b`, `a * b` and, of the `neg` case below it, `: return -a`; the patterns, the `div` arm
+  and the `match` aren't dimmed, and the divide gave 0.25. For every op, the `case` words,
+  the patterns and the switch's braces stay lit and every value but the chosen case's dims.
 - **e2e**: deploy `calc`, send it a request, open the run in view mode: the text pane shows the
   arms not chosen dimmed, stepping marks each node in turn, the cursor on the `add` arm selects
   its nodes on the canvas, and the notes on `a` and `b` read the values the run was sent.

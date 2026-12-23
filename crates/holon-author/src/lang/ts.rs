@@ -4516,7 +4516,15 @@ impl<'s, 't> Reader<'s, 't> {
                 None => (Some(text_expr("", span)), Some(number("404")), None),
                 Some(r) if r.body.is_none() && may_be_absent && status_text(&r.status).as_deref() == Some(missing.as_str()) => (None, None, None),
                 Some(r) if r.body.is_none() => (Some(text_expr("", r.span)), r.status, None),
-                Some(r) => (r.body, Some(r.status.unwrap_or_else(|| number("200"))), r.headers),
+                // The 200 of an answer that writes no status is written where that answer is, as
+                // its body is. Written over the whole choice, a switch's case not reached (one
+                // below the case taken, never tested, as in JavaScript) left the choice's text
+                // from its pattern to the switch's end under a step that didn't run, and the
+                // editor dimmed the `case` words below it and the closing brace with it.
+                Some(r) => {
+                    let at = r.span;
+                    (r.body, Some(r.status.unwrap_or_else(|| Expr { span: at, ..number("200") })), r.headers)
+                }
             };
             bodies.push(body);
             statuses.push(status);
@@ -4526,7 +4534,9 @@ impl<'s, 't> Reader<'s, 't> {
         let status = if statuses.iter().flatten().all(|s| same(s, &first)) {
             Some(first).filter(|s| status_text(&Some(s.clone())).as_deref() != Some("200"))
         } else {
-            let mut picks: Vec<Option<Expr>> = statuses.into_iter().map(|s| Some(s.unwrap_or_else(|| first.clone()))).collect();
+            // A side that doesn't answer (its body absent, so 404) takes the first status as a
+            // filler, written over the choice, not over the answer it was copied from.
+            let mut picks: Vec<Option<Expr>> = statuses.into_iter().map(|s| Some(s.unwrap_or_else(|| Expr { span, ..first.clone() }))).collect();
             let els = picks.pop().expect("an else");
             choose(choice, picks, els, None, span)
         };

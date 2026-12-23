@@ -22,6 +22,35 @@ const SIGN = 'import { base64, flow, route } from "holon"\n\nflow("f", { deploym
 const named = (doc: { nodes: unknown[] }, ids: string[]) => ids.map((id) => (doc.nodes as PrimitiveNodeType[]).find((n) => n.id === id)?.data.name);
 const written = (text: string, rs: TextRange[]) => rs.map((r) => text.slice(r.from, r.to));
 
+/** `calc` compiled and replayed for a request of `op` with a 1 and b 4: what ran, and what didn't. */
+function calcRun(op: string) {
+  const text = readFileSync(join(process.cwd(), "..", "crates", "holon-author", "samples", "calc.holon.ts"), "utf8");
+  const ev = new Evaluator();
+  const { doc, spans } = compileHolon(text, ev);
+  const evalNode = (node: ReplayNode, inputs: (WValue | null)[]) => {
+    const hash = unitFor(node as PrimitiveNodeType, ev);
+    return ev.eval(buildPreimage(ev.get_unit(hash) as WUnit), inputs) as (WValue | null)[];
+  };
+  const json = `{"op": "${op}", "a": 1, "b": 4}`;
+  const request: WValue = {
+    type: "Record",
+    value: [
+      ["method", { type: "Text", value: "POST" }],
+      ["path", { type: "Text", value: "/calc" }],
+      ["params", { type: "Record", value: [] }],
+      ["query", { type: "Record", value: [] }],
+      ["headers", { type: "Record", value: [] }],
+      ["body", { type: "Text", value: json }],
+    ],
+  };
+  const run = replay(doc.nodes as PrimitiveNodeType[], doc.edges as Edge[], { kind: "request", route: "POST /calc", request, sourced: [], state_before: {} }, evalNode);
+  // The calculations of the cases not taken are walked to for their failure, which the answer
+  // reads, and held back, their tie not there (stage 3 step 6): the run didn't reach them.
+  const ran = new Set(run.order);
+  const unreached = (id: string) => run.held?.get(id) === "trigger";
+  return { text, doc, spans, run, ran, unreached };
+}
+
 describe("the text and the graph, linked", () => {
   it("picks the innermost node under the cursor, in UTF-16 offsets past an emoji", () => {
     const { doc, spans } = compileHolon(SIGN, new Evaluator());
@@ -42,8 +71,12 @@ describe("the text and the graph, linked", () => {
     // A case's pattern is compared twice, each written there: once to choose the answer's value
     // and once its status, as the route answers 400 past the switch.
     expect(named(doc, pickAt(spans, at('"add"') + 1))).toEqual(["const", "const", "strict_equals", "strict_equals"]);
-    // Between a case's pattern and its value: the guard choosing it.
-    expect(named(doc, pickAt(spans, at("return a + b") - 1))).toEqual(["guard"]);
+    // Between a case's pattern and its value: the guards choosing it, its value's and its
+    // status's, as its pattern is compared for each. (The status's 200 is written where the
+    // answer is: written over the whole switch, its guard ran on to the closing brace, and the
+    // cursor on a `case` below picked the guard of the case above it.)
+    expect(named(doc, pickAt(spans, at("return a + b") - 1))).toEqual(["guard", "guard"]);
+    expect(named(doc, pickAt(spans, at('case "sub"')))).not.toContain("guard");
     // The calculation, with what ties it to its case: a calculation can fail (stage 3 step 6), so
     // it is made where its case is taken, by steps placed for it and written where it is. Each
     // of those leads to the calculation's trigger.
@@ -60,45 +93,52 @@ describe("the text and the graph, linked", () => {
         seen.add(e.target);
         return leadsTo(e.target, seen);
       });
-    expect(picked.filter((id) => id !== add[0] && !leadsTo(id))).toEqual([]);
+    // And the 200 the case answers with, a node made with no text of its own: it has its
+    // answer's span and is picked with it (the link's design, §3), one const of 200.
+    const status = picked.filter((id) => id !== add[0] && !leadsTo(id));
+    expect(status.map((id) => nodes.find((n) => n.id === id)!).map((n) => [n.data.name, n.data.params.map((p) => (p.kind === "Frozen" ? String(p.value) : p.name))])).toEqual([["const", ["200", "Number"]]]);
   });
 
   it("dims what a run of calc didn't run: the values of the arms not chosen, not their patterns", () => {
-    const text = readFileSync(join(process.cwd(), "..", "crates", "holon-author", "samples", "calc.holon.ts"), "utf8");
-    const ev = new Evaluator();
-    const { doc, spans } = compileHolon(text, ev);
-    const evalNode = (node: ReplayNode, inputs: (WValue | null)[]) => {
-      const hash = unitFor(node as PrimitiveNodeType, ev);
-      return ev.eval(buildPreimage(ev.get_unit(hash) as WUnit), inputs) as (WValue | null)[];
-    };
-    const json = '{"op": "div", "a": 1, "b": 4}';
-    const request: WValue = {
-      type: "Record",
-      value: [
-        ["method", { type: "Text", value: "POST" }],
-        ["path", { type: "Text", value: "/calc" }],
-        ["params", { type: "Record", value: [] }],
-        ["query", { type: "Record", value: [] }],
-        ["headers", { type: "Record", value: [] }],
-        ["body", { type: "Text", value: json }],
-      ],
-    };
-    const run = replay(doc.nodes as PrimitiveNodeType[], doc.edges as Edge[], { kind: "request", route: "POST /calc", request, sourced: [], state_before: {} }, evalNode);
-    // The calculations of the cases not taken are walked to for their failure, which the answer
-    // reads, and held back, their tie not there (stage 3 step 6): the run didn't reach them.
-    const ran = new Set(run.order);
-    const unreached = (id: string) => run.held?.get(id) === "trigger";
+    const { text, doc, spans, run, ran, unreached } = calcRun("div");
     expect(named(doc, run.order.filter((id) => !unreached(id) && (doc.nodes as PrimitiveNodeType[]).find((n) => n.id === id)?.data.name === "divide"))).toEqual(["divide"]);
-    // And both 400s it didn't answer: the early return's number (the route's answer is put
-    // together where that return is written, so the rest of `status(400)` there stays lit) and the
-    // one past the switch.
-    expect(written(text, dimmed(spans, (id) => ran.has(id), unreached))).toEqual(["400", "a + b", "a - b", "a * b", "-a", "status(400)"]);
+    // The neg case, below the one taken, is never tested, as in JavaScript: the guard choosing
+    // it didn't run, so what is written between its pattern and its value dims with the value
+    // (its pattern stays lit, compared for the 400 past the switch). And both 400s it didn't
+    // answer: the early return's number (the route's answer is put together where that return is
+    // written, so the rest of `status(400)` there stays lit) and the one past the switch.
+    expect(written(text, dimmed(spans, (id) => ran.has(id), unreached))).toEqual(["400", "a + b", "a - b", "a * b", ":\n      return -a", "status(400)"]);
     // The divide ran and gave its value, no failure: a division by zero is answered 400 before the
     // switch (stage 3 step 6), so the case is taken only with a divisor that can divide.
     const divide = (doc.nodes as PrimitiveNodeType[]).find((n) => n.data.name === "divide")!;
     const [value, failed] = run.traces.get(divide.id)?.outputs ?? [];
     expect(value).toEqual({ type: "Number", value: 0.25 });
     expect(failed).toBeNull();
+  });
+
+  it("never dims a case's pattern, the case words or the switch's braces, whichever case a run takes", () => {
+    // A case's default 200 is written where its answer is, as its body is: written over the
+    // whole switch, a case below the one taken (never tested) dimmed the switch's text from its
+    // pattern to the closing brace, the `case` words below it and the brace with it.
+    for (const op of ["add", "sub", "mul", "div", "neg"]) {
+      const { text, spans, ran, unreached } = calcRun(op);
+      const from = text.indexOf("switch (");
+      const to = text.indexOf("\n  }", from) + 4;
+      const off = dimmed(spans, (id) => ran.has(id), unreached).filter((r) => r.from < to && r.to > from);
+      const dark = new Set<number>(off.flatMap((r) => Array.from({ length: r.to - r.from }, (_, k) => r.from + k)));
+      const lit = (at: number, n: number) => Array.from({ length: n }, (_, k) => at + k).every((i) => !dark.has(i));
+      for (let at = text.indexOf("case ", from); at !== -1 && at < to; at = text.indexOf("case ", at + 1)) {
+        const end = text.indexOf(":", at);
+        expect(lit(at, end - at), `${op}: ${JSON.stringify(text.slice(at, end))}`).toBe(true);
+      }
+      expect(lit(text.indexOf("{", from), 1), `${op}: the switch's opening brace`).toBe(true);
+      expect(lit(to - 1, 1), `${op}: the switch's closing brace`).toBe(true);
+      // And the value of every case but the one taken dims.
+      for (const [o, v] of [["add", "a + b"], ["sub", "a - b"], ["mul", "a * b"], ["div", "a / b"], ["neg", "-a"]]) {
+        const at = text.indexOf(`return ${v}`, from) + "return ".length;
+        expect(lit(at, v.length), `${op}: ${v}`).toBe(o === op);
+      }
+    }
   });
 
   it("keeps a range lit when any node written over it ran, and never dims what no node is written over", () => {
