@@ -2667,18 +2667,27 @@ A list method's function may also do things, as a function of the flow may: writ
 send, log, ask a host or start an action (the `restock` sample asks a supplier and keeps a line for
 each item of an order). What it does is made once per item it is applied to, in the order
 JavaScript calls the callback: from the first item; `find`, `findIndex`, `some` and `every` stop at
-the item that decides, `findLast` and `findLastIndex` go from the last, and an item whose function
-gives nothing (where JavaScript's callback would throw) stops the method there, so no item after it
-is applied. A step in the function that fails (`JSON.parse`, a function of the flow's that fails)
-fails the method at that item, as JavaScript's throw goes on through it: no item after it is
-applied, what the items before it did is kept, and the line holding the method fails as any step
-that can fail does, so a `try` around it catches it and, outside one, the handler ends there
-(§6.5a). The writes, sends and log lines land in that order. The list call itself is reached as
+the item that decides, `findLast` and `findLastIndex` go from the last. An item whose function
+merely gives nothing (a field its item hasn't, read with a plain dot) stops nothing: there
+JavaScript's callback returns `undefined` and the method goes on to the next item. A step in the
+function that fails (a read of a field of nothing, a comparison or a sum that can't be made,
+`JSON.parse`, a function of the flow's that fails) fails the method at that item, as JavaScript's
+throw goes on through it: no item after it is applied, what the items before it did is kept, and
+the line holding the method fails as any step that can fail does, so a `try` around it catches it
+and, outside one, the handler ends there (§6.5a). Its message names the item by its place in the
+list, whichever way the method walks it: `orders.filter((o) => o.amount > 100)` given an order
+whose amount is `"120"` third fails with `cannot compare a text with a number, at the 3rd item`,
+and a list in the function names its item of the item (`…, at the 2nd item of the 3rd item`).
+JavaScript's message says no item. Three name none: a `reduce`'s, as the list it walks isn't
+always the one written (without a start it begins at the second item, `reduceRight` at the last);
+a `toSorted` comparator's, given two items in an order JavaScript leaves to the engine; and a
+`JSON.parse` reviver's or a `JSON.stringify` replacer's, given a key and a value. The writes,
+sends and log lines land in that order. The list call itself is reached as
 any step that does something is: below a return that answered, in a branch not taken or an `if`
 not entered, nothing of it is made; bound to a name read only in a branch not taken, it is made,
 as JavaScript makes it. On the canvas the method's step takes a `trigger` input, tied as any such
 step's; when its function has a step that can fail outside a `try`, an output `failed`, the
-failure of the item it stopped at; and, when its function writes, sends or logs, a last output,
+failure of the item it stopped at, its item named; and, when its function writes, sends or logs, a last output,
 `did`: its effects in the order made, which the host performs with the run's others. A function written in place whose answer is
 the write, send or log itself (`xs.map((x) => marks.put(x, x))`, where JavaScript keeps `undefined`
 for each item) is refused: the write goes in a function of the flow's, as a statement, which

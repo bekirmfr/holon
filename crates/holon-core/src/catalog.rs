@@ -1267,6 +1267,50 @@ pub fn failure(name: &str, message: &str) -> crate::Value {
     Value::Record(std::collections::BTreeMap::from([("name".to_string(), Value::Text(name.into())), ("message".to_string(), Value::Text(message.into()))]))
 }
 
+/// What a list method's failure says of where it failed: the words after its message.
+const AT_ITEM: &str = ", at ";
+
+/// The failure a list method's function gave for the item at `place` (from 0) of the list, as
+/// the method hands it out (stage 3 step 7): its message names the item, `cannot compare a text
+/// with a number, at the 2nd item`. One handed out of a list in that function names its item
+/// already, so it names where that list is: `…, at the 2nd item of the 3rd item`. The place is
+/// the item's in the list, whichever way the method walks it (`findLast` from the end). Only
+/// the message changes; a failure that isn't `{name, message}` is handed out as it is.
+pub fn failed_at_item(failure: crate::Value, place: usize) -> crate::Value {
+    use crate::Value;
+    let Value::Record(mut r) = failure else { return failure };
+    let Some(Value::Text(message)) = r.get("message") else { return Value::Record(r) };
+    let item = format!("the {} item", ordinal(place + 1));
+    let said = match message.rfind(AT_ITEM).filter(|&at| names_items(&message[at + AT_ITEM.len()..])) {
+        Some(_) => format!("{message} of {item}"),
+        None => format!("{message}{AT_ITEM}{item}"),
+    };
+    r.insert("message".to_string(), Value::Text(said));
+    Value::Record(r)
+}
+
+/// Whether `tail` is what [`failed_at_item`] writes after [`AT_ITEM`]: `the 2nd item`, `the 2nd
+/// item of the 3rd item`, ….
+fn names_items(tail: &str) -> bool {
+    tail.split(" of ").all(|part| {
+        let Some(n) = part.strip_prefix("the ").and_then(|p| p.strip_suffix(" item")) else { return false };
+        let digits = n.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) && n == ordinal(digits.parse().unwrap_or(0))
+    })
+}
+
+/// `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`, ….
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 /// Which of `unit`'s outputs is its [`FAILED`] one, for a leaf that can fail, or a module placed
 /// with one (its last output, after its answer's).
 pub fn failed_output(unit: &Unit) -> Option<usize> {
@@ -1763,5 +1807,35 @@ mod tests {
         assert_eq!(some.outputs[0].ty, option_ty.clone());
         assert_eq!(none.inputs.len(), 0);
         assert_eq!(none.outputs[0].ty, option_ty);
+    }
+
+    /// **Guards:** a list method's failure names its item by its place from 1 in plain English
+    /// (`the 2nd item`, `the 11th`, `the 21st`), and one handed out of a list inside the method's
+    /// function names the inner item of the outer (`the 2nd item of the 3rd item`), however deep;
+    /// a message that only nearly ends so has the item named after it; only the message changes.
+    /// **Why:** stage 3 step 7: a failure in a list method's function said why, not where.
+    /// **If it fails:** the place and the message it gave.
+    #[test]
+    fn a_failure_at_an_item_names_it() {
+        let message = |v: &crate::Value| match v {
+            crate::Value::Record(r) => r.get("message").cloned(),
+            _ => None,
+        };
+        let said = |m: &str, place: usize| message(&failed_at_item(failure("TypeError", m), place));
+        let text = |s: &str| Some(crate::Value::Text(s.into()));
+        for (place, item) in [(0, "1st"), (1, "2nd"), (2, "3rd"), (3, "4th"), (10, "11th"), (11, "12th"), (12, "13th"), (20, "21st"), (21, "22nd"), (22, "23rd"), (100, "101st"), (110, "111th"), (111, "112th")] {
+            assert_eq!(said("cannot compare a text with a number", place), text(&format!("cannot compare a text with a number, at the {item} item")), "{place}");
+        }
+        let inner = failed_at_item(failure("TypeError", "cannot read \"n\" of nothing"), 1);
+        let outer = failed_at_item(inner, 2);
+        assert_eq!(message(&outer), text("cannot read \"n\" of nothing, at the 2nd item of the 3rd item"));
+        assert_eq!(message(&failed_at_item(outer, 0)), text("cannot read \"n\" of nothing, at the 2nd item of the 3rd item of the 1st item"));
+        // An author's message that ends as it would, or nearly, is named after it.
+        assert_eq!(said("stopped, at the end", 1), text("stopped, at the end, at the 2nd item"));
+        assert_eq!(said("stopped, at the 2st item", 1), text("stopped, at the 2st item, at the 2nd item"));
+        let named = failed_at_item(failure("Error", "no"), 0);
+        let crate::Value::Record(r) = &named else { panic!("{named:?}") };
+        assert_eq!(r.get("name"), Some(&crate::Value::Text("Error".into())), "the name is as it was");
+        assert_eq!(failed_at_item(crate::Value::Text("x".into()), 3), crate::Value::Text("x".into()), "what isn't a failure is handed out as it is");
     }
 }

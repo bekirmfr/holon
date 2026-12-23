@@ -440,8 +440,12 @@ refused: do them in a `js()` function.
 
 The function given to a list method may write, send, log, ask a host or start an action: it does so
 once per item it is applied to, in the order JavaScript calls it (the ones that stop early stop
-there, `findLast` goes from the last item, and an item whose function gives nothing stops the
-items after it), and only where the run reaches the list call. A list's requests count toward the
+there, `findLast` goes from the last item, and an item whose function fails stops the items after
+it; one whose function merely gives nothing stops nothing, as in JavaScript), and only where the
+run reaches the list call. A failure in the function names its item by its place in the list:
+`orders.filter((o) => o.amount > 100)`, given `"120"` as the third order's amount, fails with
+`cannot compare a text with a number, at the 3rd item` (a `reduce`'s and a `toSorted` comparator's
+name no item). A list's requests count toward the
 run's `max_requests` (50 by default), checked before any is sent, and go at most
 `per_host_concurrency` at once to a host (6 by default); the `restock` sample asks and keeps one
 line per item.

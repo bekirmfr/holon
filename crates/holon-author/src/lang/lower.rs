@@ -7891,4 +7891,68 @@ route.post("/ask", async (req) => {
         let respond = written.nodes.iter().find(|n| n.data.name == "respond").unwrap();
         assert_eq!((respond.param("status_input"), respond.param("status")), ("false", "201"));
     }
+
+    /// **Guards:** a list method whose function fails on an item fails with its message naming
+    /// that item, by its place in the list whichever way the method walks it (`findLast` from the
+    /// end), and a list in that function names its item of the item; a comparator's, a reviver's,
+    /// a replacer's and a fold's failure says why and names no item; both evaluators give the
+    /// same.
+    /// **Why:** stage 3 step 7: such a failure said why, never where ("cannot compare a text with
+    /// a number" for a list of a hundred orders).
+    /// **If it fails:** the method, and what the route answered.
+    #[test]
+    fn a_list_methods_failure_names_its_item() {
+        use holon_core::{eager::eval_eager, Value};
+        // The 2nd item and the 4th hold a text where a number is compared or computed with.
+        let body = r#"{"xs":[{"n":5},{"n":"x"},{"n":0},{"n":"y"}],"ys":[{"zs":[1]},{"zs":[1,"q"]}]}"#;
+        let cases = [
+            ("xs.map((p) => p.n > 1)", Some("the 2nd item")),
+            ("xs.map((p, i) => p.n > i)", Some("the 2nd item")),
+            ("xs.flatMap((p) => [p.n > 1])", Some("the 2nd item")),
+            ("Array.from(xs, (p) => p.n > 1)", Some("the 2nd item")),
+            ("xs.filter((p) => p.n > 1)", Some("the 2nd item")),
+            ("xs.some((p) => p.n > 9)", Some("the 2nd item")),
+            ("xs.every((p) => p.n > 1)", Some("the 2nd item")),
+            ("xs.find((p) => p.n > 9)", Some("the 2nd item")),
+            ("xs.findIndex((p) => p.n > 9)", Some("the 2nd item")),
+            ("xs.findLast((p) => p.n > 9)", Some("the 4th item")),
+            ("xs.findLastIndex((p) => p.n > 9)", Some("the 4th item")),
+            ("Object.groupBy(xs, (p) => p.n > 1 ? \"big\" : \"small\")", Some("the 2nd item")),
+            ("ys.map((y) => y.zs.filter((z) => z > 0))", Some("the 2nd item of the 2nd item")),
+            ("xs.toSorted((p, q) => p.n - q.n)", None),
+            ("xs.reduce((s, p) => s + p.n * 1, 0)", None),
+            ("xs.reduceRight((s, p) => s + p.n * 1, 0)", None),
+            ("JSON.parse(JSON.stringify(xs), (k, v) => typeof v === \"string\" ? v > 1 : v)", None),
+            ("JSON.stringify(xs, (k, v) => typeof v === \"string\" ? v > 1 : v)", None),
+        ];
+        let routes: String = cases.iter().enumerate().map(|(i, (call, _))| format!("\nroute.post(\"/{i}\", (req) => {{\n  const xs = req.json.xs\n  const ys = req.json.ys\n  return {call}\n}})\n")).collect();
+        let src = format!("import {{ flow, route }} from \"holon\"\n\nflow(\"f\", {{ deployment: {{ port: 8000 }} }})\n{routes}");
+        let doc = compiled(&src).doc;
+        let mut store = MapResolver::new();
+        text::restore(&doc, &mut store, &Names::new());
+        let server = crate::flow::derive_server(&doc.nodes, &doc.edges, &mut store, "8000", doc.unit_settings());
+        for (i, (call, item)) in cases.iter().enumerate() {
+            let e = server.endpoints.iter().find(|e| e.path == format!("/{i}")).unwrap_or_else(|| panic!("{call}: no route"));
+            let unit = store.resolve(&parse_hash(&e.hash).unwrap()).unwrap();
+            let inputs = [Some(crate::golden::request("POST", &e.path, body))];
+            let out = holon_core::eval(unit, &inputs, &store).into_vec();
+            assert_eq!(out, eval_eager(unit, &inputs, &store), "{call}: both evaluators give the same");
+            let Some(Some(Value::Record(r))) = out.first() else { panic!("{call}: {out:?}") };
+            assert_eq!(r.get("status"), Some(&Value::Number(500.0)), "{call}: {out:?}");
+            let message = match r.get("body") {
+                Some(Value::Record(b)) => match b.get("error") {
+                    Some(Value::Text(m)) => m.clone(),
+                    other => panic!("{call}: {other:?}"),
+                },
+                other => panic!("{call}: {other:?}"),
+            };
+            match item {
+                Some(item) => {
+                    let why = message.strip_suffix(&format!(", at {item}")).unwrap_or_else(|| panic!("{call}: {message:?} names no {item}"));
+                    assert!(why.starts_with("cannot ") && !why.contains(", at "), "{call}: {message:?}");
+                }
+                None => assert!(message.starts_with("cannot ") && !message.contains(", at "), "{call}: {message:?} names an item"),
+            }
+        }
+    }
 }

@@ -700,6 +700,18 @@ fn rows() -> Vec<Row> {
             today: Today::Differs(&A_WRITE_ABOVE_A_FAILING_TEST_IS_NOT_MADE, "answers 500"),
             long: None,
         },
+        // Stage 3 step 7: before it, an item whose function gave nothing stopped the method there,
+        // as if JavaScript's callback had thrown, so `w = 2` wasn't written. Where JavaScript
+        // throws the step fails now, and nothing is its `undefined`, past which it goes on.
+        Row {
+            name: "a list's function that writes, an item's answer missing",
+            text: "import { flow, route } from \"holon\"\nimport state from \"state\"\n\nflow(\"reached-54\", { deployment: { port: 19696 } })\n\nfunction keep(x) {\n  state.w = x.n\n  return x.maybe\n}\n\nroute.post(\"/go\", (req) => {\n  const got = [req.json.a, req.json.b].map((x) => keep(x))\n  return \"end\"\n})\n",
+            request: r#"{"a":{"n":1},"b":{"n":2,"maybe":2}}"#,
+            answer: true,
+            javascript: "answers \"end\"; writes w = 1, w = 2",
+            today: Today::AsJavascript,
+            long: None,
+        },
     ]
 }
 

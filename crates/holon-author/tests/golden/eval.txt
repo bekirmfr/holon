@@ -1662,7 +1662,7 @@
   [0, 21] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5e2aa5d3b2d9c2ed
   [0, 22] Boolean(true)
   [0, 23] Boolean(true)
-  [0, 13] · | Record({"message": Text("cannot multiply nothing and a number"), "name": Text("TypeError")})
+  [0, 13] · | Record({"message": Text("cannot multiply nothing and a number, at the 1st item"), "name": Text("TypeError")})
   [0, 27] Number(0.0)
   [0, 24] Boolean(true)
   [0, 25] Boolean(false)
@@ -1692,19 +1692,19 @@
   [0, 57] Number(200.0)
   [0, 58] Number(200.0)
   [0, 59] Number(200.0)
-  [0, 61] Record({"message": Text("cannot multiply nothing and a number"), "name": Text("TypeError")})
-  [0, 62] Record({"message": Text("cannot multiply nothing and a number"), "name": Text("TypeError")})
+  [0, 61] Record({"message": Text("cannot multiply nothing and a number, at the 1st item"), "name": Text("TypeError")})
+  [0, 62] Record({"message": Text("cannot multiply nothing and a number, at the 1st item"), "name": Text("TypeError")})
   [0, 63, 7] Record({})
   [0, 63, 8] Number(500.0)
   [0, 63, 9] Record({"status": Number(500.0)})
   [0, 63, 5] Record({})
-  [0, 63, 4] Text("cannot multiply nothing and a number") | ·
-  [0, 63, 6] Record({"error": Text("cannot multiply nothing and a number")})
-  [0, 63, 10] Record({"body": Record({"error": Text("cannot multiply nothing and a number")}), "status": Number(500.0)})
-  [0, 63, 11] Record({"body": Record({"error": Text("cannot multiply nothing and a number")}), "status": Number(500.0)})
-  [0, 63] Record({"body": Record({"error": Text("cannot multiply nothing and a number")}), "status": Number(500.0)})
-  [0] Record({"body": Record({"error": Text("cannot multiply nothing and a number")}), "status": Number(500.0)}) | · | ·
-  => Record({"body": Record({"error": Text("cannot multiply nothing and a number")}), "status": Number(500.0)})
+  [0, 63, 4] Text("cannot multiply nothing and a number, at the 1st item") | ·
+  [0, 63, 6] Record({"error": Text("cannot multiply nothing and a number, at the 1st item")})
+  [0, 63, 10] Record({"body": Record({"error": Text("cannot multiply nothing and a number, at the 1st item")}), "status": Number(500.0)})
+  [0, 63, 11] Record({"body": Record({"error": Text("cannot multiply nothing and a number, at the 1st item")}), "status": Number(500.0)})
+  [0, 63] Record({"body": Record({"error": Text("cannot multiply nothing and a number, at the 1st item")}), "status": Number(500.0)})
+  [0] Record({"body": Record({"error": Text("cannot multiply nothing and a number, at the 1st item")}), "status": Number(500.0)}) | · | ·
+  => Record({"body": Record({"error": Text("cannot multiply nothing and a number, at the 1st item")}), "status": Number(500.0)})
 == quote · POST /quote · input 2
   [0, 0, 0] Record({}) | ·
   [0, 0, 1] Record({"after": Text("a")}) | ·

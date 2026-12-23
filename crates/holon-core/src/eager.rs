@@ -15,7 +15,7 @@ pub fn eval_eager(unit: &Unit, inputs: &[Option<Value>], resolver: &impl Resolve
     let inputs = if crate::takes_trigger(unit) && inputs.len() == unit.inputs.len() && !reviver(unit) { &inputs[..inputs.len() - 1] } else { inputs };
     match &unit.body {
         // A higher-order leaf placed with an output `did`: what its function's applications made
-        // at their Effect outputs, in order, up to and with the first that gives nothing (eval.rs's
+        // at their Effect outputs, in order, up to and with the first that fails (eval.rs's
         // `Did`). Each such leaf keeps its own, so a list inside a function keeps what its own
         // function makes.
         UnitBody::Primitive { name } if crate::PASSES_EXTRA.contains(&name.as_str()) => {
@@ -171,8 +171,11 @@ fn composite(children: &[Hash], edges: &[Edge], n_outputs: usize, inputs: &[Opti
 #[derive(Default)]
 struct Made {
     items: Vec<Value>,
+    /// Whether an application failed: what those after it make isn't kept, as eval.rs applies
+    /// none after it.
     stopped: bool,
-    /// The first failure an application gave at its function's `failed` output.
+    /// The first failure an application gave at its function's `failed` output, naming its item
+    /// where the leaf applies its function to each item of a list (eval.rs's `Did::failed`).
     failure: Option<Value>,
 }
 
@@ -182,9 +185,10 @@ thread_local! {
     static MADE: std::cell::RefCell<Vec<Option<Made>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The function a `map`/`fold` applies, applied: its one output; or, where the leaf hands out
-/// what it makes, its first, its Effect outputs after it kept in order.
-fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver) -> Option<Value> {
+/// The function a `map`/`fold` applies, applied to the item at `place` in the list (none for a
+/// comparator, a reviver or a replacer, given no one item): its one output; or, where the leaf
+/// hands out what it makes, its first, its Effect outputs after it kept in order.
+fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver, place: Option<usize>) -> Option<Value> {
     let mut outs = eval_eager(unit, args, resolver);
     let ports: Vec<usize> = unit.outputs.iter().enumerate().skip(1).filter(|(_, p)| p.ty == crate::Type::Effect).map(|(i, _)| i).collect();
     // A function that can fail: its failure taken, the first kept, nothing made after it.
@@ -193,15 +197,22 @@ fn apply(unit: &Unit, args: &[Option<Value>], resolver: &impl Resolver) -> Optio
     let kept = MADE.with(|m| {
         let mut m = m.borrow_mut();
         let Some(Some(made)) = m.last_mut() else { return false };
-        if let Some(f) = failed {
-            made.failure.get_or_insert(f);
+        let failed_here = failed.is_some() && !made.stopped;
+        if let Some(f) = failed
+            && made.failure.is_none()
+        {
+            made.failure = Some(match place {
+                Some(place) => crate::failed_at_item(f, place),
+                None => f,
+            });
         }
         if ports.is_empty() {
+            made.stopped |= failed_here;
             return failed_at.is_some();
         }
         if !made.stopped {
             made.items.extend(ports.iter().filter_map(|&p| outs.get_mut(p).and_then(Option::take)));
-            made.stopped = outs.first().is_none_or(Option::is_none);
+            made.stopped = failed_here;
         }
         true
     });
@@ -225,7 +236,7 @@ fn map(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver) -> 
         return None;
     }
     let unit = function(params, resolver)?;
-    let out: Vec<Option<Value>> = xs.iter().map(|x| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver)).collect();
+    let out: Vec<Option<Value>> = xs.iter().enumerate().map(|(k, x)| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver, Some(k))).collect();
     // Each result a level down, as eval.rs's `map` puts it.
     let out = out.into_iter().map(|v| v.filter(|v| nests_within(v, MAX_VALUE_DEPTH - 1)));
     out.collect::<Option<Vec<Value>>>().map(Value::List)
@@ -240,15 +251,18 @@ fn fold(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver) ->
     }
     let unit = function(params, resolver)?;
     let mut acc = init.clone();
+    // A fold names no item: the list it walks isn't always the one written (eval.rs's
+    // `Asks::names`).
     for x in xs {
-        acc = apply(unit, &[&[Some(acc), Some(x.clone())][..], extra].concat(), resolver)?;
+        acc = apply(unit, &[&[Some(acc), Some(x.clone())][..], extra].concat(), resolver, None)?;
     }
     Some(acc)
 }
 
-/// The function's answer for one item, read as JavaScript's ToBoolean; none when it gives none.
-fn passes(unit: &Unit, x: &Value, extra: &[Option<Value>], resolver: &impl Resolver) -> Option<bool> {
-    apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver).map(|v| crate::lists::truthy(&v))
+/// The function's answer for the item at `place`, read as JavaScript's ToBoolean; none when it
+/// gives none.
+fn passes(unit: &Unit, place: usize, x: &Value, extra: &[Option<Value>], resolver: &impl Resolver) -> Option<bool> {
+    apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver, Some(place)).map(|v| crate::lists::truthy(&v))
 }
 
 /// `any`, `all`, `filter` and the `find` family, each stopping where it decides.
@@ -259,16 +273,18 @@ fn test(name: &str, inputs: &[Option<Value>], params: &[Param], resolver: &impl 
         return None;
     }
     let unit = function(params, resolver)?;
-    let pass = |x: &Value| passes(unit, x, extra, resolver);
+    let pass = |k: usize, x: &Value| passes(unit, k, x, extra, resolver);
     Some(match name {
         "filter" => {
-            let answers: Vec<bool> = xs.iter().map(pass).collect::<Option<_>>()?;
+            // Every item applied, as eval.rs's `filter` applies them past one that gives nothing.
+            let answers: Vec<Option<bool>> = xs.iter().enumerate().map(|(k, x)| pass(k, x)).collect();
+            let answers: Vec<bool> = answers.into_iter().collect::<Option<_>>()?;
             Value::List(xs.iter().zip(answers).filter(|(_, keep)| *keep).map(|(x, _)| x.clone()).collect())
         }
         "any" | "all" => {
             let decides = name == "any";
-            for x in xs {
-                if pass(x)? == decides {
+            for (k, x) in xs.iter().enumerate() {
+                if pass(k, x)? == decides {
                     return Some(Value::Boolean(decides));
                 }
             }
@@ -278,7 +294,7 @@ fn test(name: &str, inputs: &[Option<Value>], params: &[Param], resolver: &impl 
             let backward = matches!(name, "find_last" | "find_last_index");
             let positions: Vec<usize> = if backward { (0..xs.len()).rev().collect() } else { (0..xs.len()).collect() };
             for k in positions {
-                if pass(&xs[k])? {
+                if pass(k, &xs[k])? {
                     return Some(if matches!(name, "find" | "find_last") { xs[k].clone() } else { Value::Number(k as f64) });
                 }
             }
@@ -298,7 +314,7 @@ fn sort_by(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver)
         return None;
     }
     let unit = function(params, resolver)?;
-    let order = crate::lists::merge_sort(xs.len(), |a, b| match apply(unit, &[&[Some(xs[a].clone()), Some(xs[b].clone())][..], extra].concat(), resolver) {
+    let order = crate::lists::merge_sort(xs.len(), |a, b| match apply(unit, &[&[Some(xs[a].clone()), Some(xs[b].clone())][..], extra].concat(), resolver, None) {
         Some(Value::Number(n)) => Ok(n > 0.0),
         _ => Err(()),
     })
@@ -317,7 +333,9 @@ fn group_by(inputs: &[Option<Value>], params: &[Param], resolver: &impl Resolver
         return None;
     }
     let unit = function(params, resolver)?;
-    let keys: Vec<Value> = xs.iter().map(|x| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver)).collect::<Option<_>>()?;
+    // Every item applied, as eval.rs's `group_by` applies them past one that gives nothing.
+    let keys: Vec<Option<Value>> = xs.iter().enumerate().map(|(k, x)| apply(unit, &[&[Some(x.clone())][..], extra].concat(), resolver, Some(k))).collect();
+    let keys: Vec<Value> = keys.into_iter().collect::<Option<_>>()?;
     let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for (x, key) in xs.iter().zip(keys) {
         let Value::Text(key) = key else { return None };
@@ -340,7 +358,7 @@ fn json(name: &str, inputs: &[Option<Value>], leaf: &Unit, resolver: &impl Resol
         return None;
     }
     let param = |k: &str| params.iter().find(|p| p.name() == k).and_then(|p| p.value()).unwrap_or("");
-    let mut answer = |key: &str, value: &Value| Ok::<_, ()>(apply(unit, &[&[Some(Value::Text(key.to_string())), Some(value.clone())][..], extra].concat(), resolver));
+    let mut answer = |key: &str, value: &Value| Ok::<_, ()>(apply(unit, &[&[Some(Value::Text(key.to_string())), Some(value.clone())][..], extra].concat(), resolver, None));
     if name == "json_parse" {
         let Value::Text(text) = first else { return None };
         return crate::json::revive(crate::json::parse(text)?, &mut answer).ok()?.filter(|v| nests_within(v, MAX_VALUE_DEPTH));

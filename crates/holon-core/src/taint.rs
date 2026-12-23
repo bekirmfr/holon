@@ -1844,6 +1844,58 @@ mod tests {
         assert!(fed.derives(&[5]), "a group_by's function isn't followed");
     }
 
+    /// **Guards:** a list method's failure, which names the item it failed at, is computed from a
+    /// secret wherever its list or a value its function is handed carries one, is never clean
+    /// where a secret decides that the method runs (its reach), and is clean where no secret
+    /// reaches it.
+    /// **Why:** stage 3 step 7: the failure says which item failed. Where the list is a secret's,
+    /// that place is a fact of the secret's, as `index_of`'s answer is, so it is kept out of logs
+    /// and records as anything computed from the secret is.
+    /// **If it fails:** which input carried the secret, and the failure's taint.
+    #[test]
+    fn a_list_methods_failure_is_the_secrets_where_its_list_is() {
+        let mut r = MapResolver::new();
+        let truthy = leaf(&mut r, "is_truthy", vec![]);
+        let secret = leaf(&mut r, "secret", vec![Param::frozen("name", "k")]);
+        let list = leaf(&mut r, "list", vec![]);
+        let test = leaf(&mut r, "is_truthy", vec![]);
+        // A filter placed as the text places one whose function can fail: its extra value and its
+        // reach after the list, its failure after its answer.
+        let filter = r
+            .insert(Unit {
+                params: vec![Param::frozen("fn", crate::hash::to_hex(&truthy))],
+                inputs: ["list", "in2", crate::TRIGGER].map(|n| Port { name: n.into(), ty: Type::Any }).to_vec(),
+                outputs: vec![Port { name: "out".into(), ty: Type::list_any() }, Port { name: crate::FAILED.into(), ty: Type::Record }],
+                ..interface_of("filter").unwrap()
+            })
+            .unwrap();
+        let e = |fc, fp, tc, tp| Edge { from_child: fc, from_port: fp, to_child: tc, to_port: tp };
+        // The filter (child 3) handed the secret at `port` (none past its three), the boundary's
+        // inputs at the others.
+        let at = |port: u32| {
+            let mut edges = vec![e(0, 0, 1, 0), e(0, 0, 2, 0), e(3, 1, BOUNDARY, 0)];
+            for p in 0..3 {
+                edges.push(match (p == port, p) {
+                    (true, 0) => e(1, 0, 3, 0),
+                    (true, 2) => e(2, 0, 3, 2),
+                    (true, _) => e(0, 0, 3, p),
+                    (false, _) => e(BOUNDARY, p, 3, p),
+                });
+            }
+            let root = Unit {
+                body: UnitBody::Composite { children: vec![secret, list, test, filter], edges },
+                params: vec![],
+                inputs: ["xs", "x", "go"].map(|n| Port { name: n.into(), ty: Type::Any }).to_vec(),
+                outputs: vec![Port { name: "failed".into(), ty: Type::Any }],
+            };
+            SecretFed::of(&root, &r).output(&[3], 1)
+        };
+        assert!(at(0).is_derived(), "a list holding the secret: {:?}", at(0));
+        assert!(at(1).is_derived(), "the secret handed to its function: {:?}", at(1));
+        assert!(at(2) > Taint::Clean, "a test of the secret deciding that it runs: {:?}", at(2));
+        assert_eq!(at(3), Taint::Clean, "no secret wired to it");
+    }
+
     /// A list holding a secret, reversed, still holds it as it is; whether it holds an item is
     /// derived from it, as a position in it is; and a `filter` over it applies a function, which
     /// isn't followed.
