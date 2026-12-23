@@ -92,7 +92,7 @@ describe("the text and the graph, linked", () => {
     // And both 400s it didn't answer: the early return's number (the route's answer is put
     // together where that return is written, so the rest of `status(400)` there stays lit) and the
     // one past the switch.
-    expect(written(text, dimmed(spans, (id) => ran.has(id), unreached))).toEqual(["400", "a + b", "a - b", "a * b", "status(400)"]);
+    expect(written(text, dimmed(spans, (id) => ran.has(id), unreached))).toEqual(["400", "a + b", "a - b", "a * b", "-a", "status(400)"]);
     // The divide ran and gave its value, no failure: a division by zero is answered 400 before the
     // switch (stage 3 step 6), so the case is taken only with a divisor that can divide.
     const divide = (doc.nodes as PrimitiveNodeType[]).find((n) => n.data.name === "divide")!;

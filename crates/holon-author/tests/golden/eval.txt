@@ -2685,83 +2685,103 @@
   [0, 5] Text("number")
   [0, 6] Boolean(false)
   [0, 7] Boolean(true)
-  [0, 23] Boolean(true)
-  [0, 36] Text("")
-  [0, 37] Text("")
-  [0, 79] Text("")
-  [0, 80] Number(400.0)
-  [0, 81] Number(400.0)
-  [0, 111] Number(400.0)
-  [0, 2] · | ·
-  [0, 19] Boolean(true)
-  [0, 20] Boolean(true)
-  [0, 21] Boolean(false)
-  [0, 22] ·
-  [0, 130] ·
-  [0, 13] · | ·
-  [0, 24] Boolean(false)
-  [0, 25] Boolean(true)
-  [0, 26] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
   [0, 31] Boolean(true)
-  [0, 28] Boolean(false)
+  [0, 47] Text("")
+  [0, 48] Text("")
+  [0, 98] Text("")
+  [0, 99] Number(400.0)
+  [0, 100] Number(400.0)
+  [0, 135] Number(400.0)
+  [0, 2] · | ·
+  [0, 18] Boolean(true)
+  [0, 19] Boolean(false)
+  [0, 20] ·
+  [0, 159] ·
+  [0, 8] · | ·
+  [0, 32] Boolean(false)
+  [0, 33] Boolean(true)
+  [0, 34] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 161] Boolean(true)
+  [0, 27] Boolean(true)
+  [0, 28] Boolean(true)
+  [0, 29] Boolean(false)
   [0, 30] ·
-  [0, 32] ·
-  [0, 27] · | ·
-  [0, 33] Boolean(false)
-  [0, 34] Boolean(true)
-  [0, 35] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
-  [0, 132] Boolean(true)
-  [0, 38] Boolean(true)
+  [0, 160] ·
+  [0, 162] ·
+  [0, 21] · | ·
+  [0, 35] Boolean(false)
+  [0, 36] Boolean(true)
+  [0, 37] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 42] Boolean(true)
   [0, 39] Boolean(false)
-  [0, 74] ·
-  [0, 131] ·
-  [0, 133] ·
-  [0, 43] · | ·
-  [0, 118] Boolean(false)
-  [0, 119] Boolean(true)
-  [0, 120] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
-  [0, 135] Boolean(true)
-  [0, 75] ·
-  [0, 134] ·
-  [0, 136] ·
-  [0, 48] · | ·
-  [0, 121] Boolean(false)
-  [0, 122] Boolean(true)
-  [0, 123] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
-  [0, 138] Boolean(true)
-  [0, 76] ·
-  [0, 137] ·
-  [0, 139] ·
+  [0, 41] ·
+  [0, 43] ·
+  [0, 38] · | ·
+  [0, 44] Boolean(false)
+  [0, 45] Boolean(true)
+  [0, 46] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 164] Boolean(true)
+  [0, 49] Boolean(true)
+  [0, 50] Boolean(false)
+  [0, 92] ·
+  [0, 163] ·
+  [0, 165] ·
   [0, 54] · | ·
-  [0, 124] Boolean(false)
-  [0, 125] Boolean(true)
-  [0, 126] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
-  [0, 141] Boolean(true)
-  [0, 77] ·
+  [0, 144] Boolean(false)
+  [0, 145] Boolean(true)
+  [0, 146] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 167] Boolean(true)
+  [0, 93] ·
+  [0, 166] ·
+  [0, 168] ·
+  [0, 59] · | ·
+  [0, 147] Boolean(false)
+  [0, 148] Boolean(true)
+  [0, 149] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 170] Boolean(true)
+  [0, 94] ·
+  [0, 169] ·
+  [0, 171] ·
+  [0, 65] · | ·
+  [0, 150] Boolean(false)
+  [0, 151] Boolean(true)
+  [0, 152] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 173] Boolean(true)
+  [0, 95] ·
+  [0, 172] ·
+  [0, 174] ·
+  [0, 71] · | ·
+  [0, 153] Boolean(false)
+  [0, 154] Boolean(true)
+  [0, 155] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 176] Boolean(true)
+  [0, 96] ·
+  [0, 175] ·
+  [0, 177] ·
+  [0, 77] · | ·
+  [0, 136] ·
+  [0, 137] ·
+  [0, 138] ·
+  [0, 139] ·
   [0, 140] ·
+  [0, 141] ·
   [0, 142] ·
-  [0, 60] · | ·
-  [0, 112] ·
-  [0, 113] ·
-  [0, 114] ·
-  [0, 115] ·
-  [0, 116] ·
-  [0, 117, 7] Record({})
-  [0, 117, 8] Number(500.0)
-  [0, 117, 9] Record({"status": Number(500.0)})
-  [0, 117, 5] Record({})
-  [0, 117, 4] · | ·
-  [0, 117, 6] ·
-  [0, 117, 10] ·
-  [0, 117, 0] Record({})
-  [0, 117, 1] Record({"status": Number(400.0)})
-  [0, 117, 2] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 117, 3] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 117, 11] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 117] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 127] Boolean(false)
-  [0, 128] Boolean(true)
-  [0, 129] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
+  [0, 143, 7] Record({})
+  [0, 143, 8] Number(500.0)
+  [0, 143, 9] Record({"status": Number(500.0)})
+  [0, 143, 5] Record({})
+  [0, 143, 4] · | ·
+  [0, 143, 6] ·
+  [0, 143, 10] ·
+  [0, 143, 0] Record({})
+  [0, 143, 1] Record({"status": Number(400.0)})
+  [0, 143, 2] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 143, 3] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 143, 11] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 143] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 156] Boolean(false)
+  [0, 157] Boolean(true)
+  [0, 158] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/calc"), "q… #0a42de1f9850fb8d
   [0] Record({"body": Text(""), "status": Number(400.0)})
   => Record({"body": Text(""), "status": Number(400.0)})
 == calc · POST /calc · input 1
@@ -2777,135 +2797,165 @@
   [0, 5] Text("number")
   [0, 6] Boolean(true)
   [0, 7] Boolean(false)
-  [0, 2] Number(7.0) | ·
-  [0, 8] Text("number")
-  [0, 9] Text("number")
-  [0, 10] Text("number")
-  [0, 11] Boolean(true)
-  [0, 12] Boolean(false)
-  [0, 19] Boolean(false)
-  [0, 20] Boolean(false)
-  [0, 21] Boolean(true)
-  [0, 22] Boolean(true)
-  [0, 130] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 13] Text("mul") | ·
-  [0, 14] Text("div")
-  [0, 15] Boolean(false)
   [0, 18] Boolean(false)
-  [0, 23] Boolean(false)
-  [0, 37] ·
-  [0, 38] Boolean(false)
-  [0, 39] Boolean(true)
-  [0, 40] Boolean(true)
-  [0, 24] Boolean(false)
-  [0, 25] Boolean(true)
-  [0, 26] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 31] Boolean(true)
-  [0, 28] Boolean(true)
+  [0, 19] Boolean(true)
+  [0, 20] Boolean(true)
+  [0, 159] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 8] Text("mul") | ·
+  [0, 9] Text("neg")
+  [0, 10] Boolean(false)
+  [0, 11] Boolean(true)
+  [0, 2] Number(7.0) | ·
+  [0, 12] Text("number")
+  [0, 13] Text("number")
+  [0, 14] Text("number")
+  [0, 15] Boolean(true)
+  [0, 16] Boolean(false)
+  [0, 17] Boolean(false)
+  [0, 32] Boolean(false)
+  [0, 33] Boolean(true)
+  [0, 34] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 161] Boolean(true)
+  [0, 27] Boolean(false)
+  [0, 28] Boolean(false)
   [0, 29] Boolean(true)
   [0, 30] Boolean(true)
-  [0, 32] Boolean(true)
-  [0, 27] Text("mul") | ·
-  [0, 41] Text("add")
-  [0, 42] Boolean(false)
-  [0, 45] ·
-  [0, 46] Text("sub")
-  [0, 47] Boolean(false)
-  [0, 50] ·
-  [0, 51] ·
-  [0, 52] Text("mul")
-  [0, 53] Boolean(true)
-  [0, 33] Boolean(false)
-  [0, 34] Boolean(true)
-  [0, 35] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 132] Boolean(true)
-  [0, 44] ·
-  [0, 69] ·
-  [0, 74] ·
-  [0, 131] ·
-  [0, 133] ·
-  [0, 43] · | ·
-  [0, 118] Boolean(false)
-  [0, 119] Boolean(true)
-  [0, 120] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 135] Boolean(true)
-  [0, 49] ·
-  [0, 70] ·
-  [0, 75] ·
-  [0, 134] ·
-  [0, 136] ·
-  [0, 48] · | ·
-  [0, 121] Boolean(false)
-  [0, 122] Boolean(true)
-  [0, 123] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 138] Boolean(true)
-  [0, 55] Boolean(true)
-  [0, 71] Boolean(true)
-  [0, 76] Boolean(true)
-  [0, 137] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 139] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 54] Number(42.0) | ·
-  [0, 56] Number(42.0)
-  [0, 57] Number(42.0)
-  [0, 63] Number(42.0)
-  [0, 68] Number(42.0)
-  [0, 73] Number(42.0)
-  [0, 78] Number(42.0)
-  [0, 79] Number(42.0)
-  [0, 81] ·
-  [0, 82] Boolean(false)
-  [0, 83] Boolean(true)
-  [0, 84] Boolean(true)
-  [0, 85] Text("add")
-  [0, 86] Boolean(false)
-  [0, 88] ·
-  [0, 89] Text("sub")
-  [0, 90] Boolean(false)
-  [0, 92] ·
-  [0, 93] ·
-  [0, 94] Text("mul")
-  [0, 95] Boolean(true)
-  [0, 96] Number(200.0)
-  [0, 97] Number(200.0)
-  [0, 98] Number(200.0)
-  [0, 103] Number(200.0)
-  [0, 108] Number(200.0)
-  [0, 109] Number(200.0)
-  [0, 110] Number(200.0)
-  [0, 111] Number(200.0)
-  [0, 124] Boolean(false)
-  [0, 125] Boolean(true)
-  [0, 126] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
-  [0, 141] Boolean(true)
-  [0, 58] Text("div")
-  [0, 59] Boolean(false)
+  [0, 160] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 162] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 21] Text("mul") | ·
+  [0, 22] Text("div")
+  [0, 23] Boolean(false)
+  [0, 26] Boolean(false)
+  [0, 31] Boolean(false)
+  [0, 48] ·
+  [0, 49] Boolean(false)
+  [0, 50] Boolean(true)
+  [0, 51] Boolean(true)
+  [0, 35] Boolean(false)
+  [0, 36] Boolean(true)
+  [0, 37] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 42] Boolean(true)
+  [0, 39] Boolean(true)
+  [0, 40] Boolean(true)
+  [0, 41] Boolean(true)
+  [0, 43] Boolean(true)
+  [0, 38] Text("mul") | ·
+  [0, 52] Text("add")
+  [0, 53] Boolean(false)
+  [0, 56] ·
+  [0, 57] Text("sub")
+  [0, 58] Boolean(false)
   [0, 61] ·
-  [0, 72] ·
-  [0, 77] ·
-  [0, 140] ·
-  [0, 142] ·
-  [0, 60] · | ·
+  [0, 62] ·
+  [0, 63] Text("mul")
+  [0, 64] Boolean(true)
+  [0, 44] Boolean(false)
+  [0, 45] Boolean(true)
+  [0, 46] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 164] Boolean(true)
+  [0, 55] ·
+  [0, 86] ·
+  [0, 92] ·
+  [0, 163] ·
+  [0, 165] ·
+  [0, 54] · | ·
+  [0, 144] Boolean(false)
+  [0, 145] Boolean(true)
+  [0, 146] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 167] Boolean(true)
+  [0, 60] ·
+  [0, 87] ·
+  [0, 93] ·
+  [0, 166] ·
+  [0, 168] ·
+  [0, 59] · | ·
+  [0, 147] Boolean(false)
+  [0, 148] Boolean(true)
+  [0, 149] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 170] Boolean(true)
+  [0, 66] Boolean(true)
+  [0, 88] Boolean(true)
+  [0, 94] Boolean(true)
+  [0, 169] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 171] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 65] Number(42.0) | ·
+  [0, 67] Number(42.0)
+  [0, 68] Number(42.0)
+  [0, 74] Number(42.0)
+  [0, 80] Number(42.0)
+  [0, 85] Number(42.0)
+  [0, 91] Number(42.0)
+  [0, 97] Number(42.0)
+  [0, 98] Number(42.0)
+  [0, 100] ·
+  [0, 101] Boolean(false)
+  [0, 102] Boolean(true)
+  [0, 103] Boolean(true)
+  [0, 104] Text("add")
+  [0, 105] Boolean(false)
+  [0, 107] ·
+  [0, 108] Text("sub")
+  [0, 109] Boolean(false)
+  [0, 111] ·
   [0, 112] ·
-  [0, 113] ·
-  [0, 114] ·
-  [0, 115] ·
-  [0, 116] ·
-  [0, 117, 7] Record({})
-  [0, 117, 8] Number(500.0)
-  [0, 117, 9] Record({"status": Number(500.0)})
-  [0, 117, 5] Record({})
-  [0, 117, 4] · | ·
-  [0, 117, 6] ·
-  [0, 117, 10] ·
-  [0, 117, 0] Record({})
-  [0, 117, 1] Record({"status": Number(200.0)})
-  [0, 117, 2] Record({"body": Number(42.0), "status": Number(200.0)})
-  [0, 117, 3] Record({"body": Number(42.0), "status": Number(200.0)})
-  [0, 117, 11] Record({"body": Number(42.0), "status": Number(200.0)})
-  [0, 117] Record({"body": Number(42.0), "status": Number(200.0)})
-  [0, 127] Boolean(false)
-  [0, 128] Boolean(true)
-  [0, 129] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 113] Text("mul")
+  [0, 114] Boolean(true)
+  [0, 115] Number(200.0)
+  [0, 116] Number(200.0)
+  [0, 117] Number(200.0)
+  [0, 122] Number(200.0)
+  [0, 127] Number(200.0)
+  [0, 132] Number(200.0)
+  [0, 133] Number(200.0)
+  [0, 134] Number(200.0)
+  [0, 135] Number(200.0)
+  [0, 150] Boolean(false)
+  [0, 151] Boolean(true)
+  [0, 152] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 173] Boolean(true)
+  [0, 69] Text("div")
+  [0, 70] Boolean(false)
+  [0, 72] ·
+  [0, 89] ·
+  [0, 95] ·
+  [0, 172] ·
+  [0, 174] ·
+  [0, 71] · | ·
+  [0, 153] Boolean(false)
+  [0, 154] Boolean(true)
+  [0, 155] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
+  [0, 176] Boolean(true)
+  [0, 75] Text("neg")
+  [0, 76] Boolean(false)
+  [0, 78] ·
+  [0, 90] ·
+  [0, 96] ·
+  [0, 175] ·
+  [0, 177] ·
+  [0, 77] · | ·
+  [0, 136] ·
+  [0, 137] ·
+  [0, 138] ·
+  [0, 139] ·
+  [0, 140] ·
+  [0, 141] ·
+  [0, 142] ·
+  [0, 143, 7] Record({})
+  [0, 143, 8] Number(500.0)
+  [0, 143, 9] Record({"status": Number(500.0)})
+  [0, 143, 5] Record({})
+  [0, 143, 4] · | ·
+  [0, 143, 6] ·
+  [0, 143, 10] ·
+  [0, 143, 0] Record({})
+  [0, 143, 1] Record({"status": Number(200.0)})
+  [0, 143, 2] Record({"body": Number(42.0), "status": Number(200.0)})
+  [0, 143, 3] Record({"body": Number(42.0), "status": Number(200.0)})
+  [0, 143, 11] Record({"body": Number(42.0), "status": Number(200.0)})
+  [0, 143] Record({"body": Number(42.0), "status": Number(200.0)})
+  [0, 156] Boolean(false)
+  [0, 157] Boolean(true)
+  [0, 158] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #11b3e41557dd6d1b
   [0] Record({"body": Number(42.0), "status": Number(200.0)})
   => Record({"body": Number(42.0), "status": Number(200.0)})
 == calc · POST /calc · input 2
@@ -2921,83 +2971,103 @@
   [0, 5] Text("number")
   [0, 6] Boolean(false)
   [0, 7] Boolean(true)
-  [0, 23] Boolean(true)
-  [0, 36] Text("")
-  [0, 37] Text("")
-  [0, 79] Text("")
-  [0, 80] Number(400.0)
-  [0, 81] Number(400.0)
-  [0, 111] Number(400.0)
-  [0, 2] · | ·
-  [0, 19] Boolean(true)
-  [0, 20] Boolean(true)
-  [0, 21] Boolean(false)
-  [0, 22] ·
-  [0, 130] ·
-  [0, 13] · | ·
-  [0, 24] Boolean(false)
-  [0, 25] Boolean(true)
-  [0, 26] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
   [0, 31] Boolean(true)
-  [0, 28] Boolean(false)
+  [0, 47] Text("")
+  [0, 48] Text("")
+  [0, 98] Text("")
+  [0, 99] Number(400.0)
+  [0, 100] Number(400.0)
+  [0, 135] Number(400.0)
+  [0, 2] · | ·
+  [0, 18] Boolean(true)
+  [0, 19] Boolean(false)
+  [0, 20] ·
+  [0, 159] ·
+  [0, 8] · | ·
+  [0, 32] Boolean(false)
+  [0, 33] Boolean(true)
+  [0, 34] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 161] Boolean(true)
+  [0, 27] Boolean(true)
+  [0, 28] Boolean(true)
+  [0, 29] Boolean(false)
   [0, 30] ·
-  [0, 32] ·
-  [0, 27] · | ·
-  [0, 33] Boolean(false)
-  [0, 34] Boolean(true)
-  [0, 35] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
-  [0, 132] Boolean(true)
-  [0, 38] Boolean(true)
+  [0, 160] ·
+  [0, 162] ·
+  [0, 21] · | ·
+  [0, 35] Boolean(false)
+  [0, 36] Boolean(true)
+  [0, 37] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 42] Boolean(true)
   [0, 39] Boolean(false)
-  [0, 74] ·
-  [0, 131] ·
-  [0, 133] ·
-  [0, 43] · | ·
-  [0, 118] Boolean(false)
-  [0, 119] Boolean(true)
-  [0, 120] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
-  [0, 135] Boolean(true)
-  [0, 75] ·
-  [0, 134] ·
-  [0, 136] ·
-  [0, 48] · | ·
-  [0, 121] Boolean(false)
-  [0, 122] Boolean(true)
-  [0, 123] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
-  [0, 138] Boolean(true)
-  [0, 76] ·
-  [0, 137] ·
-  [0, 139] ·
+  [0, 41] ·
+  [0, 43] ·
+  [0, 38] · | ·
+  [0, 44] Boolean(false)
+  [0, 45] Boolean(true)
+  [0, 46] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 164] Boolean(true)
+  [0, 49] Boolean(true)
+  [0, 50] Boolean(false)
+  [0, 92] ·
+  [0, 163] ·
+  [0, 165] ·
   [0, 54] · | ·
-  [0, 124] Boolean(false)
-  [0, 125] Boolean(true)
-  [0, 126] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
-  [0, 141] Boolean(true)
-  [0, 77] ·
+  [0, 144] Boolean(false)
+  [0, 145] Boolean(true)
+  [0, 146] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 167] Boolean(true)
+  [0, 93] ·
+  [0, 166] ·
+  [0, 168] ·
+  [0, 59] · | ·
+  [0, 147] Boolean(false)
+  [0, 148] Boolean(true)
+  [0, 149] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 170] Boolean(true)
+  [0, 94] ·
+  [0, 169] ·
+  [0, 171] ·
+  [0, 65] · | ·
+  [0, 150] Boolean(false)
+  [0, 151] Boolean(true)
+  [0, 152] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 173] Boolean(true)
+  [0, 95] ·
+  [0, 172] ·
+  [0, 174] ·
+  [0, 71] · | ·
+  [0, 153] Boolean(false)
+  [0, 154] Boolean(true)
+  [0, 155] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 176] Boolean(true)
+  [0, 96] ·
+  [0, 175] ·
+  [0, 177] ·
+  [0, 77] · | ·
+  [0, 136] ·
+  [0, 137] ·
+  [0, 138] ·
+  [0, 139] ·
   [0, 140] ·
+  [0, 141] ·
   [0, 142] ·
-  [0, 60] · | ·
-  [0, 112] ·
-  [0, 113] ·
-  [0, 114] ·
-  [0, 115] ·
-  [0, 116] ·
-  [0, 117, 7] Record({})
-  [0, 117, 8] Number(500.0)
-  [0, 117, 9] Record({"status": Number(500.0)})
-  [0, 117, 5] Record({})
-  [0, 117, 4] · | ·
-  [0, 117, 6] ·
-  [0, 117, 10] ·
-  [0, 117, 0] Record({})
-  [0, 117, 1] Record({"status": Number(400.0)})
-  [0, 117, 2] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 117, 3] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 117, 11] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 117] Record({"body": Text(""), "status": Number(400.0)})
-  [0, 127] Boolean(false)
-  [0, 128] Boolean(true)
-  [0, 129] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
+  [0, 143, 7] Record({})
+  [0, 143, 8] Number(500.0)
+  [0, 143, 9] Record({"status": Number(500.0)})
+  [0, 143, 5] Record({})
+  [0, 143, 4] · | ·
+  [0, 143, 6] ·
+  [0, 143, 10] ·
+  [0, 143, 0] Record({})
+  [0, 143, 1] Record({"status": Number(400.0)})
+  [0, 143, 2] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 143, 3] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 143, 11] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 143] Record({"body": Text(""), "status": Number(400.0)})
+  [0, 156] Boolean(false)
+  [0, 157] Boolean(true)
+  [0, 158] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #3ee8dd09dda1bd2e
   [0] Record({"body": Text(""), "status": Number(400.0)})
   => Record({"body": Text(""), "status": Number(400.0)})
 == loan · GET /payment · input 0

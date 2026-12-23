@@ -241,13 +241,13 @@ static SAMPLES: &[Sample] = &[
     Sample {
         name: "calc",
         title: "Calculator (a switch)",
-        description: "Answers a + b, a - b, a * b or a / b by the op it is sent: a switch chooses one case and the others don't run. A calculation that can't be made fails, so the route checks what it is sent first: an a or b that isn't a number, or a division by zero, answers 400.",
-        shows: &["switch", "lazy choices", "typeof"],
+        description: "Answers a + b, a - b, a * b or a / b by the op it is sent, or -a for neg, which needs no b: a switch chooses one case and the others don't run. A calculation that can't be made fails, so the route checks what it is sent first: an a, or a b the op needs, that isn't a number, or a division by zero, answers 400.",
+        shows: &["switch", "lazy choices", "typeof", "-x"],
         port: Some("8116"),
         secrets: &[],
         optional: &[],
         browsers: None,
-        try_it: r#"curl -d '{"op":"add","a":1,"b":0}' http://127.0.0.1:8116/calc answers 1; with "op":"div" it answers 400"#,
+        try_it: r#"curl -d '{"op":"add","a":1,"b":0}' http://127.0.0.1:8116/calc answers 1; with "op":"div" it answers 400, and '{"op":"neg","a":5}' answers -5"#,
         text: include_str!("../samples/calc.holon.ts"),
     },
     Sample {
