@@ -1928,8 +1928,9 @@ fn check_eval_parity() {
 
 /// Arithmetic on fractions gives the same bits natively and in wasm. Random operands, everyday
 /// fractions and raw bit patterns across the whole finite range (subnormals included), go
-/// through the core's add, subtract, multiply, divide, sum and compare; each result must be
-/// exactly the IEEE operation on this target, or nothing where that is past the largest number.
+/// through the core's add, subtract, multiply, divide, negate, sum and compare; each result
+/// must be exactly the IEEE operation on this target, or nothing where that is past the largest
+/// number.
 /// Then through every number leaf: each of `math`'s functions (libm's), max, min, each
 /// `aggregate`, atan2, power, remainder, each `bitwise` op and `number_test`, and a number written
 /// as text (`number_format`, in each style) and read back (`to_number`). The hash of all of them
@@ -1991,7 +1992,10 @@ fn check_fraction_parity() {
         same(&total, list.iter().fold(-0.0, |acc, x| acc + x));
         let below = one(&less, &[va.clone(), vb.clone()]);
         assert_eq!(below, Value::Boolean(a < b));
-        results.extend([added, taken, times, over, total, below]);
+        // `-x` (stage 3): the sign turned, -0 for 0.
+        let turned = one(&prim("negate"), std::slice::from_ref(&va));
+        same(&turned, -a);
+        results.extend([added, taken, times, over, turned, total, below]);
 
         // The number leaves (core's numbers.rs): libm's functions, the IEEE ones checked against
         // this target's operations, and every result pinned with the rest.
@@ -2057,7 +2061,7 @@ fn check_fraction_parity() {
         results.push(one(&prim("date_parse"), &[iso]));
     }
     let digest = to_hex(&holon_core::hash_value(&Value::List(results)).unwrap());
-    assert_eq!(digest, "72c12e9c04d5a1f1aa935a5f5a458564aabe002d76e7e698e2b15ad874ac64cc");
+    assert_eq!(digest, "dd983d938af24a3ffd2630032d9f630e10df9eb7542e4a1222cc2588d67138dc");
 }
 
 /// A family leaf with its params set (`fn: "sin"`), as `prim` builds a leaf.

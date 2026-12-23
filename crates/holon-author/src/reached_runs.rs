@@ -326,6 +326,11 @@ fn path_on(w: &Watched, site: &Site, ctx: &Context, run: &Run) -> Reached {
             },
             // A function written in place: its steps aren't reported, item by item.
             Atom::Item { .. } => None,
+            // A test that failed takes no branch: a step of it that can fail failed, uncaught
+            // where the site is, as JavaScript's throw stops the line there (stage 3: a read, a
+            // comparison or a calculation that can't be made fails). Read as a value, its part
+            // has none, which a `!` or an `||` would count as false.
+            Atom::Holds { test, .. } if threw(w, ctx, run, test, site.at) => Some(false),
             Atom::Holds { test, .. } => holds(test, &mut |part| seen(w, ctx, run, part)),
         };
         match ok {
@@ -345,12 +350,32 @@ fn path_on(w: &Watched, site: &Site, ctx: &Context, run: &Run) -> Reached {
 
 /// [`ended`] for a step written inside `at` but not at it: what a site computes before it does.
 fn ended_inside(w: &Watched, ctx: &Context, run: &Run, at: Span) -> bool {
+    failed_within(w, ctx, run, at, at, true)
+}
+
+/// Whether test `test` of a site written at `at` failed on the run: a step written within one of
+/// its parts, each where it is written (a test the Reader puts together, a `switch`'s default or
+/// an early return's join, spans more than it reads).
+fn threw(w: &Watched, ctx: &Context, run: &Run, test: &Expr, at: Span) -> bool {
+    let mut parts = Vec::new();
+    crate::lang::reached::parts(test, &mut parts);
+    parts.iter().any(|p| failed_within(w, ctx, run, p.span, at, false))
+}
+
+/// Whether a step of `ctx` written within `span` (and, with `past_at`, not at `at` itself) that
+/// can fail once reached failed on the run, uncaught where `at` is: a `try` block that holds the
+/// step but not `at` catches it, where `at` goes on; one that holds both doesn't, its line not
+/// done (lower.rs `uncaught_step`, the same rule).
+fn failed_within(w: &Watched, ctx: &Context, run: &Run, span: Span, at: Span, past_at: bool) -> bool {
     ctx.children.iter().enumerate().any(|(k, id)| {
         let Some(f) = ctx.fails.get(k).copied().flatten() else { return false };
         let Some(sp) = w.lowered.spans.get(id) else { return false };
         let mut path = ctx.path.clone();
         path.push(k as u32);
-        *sp != at && within(*sp, at) && !w.lowered.tries.iter().any(|t| within(*sp, *t)) && run.produced.get(&path).is_some_and(|outs| matches!(outs.get(f), Some(Slot::Value(_))))
+        (!past_at || *sp != at)
+            && within(*sp, span)
+            && !w.lowered.tries.iter().any(|t| within(*sp, *t) && !within(at, *t))
+            && run.produced.get(&path).is_some_and(|outs| matches!(outs.get(f), Some(Slot::Value(_))))
     })
 }
 
