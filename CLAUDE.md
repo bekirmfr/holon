@@ -46,18 +46,25 @@ checks, in two groups:
 
 - the grids, which hold that a flow's text is translated to steps and run as it says:
   `tests::semantics::a_handler_does_what_its_text_says`, its clock's, queue's, file's, mail's,
-  feed's and websocket's forms, and
-  `tests::list_grid::a_list_methods_function_makes_what_it_says_item_by_item`;
+  feed's and websocket's forms,
+  `tests::semantics::a_grids_sites_are_reached_as_its_debts_say`,
+  `tests::list_grid::a_list_methods_function_makes_what_it_says_item_by_item`, and
+  `tests::text_deploy::a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text`;
 - the records sweep, which holds how run records are kept, exported, chained and verified:
   `tests::no_line_changed_and_chained_again_passes_as_checked`.
 
 They run on a pull request or a push to main whose change touches a file the group guards (listed
 in `.github/file-rules.txt`, applied by `.github/what-changed.sh`), on a pull request labelled
 `heavy` (both groups), every night (both), and by hand. A session that changes the translator
-(`crates/holon-author`), the core crates or the server's run engine runs the grids by hand before
-calling a step done:
+(`crates/holon-author`), the core crates or the server's run engine has the grids run on a step
+before calling it done. They run in one place, not two:
 
-    cargo test -p holon --bin holon -- --ignored --exact tests::semantics::a_handler_does_what_its_text_says tests::semantics::a_clocks_handler_does_what_its_text_says tests::semantics::a_queues_handler_does_what_its_text_says tests::semantics::a_files_handler_does_what_its_text_says tests::semantics::a_mails_handler_does_what_its_text_says tests::semantics::a_feeds_handler_does_what_its_text_says tests::semantics::a_websockets_message_does_what_its_text_says tests::list_grid::a_list_methods_function_makes_what_it_says_item_by_item
+- in a cloud session, on the pushed commit, where the owner has given a standing yes to push that
+  branch's steps. The session then runs only its short tests on this machine, and says "committed,
+  cloud run owed" until the cloud's result lines have been read;
+- by hand on this machine otherwise:
+
+    cargo test -p holon --bin holon -- --ignored --exact tests::semantics::a_handler_does_what_its_text_says tests::semantics::a_clocks_handler_does_what_its_text_says tests::semantics::a_queues_handler_does_what_its_text_says tests::semantics::a_files_handler_does_what_its_text_says tests::semantics::a_mails_handler_does_what_its_text_says tests::semantics::a_feeds_handler_does_what_its_text_says tests::semantics::a_websockets_message_does_what_its_text_says tests::semantics::a_grids_sites_are_reached_as_its_debts_say tests::list_grid::a_list_methods_function_makes_what_it_says_item_by_item tests::text_deploy::a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text
 
 The grids come in two sizes, set by `HOLON_GRIDS`. The full set (`full`, and what runs when it is
 unset) sends every handler all eight requests. The small set (`small`) sends the route handlers
@@ -73,6 +80,10 @@ most); the small set prints that share without checking it. Put
 
 and the records sweep the same way when it changes how runs are recorded, exported or verified
 (`… --ignored --exact tests::no_line_changed_and_chained_again_passes_as_checked`).
+
+Where a branch's long runs are in the cloud, the records sweep, the long printer test, the whole
+workspace, the wasm bridge and the editor tests run there too, once per step, and are not repeated
+here.
 
 A new heavy test lives in `crates/holon/src`, at the top of its file. Mark it
 `#[ignore = "heavy: about N minutes, …"]`, name it in the workflow's `GRIDS` or `RECORDS`, and add
