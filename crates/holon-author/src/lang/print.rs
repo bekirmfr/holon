@@ -139,7 +139,7 @@ fn dot(node: &Node, sure: bool) -> &'static str {
     if node.param("missing") == "nothing" && !sure { "?." } else { "." }
 }
 
-/// Whether a `receiver` step named `name` reads method `method` as the text writes it: by that name,
+/// Whether a `called_on` step named `name` reads method `method` as the text writes it: by that name,
 /// or by another the text reads as the same leaf (`toLocaleUpperCase`, the in-place `sort` and
 /// `reverse` of a list of the handler's own), written back as it was.
 fn names_the_method(method: &str, name: &str) -> bool {
@@ -4990,7 +4990,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             if let Some(Src::Node { id, .. }) = from(t)
                 && from(t) == from(h)
                 && let r = g.node(id)
-                && r.data.name == "receiver"
+                && r.data.name == "called_on"
                 && r.param("name") == "reduce"
                 && g.consumed_total(r) == 2
             {
@@ -6826,7 +6826,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             // What a method is called on, alone: the method that answers it, as the text reads each
             // back (`x.valueOf()`, `x.slice()`, `x.concat()`, `[...x.values()]`, `x.map((x) => x)`);
             // else by its name.
-            "receiver" if self.arg_wired(node, "value") && matches!(node.param("name"), "valueOf" | "slice" | "concat" | "values" | "map") => {
+            "called_on" if self.arg_wired(node, "value") && matches!(node.param("name"), "valueOf" | "slice" | "concat" | "values" | "map") => {
                 let base = self.receiver(node, "value")?;
                 let base = self.after_chain(node, base);
                 let dot = dot(node, false);
@@ -7307,7 +7307,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         }
         let src = self.g.node(id);
         // What a method is called on gives what it was given, of its type (lower.rs `called`).
-        if src.data.body == PlacedBody::Primitive && src.data.name == "receiver" {
+        if src.data.body == PlacedBody::Primitive && src.data.name == "called_on" {
             return self.known_by(src, "value", is);
         }
         let port = src.data.outputs.iter().find(|p| p.name == *output).or_else(|| if value_outputs(&src.data) == 1 { src.data.outputs.first() } else { None });
@@ -7315,9 +7315,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
     }
 
     /// Method `method` of what feeds `node`'s `input`, written up to its arguments (`x.method`), as
-    /// the text reads it back (stage 3 step 8): off a `receiver` step of the method, its value with
+    /// the text reads it back (stage 3 step 8): off a `called_on` step of the method, its value with
     /// the step's own `.` or `?.` ([`Self::checked`]); off a value always there, with a plain `.`.
-    /// Off anything else, none: the text reads `x.method(…)` with a `receiver` step before it, so
+    /// Off anything else, none: the text reads `x.method(…)` with a `called_on` step before it, so
     /// the leaf is written by its name, as it reads back.
     fn on(&mut self, node: &Node, input: &str, method: &str) -> Result<Option<String>, String> {
         if let Some(m) = self.checked(node, input, method)? {
@@ -7351,11 +7351,11 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         Ok(if xs.starts_with('[') && xs.ends_with(']') && is_one_group(&xs) { xs } else { format!("[...{xs}]") })
     }
 
-    /// Method `method` of what feeds `node`'s `input` where a `receiver` step of it does, written in
+    /// Method `method` of what feeds `node`'s `input` where a `called_on` step of it does, written in
     /// place: what it reads, its `.` or `?.`, and its name, `method` or one the text writes for
     /// the same (`x.sort` for `x.toSorted`, as the text wrote it).
     fn checked(&mut self, node: &Node, input: &str, method: &str) -> Result<Option<String>, String> {
-        let Some(r) = self.inline_source(node, input, "receiver").filter(|r| self.arg_wired(r, "value") && names_the_method(method, r.param("name"))) else { return Ok(None) };
+        let Some(r) = self.inline_source(node, input, "called_on").filter(|r| self.arg_wired(r, "value") && names_the_method(method, r.param("name"))) else { return Ok(None) };
         self.touch(r);
         let base = self.receiver(r, "value")?;
         let base = self.after_chain(r, base);

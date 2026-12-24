@@ -71,7 +71,7 @@ export const CATALOG_GROUPS: readonly { name: string; items: ReadonlySet<string>
   },
   {
     name: "util",
-    items: new Set(["to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "receiver", "coalesce", "equals", "strict_equals", "fail"]),
+    items: new Set(["to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "called_on", "coalesce", "equals", "strict_equals", "fail"]),
   },
   {
     name: "drivers",

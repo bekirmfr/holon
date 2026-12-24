@@ -376,7 +376,7 @@ pub enum ExprKind {
     /// `base.method(…)`, a value's method, and `base.length` (stage 3 step 8): `call` is what the
     /// method is, a leaf (`uppercase`) or the leaves it is made of (`fold` of `head` and `tail`),
     /// reading `base` where it reads [`ExprKind::Receiver`]. JavaScript reads `base.method` first,
-    /// which throws off a missing or null `base`: the lowering reads `base` through a `receiver`
+    /// which throws off a missing or null `base`: the lowering reads `base` through a `called_on`
     /// step there, unless it is always there. `optional` where the text writes `base?.method(…)`:
     /// the step gives nothing there, and what follows it in the chain isn't read. `built` where
     /// `base` is a list written in place (`[a, b].m()`, `[...xs].m()`), which JavaScript makes

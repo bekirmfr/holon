@@ -372,7 +372,7 @@ does is refused, with "do it in a `js()` function".
 
 A method reads what it is called on first, as JavaScript does: on a missing or null value it fails
 ("cannot read "toUpperCase" of nothing"), and `t?.toUpperCase()` gives nothing. On the canvas this
-is a step of its own, `receiver`, before the method's, its `missing` setting `fail` (or `nothing`
+is a step of its own, `called_on`, before the method's, its `missing` setting `fail` (or `nothing`
 for `?.`). None is placed where the value is always there: the request and its parts, a record, a
 list or a text the flow builds (`String(x)`, a template), a value written in place, or a list
 copied in place (`[...xs].map(f)`). A step drawn without one is written back by its name

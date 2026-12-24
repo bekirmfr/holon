@@ -1197,7 +1197,7 @@ impl<'a> Lowerer<'a> {
 
     /// `base.method(…)` (`base?.method(…)` where `optional`), `call` what the method is (stage 3
     /// step 8): JavaScript reads `base.method` first, which throws where `base` is missing or
-    /// null. A `receiver` step reads it so, named by the method, and gives `base` on, of its type,
+    /// null. A `called_on` step reads it so, named by the method, and gives `base` on, of its type,
     /// which the method's leaf is picked by; set to give nothing where the text writes `?.`, what
     /// follows it in the chain, the call's arguments too, is then reached only where `base` is
     /// there ([`Self::short`]). A value always there ([`Self::always_there`]) needs none.
@@ -1220,7 +1220,7 @@ impl<'a> Lowerer<'a> {
         } else {
             let mut params = vec![("name".to_string(), method.text.clone())];
             params.extend(missing(optional));
-            let mut read = self.node_with("receiver", &params, &[("value", v.clone())], base.span.to(method.span))?;
+            let mut read = self.node_with("called_on", &params, &[("value", v.clone())], base.span.to(method.span))?;
             if let (Val::Out { outputs, port, .. }, Some(ty)) = (&mut read, self.typed(&v).cloned())
                 && let Some(p) = outputs.get_mut(*port)
             {
@@ -4766,7 +4766,7 @@ every("10s", async () => {
     }
 
     fn list_flow(body: &str) -> String {
-        format!("import {{ action, flat, flow, get, head, indices, range, receiver, reverse, tail }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const xs = x.xs\n{body}\n}})\n")
+        format!("import {{ action, called_on, flat, flow, get, head, indices, range, reverse, tail }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const xs = x.xs\n{body}\n}})\n")
     }
 
     /// JavaScript's list forms read as their leaves, each with its params: the methods that take
@@ -4826,26 +4826,26 @@ every("10s", async () => {
     /// form of a change in place, `Array.from` and the spreads to the list they give, and a
     /// parameter a function leaves out or doesn't use to one it doesn't use. A method reads what
     /// it is called on first, through the check named by the method (stage 3 step 8), spelled out
-    /// as `receiver(xs, { name })`; a list written in place, `[...xs]`, needs none.
+    /// as `called_on(xs, { name })`; a list written in place, `[...xs]`, needs none.
     #[test]
     fn a_list_form_is_the_unit_of_what_it_stands_for() {
         let same = [
             ("return xs.map((v, i) => v + i)", "return [...xs.map((_, i) => i)].map((i) => get(xs, i) + i)"),
-            ("return xs.map((v, i) => i)", "return indices(receiver(xs, { name: \"map\" }))"),
-            ("return xs.map((v) => v)", "return receiver(xs, { name: \"map\" })"),
-            ("return xs.reduce((a, b) => a + b)", "const r = receiver(xs, { name: \"reduce\" })\n  return [...tail(r)].reduce((a, b) => a + b, head(r))"),
-            ("return xs.reduceRight((a, b) => a + b, 0)", "return [...reverse(receiver(xs, { name: \"reduceRight\" }))].reduce((a, b) => a + b, 0)"),
-            ("return xs.flatMap((v) => [v])", "return flat([...receiver(xs, { name: \"flatMap\" })].map((v) => [v]))"),
+            ("return xs.map((v, i) => i)", "return indices(called_on(xs, { name: \"map\" }))"),
+            ("return xs.map((v) => v)", "return called_on(xs, { name: \"map\" })"),
+            ("return xs.reduce((a, b) => a + b)", "const r = called_on(xs, { name: \"reduce\" })\n  return [...tail(r)].reduce((a, b) => a + b, head(r))"),
+            ("return xs.reduceRight((a, b) => a + b, 0)", "return [...reverse(called_on(xs, { name: \"reduceRight\" }))].reduce((a, b) => a + b, 0)"),
+            ("return xs.flatMap((v) => [v])", "return flat([...called_on(xs, { name: \"flatMap\" })].map((v) => [v]))"),
             ("return Array.from({ length: 3 }, (_, i) => i * 2)", "return [...range(3)].map((i) => i * 2)"),
             ("return Array.from({ length: 3 }, () => 0)", "return [...range(3)].map((_) => 0)"),
             ("return Array.from({ length: 3 }, (v, i) => i)", "return range(3)"),
             ("return Array.from(xs, (v) => v * 2)", "return [...xs].map((v) => v * 2)"),
             ("return Array.from(xs)", "return xs"),
             ("return Array.of(1, 2)", "return [1, 2]"),
-            ("return [...xs.values()]", "return receiver(xs, { name: \"values\" })"),
-            ("return xs.slice()", "return receiver(xs, { name: \"slice\" })"),
+            ("return [...xs.values()]", "return called_on(xs, { name: \"values\" })"),
+            ("return xs.slice()", "return called_on(xs, { name: \"slice\" })"),
             ("return xs.join()", "return xs.join(\",\")"),
-            ("return xs.concat([1], 2, \"a\")", "return [...receiver(xs, { name: \"concat\" }), ...[1], 2, \"a\"]"),
+            ("return xs.concat([1], 2, \"a\")", "return [...called_on(xs, { name: \"concat\" }), ...[1], 2, \"a\"]"),
             ("return xs.flat(1)", "return xs.flat()"),
             ("return xs.toSorted(() => 0)", "return xs.toSorted((_, __) => 0)"),
             ("return xs.filter(() => true)", "return xs.filter((_) => true)"),
@@ -5008,7 +5008,7 @@ every("10s", async () => {
 
     /// An action returning `body`, its input `x`, a text `s` and a number `n` bound first.
     fn text_flow(body: &str) -> String {
-        format!("import {{ action, append, concat, extend, flow, length, receiver, text_length }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const s = x.s.trim()\n  const n = parseFloat(x.n)\n{body}\n}})\n")
+        format!("import {{ action, append, called_on, concat, extend, flow, length, text_length }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const s = x.s.trim()\n  const n = parseFloat(x.n)\n{body}\n}})\n")
     }
 
     /// JavaScript's text forms read as their leaves, each with its params: a text's methods,
@@ -5071,24 +5071,24 @@ every("10s", async () => {
     /// on what isn't known to be a number to a template, `.length` to the leaf of the value's
     /// type, `+` with a text to `add`, `String.raw` to the template of its text as written. A
     /// method reads what it is called on first, through the check named by the method (stage 3
-    /// step 8), spelled out as `receiver(s, { name })`; a text written in place needs none.
+    /// step 8), spelled out as `called_on(s, { name })`; a text written in place needs none.
     #[test]
     fn a_text_form_is_the_unit_of_what_it_stands_for() {
         let same = [
             ("return s.charAt()", "return s.charAt(0)"),
             ("return s.charCodeAt()", "return s.charCodeAt(0)"),
-            ("return s.concat(\"-\", n)", "return concat(receiver(s, { name: \"concat\" }), \"-\", `${n}`)"),
+            ("return s.concat(\"-\", n)", "return concat(called_on(s, { name: \"concat\" }), \"-\", `${n}`)"),
             ("return \"a\".concat(n, \"b\")", "return `a${n}b`"),
-            ("return s.toWellFormed()", "return concat(receiver(s, { name: \"toWellFormed\" }), \"\")"),
-            ("return s.valueOf()", "return receiver(s, { name: \"valueOf\" })"),
+            ("return s.toWellFormed()", "return concat(called_on(s, { name: \"toWellFormed\" }), \"\")"),
+            ("return s.valueOf()", "return called_on(s, { name: \"valueOf\" })"),
             ("return String(n)", "return `${n}`"),
-            ("return x.s.toString()", "return `${receiver(x.s, { name: \"toString\" })}`"),
+            ("return x.s.toString()", "return `${called_on(x.s, { name: \"toString\" })}`"),
             ("return String.fromCharCode()", "return \"\""),
             ("return String.raw`a\\n${n}`", "return `a\\\\n${n}`"),
-            ("return s.length", "return text_length(receiver(s, { name: \"length\" }))"),
-            ("return s.split(\",\").length", "return length(receiver(s.split(\",\"), { name: \"length\" }))"),
+            ("return s.length", "return text_length(called_on(s, { name: \"length\" }))"),
+            ("return s.split(\",\").length", "return length(called_on(s.split(\",\"), { name: \"length\" }))"),
             ("return String(n).length", "return text_length(String(n))"),
-            ("return x.xs.concat([1], 2)", "return append(extend(receiver(x.xs, { name: \"concat\" }), [1]), 2)"),
+            ("return x.xs.concat([1], 2)", "return append(extend(called_on(x.xs, { name: \"concat\" }), [1]), 2)"),
             ("let u = s\n  u += \"!\"\n  return u", "let u = s\n  u = u + \"!\"\n  return u"),
         ];
         for (form, spelled) in same {
@@ -5517,7 +5517,7 @@ route.get("/picked", (req) => `${pair("k").a}!`)
     }
 
     /// A method reads what it is called on first, as JavaScript reads `x.m` before it calls it
-    /// (stage 3 step 8, the owner 2026-12-24: "A step of its own"): a `receiver` step named by
+    /// (stage 3 step 8, the owner 2026-12-24: "A step of its own"): a `called_on` step named by
     /// the method, its `missing` `fail` for `x.m()` and `nothing` for `x?.m()`, and what follows
     /// a `?.` in the chain read only where `x` is. None is placed on what is always there (a text
     /// or a list written in place, `String(x)`, a template, a record) or on a list copied in
@@ -5527,7 +5527,7 @@ route.get("/picked", (req) => `${pair("k").a}!`)
         let checks = |body: &str| -> Vec<(String, String)> {
             let d = compiled(&format!("import {{ action, flow }} from \"holon\"\n\nflow(\"t\")\n\nexport const t = action((x) => {{\n{body}\n}})\n")).doc;
             let param = |n: &crate::canvas::Node, p: &str| crate::wire::frozen_value(&n.data.params, p).unwrap_or_default().to_string();
-            d.nodes.iter().filter(|n| n.data.name == "receiver").map(|n| (param(n, "name"), param(n, "missing"))).collect()
+            d.nodes.iter().filter(|n| n.data.name == "called_on").map(|n| (param(n, "name"), param(n, "missing"))).collect()
         };
         let check = |name: &str, missing: &str| (name.to_string(), missing.to_string());
         assert_eq!(checks("  return x.s.toUpperCase()"), [check("toUpperCase", "fail")]);

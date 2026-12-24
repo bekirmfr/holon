@@ -183,7 +183,7 @@ pub fn describe(name: &str) -> Option<&'static str> {
         "default" => "Passes its input on, or the value set on the node when the input didn't arrive: how a flow fills a gap.",
         "has_value" => "Whether value arrived: true when it did (false, 0 and NaN too), false when it didn't. How a flow asks whether a step gave anything, as a try, a wait and an after do.",
         "drop_null" => "Passes value on, or nothing when it is null. So a fallback after it fills the gap: how ?? treats a null as missing, as JavaScript does.",
-        "receiver" => "Passes value on: what a method is called on, the method's name set on the node. Its missing setting is \"nothing\" where the text writes x?.m(), \"fail\" where it writes x.m(); on a missing or null value, \"fail\" fails (\"cannot read \\\"m\\\" of nothing\"), as JavaScript does, and \"nothing\" gives nothing.",
+        "called_on" => "Passes value on: what a method is called on, the method's name set on the node. Its missing setting is \"nothing\" where the text writes x?.m(), \"fail\" where it writes x.m(); on a missing or null value, \"fail\" fails (\"cannot read \\\"m\\\" of nothing\"), as JavaScript does, and \"nothing\" gives nothing.",
         "coalesce" => "Passes a on, or b when a didn't arrive: a fallback that is itself computed, where default's is a fixed value.",
         "fail" => "JavaScript's throw new Error(message): where it is reached, no value, and its failure {name: \"Error\", message}, the message also in the run's log. A catch (e) reads the failure; caught by nothing, it ends the handler, and a route answers 500 with the message.",
         "equals" => "Whether two values are the same.",

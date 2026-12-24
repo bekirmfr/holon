@@ -2153,7 +2153,7 @@ Every catalog leaf is callable by its own name with this rule (`concat(a, b)`, `
 | `x.toString()` | `number_format{style: string}(x)` when `x` is known to be a number (a node whose output is a `Number`); otherwise `as_text(x)`, as `String(x)` |
 
 A method reads what it is called on first, as JavaScript reads `x.m` before it calls it: `x.m(…)`
-is the method's leaf fed by `receiver{name: "m", missing: fail}(x)`, a step of its own on the
+is the method's leaf fed by `called_on{name: "m", missing: fail}(x)`, a step of its own on the
 canvas, which fails on a missing or null `x` ("cannot read "m" of nothing", "… of null"), where
 JavaScript throws a TypeError, and gives `x` on otherwise; `x?.m(…)` is the same step with
 `missing: nothing`, which gives nothing there, and what follows it in the chain is read only where

@@ -1637,11 +1637,11 @@ declare module "holon" {
   export function drop_null(...args: any[]): any
 
   /**
-   * `receiver(value: Any, trigger: Any) -> out: Any, failed: Record  {name: method, missing: fail}`
+   * `called_on(value: Any, trigger: Any) -> out: Any, failed: Record  {name: method, missing: fail}`
    *
    * Passes value on: what a method is called on, the method's name set on the node. Its missing setting is "nothing" where the text writes x?.m(), "fail" where it writes x.m(); on a missing or null value, "fail" fails ("cannot read \"m\" of nothing"), as JavaScript does, and "nothing" gives nothing.
    */
-  export function receiver(...args: any[]): any
+  export function called_on(...args: any[]): any
 
   /**
    * `coalesce(a: Any, b: Any) -> out: Any`

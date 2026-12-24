@@ -250,7 +250,7 @@ pub struct Interface {
 /// can't fail (stage 3 step 4), as in JavaScript, where `req.params.id`, `m.subject` and
 /// `asked.id` never throw: it is placed as the read that gives nothing where what it reads from is
 /// missing (`missing: nothing`), and the text writes it with a plain `.` all the same (print.rs
-/// `dot`); a method called on one needs no `receiver` step (step 8). Placed so, it ties nothing
+/// `dot`); a method called on one needs no `called_on` step (step 8). Placed so, it ties nothing
 /// to its failure, so the steps after it aren't held to it. An action's input isn't one: `pay(req.json)` may give it nothing; nor is a value
 /// chosen in a branch (`c ? { id } : undefined`), held by its `guard`.
 pub fn always_there(body: &crate::canvas::PlacedBody, step: &str, port: &str) -> bool {

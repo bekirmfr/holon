@@ -3755,20 +3755,20 @@ mod tests {
             ("get", "fail", vec![Some(Value::List(vec![t("a")])), None], None, None),
             ("get", "nothing", vec![Some(null.clone()), Some(num(0.0))], None, None),
             // What a method is called on (step 8): the value on, read as `x.toUpperCase` is.
-            ("receiver", "fail", vec![None], None, Some("cannot read \"toUpperCase\" of nothing")),
-            ("receiver", "fail", vec![Some(null.clone())], None, Some("cannot read \"toUpperCase\" of null")),
-            ("receiver", "fail", vec![Some(t("abc"))], Some(t("abc")), None),
-            ("receiver", "fail", vec![Some(empty.clone())], Some(empty.clone()), None),
-            ("receiver", "fail", vec![Some(num(0.0))], Some(num(0.0)), None),
-            ("receiver", "nothing", vec![None], None, None),
-            ("receiver", "nothing", vec![Some(null.clone())], None, None),
-            ("receiver", "nothing", vec![Some(t("abc"))], Some(t("abc")), None),
+            ("called_on", "fail", vec![None], None, Some("cannot read \"toUpperCase\" of nothing")),
+            ("called_on", "fail", vec![Some(null.clone())], None, Some("cannot read \"toUpperCase\" of null")),
+            ("called_on", "fail", vec![Some(t("abc"))], Some(t("abc")), None),
+            ("called_on", "fail", vec![Some(empty.clone())], Some(empty.clone()), None),
+            ("called_on", "fail", vec![Some(num(0.0))], Some(num(0.0)), None),
+            ("called_on", "nothing", vec![None], None, None),
+            ("called_on", "nothing", vec![Some(null.clone())], None, None),
+            ("called_on", "nothing", vec![Some(t("abc"))], Some(t("abc")), None),
         ];
         for (name, missing, handed, value, message) in cases {
             let base = crate::interface_of(name).unwrap();
             let mut params: Vec<Param> = base.params.iter().filter(|p| p.name() != "missing").cloned().collect();
             params.push(Param::frozen("missing", missing));
-            if name == "field" || name == "receiver" {
+            if name == "field" || name == "called_on" {
                 params.retain(|p| p.name() != "name");
                 params.push(Param::frozen("name", if name == "field" { "amount" } else { "toUpperCase" }));
             }
