@@ -50,14 +50,16 @@ describe("the marketplace, client side", () => {
     if (typeof listing === "string") throw new Error(listing);
     expect(listing.contains).toContain(listing.root);
     expect(listing.manifest).toEqual([]);
-    expect(listing.inputs.map((p) => p.name)).toHaveLength(1);
+    // Its input, and the trigger it is reached by: `text.toUpperCase()` reads `text` first, which
+    // can fail (stage 3 step 8).
+    expect(listing.inputs.map((p) => p.name)).toEqual(["upper · text", "upper · trigger"]);
 
     // A workspace that has never seen it.
     const fresh = new Evaluator();
     const node = placeListing(published(listing, 1), fresh, "n1", { x: 0, y: 0 });
     if (typeof node === "string") throw new Error(node);
     expect(node.data.body).toEqual({ kind: "Composite", hash: listing.root });
-    const out = fresh.eval(buildPreimage(fresh.get_unit(listing.root) as WUnit), [{ type: "Text", value: "hey" }]) as unknown[];
+    const out = fresh.eval(buildPreimage(fresh.get_unit(listing.root) as WUnit), [{ type: "Text", value: "hey" }, { type: "Boolean", value: true }]) as unknown[];
     expect(JSON.stringify(out)).toContain("HEY");
   });
 

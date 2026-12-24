@@ -2761,13 +2761,20 @@ fn steps_of(
     };
     // Where a limit stopped it, the steps it took agree up to the first that gave nothing, where it
     // stopped. After it, each gave nothing (what the round was in the middle of, a step budget
-    // ending it), or they are the same steps (a module that ran out gave nothing, and the round
-    // went on without it: what they computed from it is less, not checked).
+    // ending it), or they are steps the run again takes too, in its order (a module that ran out
+    // gave nothing, and the round went on without it: what they computed from it is less, not
+    // checked). In its order, not at the same places: since stage 3 step 8 a read past the stop
+    // can fail on what it left missing (`xs.reduce(…)` on the list the module didn't give), and
+    // the round goes the failure's way to its answer, so the run again takes steps between them
+    // that the entry doesn't have. Less, never other: a step it says it took that the run again
+    // doesn't take, or takes in another order, still differs.
     let agreed = logged.iter().zip(again).take_while(|(l, a)| agrees(l, a)).count();
-    let same = |(l, a): (&recorder::NodeTiming, &recorder::NodeTiming)| l.path == a.path && l.round == a.round;
-    let after = || logged[agreed..].iter().zip(&again[agreed..]);
+    let within = || {
+        let mut taken = again[agreed..].iter();
+        logged[agreed..].iter().all(|l| taken.any(|a| l.path == a.path && l.round == a.round))
+    };
     let start = logged.len() <= again.len()
-        && (agreed == logged.len() || (nothing(&logged[agreed]) && (logged[agreed..].iter().all(nothing) || after().all(same))));
+        && (agreed == logged.len() || (nothing(&logged[agreed]) && (logged[agreed..].iter().all(nothing) || within())));
     Steps { whole: agreed == logged.len() && logged.len() == again.len(), start }
 }
 

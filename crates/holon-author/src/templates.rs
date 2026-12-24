@@ -241,7 +241,8 @@ pub struct Interface {
 
 /// Whether output `port` of step `step` (`body` its kind) is always there where it is read: the
 /// request a route or a websocket is given and its params, query and headers (the host gives each
-/// as a record, empty or not), the file, mail, feed or queue message a handler is given, a
+/// as a record, empty or not), a route's raw body (a text, empty or not: holon's data.rs
+/// `request_record`; `req.body.toUpperCase()` never throws), the file, mail, feed or queue message a handler is given, a
 /// record or a list the text builds (`{ id: req.json.id }`, `{ ...order, paid: true }`, `[a, b]`),
 /// or a text it builds (`String(x)`, `` `${a}-${b}` ``, `s.concat(t)`), which JavaScript always
 /// makes, whatever is missing in it (a missing value in it is stage 5's: `String(x)` of a missing
@@ -256,7 +257,7 @@ pub struct Interface {
 pub fn always_there(body: &crate::canvas::PlacedBody, step: &str, port: &str) -> bool {
     use crate::canvas::PlacedBody;
     match (body, step) {
-        (PlacedBody::Template, "request" | "websocket") => matches!(port, "request" | "params" | "query" | "headers"),
+        (PlacedBody::Template, "request" | "websocket") => matches!(port, "request" | "params" | "query" | "headers" | "body"),
         (PlacedBody::Template, "on_file" | "on_mail" | "on_feed" | "on_queue") => true,
         (PlacedBody::Primitive, "record" | "with_field" | "merge" | "insert" | "list" | "const" | "as_text" | "concat") => true,
         _ => false,

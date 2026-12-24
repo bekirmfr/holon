@@ -1150,59 +1150,61 @@
   [0, 0, 3] Text("") | ·
   [0, 0, 4] · | Record({"message": Text("JSON.parse: the text is not valid JSON"), "name": Text("SyntaxError")})
   [0, 0] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("") | ·
-  [0, 1] Boolean(false)
-  [0, 2] Boolean(true)
-  [0, 5] Boolean(false)
-  [0, 7] ·
-  [0, 3] · | ·
-  [0, 8] Boolean(false)
-  [0, 9] Boolean(true)
-  [0, 10] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3
-  [0, 11] Boolean(true)
+  [0, 1] · | ·
+  [0, 2] Boolean(false)
+  [0, 3] Boolean(true)
+  [0, 7] Boolean(true)
+  [0, 10] Boolean(false)
   [0, 12] ·
-  [0, 4] · | ·
-  [0, 31] Text("")
+  [0, 8] · | ·
   [0, 13] Boolean(false)
   [0, 14] Boolean(true)
   [0, 15] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3
-  [0, 21] Boolean(true)
+  [0, 16] Boolean(true)
+  [0, 17] ·
+  [0, 9] · | ·
+  [0, 36] Text("")
   [0, 18] Boolean(false)
-  [0, 20] ·
-  [0, 22] ·
-  [0, 16] · | ·
-  [0, 23] Boolean(false)
-  [0, 24] Boolean(true)
-  [0, 25] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3
+  [0, 19] Boolean(true)
+  [0, 20] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3
   [0, 26] Boolean(true)
+  [0, 23] Boolean(false)
+  [0, 25] ·
   [0, 27] ·
-  [0, 17] · | ·
+  [0, 21] · | ·
   [0, 28] Boolean(false)
   [0, 29] Boolean(true)
   [0, 30] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3
-  [0, 36] Boolean(true)
+  [0, 31] Boolean(true)
+  [0, 32] ·
+  [0, 22] · | ·
   [0, 33] Boolean(false)
-  [0, 35] ·
-  [0, 37] ·
-  [0, 32] · | · | ·
+  [0, 34] Boolean(true)
+  [0, 35] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("POST"), "params": Record({}), "path": Text("/slugs"), "… #5f23af0a10967eb3
+  [0, 41] Boolean(true)
   [0, 38] Boolean(false)
-  [0, 43] ·
-  [0, 44] ·
-  [0, 45] ·
-  [0, 46] ·
-  [0, 47, 8] Record({})
-  [0, 47, 9] Number(500.0)
-  [0, 47, 10] Record({"status": Number(500.0)})
-  [0, 47, 6] Record({})
-  [0, 47, 5] · | ·
-  [0, 47, 7] ·
-  [0, 47, 11] ·
-  [0, 47, 0] Record({})
-  [0, 47, 1] Number(200.0)
-  [0, 47, 2] Record({"status": Number(200.0)})
-  [0, 47, 3] ·
-  [0, 47, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
-  [0, 47, 12] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
-  [0, 47] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
+  [0, 40] ·
+  [0, 42] ·
+  [0, 37] · | · | ·
+  [0, 43] Boolean(false)
+  [0, 48] ·
+  [0, 49] ·
+  [0, 50] ·
+  [0, 51] ·
+  [0, 52, 8] Record({})
+  [0, 52, 9] Number(500.0)
+  [0, 52, 10] Record({"status": Number(500.0)})
+  [0, 52, 6] Record({})
+  [0, 52, 5] · | ·
+  [0, 52, 7] ·
+  [0, 52, 11] ·
+  [0, 52, 0] Record({})
+  [0, 52, 1] Number(200.0)
+  [0, 52, 2] Record({"status": Number(200.0)})
+  [0, 52, 3] ·
+  [0, 52, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
+  [0, 52, 12] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
+  [0, 52] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
   [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)}) | · | ·
   => Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)}) | · | ·
 == slugs · POST /slugs · input 1
@@ -1212,115 +1214,120 @@
   [0, 0, 3] Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | ·
   [0, 0, 4] Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372 | ·
   [0, 0] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\"event\":\"gig\"… #7441bf0c70954823 | Record({"a": Number(6.0), "amount": Number(5.0), "author": Text("Ada"), "b": Number(7.0), "by": Text("ops"), "count": Number(2.0), "event": Text("gig"), "id": T… #0f703bf6aead0372
-  [0, 1] Boolean(true)
-  [0, 2] Boolean(false)
+  [0, 1] Text("Hello World") | ·
+  [0, 2] Boolean(true)
+  [0, 3] Boolean(false)
+  [0, 4] Text("Ada") | ·
   [0, 5] Boolean(true)
-  [0, 6] Boolean(true)
-  [0, 7] Boolean(true)
-  [0, 3] Text("Hello World") | ·
-  [0, 8] Boolean(false)
-  [0, 9] Boolean(true)
-  [0, 10] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2
+  [0, 6] Boolean(false)
+  [0, 7] Boolean(false)
+  [0, 10] Boolean(true)
   [0, 11] Boolean(true)
   [0, 12] Boolean(true)
-  [0, 4, 2] Boolean(true)
-  [0, 4, 8] Boolean(true)
-  [0, 4, 14] Text("Hello World") | ·
-  [0, 4, 11] Text("hello world")
-  [0, 4, 10] Boolean(false)
-  [0, 4, 12] Boolean(true)
-  [0, 4, 7] Boolean(true)
-  [0, 4, 0] Text("hello world") | ·
-  [0, 4, 15] Text(" ")
-  [0, 4, 1] List([Text("hello"), Text("world")])
-  [0, 4, 9] Boolean(false)
-  [0, 4, 13] Boolean(true)
-  [0, 4, 6] Boolean(true)
-  [0, 4, 5] List([Text("hello"), Text("world")]) | ·
-  [0, 4, 4] ·
-  [0, 4, 3] ·
-  [0, 4, 17] Text("-")
-  [0, 4, 16] Text("hello-world")
-  [0, 4] Text("hello-world") | ·
-  [0, 31] Text("hello-world")
+  [0, 8] Text("Hello World") | ·
   [0, 13] Boolean(false)
   [0, 14] Boolean(true)
   [0, 15] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2
-  [0, 21] Boolean(true)
-  [0, 18] Boolean(true)
+  [0, 16] Boolean(true)
+  [0, 17] Boolean(true)
+  [0, 9, 2] Boolean(true)
+  [0, 9, 8] Boolean(true)
+  [0, 9, 14] Text("Hello World") | ·
+  [0, 9, 11] Text("hello world")
+  [0, 9, 10] Boolean(false)
+  [0, 9, 12] Boolean(true)
+  [0, 9, 7] Boolean(true)
+  [0, 9, 0] Text("hello world") | ·
+  [0, 9, 15] Text(" ")
+  [0, 9, 1] List([Text("hello"), Text("world")])
+  [0, 9, 9] Boolean(false)
+  [0, 9, 13] Boolean(true)
+  [0, 9, 6] Boolean(true)
+  [0, 9, 5] List([Text("hello"), Text("world")]) | ·
+  [0, 9, 4] ·
+  [0, 9, 3] ·
+  [0, 9, 17] Text("-")
+  [0, 9, 16] Text("hello-world")
+  [0, 9] Text("hello-world") | ·
+  [0, 36] Text("hello-world")
+  [0, 18] Boolean(false)
   [0, 19] Boolean(true)
-  [0, 20] Boolean(true)
-  [0, 22] Boolean(true)
-  [0, 16] Text("Ada") | ·
-  [0, 23] Boolean(false)
-  [0, 24] Boolean(true)
-  [0, 25] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2
+  [0, 20] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2
   [0, 26] Boolean(true)
+  [0, 23] Boolean(true)
+  [0, 24] Boolean(true)
+  [0, 25] Boolean(true)
   [0, 27] Boolean(true)
-  [0, 17, 2] Boolean(true)
-  [0, 17, 8] Boolean(true)
-  [0, 17, 14] Text("Ada") | ·
-  [0, 17, 11] Text("ada")
-  [0, 17, 10] Boolean(false)
-  [0, 17, 12] Boolean(true)
-  [0, 17, 7] Boolean(true)
-  [0, 17, 0] Text("ada") | ·
-  [0, 17, 15] Text(" ")
-  [0, 17, 1] List([Text("ada")])
-  [0, 17, 9] Boolean(false)
-  [0, 17, 13] Boolean(true)
-  [0, 17, 6] Boolean(true)
-  [0, 17, 5] List([Text("ada")]) | ·
-  [0, 17, 4] ·
-  [0, 17, 3] ·
-  [0, 17, 17] Text("-")
-  [0, 17, 16] Text("ada")
-  [0, 17] Text("ada") | ·
+  [0, 21] Text("Ada") | ·
   [0, 28] Boolean(false)
   [0, 29] Boolean(true)
   [0, 30] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2
-  [0, 36] Boolean(true)
-  [0, 33] Boolean(true)
+  [0, 31] Boolean(true)
+  [0, 32] Boolean(true)
+  [0, 22, 2] Boolean(true)
+  [0, 22, 8] Boolean(true)
+  [0, 22, 14] Text("Ada") | ·
+  [0, 22, 11] Text("ada")
+  [0, 22, 10] Boolean(false)
+  [0, 22, 12] Boolean(true)
+  [0, 22, 7] Boolean(true)
+  [0, 22, 0] Text("ada") | ·
+  [0, 22, 15] Text(" ")
+  [0, 22, 1] List([Text("ada")])
+  [0, 22, 9] Boolean(false)
+  [0, 22, 13] Boolean(true)
+  [0, 22, 6] Boolean(true)
+  [0, 22, 5] List([Text("ada")]) | ·
+  [0, 22, 4] ·
+  [0, 22, 3] ·
+  [0, 22, 17] Text("-")
+  [0, 22, 16] Text("ada")
+  [0, 22] Text("ada") | ·
+  [0, 33] Boolean(false)
   [0, 34] Boolean(true)
-  [0, 35] Boolean(true)
-  [0, 37] Boolean(true)
-  [0, 32, 0] Boolean(true)
-  [0, 32, 8] Text("hello-world")
-  [0, 32, 6] Record({})
-  [0, 32, 10] Record({"author": Text("ada")})
-  [0, 32, 3] ·
-  [0, 32, 5] ·
-  [0, 32, 1] Boolean(true)
-  [0, 32, 7] Boolean(true)
-  [0, 32, 2] ·
-  [0, 32, 9] Effect { sink: "store_write:last_post", payload: Text("hello-world") }
-  [0, 32, 11] ·
-  [0, 32, 4] ·
-  [0, 32, 12] Text("unsigned")
-  [0, 32] · | Text("unsigned") | Effect { sink: "store_write:last_post", payload: Text("hello-world") }
+  [0, 35] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #5123f09f500e25b2
+  [0, 41] Boolean(true)
   [0, 38] Boolean(true)
-  [0, 39] Record({})
-  [0, 40] Record({"title": Text("hello-world")})
-  [0, 41] Record({"author": Text("ada"), "title": Text("hello-world")})
-  [0, 42] Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")})
-  [0, 43] Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")})
-  [0, 44] ·
-  [0, 45] ·
-  [0, 46] ·
-  [0, 47, 8] Record({})
-  [0, 47, 9] Number(500.0)
-  [0, 47, 10] Record({"status": Number(500.0)})
-  [0, 47, 6] Record({})
-  [0, 47, 5] · | ·
-  [0, 47, 7] ·
-  [0, 47, 11] ·
-  [0, 47, 0] Record({})
-  [0, 47, 1] Number(200.0)
-  [0, 47, 2] Record({"status": Number(200.0)})
-  [0, 47, 3] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
-  [0, 47, 4] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
-  [0, 47, 12] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
-  [0, 47] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
+  [0, 39] Boolean(true)
+  [0, 40] Boolean(true)
+  [0, 42] Boolean(true)
+  [0, 37, 0] Boolean(true)
+  [0, 37, 8] Text("hello-world")
+  [0, 37, 6] Record({})
+  [0, 37, 10] Record({"author": Text("ada")})
+  [0, 37, 3] ·
+  [0, 37, 5] ·
+  [0, 37, 1] Boolean(true)
+  [0, 37, 7] Boolean(true)
+  [0, 37, 2] ·
+  [0, 37, 9] Effect { sink: "store_write:last_post", payload: Text("hello-world") }
+  [0, 37, 11] ·
+  [0, 37, 4] ·
+  [0, 37, 12] Text("unsigned")
+  [0, 37] · | Text("unsigned") | Effect { sink: "store_write:last_post", payload: Text("hello-world") }
+  [0, 43] Boolean(true)
+  [0, 44] Record({})
+  [0, 45] Record({"title": Text("hello-world")})
+  [0, 46] Record({"author": Text("ada"), "title": Text("hello-world")})
+  [0, 47] Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")})
+  [0, 48] Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")})
+  [0, 49] ·
+  [0, 50] ·
+  [0, 51] ·
+  [0, 52, 8] Record({})
+  [0, 52, 9] Number(500.0)
+  [0, 52, 10] Record({"status": Number(500.0)})
+  [0, 52, 6] Record({})
+  [0, 52, 5] · | ·
+  [0, 52, 7] ·
+  [0, 52, 11] ·
+  [0, 52, 0] Record({})
+  [0, 52, 1] Number(200.0)
+  [0, 52, 2] Record({"status": Number(200.0)})
+  [0, 52, 3] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
+  [0, 52, 4] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
+  [0, 52, 12] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
+  [0, 52] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)})
   [0] Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)}) | · | Effect { sink: "store_write:last_post", payload: Text("hello-world") }
   => Record({"body": Record({"author": Text("ada"), "receipt": Text("unsigned"), "title": Text("hello-world")}), "status": Number(200.0)}) | · | Effect { sink: "store_write:last_post", payload: Text("hello-world") }
 == slugs · POST /slugs · input 2
@@ -1330,75 +1337,63 @@
   [0, 0, 3] Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | ·
   [0, 0, 4] Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab | ·
   [0, 0] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #51e075b228bfe312 | Record({}) | Record({"after": Text("a")}) | Record({"content-type": Text("application/json")}) | Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,14.25,51.25,88.2… #30defbf00c11dd9c | Record({"items": List([]), "xs": List([Number(0.25), Number(37.25), Number(74.25), Number(11.25), Number(48.25), Number(85.25), Number(22.25), Number(59.25), Nu… #9ba0cb80f1f7c4ab
-  [0, 1] Boolean(true)
+  [0, 1] · | ·
   [0, 2] Boolean(false)
-  [0, 5] Boolean(true)
-  [0, 6] Boolean(true)
+  [0, 3] Boolean(true)
   [0, 7] Boolean(true)
-  [0, 3] · | ·
-  [0, 8] Boolean(false)
-  [0, 9] Boolean(true)
-  [0, 10] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #51e075b228bfe312
-  [0, 11] Boolean(true)
-  [0, 12] Boolean(true)
-  [0, 4, 2] Boolean(true)
-  [0, 4, 8] Boolean(true)
-  [0, 4, 14] · | Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 4, 11] ·
-  [0, 4, 10] Boolean(true)
-  [0, 4, 12] Boolean(false)
-  [0, 4, 7] ·
-  [0, 4, 0] · | ·
-  [0, 4, 15] Text(" ")
-  [0, 4, 1] ·
-  [0, 4, 9] Boolean(false)
-  [0, 4, 13] Boolean(true)
-  [0, 4, 6] ·
-  [0, 4, 5] · | ·
-  [0, 4, 4] Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 4, 3] Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 4, 17] Text("-")
-  [0, 4, 16] ·
-  [0, 4] · | Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 31] Text("")
-  [0, 13] Boolean(true)
-  [0, 14] Boolean(false)
-  [0, 15] ·
-  [0, 21] Boolean(false)
-  [0, 22] ·
-  [0, 16] · | ·
+  [0, 10] Boolean(false)
+  [0, 12] ·
+  [0, 8] · | ·
+  [0, 13] Boolean(false)
+  [0, 14] Boolean(true)
+  [0, 15] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #51e075b228bfe312
+  [0, 16] Boolean(true)
+  [0, 17] ·
+  [0, 9] · | ·
+  [0, 36] Text("")
+  [0, 18] Boolean(false)
+  [0, 19] Boolean(true)
+  [0, 20] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #51e075b228bfe312
+  [0, 26] Boolean(true)
   [0, 23] Boolean(false)
-  [0, 24] Boolean(true)
   [0, 25] ·
-  [0, 26] Boolean(false)
   [0, 27] ·
-  [0, 17] · | ·
+  [0, 21] · | ·
   [0, 28] Boolean(false)
   [0, 29] Boolean(true)
-  [0, 30] ·
-  [0, 36] Boolean(false)
-  [0, 37] ·
-  [0, 32] · | · | ·
-  [0, 38] Boolean(true)
-  [0, 39] Record({})
+  [0, 30] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #51e075b228bfe312
+  [0, 31] Boolean(true)
+  [0, 32] ·
+  [0, 22] · | ·
+  [0, 33] Boolean(false)
+  [0, 34] Boolean(true)
+  [0, 35] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #51e075b228bfe312
+  [0, 41] Boolean(true)
+  [0, 38] Boolean(false)
   [0, 40] ·
-  [0, 41] ·
   [0, 42] ·
-  [0, 43] ·
-  [0, 44] Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 45] Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 46] Record({"message": Text("cannot read \"toLowerCase\" of nothing"), "name": Text("TypeError")})
-  [0, 47, 8] Record({})
-  [0, 47, 9] Number(500.0)
-  [0, 47, 10] Record({"status": Number(500.0)})
-  [0, 47, 6] Record({})
-  [0, 47, 5] Text("cannot read \"toLowerCase\" of nothing") | ·
-  [0, 47, 7] Record({"error": Text("cannot read \"toLowerCase\" of nothing")})
-  [0, 47, 11] Record({"body": Record({"error": Text("cannot read \"toLowerCase\" of nothing")}), "status": Number(500.0)})
-  [0, 47, 12] Record({"body": Record({"error": Text("cannot read \"toLowerCase\" of nothing")}), "status": Number(500.0)})
-  [0, 47] Record({"body": Record({"error": Text("cannot read \"toLowerCase\" of nothing")}), "status": Number(500.0)})
-  [0] Record({"body": Record({"error": Text("cannot read \"toLowerCase\" of nothing")}), "status": Number(500.0)}) | · | ·
-  => Record({"body": Record({"error": Text("cannot read \"toLowerCase\" of nothing")}), "status": Number(500.0)}) | · | ·
+  [0, 37] · | · | ·
+  [0, 43] Boolean(false)
+  [0, 48] ·
+  [0, 49] ·
+  [0, 50] ·
+  [0, 51] ·
+  [0, 52, 8] Record({})
+  [0, 52, 9] Number(500.0)
+  [0, 52, 10] Record({"status": Number(500.0)})
+  [0, 52, 6] Record({})
+  [0, 52, 5] · | ·
+  [0, 52, 7] ·
+  [0, 52, 11] ·
+  [0, 52, 0] Record({})
+  [0, 52, 1] Number(200.0)
+  [0, 52, 2] Record({"status": Number(200.0)})
+  [0, 52, 3] ·
+  [0, 52, 4] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
+  [0, 52, 12] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
+  [0, 52] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)})
+  [0] Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)}) | · | ·
+  => Record({"body": Record({"error": Text("no value to answer with")}), "status": Number(400.0)}) | · | ·
 == slugs · GET /slugs · input 0
   [0, 0, 0] Record({}) | ·
   [0, 0, 1] Record({"after": Text("a")}) | ·

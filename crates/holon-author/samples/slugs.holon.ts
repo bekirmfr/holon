@@ -37,7 +37,7 @@ function publish(slug, author) {
 
 // Slugs the title and the author, publishes, and answers both slugs with the receipt.
 route.post("/slugs", (req) => {
-  if (req.json === undefined) return status(400)
+  if (req.json?.title === undefined || req.json?.author === undefined) return status(400)
   const title = slugify(req.json.title)
   const author = slugify(req.json.author)
   const published = publish(title ?? "", author)

@@ -242,6 +242,8 @@ struct There {
     received: Option<String>,
     /// Whether it is a request: its params, query, headers and request are always there too.
     request: bool,
+    /// Whether it is a route's request: its raw body is always there too, a text (empty or not).
+    route: bool,
     /// The flows whose actions the text imports, by the name the tree reads them (lower.rs
     /// `call_noun`): `worker.touch`, a start's target, names the action, and is no read.
     flows: BTreeSet<String>,
@@ -261,7 +263,9 @@ impl There {
             ExprKind::Called { call, .. } => self.holds(call),
             ExprKind::Paren(inner) => self.holds(inner),
             ExprKind::Name(n) => received(base) || self.flows.contains(n),
-            ExprKind::Field { base, name, .. } => self.request && matches!(name.text.as_str(), "request" | "params" | "query" | "headers") && received(base),
+            ExprKind::Field { base, name, .. } => {
+                received(base) && ((self.request && matches!(name.text.as_str(), "request" | "params" | "query" | "headers")) || (self.route && name.text == "body"))
+            }
             _ => false,
         }
     }
@@ -1784,6 +1788,7 @@ impl<'s, 't> Reader<'s, 't> {
         self.frame.there = There {
             received: matches!(block, Block::Route | Block::Open | Block::Message | Block::Close | Block::File | Block::Mail | Block::Feed | Block::Queue).then(|| received.to_string()),
             request: matches!(block, Block::Route | Block::Open | Block::Message | Block::Close),
+            route: block == Block::Route,
             flows: self.call_nouns().into_iter().collect(),
         };
         self.frame.route = block == Block::Route;

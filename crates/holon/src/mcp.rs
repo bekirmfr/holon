@@ -1759,17 +1759,22 @@ mod tests {
         assert_eq!(route(&state, &req_as(&p.ada, "POST", "/bindings", bind.to_string().into_bytes())).status_code, 200);
         let why = tool(&state, &p.claude, "explain", json!({ "slug": "slugs" })).unwrap();
         assert!(why.contains("author = slugify(req.json.author)"), "the agent's own names: {why}");
-        assert!(why.contains("⇒ nothing: field \"author\" gave nothing"), "{why}");
-        assert!(why.contains("⇒ \"only-a-title\""), "{why}");
+        // slugs checks its fields first (stage 3 step 8: slugify on a missing author would fail
+        // as JavaScript throws): the check answers, and what is below it didn't run.
+        assert!(why.contains("return status(400)\n        ⇒ true"), "the check that answered: {why}");
+        assert!(why.contains("⇒ nothing: field \"author\" didn't run"), "{why}");
         assert!(why.contains("⇒ req.json = { title: \"only a title\" }"), "the request, as it arrived: {why}");
-        assert!(!why.contains("didn't run"), "the other route is shown without values: {why}");
+        let other = why.split("route.get(\"/slugs\"").nth(1).unwrap_or_default();
+        assert!(!other.is_empty() && !other.contains('⇒') && !other.contains("didn't run"), "the other route is shown without values: {why}");
         let first_run = called.split("This was run ").nth(1).unwrap().split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<u64>().unwrap();
         let ok = tool(&state, &p.claude, "explain", json!({ "slug": "slugs", "run": first_run })).unwrap();
-        assert!(ok.contains("⇒ \"ada\"") && ok.contains("answered 200"), "{ok}");
+        // slugify gives its slug by name, beside the failure it can give (stage 3 step 8).
+        assert!(ok.contains("⇒ slug: \"ada\"") && ok.contains("answered 200"), "{ok}");
         assert!(ok.contains("performed"), "its writes: {ok}");
         // What it keeps: its state, and its collection's items.
         let kept = tool(&state, &p.claude, "state", json!({ "slug": "slugs" })).unwrap();
-        assert!(kept.contains("last_post  \"only-a-title\""), "the latest run's: {kept}");
+        // The 400 answered at the check and wrote nothing: the last post is the 200's.
+        assert!(kept.contains("last_post  \"hello-world\""), "the latest write's: {kept}");
         assert!(kept.contains("posts") && kept.contains("`state` with collection posts"), "{kept}");
         let posts = tool(&state, &p.claude, "state", json!({ "slug": "slugs", "collection": "posts" })).unwrap();
         assert!(posts.starts_with("\"hello-world\" → { at: ") && posts.contains("author: \"ada\""), "{posts}");

@@ -1702,11 +1702,16 @@ mod tests {
         }
     }
 
-    /// The labels offered with the cursor where `|` is in `text` (the `|` taken out).
+    /// The labels offered with the cursor where a lone `|` is in `text` (that `|` taken out; one of
+    /// a `||`, as slugs' first line writes, is the text's own).
     fn offered(text: &str) -> Vec<String> {
-        let (l, line) = text.lines().enumerate().find(|(_, l)| l.contains('|')).unwrap();
-        let at = Pos { line: l as u32 + 1, col: line[..line.find('|').unwrap()].chars().count() as u32 + 1 };
-        complete(&text.replacen('|', "", 1), at).into_iter().map(|c| c.label).collect()
+        let bytes = text.as_bytes();
+        let at = (0..bytes.len()).find(|&i| bytes[i] == b'|' && (i == 0 || bytes[i - 1] != b'|') && bytes.get(i + 1) != Some(&b'|')).unwrap();
+        let before = &text[..at];
+        let line = before.matches('\n').count();
+        let col = before[before.rfind('\n').map_or(0, |n| n + 1)..].chars().count();
+        let text = format!("{before}{}", &text[at + 1..]);
+        complete(&text, Pos { line: line as u32 + 1, col: col as u32 + 1 }).into_iter().map(|c| c.label).collect()
     }
 
     #[test]

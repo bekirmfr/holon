@@ -5541,6 +5541,14 @@ route.get("/picked", (req) => `${pair("k").a}!`)
         }
         // What a text's `concat` gives is a text, always: its `length` reads it without one.
         assert_eq!(checks("  const s = x.s.trim()\n  return s.concat(\"!\").length"), [check("trim", "fail"), check("concat", "fail")]);
+        // A route's raw body is a text, empty or not (the host's request record): none on it; a
+        // field of what it parses to may be missing.
+        let route = |body: &str| {
+            let d = compiled(&format!("import {{ flow, route }} from \"holon\"\n\nflow(\"t\", {{ deployment: {{ port: 8000 }} }})\n\nroute.post(\"/t\", (req) => {body})\n")).doc;
+            d.nodes.iter().filter(|n| n.data.name == "called_on").count()
+        };
+        assert_eq!(route("req.body.trim()"), 0, "the raw body");
+        assert_eq!(route("req.json.s.trim()"), 1, "a field of the parsed body");
     }
 
     /// What the check does, run: a method on a missing value fails, and a route outside a `try`
