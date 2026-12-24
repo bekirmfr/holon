@@ -248,7 +248,9 @@ impl Conn {
             _ => DataResponse { status: 204, headers: Vec::new(), body: Vec::new(), subscribe: None, file: None },
         };
         if error.is_some() {
-            answer = DataResponse::json_error(500, "the WebSocket's block failed: its run log says why");
+            // One stopped at one of its limits says which, as a route's (`FiredRun::limit_said`).
+            let said = run.limit_said(error.as_deref()).unwrap_or("the WebSocket's block failed: its run log says why");
+            answer = DataResponse::json_error(500, said);
         }
         // Subscribing to a channel it wasn't granted to let callers subscribe to.
         if let Some(s) = answer.subscribe.as_ref().filter(|s| !permit.allows(&Capability::ChannelRead(s.channel.clone()))) {

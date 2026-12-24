@@ -190,6 +190,9 @@ pub(crate) struct FiredRun {
     /// Which of its outputs is its handler's uncaught failure (`templates::UNCAUGHT`, S2 2f): a
     /// handler that answers no request and has a line that can fail outside a `try`.
     pub(crate) uncaught_at: Option<usize>,
+    /// Where it stopped at one of its limits (`RunError::is_limit`), and nothing before that
+    /// failed it: its error's words, which its caller is answered with ([`FiredRun::limit_said`]).
+    pub(crate) limit: Option<String>,
 }
 
 /// How many times a run is tried without holding its state's lock before it runs holding it.
@@ -1162,6 +1165,13 @@ fn run_attempt(
         born.values.sort();
         born.values.dedup();
     }
+    let limit = outcome.error.as_ref().filter(|e| e.is_limit()).map(holon_host::RunError::message);
+    let error = past_limit
+        .map(|e| format!("{}{e}", Unwritten::File.said()))
+        .or(past_packs.map(|e| format!("{}{e}", channels::SEND_FAILED)))
+        .or(past_mails.map(|e| format!("{}{e}", mails::SEND_FAILED)))
+        .or(past_queued.map(|e| format!("{}{e}", queues::SEND_FAILED)))
+        .or(outcome.error.map(|e| e.message()));
     let run = FiredRun {
         outputs: outcome.outputs,
         performed: host.performed,
@@ -1169,12 +1179,8 @@ fn run_attempt(
         skipped: not_made,
         timeline,
         rounds: outcome.rounds,
-        error: past_limit
-            .map(|e| format!("{}{e}", Unwritten::File.said()))
-            .or(past_packs.map(|e| format!("{}{e}", channels::SEND_FAILED)))
-            .or(past_mails.map(|e| format!("{}{e}", mails::SEND_FAILED)))
-            .or(past_queued.map(|e| format!("{}{e}", queues::SEND_FAILED)))
-            .or(outcome.error.map(|e| e.message())),
+        limit: limit.filter(|l| error.as_ref() == Some(l)),
+        error,
         run_id: run_hex,
         unit: to_hex(&permit.deployment),
         nonce: hex_bytes(nonce),
@@ -2061,6 +2067,7 @@ impl FiredRun {
             commit: None,
             running: None,
             uncaught_at: None,
+            limit: None,
         }
     }
 
@@ -2088,6 +2095,16 @@ impl FiredRun {
             return Some(taint::WITHHELD.to_string());
         }
         self.uncaught().map(uncaught_words)
+    }
+
+    /// What its caller is told where it stopped at one of its limits: its record's words (`the
+    /// run took more than 2000 steps in one round (max_steps)`), owner 2026-12-24 ("Yes, record's
+    /// words"), instead of a handler that answered nothing. `error` is what its answer's checks
+    /// took as its error (a secret it may not answer with comes first): the limit is said only
+    /// where that is it. Said in every run: the words are the limit and the number the deployment
+    /// set, and what a secret may decide, whether it ran out, isn't the secret's (the light way).
+    pub(crate) fn limit_said(&self, error: Option<&str>) -> Option<&str> {
+        self.limit.as_deref().filter(|l| error == Some(*l))
     }
 
     /// Whether a line of its handler failed outside a `try`, whatever its record says of it.

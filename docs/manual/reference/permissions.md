@@ -137,7 +137,12 @@ the first, or after the last), when its `js()` functions want more than
 `max_fuel` instructions in all within one of those stretches, when it comes to hold more than
 `max_memory` bytes within one, or when it is past its time budget (`run_budget_ms`, the whole
 run's): the steps, instructions and bytes are counted within each stretch, and the time is read
-as it steps, so a run that only computes stops at its budget as one that calls out does. A step
+as it steps, so a run that only computes stops at its budget as one that calls out does. So does
+one that would send more than its `max_requests`, before it sends the request past them. Whoever
+ran it is told which limit, in the words its run log has: a route's caller, a person running its
+action and a WebSocket's open are answered 500 `{"error": "the run took more than 10000000 steps
+in one round (max_steps)"}` (or `the run took longer than 25s`, `the run needed more than 50
+outbound requests`); a flow that called its action is told it failed and where its log says why. A step
 is of the order of a node's work whatever the node does: a leaf that scans, writes or copies a
 list, a record, a text or bytes takes a step for each 32 items or 128 bytes of what it reads and
 makes, at every level (an item, a field or a length is only what it answers; an `append` or a `+`

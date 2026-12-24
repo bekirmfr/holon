@@ -208,6 +208,22 @@ pub enum RunError {
 }
 
 impl RunError {
+    /// Whether it stopped the run at one of its limits: its requests, its time, a round's steps,
+    /// fuel or memory, or the server's memory. What it says names the limit and the number the
+    /// deployment (or the server) set, never a value the run computed, and a caller is answered
+    /// with it (stage 3 step 7a).
+    pub fn is_limit(&self) -> bool {
+        matches!(
+            self,
+            RunError::RequestBudget { .. }
+                | RunError::TimeBudget { .. }
+                | RunError::StepBudget { .. }
+                | RunError::FuelBudget { .. }
+                | RunError::MemoryBudget { .. }
+                | RunError::ServerMemory { .. }
+        )
+    }
+
     pub fn message(&self) -> String {
         match self {
             RunError::RequestBudget { max } => format!("the run needed more than {max} outbound requests"),

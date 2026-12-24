@@ -2614,7 +2614,9 @@ the kinds are `threw`, `fuel`, `memory`, `trap`, `answer`, `effect` and `refused
 `catch (e)` reads it; outside one it ends the handler, and a route answers 500 with the message.
 A call not reached (in a branch not taken) is not made and gives no failure; one handed a value
 that never arrived isn't made either, and gives nothing. Running out of the run's own `max_fuel`
-fails the whole run, which no `catch` holds. A syntax error is caught earlier, at its line in the
+fails the whole run, which no `catch` holds; its caller is answered 500 with what its record says,
+as for each of a run's limits (`the run took more than 4000000000 instructions of js and module
+code in one round (max_fuel)`). A syntax error is caught earlier, at its line in the
 file. Each call is a fresh realm: nothing survives between calls, so two equal calls are equal and
 a run replays.
 

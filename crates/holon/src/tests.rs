@@ -14259,6 +14259,140 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     let _ = std::fs::remove_file(&file);
 }
 
+/// Guards: a run stopped at one of its limits tells whoever ran it which, in its record's words,
+/// for each limit: a round's steps, fuel and memory, its time and its outbound requests. A route's
+/// caller is answered 500 `{"error": <the record's error>}`, and so are a person running an action
+/// and a WebSocket's open; nothing it would write is written.
+/// Why: owner 2026-12-24 ("Yes, record's words", stage 3 step 7a). Told only "the handler produced
+/// no response", a caller can't tell a run its deployment stopped from a handler that answers
+/// nothing, and the words are the limit and the number the deployment set, never a value the run
+/// computed.
+/// If it fails: `RunError::is_limit` (rounds.rs) misses a limit, `FiredRun::limit` isn't kept where
+/// the run's error is the limit's (firing.rs), or a path that answers (listeners.rs, deploy.rs's
+/// action run, websockets.rs) doesn't answer `FiredRun::limit_said`.
+#[test]
+fn a_run_stopped_at_a_limit_tells_its_caller_which() {
+    let mut state = test_state();
+    state.listeners = Some(Mutex::new(BTreeMap::new()));
+    *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
+    // A far side that answers every request, so a run's first request comes back and it asks for
+    // the next.
+    let far = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = far.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for mut s in far.incoming().flatten() {
+            let _ = s.read(&mut [0u8; 2048]);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+        }
+    });
+    const TEXT: &str = r#"import { action, flow, js, range, route } from "holon"
+import api from "host:http://AT"
+import seen from "collection:seen"
+
+flow("SLUG", { deployment: { port: PORT } })
+
+const double = js(function twice(n) {
+  return n * 2
+}, { fuel: "20M" })
+
+route.post("/loop", (req) => {
+  const n = req.json.n
+  const total = range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)
+  seen["loop"] = { total }
+  return `total ${total}`
+})
+
+route.post("/twice", (req) => {
+  const doubled = range(req.json.n).map(double)
+  return `total ${doubled.reduce((acc, x) => acc + x, 0)}`
+})
+
+route.post("/copies", (req) => {
+  const body = { text: req.json.text }
+  const copies = range(req.json.n).map((i) => body.text + i)
+  return `count ${copies.length}`
+})
+
+route.post("/two", async (req) => {
+  const a = await api.get("/a")
+  const b = await api.get("/b")
+  return `${a.status} ${b.status}`
+})
+
+route.websocket("/w", {
+  open: () => {
+    const n = 100
+    return `total ${range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)}`
+  },
+})
+
+export const total = action((input) => {
+  const n = input.n
+  return range(n).reduce((acc, i) => acc + range(n).reduce((a, j) => a + i * j, 0), 0)
+})
+"#;
+    use holon_host::RunError;
+    let copies = format!("{{\"n\":100,\"text\":\"{}\"}}", "x".repeat(64 << 10));
+    // (its limit, lowered to, the route past it, what it sends, the record's words)
+    let rows: [(&str, u64, &str, String, String); 5] = [
+        ("max_steps", 5000, "/loop", "{\"n\":100}".into(), RunError::StepBudget { max: 5000 }.message()),
+        ("max_fuel", 50_000_000, "/twice", "{\"n\":20}".into(), RunError::FuelBudget { max: 50_000_000 }.message()),
+        ("max_memory", 4_194_304, "/copies", copies, RunError::MemoryBudget { max: 4_194_304 }.message()),
+        ("run_budget_ms", 200, "/loop", "{\"n\":1500}".into(), RunError::TimeBudget { budget: Duration::from_millis(200) }.message()),
+        // Its first request answered, it asks for a second: past the one it may send, not sent.
+        ("max_requests", 1, "/two", "{}".into(), RunError::RequestBudget { max: 1 }.message()),
+    ];
+    let error_of = |body: &str| serde_json::from_str::<serde_json::Value>(body).ok().and_then(|b| b["error"].as_str().map(str::to_string));
+    let mut steps_port = 0;
+    for (limit, lowered, path, body, words) in &rows {
+        let slug = format!("limits-{}", limit.replace('_', "-"));
+        let port = free_port();
+        if *limit == "max_steps" {
+            steps_port = port;
+        }
+        deploy_text(&state, &TEXT.replace("SLUG", &slug).replace("PORT", &port.to_string()).replace("AT", &at), &at);
+        let mut lower = serde_json::Map::new();
+        lower.insert(limit.to_string(), serde_json::json!(lowered));
+        let changed = change_grant(&state, &slug, serde_json::json!({ "lower": lower }));
+        let code = changed.status_code;
+        assert_eq!(code, 200, "{limit}: {}", body_json(changed));
+        // Within it: answered as the handler says.
+        if *path == "/loop" {
+            let (status, answered, _) = data_call(&state, &slug, "POST", "/loop", "{\"n\":3}");
+            assert_eq!(status, 200, "{limit}: within it: {answered}");
+        }
+        let (status, answered, _) = data_call(&state, &slug, "POST", path, body);
+        let entry = log_entries(&state, &slug).last().cloned().unwrap();
+        assert_eq!(entry["error"].as_str(), Some(words.as_str()), "{limit}: the record says the limit: {status} {answered} {}", entry["rounds"]);
+        assert_eq!((status, error_of(&answered)), (500, Some(words.clone())), "{limit}: the caller is told the record's words: {answered}");
+        assert_eq!(entry["performed"], serde_json::json!([]), "{limit}: a run past its limit wrote");
+    }
+
+    // Past its steps, a person running an action is told which, and a WebSocket's open too.
+    let words = RunError::StepBudget { max: 5000 }.message();
+    let ran = run_action_named(&state, "limits-max-steps", "total", serde_json::json!({ "n": 100 }));
+    let code = ran.status_code;
+    let reply = body_json(ran);
+    assert_eq!((code, reply["error"].as_str()), (500, Some(words.as_str())), "the action: {reply}");
+    sync_listeners(&state);
+    let port = steps_port;
+    let opened: Result<String, String> = {
+        use tungstenite::client::IntoClientRequest;
+        let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.set_read_timeout(Some(EVENTUALLY)).unwrap();
+        match tungstenite::client(format!("ws://127.0.0.1:{port}/w").into_client_request().unwrap(), stream) {
+            Ok((mut ws, _)) => Ok(format!("opened: {:?}", ws.read())),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                Err(format!("{} {}", response.status().as_u16(), String::from_utf8_lossy(response.body().as_deref().unwrap_or_default())))
+            }
+            Err(e) => Err(format!("handshake: {e}")),
+        }
+    };
+    let told = format!("500 {}", String::from_utf8(data::DataResponse::json_error(500, &words).body).unwrap());
+    assert_eq!(opened, Err(told), "the WebSocket's open");
+}
+
 /// Guards: a replay holds each round to the steps and the fuel the deployment is granted, for
 /// each of those budgets: a version that computes more than the grant in a round is replayed as
 /// not finishing, saying it is the grant that stopped it and which limit; the deployment's own

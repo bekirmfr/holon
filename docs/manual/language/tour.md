@@ -353,7 +353,8 @@ it may:
   run code it carries (a js node): up to 200000000 instructions and 16 MiB per call, reaching nothing outside
 ```
 
-A call that runs past its budget runs out of fuel and has no value; `{ fuel: "50M" }`
+A call that runs past its budget runs out of fuel and fails on its line, as a throw does (`the js
+call failed (fuel): …`, which a `try` catches); `{ fuel: "50M" }`
 (instructions) or `{ memory: "32MB" }` (32 MiB) in its options change the budget. Each call starts
 fresh, so the same call always gives the same answer, and a run still replays exactly.
 

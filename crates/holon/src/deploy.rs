@@ -2692,6 +2692,9 @@ pub(crate) fn run_action(
         entry.status = Some(status.max(500));
     }
     let (parked_any, error) = (!entry.parked.is_empty(), entry.error.is_some());
+    // One stopped at one of its limits: whoever ran it is told which, as a route's caller is
+    // (`FiredRun::limit_said`).
+    let limit = run.limit_said(entry.error.as_deref()).map(str::to_string);
     // Where it waits, each point with its token, for a start to hand back: derived from the run's
     // id as the run's own `resume_token` is. Not an approval's: people decide it, and no token does.
     let waiting_at: Vec<(String, String)> = match &waits.run_id {
@@ -2721,7 +2724,9 @@ pub(crate) fn run_action(
             Some(seq) => format!("the action failed: its run log says why (entry {seq})"),
             None => "the action failed; its runs aren't logged (it is unrecorded): its tally keeps the last failure".to_string(),
         };
-        return ran(500, serde_json::json!({ "error": message }), None, false, Some(message), Some("failed"));
+        // A flow's call is told only that it failed and where, as for a line that failed (below).
+        let said = limit.unwrap_or_else(|| message.clone());
+        return ran(500, serde_json::json!({ "error": said }), None, false, Some(message), Some("failed"));
     }
     // A line of it failed outside a `try` (2f): it failed, as an awaited async function that
     // throws rejects, so a flow that awaited it gets a failure (core's `CALL_FAILS`), and whoever

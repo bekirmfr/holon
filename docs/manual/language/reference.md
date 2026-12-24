@@ -1032,8 +1032,13 @@ those fields (several).
   unless the flow asks for more with `limits: { max_fuel }`); a run that wants more fails: its
   writes and sends aren't performed, though the requests it made before that stretch are sent. A call's own memory is its `memory`, freed as it answers; what it answers
   counts toward the run's `max_memory`.
-- **Failures:** an exception, or a call that runs out of fuel, gives no value, and the run
-  records why: `explain` shows it under the statement. A syntax error is found by `holon check`.
+- **Failures:** a call that throws, or runs out of its fuel or its memory, fails on its line, as a
+  throw does (`the js call failed (fuel): out of fuel (200000000 instructions)`): a `try` catches
+  it, and outside one a route answers 500 with it. The run records why: `explain` shows it under
+  the statement. A run whose calls go past its `max_fuel` fails whole, which no `try` catches: its
+  caller is answered 500 with what its record says (`the run took more than 4000000000
+  instructions of js and module code in one round (max_fuel)`). A syntax error is found by
+  `holon check`.
 - **Its text is its identity,** exactly as written: `holon fmt` lays the body out with the rest, so
   a body it lays out anew is a new version that does the same.
 

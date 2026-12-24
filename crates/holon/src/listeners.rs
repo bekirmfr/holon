@@ -254,6 +254,11 @@ fn serve_flow(
     if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(crate::firing::PANICKED)) {
         answer = data::DataResponse::json_error(500, "the request's handler failed");
     }
+    // One stopped at one of its limits answers which, as its record says it
+    // (`FiredRun::limit_said`): its handler answered nothing.
+    if let Some(limit) = ran.as_ref().and_then(|r| r.run.limit_said(r.error.as_deref())) {
+        answer = data::DataResponse::json_error(500, limit);
+    }
     // A read the host couldn't do fails its line (S2 step 4): uncaught, the route answers 500 with
     // its failure, as for any other. One whose writes didn't land (a database's, a file's, its
     // state's) didn't do what it answered: 500, naming the kind of thing that wasn't written, as
