@@ -710,7 +710,7 @@ mod tests {
         assert!(answers.contains(&("return { ...result, replayed } ?? status(409)", Some("409"))), "{answers:?}");
         let hello = graph(crate::samples::sample("hello-api").unwrap().text, false).unwrap();
         assert!(hello.bands.iter().flat_map(|b| &b.rows).all(|r| r.fallback.is_none()), "an answer that says none has none");
-        let invoice = graph(crate::samples::sample("invoice").unwrap().text, false).unwrap();
-        assert!(invoice.bands.iter().flat_map(|b| &b.rows).any(|r| r.fallback.as_deref() == Some("400")), "invoice's ?? status(400)");
+        let likes = graph(crate::samples::sample("likes").unwrap().text, false).unwrap();
+        assert!(likes.bands.iter().flat_map(|b| &b.rows).any(|r| r.fallback.as_deref() == Some("400")), "likes' n ?? status(400)");
     }
 }

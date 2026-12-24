@@ -370,6 +370,14 @@ record's under [Records](#records) and a date's under [Dates](#dates); `JSON.par
 `JSON.stringify` are `json_parse` and `json_stringify`, `Object.keys` is `keys`. A method no leaf
 does is refused, with "do it in a `js()` function".
 
+A method reads what it is called on first, as JavaScript does: on a missing or null value it fails
+("cannot read "toUpperCase" of nothing"), and `t?.toUpperCase()` gives nothing. On the canvas this
+is a step of its own, `receiver`, before the method's, its `missing` setting `fail` (or `nothing`
+for `?.`). None is placed where the value is always there: the request and its parts, a record, a
+list or a text the flow builds (`String(x)`, a template), a value written in place, or a list
+copied in place (`[...xs].map(f)`). A step drawn without one is written back by its name
+(`uppercase(s)`), or for a list off the copy, `[...xs].map(f)`.
+
 ### Numbers
 
 A number is a finite double. Where JavaScript would give `NaN` or an infinity from a function
@@ -1073,7 +1081,8 @@ misled, the compiler refuses instead.
 - **Absence.** A value that doesn't arrive makes everything built from it absent. That is how a
   flow says "not found" (`?? status(404)`), "not allowed" (`ok ? x : undefined`) and "not
   verified". Reading a part of it fails, as in JavaScript: `a.b` on no value (a route answers
-  500, "cannot read "b" of nothing"), and `a?.b` is no value; so does comparing it, where
+  500, "cannot read "b" of nothing"), and `a?.b` is no value; so does calling a method on it,
+  `a.trim()`, where `a?.trim()` is no value; so does comparing it, where
   JavaScript wouldn't: `a > 1` with `a` missing ("cannot compare nothing with a number"). Absence isn't a value: it can't be stored or
   compared. `none()` is a value, and unrelated.
 - **Reads at the start, writes at the end.** `state.x`, `coll[k]` and `dir[name]` are the values as

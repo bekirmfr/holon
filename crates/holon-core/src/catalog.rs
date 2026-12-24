@@ -77,12 +77,13 @@ pub const GENESIS: &[&str] = &[
     // pure — OpenPGP (3): a message encrypted to a public key, a detached signature checked with
     // one, and what a key says (pgp.rs, host-capabilities L4 §5.1.11)
     "pgp_encrypt", "pgp_verify", "pgp_key",
-    // pure — universal, any-typed (11): as_text is to_text's message form, the identity on text;
+    // pure — universal, any-typed (12): as_text is to_text's message form, the identity on text;
     // coalesce is the first input that arrived, `default` with its fallback on a wire; has_value
     // whether its input arrived; drop_null passes its input on unless it is null, so `??` counts a null
-    // as missing; strict_equals is `===`, false where one side is missing; fail is nothing, its
+    // as missing; receiver is what a method is called on, which fails where that is missing or null
+    // (stage 3 step 8); strict_equals is `===`, false where one side is missing; fail is nothing, its
     // message the run log's reason (the language's `throw`)
-    "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "coalesce", "equals", "strict_equals", "fail",
+    "to_text", "as_text", "is_truthy", "guard", "default", "has_value", "drop_null", "receiver", "coalesce", "equals", "strict_equals", "fail",
     // request/response — performed by the host, answered in the next round (2): a request, and
     // one whose body is a file a handle names
     "http_request", "http_upload", "http_stream",
@@ -234,12 +235,14 @@ pub const FAMILIES: &[(&str, &str, &[&str])] = &[
     ("field", "missing", MISSING),
     ("lookup", "missing", MISSING),
     ("get", "missing", MISSING),
+    ("receiver", "missing", MISSING),
 ];
 
-/// What a read (`field`, `lookup`, `get`) does when what it reads from is missing or null, its
-/// `missing` setting: `fail`, as `a.b` and `a[k]` are written, or `nothing`, as `a?.b` and
-/// `a?.[k]` are (owner, 2026-12-19, how the canvas shows a `?.` read: "Same step with a setting.";
-/// the words: "Keep"). A read whose setting is `fail` fails there ([`Failing::Reads`]).
+/// What a read (`field`, `lookup`, `get`, `receiver`) does when what it reads from is missing or
+/// null, its `missing` setting: `fail`, as `a.b`, `a[k]` and `a.m()` are written, or `nothing`, as
+/// `a?.b`, `a?.[k]` and `a?.m()` are (owner, 2026-12-19, how the canvas shows a `?.` read: "Same
+/// step with a setting."; the words: "Keep"). A read whose setting is `fail` fails there
+/// ([`Failing::Reads`]).
 pub const MISSING: &[&str] = &["fail", "nothing"];
 
 /// The values leaf `name`'s family parameter `param` may take, if it is one.
@@ -573,6 +576,10 @@ pub fn interface_of(name: &str) -> Option<Unit> {
         // It runs with its input absent, as `default` does.
         "has_value" => prim(vec![port("value", Any)], vec![], Boolean),
         "drop_null" => prim(vec![port("value", Any)], vec![], Any),
+        // What a method is called on, `x` in `x.m(…)` (stage 3 step 8; the owner, 2026-12-24, how
+        // the canvas shows it: "A step of its own"): JavaScript reads `x.m` first, so it is a read
+        // of a part ([`PART_READS`]) named by the method, and gives `x` on.
+        "receiver" => prim(vec![port("value", Any)], vec![Param::frozen("name", "method"), Param::frozen("missing", "fail")], Any),
         "equals" => prim(vec![port("a", Any), port("b", Any)], vec![], Boolean),
         "strict_equals" => prim(vec![port("a", Any), port("b", Any)], vec![], Boolean),
 
@@ -831,6 +838,7 @@ pub const CAN_FAIL: &[(&str, &str, &str)] = &[
     ("field", "TypeError", "a read"),
     ("lookup", "TypeError", "a read"),
     ("get", "TypeError", "a read"),
+    ("receiver", "TypeError", "a read"),
     // A comparison ([`COMPARISONS`]): its own rule words its failure ([`Failing::Compares`]).
     ("compare", "TypeError", "a comparison"),
     ("strict_equals", "TypeError", "a comparison"),
@@ -885,23 +893,26 @@ pub const FAILS_WHEN_REACHED: &[(&str, &str)] = &[
 ];
 
 /// The reads of a part of a value a `.` or a `[]` makes: `field` (`a.name`), `lookup` (`a[key]`)
-/// and `get` (`xs[i]`). Reached, each fails where what it reads from is missing or null, as
-/// JavaScript throws a TypeError there, unless its `missing` setting ([`MISSING`]) is `nothing`, as
-/// `a?.name` is written; a part that isn't there is nothing, as JavaScript gives undefined (stage
-/// 3, step 4). Each takes its reach ([`takes_a_trigger`]), whatever its setting: not reached, it
-/// gives nothing and no failure.
-pub const PART_READS: &[&str] = &["field", "lookup", "get"];
+/// and `get` (`xs[i]`), and `receiver`, a method's read off what it is called on (`a.m` in
+/// `a.m()`, stage 3 step 8), which gives `a` on. Reached, each fails where what it reads from is
+/// missing or null, as JavaScript throws a TypeError there, unless its `missing` setting
+/// ([`MISSING`]) is `nothing`, as `a?.name` is written; a part that isn't there is nothing, as
+/// JavaScript gives undefined (stage 3, step 4). Each takes its reach ([`takes_a_trigger`]),
+/// whatever its setting: not reached, it gives nothing and no failure.
+pub const PART_READS: &[&str] = &["field", "lookup", "get", "receiver"];
 
 /// Whether leaf `name` is a read of a part of a value ([`PART_READS`]).
 pub fn is_part_read(name: &str) -> bool {
     PART_READS.contains(&name)
 }
 
-/// The part a read of a part reads ([`PART_READS`]), as its failure names it: a field by its name,
-/// a key or an item by what it is (a key or an index is a value, which a failure never says).
+/// The part a read of a part reads ([`PART_READS`]), as its failure names it: a field or a method
+/// by its name, a key or an item by what it is (a key or an index is a value, which a failure
+/// never says).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
-    /// `field`: `cannot read "amount" of nothing`.
+    /// `field`: `cannot read "amount" of nothing`; `receiver`, the method's: `cannot read
+    /// "toUpperCase" of nothing`, as JavaScript reads `x.toUpperCase` first.
     Field,
     /// `lookup`: `cannot read a key of nothing`.
     Key,
@@ -1028,6 +1039,7 @@ pub fn failing(name: &str) -> Option<Failing> {
         "field" => Some(Failing::Reads { error, part: Part::Field }),
         "lookup" => Some(Failing::Reads { error, part: Part::Key }),
         "get" => Some(Failing::Reads { error, part: Part::Item }),
+        "receiver" => Some(Failing::Reads { error, part: Part::Field }),
         "compare" => Some(Failing::Compares { error, both: false }),
         "strict_equals" => Some(Failing::Compares { error, both: true }),
         leaf if is_arithmetic(leaf) => ARITHMETIC.iter().find(|a| **a == leaf).map(|&leaf| Failing::Computes { error, leaf }),
@@ -1590,8 +1602,8 @@ mod tests {
         // and a queue's (queue_send, queue_message), and a file as a route's answer (file_serve); and
         // approval, a waiting point people decide; and has_value, whether a value arrived; and drop_null,
         // a value where it is not null, what `??` reads; and strict_equals, `===`, false where one
-        // side is missing; and negate, `-x`.
-        assert_eq!(GENESIS.len(), 199);
+        // side is missing; and negate, `-x`; and receiver, what a method is called on.
+        assert_eq!(GENESIS.len(), 200);
     }
 
     #[test]

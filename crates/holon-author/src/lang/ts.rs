@@ -253,6 +253,12 @@ impl There {
         let received = |b: &Expr| matches!(&b.kind, ExprKind::Name(n) if self.received.as_deref() == Some(n.as_str()));
         match &base.kind {
             ExprKind::Record { .. } | ExprKind::List(_) => true,
+            // A value written in place (a `const` step): `"a,b".split(",")` (stage 3 step 8).
+            ExprKind::Number { .. } | ExprKind::Duration { .. } | ExprKind::Text(_) | ExprKind::Bool(_) => true,
+            // A text the text builds: `` `${a}`.padStart(8, "0") ``, `String(n).padStart(…)`.
+            ExprKind::Interpolated(_) => true,
+            ExprKind::Leaf { leaf, .. } => crate::templates::always_there(&crate::canvas::PlacedBody::Primitive, super::lower::alias(&leaf.text), "out"),
+            ExprKind::Called { call, .. } => self.holds(call),
             ExprKind::Paren(inner) => self.holds(inner),
             ExprKind::Name(n) => received(base) || self.flows.contains(n),
             ExprKind::Field { base, name, .. } => self.request && matches!(name.text.as_str(), "request" | "params" | "query" | "headers") && received(base),
@@ -261,10 +267,12 @@ impl There {
     }
 
     /// Whether `x` is a read of a part that may fail: written with `.` or `[]`, off a value that
-    /// may be missing or null (stage 3 step 4). `a?.b` never fails.
+    /// may be missing or null (stage 3 step 4), or a method's read of what it is called on
+    /// (`x.m()`, step 8). `a?.b` and `a?.m()` never fail.
     fn may_fail(&self, x: &Expr) -> bool {
         match &x.kind {
             ExprKind::Field { base, optional, .. } | ExprKind::Index { base, optional, .. } => !optional && !self.holds(base),
+            ExprKind::Called { base, optional, built, .. } => !optional && !built && !self.holds(base),
             _ => false,
         }
     }
@@ -3535,9 +3543,14 @@ impl<'s, 't> Reader<'s, 't> {
         // or a request on a line above the one that failed is made, and one below it isn't (the
         // lines after a line that may fail are held to what it made arriving, `go_on_if_arrived`).
         // A return answers where it is reached and what it answers arrived: its conditions name
-        // its branches alone, so `ok`, which tests both, says so.
+        // its branches alone, so `ok`, which tests both, says so. `ok` first, as JavaScript reads
+        // the block: a return below a line that threw isn't reached, so its condition isn't read,
+        // and core's `and` stops at the first false (eval.rs `choose`). Last, a condition whose
+        // steps were held back by the failure (`if (!c.scope.includes(w))` below a `c.iss` that
+        // failed, S2) has no value, which an `and` stops at too, and the route answered nothing
+        // where JavaScript runs the catch (stage 3 step 8).
         for e in &mut self.frame.exits[exits..] {
-            e.cond = conj(e.cond.take().into_iter().chain([ok.clone()]));
+            e.cond = conj([ok.clone()].into_iter().chain(e.cond.take()));
         }
         // B sees what A left: each name and state key as the last assignment reached in A gave
         // it ([`Self::join_arrivals`]).
@@ -3666,18 +3679,16 @@ impl<'s, 't> Reader<'s, 't> {
         match &mut e.kind {
             ExprKind::Call { args, .. } | ExprKind::Method { args, .. } | ExprKind::Leaf { args, .. } | ExprKind::TextOrList { args, .. } => {
                 for a in args.iter_mut() {
-                    if self.contains_sink(&a.value) || self.calls_function(&a.value) {
-                        self.lift_operands(&mut a.value, stmts, passed);
-                    } else if !*passed && self.fallible(&a.value) {
-                        let span = a.value.span;
-                        let v = std::mem::replace(&mut a.value, Expr { kind: ExprKind::Bool(false), span });
-                        a.value = self.tried(v, stmts);
-                    } else {
-                        *passed |= self.holds_read(&a.value);
-                    }
+                    self.lift_operand(&mut a.value, stmts, passed);
                 }
                 // The step itself does something: what is right of it comes after.
                 *passed = true;
+            }
+            // What a method is called on is read first, an operand as a step's first one is; then
+            // the method, its other arguments with it (stage 3 step 8).
+            ExprKind::Called { base, call, .. } => {
+                self.lift_operand(base, stmts, passed);
+                self.lift_operands(call, stmts, passed);
             }
             ExprKind::Paren(x) | ExprKind::Not(x) | ExprKind::Truthy(x) | ExprKind::Field { base: x, .. } => self.lift_operands(x, stmts, passed),
             ExprKind::Index { base, key, .. } => {
@@ -3706,6 +3717,21 @@ impl<'s, 't> Reader<'s, 't> {
                 }
             }
             _ => *passed = true,
+        }
+    }
+
+    /// [`Self::lift_operands`] for one operand `x`: looked into where it does something, bound in
+    /// place where it can fail and nothing left of it did or read anything, else passed. One that
+    /// reads what its method is called on (`ExprKind::Receiver`) stays in that method's call.
+    fn lift_operand(&mut self, x: &mut Expr, stmts: &mut Vec<Stmt>, passed: &mut bool) {
+        if self.contains_sink(x) || self.calls_function(x) {
+            self.lift_operands(x, stmts, passed);
+        } else if !*passed && self.fallible(x) && !reads_its_receiver(x) {
+            let span = x.span;
+            let v = std::mem::replace(x, Expr { kind: ExprKind::Bool(false), span });
+            *x = self.tried(v, stmts);
+        } else {
+            *passed |= self.holds_read(x);
         }
     }
 
@@ -5289,7 +5315,9 @@ impl<'s, 't> Reader<'s, 't> {
         let base = self.expr(&m.object)?;
         if prop == "length" {
             let method = self.name(prop, m.property.span);
-            return Ok(Expr { kind: ExprKind::TextOrList { subject: Box::new(base), method, args: vec![] }, span });
+            let call = Expr { kind: ExprKind::TextOrList { subject: Box::new(receiver_of(&base)), method: method.clone(), args: vec![] }, span };
+            let built = self.built_in_place(&m.object);
+            return Ok(called(base, method, m.optional, built, call, span));
         }
         Ok(Expr { kind: ExprKind::Field { base: Box::new(base), name: self.name(prop, m.property.span), optional: m.optional }, span })
     }
@@ -5673,12 +5701,15 @@ impl<'s, 't> Reader<'s, 't> {
             return fail(span, moved(method, self.text(m.object.span())));
         }
         let changed = if IN_PLACE.contains(&method) { self.in_place(m, method)? } else { None };
-        let subject = self.expr(&m.object)?;
-        let read = self.value_method(c, method, method_name.span, subject, span)?;
+        // Read as JavaScript reads it: what it is called on, the method off it, then the call
+        // (stage 3 step 8).
+        let base = self.expr(&m.object)?;
+        let call = self.value_method(c, method, method_name.span, &base, receiver_of(&base), span)?;
         if let Some(name) = changed {
             self.frame.changed.insert(name, method.to_string());
         }
-        Ok(read)
+        let built = self.built_in_place(&m.object);
+        Ok(called(base, method_name, m.optional, built, call, span))
     }
 
     /// `xs.sort()`, `reverse()`, `fill(…)` or `copyWithin(…)` as a value (IN_PLACE): read as the
@@ -5711,15 +5742,16 @@ impl<'s, 't> Reader<'s, 't> {
         }
     }
 
-    /// A text's, a list's or a number's method, on `subject`: the leaf that does it, or the
+    /// A text's, a list's or a number's method, on `subject` (what it is called on as its call
+    /// reads it, [`ExprKind::Receiver`]; `seen` as it is written): the leaf that does it, or the
     /// composite lists.md gives for it.
-    fn value_method(&mut self, c: &js::CallExpression, method: &str, at: Span, subject: Expr, span: Span) -> R<Expr> {
+    fn value_method(&mut self, c: &js::CallExpression, method: &str, at: Span, seen: &Expr, subject: Expr, span: Span) -> R<Expr> {
         let call = |leaf: &str, args: Vec<Arg>| Ok(Expr { kind: ExprKind::Call { callee: Name { text: leaf.into(), span: at }, args }, span });
         let first = |subject: Expr| Arg { name: None, value: subject };
         let n = c.arguments.len();
         // Those that take a function.
         match (method, n) {
-            ("map", 1) => return self.mapped(subject, &c.arguments[0], "map", span),
+            ("map", 1) => return self.mapped(subject, seen, &c.arguments[0], "map", span),
             ("reduce" | "reduceRight", 2) => {
                 let f = self.function_arg(&c.arguments[0], method, 2)?;
                 let init = self.positional(&c.arguments[1..])?.remove(0);
@@ -5728,7 +5760,7 @@ impl<'s, 't> Reader<'s, 't> {
             }
             // The first item is the start: `tail(xs).reduce(f, head(xs))`.
             ("reduce", 1) => {
-                if !rereadable(&subject) {
+                if !rereadable(seen) {
                     return fail(span, "reduce without a start reads the list twice, its first item and the rest: name it first, const xs = …, or give the start, xs.reduce(f, start)");
                 }
                 let f = self.function_arg(&c.arguments[0], method, 2)?;
@@ -5801,7 +5833,7 @@ impl<'s, 't> Reader<'s, 't> {
                 if args.is_empty() {
                     return Ok(subject);
                 }
-                if matches!(subject.kind, ExprKind::Text(_) | ExprKind::Interpolated(_)) {
+                if matches!(seen.kind, ExprKind::Text(_) | ExprKind::Interpolated(_)) {
                     let mut parts = vec![subject];
                     parts.extend(args.into_iter().map(|a| joined(a.value)));
                     return Ok(leaf("concat", &[], parts, span));
@@ -5952,15 +5984,16 @@ impl<'s, 't> Reader<'s, 't> {
     /// `xs.map(f)`, and `Array.from(xs, f)`: `map`, with `(x, i) => …` read as
     /// `indices(xs).map((i) => …)`, `x` as `get(xs, i)` (lists.md, "Composites"). A function
     /// that answers what it is given is the list itself: `(x) => x` is `xs`, `(x, i) => i`
-    /// `indices(xs)`.
-    fn mapped(&mut self, list: Expr, a: &js::Argument, method: &str, span: Span) -> R<Expr> {
+    /// `indices(xs)`. `seen`: the list as written, which the function reads by index (a method's
+    /// `list` is what it is called on, read in its call, [`ExprKind::Receiver`]).
+    fn mapped(&mut self, list: Expr, seen: &Expr, a: &js::Argument, method: &str, span: Span) -> R<Expr> {
         let indexed = matches!(a.as_expression().map(|e| self.unwrap(e)), Some(js::Expression::ArrowFunctionExpression(f)) if f.params.items.len() == 2);
         if indexed {
-            if !rereadable(&list) {
+            if !rereadable(seen) {
                 return fail(span, format!("{method} with an index, (x, i) => …, reads the list by index: name it first, const xs = …, and map that"));
             }
-            let indices = leaf("indices", &[], vec![list.clone()], span);
-            let f = self.function_with(a, method, Hands::Indexed(list))?;
+            let indices = leaf("indices", &[], vec![list], span);
+            let f = self.function_with(a, method, Hands::Indexed(seen.clone()))?;
             if answers_its_parameter(&f.value) {
                 return Ok(indices);
             }
@@ -5976,6 +6009,16 @@ impl<'s, 't> Reader<'s, 't> {
     /// What spreading `e` gives as a list: `new Set(xs)` its items once each (`unique`),
     /// `xs.keys()` its indices, `xs.entries()` its pairs and `xs.values()` the list itself;
     /// anything else, itself.
+    /// Whether `e`, a method's object, is a list written in place (`[a, b]`, `[...xs]`):
+    /// JavaScript makes it before it reads the method off it, so the method's read can't fail
+    /// (stage 3 step 8; `[...xs]` is `xs` to the lowering, which can't tell). Of a missing `xs`,
+    /// `[...xs]` is missing, as a spread of one is (§6.3), and the method gives nothing. A
+    /// template isn't one: `` `${a}` `` of a missing `a` is nothing too, as `String(a)` is (the
+    /// printer writes `String(a)` as that template), and a method read off it is checked.
+    fn built_in_place(&self, e: &js::Expression) -> bool {
+        matches!(self.unwrap(e), js::Expression::ArrayExpression(_))
+    }
+
     fn spread_list(&mut self, e: &js::Expression) -> R<Expr> {
         let span = self.span(e.span());
         match self.unwrap(e) {
@@ -5994,12 +6037,16 @@ impl<'s, 't> Reader<'s, 't> {
                     && matches!(m.property.name.as_str(), "keys" | "entries" | "values")
                     && !self.is_global(&m.object) =>
             {
+                // A method of what it is called on, read off it first (stage 3 step 8).
                 let xs = self.expr(&m.object)?;
-                Ok(match m.property.name.as_str() {
-                    "keys" => leaf("indices", &[], vec![xs], span),
-                    "entries" => leaf("entries", &[], vec![xs], span),
-                    _ => xs,
-                })
+                let it = receiver_of(&xs);
+                let call = match m.property.name.as_str() {
+                    "keys" => leaf("indices", &[], vec![it], span),
+                    "entries" => leaf("entries", &[], vec![it], span),
+                    _ => it,
+                };
+                let built = self.built_in_place(&m.object);
+                Ok(called(xs, self.name(m.property.name.as_str(), m.property.span), m.optional, built, call, span))
             }
             _ => self.expr(e),
         }
@@ -6080,7 +6127,7 @@ impl<'s, 't> Reader<'s, 't> {
                 let xs = self.spread_list(source)?;
                 match f {
                     None => Ok(xs),
-                    Some(f) => self.mapped(xs, f, "Array.from", span),
+                    Some(f) => self.mapped(xs.clone(), &xs, f, "Array.from", span),
                 }
             }
             other => fail(at, format!("Array has isArray, of and from a flow can call, not \"{other}\"")),
@@ -7236,6 +7283,29 @@ fn tester(method: &str) -> Option<&'static str> {
     })
 }
 
+/// What a method is called on, in its call ([`ExprKind::Receiver`]), where `base` is written.
+fn receiver_of(base: &Expr) -> Expr {
+    Expr { kind: ExprKind::Receiver, span: base.span }
+}
+
+/// `base.method(…)`, `base?.method(…)` where `optional` (stage 3 step 8): `call` the leaves the
+/// method is, reading what it is called on as [`ExprKind::Receiver`]; `built` where `base` is
+/// written in place ([`Reader::built_in_place`]).
+fn called(base: Expr, method: Name, optional: bool, built: bool, call: Expr, span: Span) -> Expr {
+    Expr { kind: ExprKind::Called { base: Box::new(base), method, optional, built, call: Box::new(call) }, span }
+}
+
+/// Whether `x` reads what the method it is an argument of is called on ([`ExprKind::Receiver`]),
+/// outside a method of its own.
+fn reads_its_receiver(x: &Expr) -> bool {
+    let mut found = false;
+    walk(&mut x.clone(), &mut |y| {
+        found |= matches!(y.kind, ExprKind::Receiver);
+        !found && !matches!(y.kind, ExprKind::Called { .. })
+    });
+    found
+}
+
 /// Whether `e` can be read twice as written, giving the same: a name, or a field of one.
 fn rereadable(e: &Expr) -> bool {
     match &e.kind {
@@ -7285,7 +7355,7 @@ fn can_fail(e: &Expr, there: &There) -> bool {
         found |= match &x.kind {
             ExprKind::Leaf { leaf, .. } => fails(super::lower::alias(&leaf.text)),
             ExprKind::Call { callee, .. } => fails(super::lower::alias(&callee.text)),
-            ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
+            ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Called { .. } => there.may_fail(x),
             ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => true,
             ExprKind::Binary { .. } => compares_to_nothing(x),
             _ => false,
@@ -7901,6 +7971,10 @@ fn walk(e: &mut Expr, f: &mut dyn FnMut(&mut Expr) -> bool) {
                 walk(&mut a.value, f);
             }
         }
+        ExprKind::Called { base, call, .. } => {
+            walk(base, f);
+            walk(call, f);
+        }
         ExprKind::Field { base, .. } => walk(base, f),
         ExprKind::Index { base, key, .. } => {
             walk(base, f);
@@ -7966,6 +8040,7 @@ fn nests_past(e: &Expr, levels: usize) -> bool {
         ExprKind::Interpolated(parts) => parts.iter().any(|p| matches!(p, Part::Expr(x) if past(x))),
         ExprKind::Call { args, .. } | ExprKind::Method { args, .. } | ExprKind::Leaf { args, .. } => args.iter().any(|a| past(&a.value)),
         ExprKind::TextOrList { subject, args, .. } => past(subject) || args.iter().any(|a| past(&a.value)),
+        ExprKind::Called { base, call, .. } => past(base) || past(call),
         ExprKind::Field { base: x, .. } | ExprKind::Not(x) | ExprKind::Truthy(x) | ExprKind::Paren(x) | ExprKind::Lambda { body: x, .. } => past(x),
         ExprKind::Index { base: a, key: b, .. } | ExprKind::Binary { lhs: a, rhs: b, .. } => past(a) || past(b),
         ExprKind::Record { spread, fields } => spread.as_deref().is_some_and(past) || fields.iter().any(|(_, v)| past(v)),
@@ -7991,7 +8066,7 @@ fn writes_method(kind: &str, m: &str) -> bool {
 fn reads_a_part(e: &Expr) -> bool {
     let mut found = false;
     walk(&mut e.clone(), &mut |x| {
-        found |= matches!(x.kind, ExprKind::Field { optional: false, .. } | ExprKind::Index { optional: false, .. });
+        found |= matches!(x.kind, ExprKind::Field { optional: false, .. } | ExprKind::Index { optional: false, .. } | ExprKind::Called { optional: false, built: false, .. });
         !found && !matches!(x.kind, ExprKind::Lambda { .. })
     });
     found
@@ -8043,8 +8118,9 @@ fn can_fail_here(x: &Expr, defs: &HashMap<String, Def>, failing: &HashMap<String
     match &x.kind {
         _ if reads_here(x, reads) => true,
         // A read of a part, `a.b` or `a[k]`, fails off a value that is missing or null (stage 3
-        // step 4); `a?.b` never does, nor one off what is always there ([`There`]).
-        ExprKind::Field { .. } | ExprKind::Index { .. } => there.may_fail(x),
+        // step 4), as a method's read of what it is called on does (`a.m()`, step 8); `a?.b`
+        // never does, nor one off what is always there ([`There`]).
+        ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Called { .. } => there.may_fail(x),
         // A calculation (step 6) or a comparison (step 5) that can't be made.
         ExprKind::Binary { op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, .. } => true,
         ExprKind::Binary { .. } => compares_to_nothing(x),

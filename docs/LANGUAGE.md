@@ -2152,6 +2152,19 @@ Every catalog leaf is callable by its own name with this rule (`concat(a, b)`, `
 | `x.toFixed(d)`, `x.toPrecision(p)`, `x.toExponential(d)`, `x.toString(r)` | `number_format{style}(x, d)`, `d` wired when given |
 | `x.toString()` | `number_format{style: string}(x)` when `x` is known to be a number (a node whose output is a `Number`); otherwise `as_text(x)`, as `String(x)` |
 
+A method reads what it is called on first, as JavaScript reads `x.m` before it calls it: `x.m(…)`
+is the method's leaf fed by `receiver{name: "m", missing: fail}(x)`, a step of its own on the
+canvas, which fails on a missing or null `x` ("cannot read "m" of nothing", "… of null"), where
+JavaScript throws a TypeError, and gives `x` on otherwise; `x?.m(…)` is the same step with
+`missing: nothing`, which gives nothing there, and what follows it in the chain is read only where
+`x` is (§6.3). `x.length` reads `x` so too. No step is placed where `x` is always there (§6.3: the
+request and its parts, a record, a list or a text the text builds, `String(x)` and a template
+among them, a value written in place) or is a list written in place (`[...xs].m()`), which
+JavaScript makes before it reads the method. `fmt` writes the step back as the method it comes
+before, and a leaf drawn on the canvas without one by its name (`uppercase(s)`; a list's method
+off the list copied in place, `[...xs].map(f)`): its method form would read a check back.
+(Stage 3 step 8, 2026-12-24; until then `x.m()` of a missing `x` gave nothing.)
+
 A Date is JavaScript's in UTC: a flow has no time zone, so a local-time method (`getHours`,
 `setDate`, `toString`, …) is refused, naming its UTC one, and `new Date(y, m, …)` names
 `new Date(Date.UTC(y, m, …))`. A Date is an object in JavaScript and a time value in a flow, so it
@@ -2893,7 +2906,8 @@ verified" without exceptions:
 
 A read of a part of no value fails, as JavaScript's throws a `TypeError`: `a.b` and `a[k]` on a
 missing or null `a` are a failure, "cannot read "b" of nothing" (a step that fails, §6.5a), caught
-by a `try` and answered 500 by a route outside one. A part a value hasn't is no failure: `a.b` of a
+by a `try` and answered 500 by a route outside one; so is a method called on one, `a.trim()`
+("cannot read "trim" of nothing", §5.3), and `a?.trim()` is nothing. A part a value hasn't is no failure: `a.b` of a
 record without `b`, of a number or of a text is nothing, as JavaScript's `undefined`, and so is
 `notes[k]` of a key not stored. `a?.b` is nothing where `a` is missing or null, and what follows it
 in its chain is read only where `a` is there, as JavaScript's chain stops: `a?.b.c` is nothing for
@@ -3092,8 +3106,11 @@ anything, is bound above the line and the line held to it, as a line below a bin
 and state key
 the block changes holds the last value it was given on a line that was reached, so the catch, and
 what follows the `try`, see what the block left, as in JavaScript. A state key written above the
-failing line and again below it keeps the first value. Its returns answer only where `ok` holds.
-The catch block is read under `!ok`, and a name or state key either block changes holds
+failing line and again below it keeps the first value. Its returns answer only where `ok` holds:
+`ok && c` for a return under `if (c)`, `ok` read first, so that the condition of a return below
+the line that failed isn't read, as JavaScript never reaches it (stage 3 step 8: until then `c &&
+ok` was read, and a `c` whose steps the failure held back left the route without an answer, 404,
+where the catch answers). The catch block is read under `!ok`, and a name or state key either block changes holds
 `ok ? tried : caught` after them, as after an `if`. `finally` holds statements tied to neither, made whichever block ran, as JavaScript's are, and
 only where the `try` itself is reached: a `return` above the `try` that answered, or an `if` around
 it not entered, leaves the `finally` unmade too, as it leaves a `try` without a `catch`. (Until

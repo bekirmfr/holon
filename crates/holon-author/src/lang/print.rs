@@ -139,6 +139,13 @@ fn dot(node: &Node, sure: bool) -> &'static str {
     if node.param("missing") == "nothing" && !sure { "?." } else { "." }
 }
 
+/// Whether a `receiver` step named `name` reads method `method` as the text writes it: by that name,
+/// or by another the text reads as the same leaf (`toLocaleUpperCase`, the in-place `sort` and
+/// `reverse` of a list of the handler's own), written back as it was.
+fn names_the_method(method: &str, name: &str) -> bool {
+    name == method || matches!((method, name), ("toUpperCase", "toLocaleUpperCase") | ("toLowerCase", "toLocaleLowerCase") | ("toSorted", "sort") | ("toReversed", "reverse"))
+}
+
 /// The `?.` before a bracket read (`r?.[k]`, `xs?.[i]`) set to `nothing`; nothing before a plain
 /// one, or one of a record a handler is given ([`dot`]).
 fn chain(node: &Node, sure: bool) -> &'static str {
@@ -4966,9 +4973,32 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 self.matches.insert(n.id.clone(), m);
             }
         }
+        // `xs.reduce(f)` without a start reads `xs` once, through the check of what `reduce` is
+        // called on (stage 3 step 8), which its fold's `tail` and `head` both read: written in
+        // place, once, as the method's ([`Self::headless`]).
+        let g = self.g;
+        for n in &g.nodes {
+            if n.data.name != "fold" || n.data.body != PlacedBody::Primitive {
+                continue;
+            }
+            let source = |input: &str, leaf: &str| match g.incoming.get(&(n.id.clone(), input.to_string())) {
+                Some(Src::Node { id, .. }) => Some(g.node(id)).filter(|s| s.data.name == leaf && s.data.body == PlacedBody::Primitive && g.consumed_total(s) == 1),
+                _ => None,
+            };
+            let (Some(t), Some(h)) = (source("list", "tail"), source("init", "head")) else { continue };
+            let from = |s: &Node| g.incoming.get(&(s.id.clone(), "list".to_string()));
+            if let Some(Src::Node { id, .. }) = from(t)
+                && from(t) == from(h)
+                && let r = g.node(id)
+                && r.data.name == "receiver"
+                && r.param("name") == "reduce"
+                && g.consumed_total(r) == 2
+            {
+                self.absorbed.insert(id.clone());
+            }
+        }
         // A function of several outputs read whole is its call: `summary(x)`, not a `const`
         // whose fields make the record again.
-        let g = self.g;
         for n in &g.nodes {
             if let Some(whole) = self.whole_call(n) {
                 self.wholes.insert(n.id.clone(), whole);
@@ -6768,6 +6798,11 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             "values" => member(format!("Object.values({})", self.required(node, "record", COND)?)),
             "from_entries" => member(format!("Object.fromEntries({})", self.required(node, "entries", COND)?)),
             "has" => {
+                // `r.hasOwnProperty(k)` where the text wrote it so: a method, read off `r` first.
+                if let Some(m) = self.checked(node, "record", "hasOwnProperty")? {
+                    let k = self.required(node, "key", COND)?;
+                    return member(format!("{m}({k})"));
+                }
                 let r = self.required(node, "record", COND)?;
                 let k = self.required(node, "key", COND)?;
                 member(format!("Object.hasOwn({r}, {k})"))
@@ -6788,32 +6823,51 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                 member(format!("Date.UTC({})", self.texts(node, &ports)?.join(", ")))
             }
             "date_parse" => member(format!("Date.parse({})", self.required(node, "text", COND)?)),
-            "uppercase" | "lowercase" => {
-                let s = self.receiver(node, "s")?;
-                member(format!("{s}.{}()", if d.name == "uppercase" { "toUpperCase" } else { "toLowerCase" }))
+            // What a method is called on, alone: the method that answers it, as the text reads each
+            // back (`x.valueOf()`, `x.slice()`, `x.concat()`, `[...x.values()]`, `x.map((x) => x)`);
+            // else by its name.
+            "receiver" if self.arg_wired(node, "value") && matches!(node.param("name"), "valueOf" | "slice" | "concat" | "values" | "map") => {
+                let base = self.receiver(node, "value")?;
+                let base = self.after_chain(node, base);
+                let dot = dot(node, false);
+                match node.param("name") {
+                    "values" => atom(format!("[...{base}{dot}values()]")),
+                    "map" => member(format!("{base}{dot}map((x) => x)")),
+                    name => member(format!("{base}{dot}{name}()")),
+                }
             }
+            "uppercase" | "lowercase" => match self.on(node, "s", if d.name == "uppercase" { "toUpperCase" } else { "toLowerCase" })? {
+                Some(m) => member(format!("{m}()")),
+                None => self.generic(node),
+            },
             "split" | "join" | "index_of" if self.p.changed_params(node).is_empty() => {
                 let (subject, arg, method, then) = match d.name.as_str() {
                     "split" => ("text", "sep", "split", Some("limit")),
                     "join" => ("list", "sep", "join", None),
                     _ => ("haystack", "needle", "indexOf", Some("from")),
                 };
-                if self.arg_wired(node, subject) && self.arg_wired(node, arg) {
-                    let s = self.receiver(node, subject)?;
+                if self.arg_wired(node, subject)
+                    && self.arg_wired(node, arg)
+                    && let Some(m) = self.on(node, subject, method)?
+                {
                     let a = self.required(node, arg, COND)?;
                     let more = match then.filter(|t| self.arg_wired(node, t)) {
                         Some(t) => format!(", {}", self.required(node, t, COND)?),
                         None => String::new(),
                     };
-                    return member(format!("{s}.{method}({a}{more})"));
+                    return member(format!("{m}({a}{more})"));
                 }
                 self.generic(node)
             }
             // `.length`, where what it is read on is known to be a text, a list or bytes, as the
             // lowering picks the leaf by it.
-            "text_length" if self.known(node, "s", WType::Text) => member(format!("{}.length", self.receiver(node, "s")?)),
-            "length" if self.known_by(node, "list", |t| matches!(t, WType::List(_))) => member(format!("{}.length", self.receiver(node, "list")?)),
-            "bytes_length" if self.known(node, "bytes", WType::Bytes) => member(format!("{}.length", self.receiver(node, "bytes")?)),
+            "text_length" | "length" | "bytes_length" if self.length_known(node) => {
+                let input = &d.inputs[0].name;
+                match self.on(node, input, "length")? {
+                    Some(m) => member(m),
+                    None => self.generic(node),
+                }
+            }
             "text_at" | "code_at" | "from_codes" | "text_contains" | "trim" | "pad" | "repeat" | "replace" | "normalize" | "uri_encode" | "uri_decode" | "is_well_formed" => self.text_form(node),
             "base64" if node.param("bytes") == "latin1" && node.param("alphabet") == "standard" && self.arg_wired(node, "text") => {
                 let f = if node.param("mode") == "decode" { "atob" } else { "btoa" };
@@ -7252,8 +7306,71 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             return false;
         }
         let src = self.g.node(id);
+        // What a method is called on gives what it was given, of its type (lower.rs `called`).
+        if src.data.body == PlacedBody::Primitive && src.data.name == "receiver" {
+            return self.known_by(src, "value", is);
+        }
         let port = src.data.outputs.iter().find(|p| p.name == *output).or_else(|| if value_outputs(&src.data) == 1 { src.data.outputs.first() } else { None });
         self.pass_through(src).is_none() && port.is_some_and(|p| is(&p.ty))
+    }
+
+    /// Method `method` of what feeds `node`'s `input`, written up to its arguments (`x.method`), as
+    /// the text reads it back (stage 3 step 8): off a `receiver` step of the method, its value with
+    /// the step's own `.` or `?.` ([`Self::checked`]); off a value always there, with a plain `.`.
+    /// Off anything else, none: the text reads `x.method(…)` with a `receiver` step before it, so
+    /// the leaf is written by its name, as it reads back.
+    fn on(&mut self, node: &Node, input: &str, method: &str) -> Result<Option<String>, String> {
+        if let Some(m) = self.checked(node, input, method)? {
+            return Ok(Some(m));
+        }
+        if self.reads_what_is_there(node, input) {
+            return Ok(Some(format!("{}.{method}", self.receiver(node, input)?)));
+        }
+        // A list the text builds (`[a, b]`, `[...xs, y]`): JavaScript makes it before the method
+        // is read, so the reader places no check (ts.rs `built_in_place`).
+        if self.builds_a_list(node, input) {
+            return Ok(Some(format!("{}.{method}", self.in_place_list(node, input)?)));
+        }
+        Ok(None)
+    }
+
+    /// Whether what feeds `node`'s `input` is a list the text builds with items or spreads
+    /// (`append`, `extend`: `[a, b]`, `[...xs, y]`, ts.rs `list_of`).
+    fn builds_a_list(&self, node: &Node, input: &str) -> bool {
+        matches!(self.g.incoming.get(&(node.id.clone(), input.to_string())), Some(Src::Node { id, .. }) if {
+            let from = self.g.node(id);
+            from.data.body == PlacedBody::Primitive && matches!(from.data.name.as_str(), "append" | "extend")
+        })
+    }
+
+    /// What feeds `node`'s `input` as a list written in place: as it is, where it is written so
+    /// (`[a, b]`); else copied, `[...xs]`, which reads back as `xs` and places no check before a
+    /// method read off it.
+    fn in_place_list(&mut self, node: &Node, input: &str) -> Result<String, String> {
+        let xs = self.required(node, input, COND)?;
+        Ok(if xs.starts_with('[') && xs.ends_with(']') && is_one_group(&xs) { xs } else { format!("[...{xs}]") })
+    }
+
+    /// Method `method` of what feeds `node`'s `input` where a `receiver` step of it does, written in
+    /// place: what it reads, its `.` or `?.`, and its name, `method` or one the text writes for
+    /// the same (`x.sort` for `x.toSorted`, as the text wrote it).
+    fn checked(&mut self, node: &Node, input: &str, method: &str) -> Result<Option<String>, String> {
+        let Some(r) = self.inline_source(node, input, "receiver").filter(|r| self.arg_wired(r, "value") && names_the_method(method, r.param("name"))) else { return Ok(None) };
+        self.touch(r);
+        let base = self.receiver(r, "value")?;
+        let base = self.after_chain(r, base);
+        Ok(Some(format!("{base}{}{}", dot(r, false), r.param("name"))))
+    }
+
+    /// Whether `.length` of what feeds `node` (a `text_length`, `length` or `bytes_length`) is known
+    /// to be the one the lowering picks: a text, a list or bytes.
+    fn length_known(&self, node: &Node) -> bool {
+        let Some(input) = node.data.inputs.first().map(|p| p.name.clone()) else { return false };
+        match node.data.name.as_str() {
+            "text_length" => self.known(node, &input, WType::Text),
+            "length" => self.known_by(node, &input, |t| matches!(t, WType::List(_))),
+            _ => self.known(node, &input, WType::Bytes),
+        }
     }
 
     /// A number method's receiver: a number literal in parentheses, as `5.toFixed()` doesn't
@@ -7375,9 +7492,9 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     "string" if digits || self.known_number(node, "x") => "toString",
                     _ => return self.generic(node),
                 };
-                let x = self.receiver(node, "x")?;
+                let Some(m) = self.on(node, "x", method)? else { return self.generic(node) };
                 let d = if digits { self.required(node, "digits", COND)? } else { String::new() };
-                member(format!("{x}.{method}({d})"))
+                member(format!("{m}({d})"))
             }
             _ => self.generic(node),
         }
@@ -7425,12 +7542,12 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             ("is_well_formed", _) => "isWellFormed",
             _ => return self.generic(node),
         };
-        let s = self.receiver(node, &ports[0])?;
+        let Some(m) = self.on(node, &ports[0], method)? else { return self.generic(node) };
         let mut args = self.texts(node, &ports[1..])?;
         if d.name == "normalize" && node.param("form") != "NFC" {
             args.push(quote(node.param("form")));
         }
-        Ok((format!("{s}.{method}({})", args.join(", ")), MEMBER))
+        Ok((format!("{m}({})", args.join(", ")), MEMBER))
     }
 
     /// The collection, folder or database a store's leaf names.
@@ -7497,15 +7614,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         }
         let fold = d.name == "fold";
         let reversed = if fold { self.inline_source(node, "list", "reverse").filter(|r| self.arg_wired(r, "list")) } else { None };
-        let list = match reversed {
-            Some(r) => {
-                self.touch(r);
-                self.receiver(r, "list")?
-            }
-            None => self.receiver(node, "list")?,
-        };
-        let init = if fold { Some(self.required(node, "init", COND)?) } else { None };
-        let f = self.function_text(node)?;
+        let headless = if fold && reversed.is_none() { self.headless(node) } else { None };
         let method = method.unwrap_or(match d.name.as_str() {
             "fold" if reversed.is_some() => "reduceRight",
             "fold" => "reduce",
@@ -7517,10 +7626,33 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             "sort_by" => "toSorted",
             other => other,
         });
+        // The list the method is called on: what `reverse` reverses for `reduceRight`; for
+        // `reduce` without a start, the list `tail` and `head` read ([`Self::headless`]).
+        let at = reversed.or(headless.map(|(t, _)| t)).unwrap_or(node);
+        let list = match self.on(at, "list", method)? {
+            Some(m) => m,
+            // A list that may be missing, with no check before the method: copied in place, the
+            // method read off the copy without one (ts.rs `built_in_place`), as the canvas has it.
+            None => format!("{}.{method}", self.in_place_list(at, "list")?),
+        };
+        for n in reversed.into_iter().chain(headless.map(|(t, h)| [t, h]).into_iter().flatten()) {
+            self.touch(n);
+        }
+        let init = if fold && headless.is_none() { Some(self.required(node, "init", COND)?) } else { None };
+        let f = self.function_text(node)?;
         Ok(match init {
-            Some(init) => (format!("{list}.{method}({f}, {init})"), MEMBER),
-            None => (format!("{list}.{method}({f})"), MEMBER),
+            Some(init) => (format!("{list}({f}, {init})"), MEMBER),
+            None => (format!("{list}({f})"), MEMBER),
         })
+    }
+
+    /// `xs.reduce(f)` without a start, as ts.rs lowers it: the fold of `tail(xs)` from
+    /// `head(xs)`, the two reading one list, each read here alone.
+    fn headless(&self, node: &Node) -> Option<(&'g Node, &'g Node)> {
+        let t = self.inline_source(node, "list", "tail")?;
+        let h = self.inline_source(node, "init", "head")?;
+        let from = |n: &Node| self.g.incoming.get(&(n.id.clone(), "list".to_string()));
+        (from(t)?.clone() == from(h)?.clone()).then_some((t, h))
     }
 
     /// A list leaf in its JavaScript form: `xs.at(i)`, `[...xs.keys()]`, `xs.toSorted()`,
@@ -7541,8 +7673,17 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             // A record's pairs where it is known to be one, `Object.entries(r)`; else a list's.
             "entries" if self.known(node, &ports[0], WType::Record) => member(format!("Object.entries({})", self.required(node, &ports[0], COND)?)),
             "indices" | "entries" => {
-                let xs = self.receiver(node, &ports[0])?;
-                atom(format!("[...{xs}.{}()]", if d.name == "indices" { "keys" } else { "entries" }))
+                // `xs.map((_, i) => i)`: a map with the index answering it, which ts.rs's `mapped`
+                // reads as the indices of the list `map` is called on.
+                if d.name == "indices"
+                    && let Some(m) = self.checked(node, &ports[0], "map")?
+                {
+                    return member(format!("{m}((_, i) => i)"));
+                }
+                match self.on(node, &ports[0], if d.name == "indices" { "keys" } else { "entries" })? {
+                    Some(m) => atom(format!("[...{m}()]")),
+                    None => self.generic(node),
+                }
             }
             "unique" => atom(format!("[...new Set({})]", self.required(node, &ports[0], COND)?)),
             "is_list" => member(format!("Array.isArray({})", self.required(node, &ports[0], COND)?)),
@@ -7561,17 +7702,29 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     self.touch(m);
                     return self.map(m, Some("flatMap"));
                 }
-                let xs = self.receiver(node, &ports[0])?;
-                member(format!("{xs}.flat({depth})"))
+                let m = match self.on(node, &ports[0], "flat")? {
+                    Some(m) => m,
+                    None => format!("{}.flat", self.in_place_list(node, &ports[0])?),
+                };
+                member(format!("{m}({depth})"))
             }
             // A change in place, of a copy: `[...xs]` is the list itself, read back.
             "fill" | "copy_within" => {
+                let method = if d.name == "fill" { "fill" } else { "copyWithin" };
+                // Of a list the text changes in place, `xs.fill(v)`, read off it first.
+                if let Some(m) = self.checked(node, &ports[0], method)? {
+                    let args = self.texts(node, &ports[1..])?;
+                    return member(format!("{m}({})", args.join(", ")));
+                }
                 let xs = self.required(node, &ports[0], COND)?;
                 let args = self.texts(node, &ports[1..])?;
-                member(format!("[...{xs}].{}({})", if d.name == "fill" { "fill" } else { "copyWithin" }, args.join(", ")))
+                member(format!("[...{xs}].{method}({})", args.join(", ")))
             }
             "to_spliced" => {
-                let xs = self.receiver(node, &ports[0])?;
+                let xs = match self.on(node, &ports[0], "toSpliced")? {
+                    Some(m) => m,
+                    None => format!("{}.toSpliced", self.in_place_list(node, &ports[0])?),
+                };
                 let mut args = self.texts(node, &ports[1..given.min(3)])?;
                 if given == 4 {
                     // The items as written, `a, b`, from the list they make, else spread.
@@ -7581,7 +7734,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                         _ => args.push(format!("...{items}")),
                     }
                 }
-                member(format!("{xs}.toSpliced({})", args.join(", ")))
+                member(format!("{xs}({})", args.join(", ")))
             }
             other => {
                 let method = match other {
@@ -7594,9 +7747,15 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     _ if node.param("mode") == "substring" => "substring",
                     _ => "slice",
                 };
-                let xs = self.receiver(node, &ports[0])?;
+                let m = match self.on(node, &ports[0], method)? {
+                    Some(m) => m,
+                    // A list's own method, of a list that may be missing and no check before it:
+                    // read off the list copied in place, as `map`'s is ([`Self::in_place_list`]).
+                    None if matches!(other, "at" | "includes" | "last_index_of" | "reverse" | "sort" | "with_item") => format!("{}.{method}", self.in_place_list(node, &ports[0])?),
+                    None => return self.generic(node),
+                };
                 let args = self.texts(node, &ports[1..])?;
-                member(format!("{xs}.{method}({})", args.join(", ")))
+                member(format!("{m}({})", args.join(", ")))
             }
         }
     }
@@ -7622,9 +7781,10 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
         if let [s, e] = ins.as_slice()
             && self.arg_wired(node, s)
             && let Some(c) = self.inline_source(node, e, "const").filter(|c| c.param("type") == "Text" && c.param("value").is_empty())
+            && let Some(m) = self.on(node, s, "toWellFormed")?
         {
             self.touch(c);
-            return Ok((format!("{}.toWellFormed()", self.receiver(node, s)?), MEMBER));
+            return Ok((format!("{m}()"), MEMBER));
         }
         // `s.concat(a, …)` on a text known to be one, each argument as `String(x)` writes it or a
         // text in quotes: what the lowering reads back as these nodes.
@@ -7632,8 +7792,8 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
             && self.known(node, &ins[0], WType::Text)
             && !self.text_written(node, &ins[0])
             && ins[1..].iter().all(|i| self.inline_source(node, i, "const").is_some_and(|c| c.param("type") == "Text") || self.inline_source(node, i, "as_text").is_some_and(|a| !self.text_written(a, "value")))
+            && let Some(m) = self.on(node, &ins[0], "concat")?
         {
-            let s = self.receiver(node, &ins[0])?;
             let mut args = Vec::new();
             for i in &ins[1..] {
                 if let Some(a) = self.inline_source(node, i, "as_text") {
@@ -7643,7 +7803,7 @@ impl<'p, 's, 'g> Block<'p, 's, 'g> {
                     args.push(self.required(node, i, COND)?);
                 }
             }
-            return Ok((format!("{s}.concat({})", args.join(", ")), MEMBER));
+            return Ok((format!("{m}({})", args.join(", ")), MEMBER));
         }
         let mut pieces = Vec::new();
         let mut touched = Vec::new();
@@ -8414,10 +8574,12 @@ export const t = action((x) => {
         let reads: Vec<usize> = lowered.doc.nodes.iter().filter(|n| n.data.name == "to_number").map(|n| lowered.doc.edges.iter().filter(|w| w.target == n.id).count()).collect();
         assert_eq!(reads, [1, 2], "the radix wired only where it is given");
         let text = reprinted(src);
-        assert!(text.contains("Math.sqrt(Math.max(x, y, 3) ** 2).toFixed(2)"), "{text}");
+        // `toFixed` of what `Math.sqrt` gives, which may be nothing (of a negative number), is
+        // written by name: as the method, the text reads a check before it (stage 3 step 8).
+        assert!(text.contains("number_format(Math.sqrt(Math.max(x, y, 3) ** 2), 2, { style: \"fixed\" })"), "{text}");
         assert!(text.contains("parseInt(input.text, 16)"), "{text}");
         assert!(text.contains("Math.hypot(x, y)"), "{text}");
-        assert!(!text.contains("from \"holon\"\nimport") && text.starts_with("import { action, flow } from \"holon\"\n"), "no leaf is imported:\n{text}");
+        assert!(!text.contains("from \"holon\"\nimport") && text.starts_with("import { action, flow, number_format } from \"holon\"\n"), "no other leaf is imported:\n{text}");
     }
 
     /// **Guards:** `-x` prints back as written, its parentheses where JavaScript needs them: around
@@ -8529,14 +8691,30 @@ export const t = action((input) => {
         prints_back(src);
     }
 
-    /// The text leaves called by name print in their JavaScript forms where they have one, and
-    /// by name where the form would read back otherwise: `text_length` of a value not known to be
-    /// a text, `slice`'s `length` mode.
+    /// The text leaves called by name print in their JavaScript forms where they have one and
+    /// what they are called on is always there (a text written in place), and by name where the
+    /// form would read back otherwise: of a value that may be missing, which a method reads
+    /// through a check first (stage 3 step 8), `text_length` of a value not known to be a text,
+    /// `slice`'s `length` mode.
     #[test]
     fn the_text_leaves_called_by_name_round_trip() {
-        let src = "import { action, code_at, flow, pad, replace, slice, text_contains, text_length, trim, uri_encode } from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((input) => {\n  return { a: trim(input.s, { side: \"start\" }), b: pad(input.s, 4), c: text_contains(input.s, \"x\", { at: \"end\" }), d: replace(input.s, \"a\", \"b\", { count: \"all\" }), e: text_length(input.s), f: slice(input.s, 1, 2, { mode: \"length\" }), g: uri_encode(input.s, { set: \"uri\" }), h: code_at(input.s, 1, { mode: \"point\" }) }\n})\n";
+        let src = "import { action, code_at, flow, pad, replace, slice, text_contains, text_length, trim, uri_encode } from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((input) => {\n  const s = \" ab \"\n  return { a: trim(input.s, { side: \"start\" }), b: pad(input.s, 4), c: text_contains(input.s, \"x\", { at: \"end\" }), d: replace(input.s, \"a\", \"b\", { count: \"all\" }), e: text_length(input.s), f: slice(input.s, 1, 2, { mode: \"length\" }), g: uri_encode(input.s, { set: \"uri\" }), h: code_at(input.s, 1, { mode: \"point\" }), ja: trim(s, { side: \"start\" }), jb: pad(s, 4), jc: text_contains(s, \"x\", { at: \"end\" }), jd: replace(s, \"a\", \"b\", { count: \"all\" }), jh: code_at(s, 1, { mode: \"point\" }) }\n})\n";
         let text = reprinted(src);
-        for form in ["a: input.s.trimStart()", "b: input.s.padStart(4)", "c: input.s.endsWith(\"x\")", "d: input.s.replaceAll(\"a\", \"b\")", "e: text_length(input.s)", "f: slice(input.s, 1, 2)", "g: encodeURI(input.s)", "h: input.s.codePointAt(1)"] {
+        for form in [
+            "a: trim(input.s, { side: \"start\" })",
+            "b: pad(input.s, 4)",
+            "c: text_contains(input.s, \"x\", { at: \"end\" })",
+            "d: replace(input.s, \"a\", \"b\", { count: \"all\" })",
+            "e: text_length(input.s)",
+            "f: slice(input.s, 1, 2)",
+            "g: encodeURI(input.s)",
+            "h: code_at(input.s, 1, { mode: \"point\" })",
+            "ja: s.trimStart()",
+            "jb: s.padStart(4)",
+            "jc: s.endsWith(\"x\")",
+            "jd: s.replaceAll(\"a\", \"b\")",
+            "jh: s.codePointAt(1)",
+        ] {
             assert!(text.contains(form), "{form}: {text}");
         }
     }
@@ -8632,22 +8810,24 @@ export const t = action((input) => {
 "#;
         let text = reprinted(src);
         for form in [
-            "ranked: [...xs.keys()].map((i) => get(xs, i) + i)",
-            "places: [...xs.keys()]",
-            "same: xs,",
-            "total: tail(xs).reduce((a, b) => a + b, head(xs))",
-            "counted: range(3).map((i) => i * 2)",
-            "zeros: range(2).map((_) => 0)",
+            // A method reads what it is called on through a check (stage 3 step 8), written in
+            // place where the method is; a list written in place, `[...xs]`, needs none.
+            "ranked: [...xs.map((_, i) => i)].map((i) => get(xs, i) + i)",
+            "places: xs.map((_, i) => i)",
+            "same: xs.map((x) => x),",
+            "total: xs.reduce((a, b) => a + b)",
+            "counted: [...range(3)].map((i) => i * 2)",
+            "zeros: [...range(2)].map((_) => 0)",
             "upto: range(4)",
             "of: [1, 2]",
-            "doubled: xs.map((x) => x * 2)",
+            "doubled: [...xs].map((x) => x * 2)",
             "once: [...new Set(xs)]",
             "copy: xs,",
-            "values: xs,",
+            "values: [...xs.values()],",
             "joined: xs.join(\",\")",
-            "copied: xs.toSorted()",
+            "copied: [...xs].toSorted()",
             "const sorted = own.toSorted((a, b) => a - b)",
-            "all: xs,",
+            "all: xs.slice(),",
         ] {
             assert!(text.contains(form), "{form}:\n{text}");
         }
@@ -9389,7 +9569,9 @@ route.get("/", () => "ok")
         b.wire(&look, "out", &respond, "body").unwrap();
         let doc = b.finish(crate::builder::Settings { port: "8080".into(), ..Default::default() });
         let text = round_trips("canvas", &doc, &BTreeMap::new());
-        assert!(text.contains("function shout(s) {\n  return s.toUpperCase().concat(\"!\")\n}"), "its input as core proposed it: {text}");
+        // Drawn without the check a method reads what it is called on through (stage 3 step 8), the
+        // leaves are written by name: as methods, the text would read one before each.
+        assert!(text.contains("function shout(s) {\n  return concat(uppercase(s), \"!\")\n}"), "its input as core proposed it: {text}");
         assert!(text.contains("concat(shout(req.body), shout(req.body), req.body)"), "{text}");
         assert!(text.contains("req.json[concat("), "{text}");
     }

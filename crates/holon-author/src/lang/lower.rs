@@ -586,6 +586,9 @@ struct Lowerer<'a> {
     lambdas: usize,
     /// How many calls of a function have been placed: whether a statement placed one (`stmt`).
     placed: usize,
+    /// What each method being lowered is called on, innermost last: what its call reads as
+    /// `ExprKind::Receiver` ([`Lowerer::called`]).
+    receivers: Vec<Val>,
     /// How many reads of a part were one of a step's outputs (`req.json`), no step of their own:
     /// whether a statement read one (`stmt_tied`).
     picked: usize,
@@ -669,6 +672,7 @@ impl<'a> Lowerer<'a> {
             spans: BTreeMap::new(),
             lambdas: 0,
             placed: 0,
+            receivers: vec![],
             picked: 0,
             routes: vec![],
             ticks: vec![],
@@ -1189,6 +1193,49 @@ impl<'a> Lowerer<'a> {
             return Ok(self.out(&id));
         }
         Ok(eq)
+    }
+
+    /// `base.method(…)` (`base?.method(…)` where `optional`), `call` what the method is (stage 3
+    /// step 8): JavaScript reads `base.method` first, which throws where `base` is missing or
+    /// null. A `receiver` step reads it so, named by the method, and gives `base` on, of its type,
+    /// which the method's leaf is picked by; set to give nothing where the text writes `?.`, what
+    /// follows it in the chain, the call's arguments too, is then reached only where `base` is
+    /// there ([`Self::short`]). A value always there ([`Self::always_there`]) needs none.
+    /// `x.length` of a step with an output named so is that output, as `.name` picks one.
+    fn called(&mut self, base: &'a Expr, method: &Name, optional: bool, built: bool, call: &'a Expr) -> R<Val> {
+        self.frame().as_object = true;
+        let v = self.expr(base)?;
+        if let Val::Out { id, outputs, explicit: false, .. } = &v
+            && matches!(call.kind, ExprKind::TextOrList { .. })
+            && outputs.len() > 1
+            && let Some(k) = outputs.iter().position(|p| p.name == method.text)
+        {
+            self.picked += 1;
+            return Ok(Val::Out { id: id.clone(), outputs: outputs.clone(), port: k, explicit: true });
+        }
+        // A list written in place (`[...xs].m()`) is made before its method is read.
+        let there = built || self.always_there(&v);
+        let it = if there {
+            v.clone()
+        } else {
+            let mut params = vec![("name".to_string(), method.text.clone())];
+            params.extend(missing(optional));
+            let mut read = self.node_with("receiver", &params, &[("value", v.clone())], base.span.to(method.span))?;
+            if let (Val::Out { outputs, port, .. }, Some(ty)) = (&mut read, self.typed(&v).cloned())
+                && let Some(p) = outputs.get_mut(*port)
+            {
+                p.ty = ty;
+            }
+            read
+        };
+        if optional && !there {
+            self.short(v);
+        }
+        self.receivers.push(it);
+        self.frame().as_object = true;
+        let made = self.expr(call);
+        self.receivers.pop();
+        made
     }
 
     /// Whether `v` is always there where it is read: a record a handler is given, or a record or
@@ -3110,7 +3157,7 @@ impl<'a> Lowerer<'a> {
         // in it is reached only where what the `?.` reads is there (`taken_there`). A chain in
         // parentheses is one of its own, `(a?.b).c`'s `.c` read wherever the line is.
         let object = std::mem::take(&mut self.frame().as_object);
-        let top = !object && matches!(e.kind, ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::TextOrList { .. });
+        let top = !object && matches!(e.kind, ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::TextOrList { .. } | ExprKind::Called { .. });
         let outer = top.then(|| self.frame().shorts.replace(Vec::new()));
         let v = self.lowered(e);
         if let Some(outer) = outer {
@@ -3183,6 +3230,11 @@ impl<'a> Lowerer<'a> {
             ExprKind::Leaf { leaf, params, args, number } => self.leaf_form(leaf, params, args, *number, e.span),
             ExprKind::TextOrList { subject, method, args } => self.text_or_list(subject, method, args, e.span),
             ExprKind::Method { receiver, method, args } => self.method(receiver, method, args, e.span),
+            ExprKind::Called { base, method, optional, built, call } => self.called(base, method, *optional, *built, call),
+            ExprKind::Receiver => match self.receivers.last() {
+                Some(v) => Ok(v.clone()),
+                None => err(e.span, "what a method is called on is read in its call"),
+            },
             ExprKind::Field { base, name, optional } => {
                 self.frame().as_object = true;
                 let v = self.expr(base)?;
@@ -4714,7 +4766,7 @@ every("10s", async () => {
     }
 
     fn list_flow(body: &str) -> String {
-        format!("import {{ action, flow, get, head, range, tail }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const xs = x.xs\n{body}\n}})\n")
+        format!("import {{ action, flat, flow, get, head, indices, range, receiver, reverse, tail }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const xs = x.xs\n{body}\n}})\n")
     }
 
     /// JavaScript's list forms read as their leaves, each with its params: the methods that take
@@ -4772,26 +4824,28 @@ every("10s", async () => {
     /// Each list form lowers to the unit its spelled-out form does (lists.md, "Reader changes"):
     /// an index to `indices` and `get`, `reduce` without a start to `head` and `tail`, the value
     /// form of a change in place, `Array.from` and the spreads to the list they give, and a
-    /// parameter a function leaves out or doesn't use to one it doesn't use.
+    /// parameter a function leaves out or doesn't use to one it doesn't use. A method reads what
+    /// it is called on first, through the check named by the method (stage 3 step 8), spelled out
+    /// as `receiver(xs, { name })`; a list written in place, `[...xs]`, needs none.
     #[test]
     fn a_list_form_is_the_unit_of_what_it_stands_for() {
         let same = [
-            ("return xs.map((v, i) => v + i)", "return [...xs.keys()].map((i) => get(xs, i) + i)"),
-            ("return xs.map((v, i) => i)", "return [...xs.keys()]"),
-            ("return xs.map((v) => v)", "return xs"),
-            ("return xs.reduce((a, b) => a + b)", "return tail(xs).reduce((a, b) => a + b, head(xs))"),
-            ("return xs.reduceRight((a, b) => a + b, 0)", "return xs.toReversed().reduce((a, b) => a + b, 0)"),
-            ("return xs.flatMap((v) => [v])", "return xs.map((v) => [v]).flat()"),
-            ("return Array.from({ length: 3 }, (_, i) => i * 2)", "return range(3).map((i) => i * 2)"),
-            ("return Array.from({ length: 3 }, () => 0)", "return range(3).map((_) => 0)"),
+            ("return xs.map((v, i) => v + i)", "return [...xs.map((_, i) => i)].map((i) => get(xs, i) + i)"),
+            ("return xs.map((v, i) => i)", "return indices(receiver(xs, { name: \"map\" }))"),
+            ("return xs.map((v) => v)", "return receiver(xs, { name: \"map\" })"),
+            ("return xs.reduce((a, b) => a + b)", "const r = receiver(xs, { name: \"reduce\" })\n  return [...tail(r)].reduce((a, b) => a + b, head(r))"),
+            ("return xs.reduceRight((a, b) => a + b, 0)", "return [...reverse(receiver(xs, { name: \"reduceRight\" }))].reduce((a, b) => a + b, 0)"),
+            ("return xs.flatMap((v) => [v])", "return flat([...receiver(xs, { name: \"flatMap\" })].map((v) => [v]))"),
+            ("return Array.from({ length: 3 }, (_, i) => i * 2)", "return [...range(3)].map((i) => i * 2)"),
+            ("return Array.from({ length: 3 }, () => 0)", "return [...range(3)].map((_) => 0)"),
             ("return Array.from({ length: 3 }, (v, i) => i)", "return range(3)"),
-            ("return Array.from(xs, (v) => v * 2)", "return xs.map((v) => v * 2)"),
+            ("return Array.from(xs, (v) => v * 2)", "return [...xs].map((v) => v * 2)"),
             ("return Array.from(xs)", "return xs"),
             ("return Array.of(1, 2)", "return [1, 2]"),
-            ("return [...xs.values()]", "return xs"),
-            ("return xs.slice()", "return xs"),
+            ("return [...xs.values()]", "return receiver(xs, { name: \"values\" })"),
+            ("return xs.slice()", "return receiver(xs, { name: \"slice\" })"),
             ("return xs.join()", "return xs.join(\",\")"),
-            ("return xs.concat([1], 2, \"a\")", "return [...xs, ...[1], 2, \"a\"]"),
+            ("return xs.concat([1], 2, \"a\")", "return [...receiver(xs, { name: \"concat\" }), ...[1], 2, \"a\"]"),
             ("return xs.flat(1)", "return xs.flat()"),
             ("return xs.toSorted(() => 0)", "return xs.toSorted((_, __) => 0)"),
             ("return xs.filter(() => true)", "return xs.filter((_) => true)"),
@@ -4954,7 +5008,7 @@ every("10s", async () => {
 
     /// An action returning `body`, its input `x`, a text `s` and a number `n` bound first.
     fn text_flow(body: &str) -> String {
-        format!("import {{ action, append, concat, extend, flow, length, text_length }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const s = x.s.trim()\n  const n = parseFloat(x.n)\n{body}\n}})\n")
+        format!("import {{ action, append, concat, extend, flow, length, receiver, text_length }} from \"holon\"\n\nflow(\"f\")\n\nexport const t = action((x) => {{\n  const s = x.s.trim()\n  const n = parseFloat(x.n)\n{body}\n}})\n")
     }
 
     /// JavaScript's text forms read as their leaves, each with its params: a text's methods,
@@ -5015,23 +5069,26 @@ every("10s", async () => {
     /// Each text form lowers to the unit its spelled-out form does: an index left out to 0, a
     /// text's `concat` to `concat` of `String(x)` of each argument, `String(x)` and `toString()`
     /// on what isn't known to be a number to a template, `.length` to the leaf of the value's
-    /// type, `+` with a text to `add`, `String.raw` to the template of its text as written.
+    /// type, `+` with a text to `add`, `String.raw` to the template of its text as written. A
+    /// method reads what it is called on first, through the check named by the method (stage 3
+    /// step 8), spelled out as `receiver(s, { name })`; a text written in place needs none.
     #[test]
     fn a_text_form_is_the_unit_of_what_it_stands_for() {
         let same = [
             ("return s.charAt()", "return s.charAt(0)"),
             ("return s.charCodeAt()", "return s.charCodeAt(0)"),
-            ("return s.concat(\"-\", n)", "return concat(s, \"-\", `${n}`)"),
+            ("return s.concat(\"-\", n)", "return concat(receiver(s, { name: \"concat\" }), \"-\", `${n}`)"),
             ("return \"a\".concat(n, \"b\")", "return `a${n}b`"),
-            ("return s.toWellFormed()", "return concat(s, \"\")"),
-            ("return s.valueOf()", "return s"),
+            ("return s.toWellFormed()", "return concat(receiver(s, { name: \"toWellFormed\" }), \"\")"),
+            ("return s.valueOf()", "return receiver(s, { name: \"valueOf\" })"),
             ("return String(n)", "return `${n}`"),
-            ("return x.s.toString()", "return `${x.s}`"),
+            ("return x.s.toString()", "return `${receiver(x.s, { name: \"toString\" })}`"),
             ("return String.fromCharCode()", "return \"\""),
             ("return String.raw`a\\n${n}`", "return `a\\\\n${n}`"),
-            ("return s.length", "return text_length(s)"),
-            ("return s.split(\",\").length", "return length(s.split(\",\"))"),
-            ("return x.xs.concat([1], 2)", "return append(extend(x.xs, [1]), 2)"),
+            ("return s.length", "return text_length(receiver(s, { name: \"length\" }))"),
+            ("return s.split(\",\").length", "return length(receiver(s.split(\",\"), { name: \"length\" }))"),
+            ("return String(n).length", "return text_length(String(n))"),
+            ("return x.xs.concat([1], 2)", "return append(extend(receiver(x.xs, { name: \"concat\" }), [1]), 2)"),
             ("let u = s\n  u += \"!\"\n  return u", "let u = s\n  u = u + \"!\"\n  return u"),
         ];
         for (form, spelled) in same {
@@ -5459,6 +5516,69 @@ route.get("/picked", (req) => `${pair("k").a}!`)
         assert_eq!(got["/picked"], "<k>!");
     }
 
+    /// A method reads what it is called on first, as JavaScript reads `x.m` before it calls it
+    /// (stage 3 step 8, the owner 2026-12-24: "A step of its own"): a `receiver` step named by
+    /// the method, its `missing` `fail` for `x.m()` and `nothing` for `x?.m()`, and what follows
+    /// a `?.` in the chain read only where `x` is. None is placed on what is always there (a text
+    /// or a list written in place, `String(x)`, a template, a record) or on a list copied in
+    /// place, `[...xs]`, which JavaScript makes before it reads the method.
+    #[test]
+    fn a_method_reads_what_it_is_called_on_through_a_check() {
+        let checks = |body: &str| -> Vec<(String, String)> {
+            let d = compiled(&format!("import {{ action, flow }} from \"holon\"\n\nflow(\"t\")\n\nexport const t = action((x) => {{\n{body}\n}})\n")).doc;
+            let param = |n: &crate::canvas::Node, p: &str| crate::wire::frozen_value(&n.data.params, p).unwrap_or_default().to_string();
+            d.nodes.iter().filter(|n| n.data.name == "receiver").map(|n| (param(n, "name"), param(n, "missing"))).collect()
+        };
+        let check = |name: &str, missing: &str| (name.to_string(), missing.to_string());
+        assert_eq!(checks("  return x.s.toUpperCase()"), [check("toUpperCase", "fail")]);
+        assert_eq!(checks("  return x.s?.toUpperCase()"), [check("toUpperCase", "nothing")]);
+        // Each method of a chain reads what the one before it gave, which may be nothing (a
+        // `find` that finds none): `?.` once, and the rest of the chain only where it read one.
+        assert_eq!(checks("  return x.s.split(\",\").length"), [check("split", "fail"), check("length", "fail")]);
+        assert_eq!(checks("  return x.s?.trim().split(\",\")"), [check("trim", "nothing"), check("split", "fail")]);
+        for there in ["  return \"ab\".toUpperCase()", "  return String(x.n).length", "  return `${x.s}!`.trim()", "  return [1, 2].map((v) => v * 2)", "  return [...x.xs].toSorted()"] {
+            assert_eq!(checks(there), [], "{there}");
+        }
+        // What a text's `concat` gives is a text, always: its `length` reads it without one.
+        assert_eq!(checks("  const s = x.s.trim()\n  return s.concat(\"!\").length"), [check("trim", "fail"), check("concat", "fail")]);
+    }
+
+    /// What the check does, run: a method on a missing value fails, and a route outside a `try`
+    /// answers 500 with the words; `?.` gives nothing; inside a `try` the catch answers, also
+    /// where the check sits in an `if` below a line that failed (its condition isn't read, as
+    /// JavaScript's isn't: the block's own test is read first).
+    #[test]
+    fn a_method_on_a_missing_value_fails_as_javascript_throws() {
+        let src = r#"import { flow, route } from "holon"
+
+flow("f", { deployment: { port: 8000 } })
+
+route.get("/upper", (req) => req.query.s.toUpperCase())
+route.get("/null", (req) => JSON.parse("null").trim())
+route.get("/opt", (req) => req.query.s?.toUpperCase() ?? "none")
+route.get("/chain", (req) => req.query.s?.split(",").length ?? 0)
+route.get("/caught", (req) => {
+  try {
+    const c = req.query.c
+    const id = `${c.iss}`
+    if (!c.scope.includes("w")) {
+      return 403
+    }
+    return id
+  } catch {
+    return 401
+  }
+})
+"#;
+        let got: BTreeMap<String, String> = bodies(src).into_iter().collect();
+        // (The body of the 500 answer: [`bodies`] writes the body alone.)
+        assert_eq!(got["/upper"], r#"{"error":"cannot read \"toUpperCase\" of nothing"}"#);
+        assert_eq!(got["/null"], r#"{"error":"cannot read \"trim\" of null"}"#);
+        assert_eq!(got["/opt"], "none");
+        assert_eq!(got["/chain"], "0");
+        assert_eq!(got["/caught"], "401");
+    }
+
     /// A key named like a binding of the body reads the binding in every field after it, not the
     /// output it names: `{ total: total * 2, again: total }` is `{ total: 4, again: 2 }`.
     #[test]
@@ -5544,7 +5664,9 @@ export const t = action(() => h("a"))
         .doc;
         let h = named.nodes.iter().find(|n| n.data.name == "h").unwrap();
         let ports = |ps: &[crate::wire::WPort]| ps.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
-        assert_eq!((ports(&h.data.inputs), ports(&h.data.outputs)), (vec!["text".to_string()], vec!["out".to_string(), "sum".to_string()]));
+        // (And the trigger it is reached by and its failure: `text.toUpperCase()` reads `text`
+        // through a check, which fails on a missing one, stage 3 step 8.)
+        assert_eq!((ports(&h.data.inputs), ports(&h.data.outputs)), (vec!["text".to_string(), TRIGGER.to_string()], vec!["out".to_string(), "sum".to_string(), holon_core::FAILED.to_string()]));
         assert_eq!(
             error(
                 r#"import { action, flow } from "holon"

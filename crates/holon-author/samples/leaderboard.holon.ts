@@ -21,7 +21,7 @@ flow("leaderboard", { deployment: { port: 8174 } })
 
 // The board: the top three with their places, the players, the first to 100, a zero, the total.
 route.post("/board", (req) => {
-  if (req.json === undefined) return status(400)
+  if (req.json?.scores === undefined) return status(400)
   const scores = req.json.scores
   const top = scores.toSorted((a, b) => b.points - a.points).slice(0, 3)
   const board = {
@@ -36,7 +36,7 @@ route.post("/board", (req) => {
 
 // One player's points in the order posted, their best, and where it ranks; 404 for no such player.
 route.post("/board/:player", (req) => {
-  if (req.json === undefined) return status(400, { error: "a board has scores" })
+  if (req.json?.scores === undefined) return status(400, { error: "a board has scores" })
   const scores = req.json.scores
   const player = req.params.player
   const points = scores.filter((s) => s.player === player).map((s) => s.points)

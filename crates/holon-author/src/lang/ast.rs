@@ -373,6 +373,18 @@ pub enum ExprKind {
     TextOrList { subject: Box<Expr>, method: Name, args: Vec<Arg> },
     /// `receiver.method(args)`: `notes.list(…)`, `api.post(…)`, `stripe.verify(…)`.
     Method { receiver: Name, method: Name, args: Vec<Arg> },
+    /// `base.method(…)`, a value's method, and `base.length` (stage 3 step 8): `call` is what the
+    /// method is, a leaf (`uppercase`) or the leaves it is made of (`fold` of `head` and `tail`),
+    /// reading `base` where it reads [`ExprKind::Receiver`]. JavaScript reads `base.method` first,
+    /// which throws off a missing or null `base`: the lowering reads `base` through a `receiver`
+    /// step there, unless it is always there. `optional` where the text writes `base?.method(…)`:
+    /// the step gives nothing there, and what follows it in the chain isn't read. `built` where
+    /// `base` is a list written in place (`[a, b].m()`, `[...xs].m()`), which JavaScript makes
+    /// before it reads the method: there is nothing to check.
+    Called { base: Box<Expr>, method: Name, optional: bool, built: bool, call: Box<Expr> },
+    /// What a method is called on, in its [`ExprKind::Called`]'s `call`: read once, where
+    /// `base` is.
+    Receiver,
     /// `base.name`: an output or a field, decided by the lowering. `optional` where the text
     /// writes `base?.name`: the read's `missing` setting is `nothing` (stage 3, step 3).
     Field { base: Box<Expr>, name: Name, optional: bool },
