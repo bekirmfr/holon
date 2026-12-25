@@ -619,10 +619,12 @@ route.get("/fossils", () =>
   ),
 )
 
-// One fossil: the sea at that tick, with its hash, and how many pages agree with it, or not.
+// One fossil: the sea at that tick, with its hash, and how many pages agree with it, or not. A
+// tick with no fossil is not found.
 route.get("/fossil/:n", (req) => {
   const key = req.params.n.padStart(8, "0")
   const fossil = fossils[key]
+  if (fossil === undefined) return status(404, { error: "not found" })
   const votes = Object.values(witnesses.list({ prefix: `${key}-`, limit: 500 }))
   return {
     ...fossil,

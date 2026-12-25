@@ -26237,9 +26237,9 @@
   [0, 3] Number(8.0)
   [0, 4] Text("0")
   [0, 5] Text("00000tea")
-  [0, 13] Text("00000tea")
-  [0, 14] Text("-")
-  [0, 15] Text("00000tea-")
+  [0, 15] Text("00000tea")
+  [0, 16] Text("-")
+  [0, 17] Text("00000tea-")
   [0, 6] Boolean(false)
   [0, 7] Boolean(true)
   [0, 8] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
@@ -26247,68 +26247,116 @@
   [0, 10] Boolean(false)
   [0, 11] Boolean(true)
   [0, 12] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
-  [0, 16] · | ·
-  [0, 17] ·
-  [0, 18] Boolean(false)
-  [0, 19] Boolean(true)
-  [0, 20] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
-  [0, 21] · | ·
-  [0, 48] Boolean(false)
-  [0, 49] Boolean(true)
-  [0, 50] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
-  [0, 23] · | ·
-  [0, 51] Boolean(false)
-  [0, 52] Boolean(true)
-  [0, 53] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
-  [0, 27] · | Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 54] Boolean(true)
-  [0, 55] Boolean(false)
-  [0, 56] ·
-  [0, 28] · | ·
-  [0, 57] Boolean(false)
-  [0, 58] Boolean(true)
-  [0, 59] ·
-  [0, 29] · | ·
-  [0, 60] Boolean(false)
-  [0, 61] Boolean(true)
-  [0, 62] ·
-  [0, 32] · | ·
-  [0, 63] Boolean(false)
-  [0, 64] Boolean(true)
-  [0, 65] ·
-  [0, 33] · | ·
+  [0, 23] Boolean(true)
+  [0, 13] Boolean(false)
+  [0, 14] Boolean(true)
+  [0, 20] Boolean(false)
   [0, 22] ·
   [0, 24] ·
-  [0, 25] Text("")
-  [0, 26] ·
-  [0, 30] ·
-  [0, 31] ·
-  [0, 66] Boolean(false)
-  [0, 67] Boolean(true)
-  [0, 68] ·
-  [0, 34] · | ·
-  [0, 35] ·
-  [0, 36] ·
-  [0, 41] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 42] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 43] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 44] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 45] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 46] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 47, 8] Record({})
-  [0, 47, 9] Number(500.0)
-  [0, 47, 10] Record({"status": Number(500.0)})
-  [0, 47, 6] Record({})
-  [0, 47, 5] Text("cannot read \"filter\" of nothing") | ·
-  [0, 47, 7] Record({"error": Text("cannot read \"filter\" of nothing")})
-  [0, 47, 11] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 47, 12] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 47] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 69] Boolean(false)
-  [0, 70] Boolean(true)
-  [0, 71] ·
-  [0] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)}) | · | ·
-  => Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
+  [0, 18] · | ·
+  [0, 19] ·
+  [0, 25] Boolean(false)
+  [0, 26] Boolean(true)
+  [0, 27] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 115] Boolean(true)
+  [0, 32] Boolean(true)
+  [0, 33] Boolean(false)
+  [0, 60] ·
+  [0, 114] ·
+  [0, 116] ·
+  [0, 35] · | ·
+  [0, 90] Boolean(false)
+  [0, 91] Boolean(true)
+  [0, 92] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 118] Boolean(true)
+  [0, 61] ·
+  [0, 117] ·
+  [0, 119] ·
+  [0, 37] · | ·
+  [0, 93] Boolean(false)
+  [0, 94] Boolean(true)
+  [0, 95] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 121] Boolean(true)
+  [0, 62] ·
+  [0, 120] ·
+  [0, 122] ·
+  [0, 41] · | ·
+  [0, 96] Boolean(false)
+  [0, 97] Boolean(true)
+  [0, 98] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 124] Boolean(true)
+  [0, 63] ·
+  [0, 123] ·
+  [0, 125] ·
+  [0, 42] · | ·
+  [0, 99] Boolean(false)
+  [0, 100] Boolean(true)
+  [0, 101] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 127] Boolean(true)
+  [0, 64] ·
+  [0, 126] ·
+  [0, 128] ·
+  [0, 43] · | ·
+  [0, 102] Boolean(false)
+  [0, 103] Boolean(true)
+  [0, 104] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 130] Boolean(true)
+  [0, 65] ·
+  [0, 129] ·
+  [0, 131] ·
+  [0, 46] · | ·
+  [0, 105] Boolean(false)
+  [0, 106] Boolean(true)
+  [0, 107] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 133] Boolean(true)
+  [0, 66] ·
+  [0, 132] ·
+  [0, 134] ·
+  [0, 47] · | ·
+  [0, 28] Record({})
+  [0, 29] Text("not found")
+  [0, 30] Record({"error": Text("not found")})
+  [0, 31] Record({"error": Text("not found")})
+  [0, 69] Record({"error": Text("not found")})
+  [0, 70] Number(404.0)
+  [0, 71] Number(404.0)
+  [0, 78] Number(404.0)
+  [0, 108] Boolean(false)
+  [0, 109] Boolean(true)
+  [0, 110] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0, 136] Boolean(true)
+  [0, 67] ·
+  [0, 135] ·
+  [0, 137] ·
+  [0, 48] · | ·
+  [0, 79] ·
+  [0, 80] ·
+  [0, 81] ·
+  [0, 82] ·
+  [0, 83] ·
+  [0, 84] ·
+  [0, 85] ·
+  [0, 86] ·
+  [0, 87] ·
+  [0, 88] ·
+  [0, 89, 7] Record({})
+  [0, 89, 8] Number(500.0)
+  [0, 89, 9] Record({"status": Number(500.0)})
+  [0, 89, 5] Record({})
+  [0, 89, 4] · | ·
+  [0, 89, 6] ·
+  [0, 89, 10] ·
+  [0, 89, 0] Record({})
+  [0, 89, 1] Record({"status": Number(404.0)})
+  [0, 89, 2] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89, 3] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89, 11] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 111] Boolean(false)
+  [0, 112] Boolean(true)
+  [0, 113] Record({"body": Text(""), "headers": Record({"content-type": Text("application/json")}), "method": Text("GET"), "params": Record({"n": Text("tea")}), "path": Te… #fc286e661b60bf03
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
 == tidewheel · GET /fossil/:n · input 1
   [0, 0, 0] Record({"n": Text("tea")}) | ·
   [0, 0, 1] Record({"after": Text("a")}) | ·
@@ -26320,9 +26368,9 @@
   [0, 3] Number(8.0)
   [0, 4] Text("0")
   [0, 5] Text("00000tea")
-  [0, 13] Text("00000tea")
-  [0, 14] Text("-")
-  [0, 15] Text("00000tea-")
+  [0, 15] Text("00000tea")
+  [0, 16] Text("-")
+  [0, 17] Text("00000tea-")
   [0, 6] Boolean(false)
   [0, 7] Boolean(true)
   [0, 8] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
@@ -26330,68 +26378,116 @@
   [0, 10] Boolean(false)
   [0, 11] Boolean(true)
   [0, 12] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
-  [0, 16] · | ·
-  [0, 17] ·
-  [0, 18] Boolean(false)
-  [0, 19] Boolean(true)
-  [0, 20] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
-  [0, 21] · | ·
-  [0, 48] Boolean(false)
-  [0, 49] Boolean(true)
-  [0, 50] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
-  [0, 23] · | ·
-  [0, 51] Boolean(false)
-  [0, 52] Boolean(true)
-  [0, 53] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
-  [0, 27] · | Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 54] Boolean(true)
-  [0, 55] Boolean(false)
-  [0, 56] ·
-  [0, 28] · | ·
-  [0, 57] Boolean(false)
-  [0, 58] Boolean(true)
-  [0, 59] ·
-  [0, 29] · | ·
-  [0, 60] Boolean(false)
-  [0, 61] Boolean(true)
-  [0, 62] ·
-  [0, 32] · | ·
-  [0, 63] Boolean(false)
-  [0, 64] Boolean(true)
-  [0, 65] ·
-  [0, 33] · | ·
+  [0, 23] Boolean(true)
+  [0, 13] Boolean(false)
+  [0, 14] Boolean(true)
+  [0, 20] Boolean(false)
   [0, 22] ·
   [0, 24] ·
-  [0, 25] Text("")
-  [0, 26] ·
-  [0, 30] ·
-  [0, 31] ·
-  [0, 66] Boolean(false)
-  [0, 67] Boolean(true)
-  [0, 68] ·
-  [0, 34] · | ·
-  [0, 35] ·
-  [0, 36] ·
-  [0, 41] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 42] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 43] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 44] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 45] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 46] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 47, 8] Record({})
-  [0, 47, 9] Number(500.0)
-  [0, 47, 10] Record({"status": Number(500.0)})
-  [0, 47, 6] Record({})
-  [0, 47, 5] Text("cannot read \"filter\" of nothing") | ·
-  [0, 47, 7] Record({"error": Text("cannot read \"filter\" of nothing")})
-  [0, 47, 11] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 47, 12] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 47] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 69] Boolean(false)
-  [0, 70] Boolean(true)
-  [0, 71] ·
-  [0] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)}) | · | ·
-  => Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
+  [0, 18] · | ·
+  [0, 19] ·
+  [0, 25] Boolean(false)
+  [0, 26] Boolean(true)
+  [0, 27] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 115] Boolean(true)
+  [0, 32] Boolean(true)
+  [0, 33] Boolean(false)
+  [0, 60] ·
+  [0, 114] ·
+  [0, 116] ·
+  [0, 35] · | ·
+  [0, 90] Boolean(false)
+  [0, 91] Boolean(true)
+  [0, 92] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 118] Boolean(true)
+  [0, 61] ·
+  [0, 117] ·
+  [0, 119] ·
+  [0, 37] · | ·
+  [0, 93] Boolean(false)
+  [0, 94] Boolean(true)
+  [0, 95] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 121] Boolean(true)
+  [0, 62] ·
+  [0, 120] ·
+  [0, 122] ·
+  [0, 41] · | ·
+  [0, 96] Boolean(false)
+  [0, 97] Boolean(true)
+  [0, 98] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 124] Boolean(true)
+  [0, 63] ·
+  [0, 123] ·
+  [0, 125] ·
+  [0, 42] · | ·
+  [0, 99] Boolean(false)
+  [0, 100] Boolean(true)
+  [0, 101] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 127] Boolean(true)
+  [0, 64] ·
+  [0, 126] ·
+  [0, 128] ·
+  [0, 43] · | ·
+  [0, 102] Boolean(false)
+  [0, 103] Boolean(true)
+  [0, 104] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 130] Boolean(true)
+  [0, 65] ·
+  [0, 129] ·
+  [0, 131] ·
+  [0, 46] · | ·
+  [0, 105] Boolean(false)
+  [0, 106] Boolean(true)
+  [0, 107] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 133] Boolean(true)
+  [0, 66] ·
+  [0, 132] ·
+  [0, 134] ·
+  [0, 47] · | ·
+  [0, 28] Record({})
+  [0, 29] Text("not found")
+  [0, 30] Record({"error": Text("not found")})
+  [0, 31] Record({"error": Text("not found")})
+  [0, 69] Record({"error": Text("not found")})
+  [0, 70] Number(404.0)
+  [0, 71] Number(404.0)
+  [0, 78] Number(404.0)
+  [0, 108] Boolean(false)
+  [0, 109] Boolean(true)
+  [0, 110] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0, 136] Boolean(true)
+  [0, 67] ·
+  [0, 135] ·
+  [0, 137] ·
+  [0, 48] · | ·
+  [0, 79] ·
+  [0, 80] ·
+  [0, 81] ·
+  [0, 82] ·
+  [0, 83] ·
+  [0, 84] ·
+  [0, 85] ·
+  [0, 86] ·
+  [0, 87] ·
+  [0, 88] ·
+  [0, 89, 7] Record({})
+  [0, 89, 8] Number(500.0)
+  [0, 89, 9] Record({"status": Number(500.0)})
+  [0, 89, 5] Record({})
+  [0, 89, 4] · | ·
+  [0, 89, 6] ·
+  [0, 89, 10] ·
+  [0, 89, 0] Record({})
+  [0, 89, 1] Record({"status": Number(404.0)})
+  [0, 89, 2] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89, 3] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89, 11] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 111] Boolean(false)
+  [0, 112] Boolean(true)
+  [0, 113] Record({"body": Text("{\"id\":\"x\",\"name\":\"tea\",\"price\":4,\"amount\":5,\"qty\":2,\"items\":[{\"name\":\"tea\",\"qty\":2},{\"name\":\"cake\",\"qty\":1}],\… #483acc9f506f9c85
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
 == tidewheel · GET /fossil/:n · input 2
   [0, 0, 0] Record({"n": Text("tea")}) | ·
   [0, 0, 1] Record({"after": Text("a")}) | ·
@@ -26403,9 +26499,9 @@
   [0, 3] Number(8.0)
   [0, 4] Text("0")
   [0, 5] Text("00000tea")
-  [0, 13] Text("00000tea")
-  [0, 14] Text("-")
-  [0, 15] Text("00000tea-")
+  [0, 15] Text("00000tea")
+  [0, 16] Text("-")
+  [0, 17] Text("00000tea-")
   [0, 6] Boolean(false)
   [0, 7] Boolean(true)
   [0, 8] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
@@ -26413,68 +26509,116 @@
   [0, 10] Boolean(false)
   [0, 11] Boolean(true)
   [0, 12] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
-  [0, 16] · | ·
-  [0, 17] ·
-  [0, 18] Boolean(false)
-  [0, 19] Boolean(true)
-  [0, 20] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
-  [0, 21] · | ·
-  [0, 48] Boolean(false)
-  [0, 49] Boolean(true)
-  [0, 50] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
-  [0, 23] · | ·
-  [0, 51] Boolean(false)
-  [0, 52] Boolean(true)
-  [0, 53] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
-  [0, 27] · | Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 54] Boolean(true)
-  [0, 55] Boolean(false)
-  [0, 56] ·
-  [0, 28] · | ·
-  [0, 57] Boolean(false)
-  [0, 58] Boolean(true)
-  [0, 59] ·
-  [0, 29] · | ·
-  [0, 60] Boolean(false)
-  [0, 61] Boolean(true)
-  [0, 62] ·
-  [0, 32] · | ·
-  [0, 63] Boolean(false)
-  [0, 64] Boolean(true)
-  [0, 65] ·
-  [0, 33] · | ·
+  [0, 23] Boolean(true)
+  [0, 13] Boolean(false)
+  [0, 14] Boolean(true)
+  [0, 20] Boolean(false)
   [0, 22] ·
   [0, 24] ·
-  [0, 25] Text("")
-  [0, 26] ·
-  [0, 30] ·
-  [0, 31] ·
-  [0, 66] Boolean(false)
-  [0, 67] Boolean(true)
-  [0, 68] ·
-  [0, 34] · | ·
-  [0, 35] ·
-  [0, 36] ·
-  [0, 41] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 42] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 43] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 44] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 45] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 46] Record({"message": Text("cannot read \"filter\" of nothing"), "name": Text("TypeError")})
-  [0, 47, 8] Record({})
-  [0, 47, 9] Number(500.0)
-  [0, 47, 10] Record({"status": Number(500.0)})
-  [0, 47, 6] Record({})
-  [0, 47, 5] Text("cannot read \"filter\" of nothing") | ·
-  [0, 47, 7] Record({"error": Text("cannot read \"filter\" of nothing")})
-  [0, 47, 11] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 47, 12] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 47] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
-  [0, 69] Boolean(false)
-  [0, 70] Boolean(true)
-  [0, 71] ·
-  [0] Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)}) | · | ·
-  => Record({"body": Record({"error": Text("cannot read \"filter\" of nothing")}), "status": Number(500.0)})
+  [0, 18] · | ·
+  [0, 19] ·
+  [0, 25] Boolean(false)
+  [0, 26] Boolean(true)
+  [0, 27] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 115] Boolean(true)
+  [0, 32] Boolean(true)
+  [0, 33] Boolean(false)
+  [0, 60] ·
+  [0, 114] ·
+  [0, 116] ·
+  [0, 35] · | ·
+  [0, 90] Boolean(false)
+  [0, 91] Boolean(true)
+  [0, 92] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 118] Boolean(true)
+  [0, 61] ·
+  [0, 117] ·
+  [0, 119] ·
+  [0, 37] · | ·
+  [0, 93] Boolean(false)
+  [0, 94] Boolean(true)
+  [0, 95] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 121] Boolean(true)
+  [0, 62] ·
+  [0, 120] ·
+  [0, 122] ·
+  [0, 41] · | ·
+  [0, 96] Boolean(false)
+  [0, 97] Boolean(true)
+  [0, 98] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 124] Boolean(true)
+  [0, 63] ·
+  [0, 123] ·
+  [0, 125] ·
+  [0, 42] · | ·
+  [0, 99] Boolean(false)
+  [0, 100] Boolean(true)
+  [0, 101] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 127] Boolean(true)
+  [0, 64] ·
+  [0, 126] ·
+  [0, 128] ·
+  [0, 43] · | ·
+  [0, 102] Boolean(false)
+  [0, 103] Boolean(true)
+  [0, 104] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 130] Boolean(true)
+  [0, 65] ·
+  [0, 129] ·
+  [0, 131] ·
+  [0, 46] · | ·
+  [0, 105] Boolean(false)
+  [0, 106] Boolean(true)
+  [0, 107] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 133] Boolean(true)
+  [0, 66] ·
+  [0, 132] ·
+  [0, 134] ·
+  [0, 47] · | ·
+  [0, 28] Record({})
+  [0, 29] Text("not found")
+  [0, 30] Record({"error": Text("not found")})
+  [0, 31] Record({"error": Text("not found")})
+  [0, 69] Record({"error": Text("not found")})
+  [0, 70] Number(404.0)
+  [0, 71] Number(404.0)
+  [0, 78] Number(404.0)
+  [0, 108] Boolean(false)
+  [0, 109] Boolean(true)
+  [0, 110] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0, 136] Boolean(true)
+  [0, 67] ·
+  [0, 135] ·
+  [0, 137] ·
+  [0, 48] · | ·
+  [0, 79] ·
+  [0, 80] ·
+  [0, 81] ·
+  [0, 82] ·
+  [0, 83] ·
+  [0, 84] ·
+  [0, 85] ·
+  [0, 86] ·
+  [0, 87] ·
+  [0, 88] ·
+  [0, 89, 7] Record({})
+  [0, 89, 8] Number(500.0)
+  [0, 89, 9] Record({"status": Number(500.0)})
+  [0, 89, 5] Record({})
+  [0, 89, 4] · | ·
+  [0, 89, 6] ·
+  [0, 89, 10] ·
+  [0, 89, 0] Record({})
+  [0, 89, 1] Record({"status": Number(404.0)})
+  [0, 89, 2] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89, 3] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89, 11] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 89] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
+  [0, 111] Boolean(false)
+  [0, 112] Boolean(true)
+  [0, 113] Record({"body": Text("{\"xs\":[0.25,37.25,74.25,11.25,48.25,85.25,22.25,59.25,96.25,33.25,70.25,7.25,44.25,81.25,18.25,55.25,92.25,29.25,66.25,3.25,40.25,77.25,… #c5244d285c60bfa2
+  [0] Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)}) | · | ·
+  => Record({"body": Record({"error": Text("not found")}), "status": Number(404.0)})
 == tidewheel · GET /replay · input 0
   [0, 0, 0] Record({}) | ·
   [0, 0, 1] Record({"after": Text("a")}) | ·
