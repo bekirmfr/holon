@@ -135,15 +135,17 @@ const MAKES: &[&str] = &["sha256", "hmac_sha256"];
 /// like, says how it compares with them. So are the record leaves that move values between records and lists
 /// (`values`, `from_entries`, `merge`); `has` and `same_value` answer a Boolean, which is derived.
 /// `add` joins texts as `concat` does (a number it adds is no secret's text); the other text
-/// leaves (`trim`, `replace`, `pad`, …) make a text from part of theirs, which is derived. An
-/// input of one of these that only chooses ([`selects`]) isn't passed on: what it chose is
-/// derived.
+/// leaves (`trim`, `replace`, `pad`, …) make a text from part of theirs, which is derived. The
+/// leaves the reader places on its own between a value and what reads it give that value on as
+/// it is, or nothing: `drop_null` under `??` (nothing for a null) and `called_on` before a method
+/// (failing on nothing), as `guard` and `default` do. An input of one of these that only chooses
+/// ([`selects`]) isn't passed on: what it chose is derived.
 const PASSES_LITERALLY: &[&str] = &[
     "const", "select", "cons", "head", "tail", "concat", "add", "list", "get", "append", "extend", "join", "pair", "some",
     "entries", "reverse", "to_spliced", "with_item", "fill", "copy_within", "flat",
     "values", "from_entries", "merge",
     "record", "field", "with_field", "without_field", "lookup", "insert", "remove", "as_text", "guard",
-    "default", "coalesce", "json_stringify", "store_write", "collection_put", "file_write", "file_create",
+    "default", "coalesce", "drop_null", "called_on", "json_stringify", "store_write", "collection_put", "file_write", "file_create",
     "channel_send", "mail_send", "queue_send", "egress",
 ];
 
@@ -215,7 +217,7 @@ pub enum OnAMark {
 const MOVES: &[&str] = &[
     "select", "cons", "head", "tail", "concat", "add", "list", "get", "append", "extend", "join", "pair", "some",
     "reverse", "to_spliced", "with_item", "fill", "copy_within", "flat",
-    "field", "with_field", "without_field", "as_text", "guard", "default", "coalesce",
+    "field", "with_field", "without_field", "as_text", "guard", "default", "coalesce", "drop_null", "called_on",
 ];
 
 /// The leaves that say whether a value is another, as a whole. `same_value` does too, but what it
@@ -2536,6 +2538,52 @@ mod tests {
         // trigger, which only starts it (`selects` says so by the port's name), and which compute
         // nothing themselves.
         assert_eq!(not_computed, BTreeSet::from(["mail_send", "queue_send"]));
+    }
+
+    /// Guards: every leaf of the catalog that gives back its one input as it is, whatever that
+    /// input is (a text, a number, a record, a list), passes it on literally ([`PASSES_LITERALLY`])
+    /// and moves it on a mark ([`on_a_mark`]): a secret it is handed is in what it gives, where
+    /// redaction finds it, and a check running the run again on marks computes it, as it does a
+    /// field read. A leaf on neither list is taken as computing from a secret: the log withholds
+    /// what it gives, and a check takes it from the record, where a changed line can't be told
+    /// from one kept as the run had it.
+    /// Why: stage 3 added two such leaves the reader places on its own, `drop_null` under `??`
+    /// (step 1) and `called_on` before a method (step 8), and put neither on the lists. The records
+    /// sweep found the second: a run that read `got.body.slice(8, 20)` out of a reply sending its
+    /// secret back took the `called_on` step from its record, so its output or its path changed
+    /// passed as "less was checked" (20 changes, 2026-12-25). Nothing named the first.
+    /// If it fails: the leaf named gives its input back as it is and is on neither list, or on one
+    /// alone: put it on both, or make it compute something of its own.
+    #[test]
+    fn a_leaf_that_gives_back_its_input_as_it_is_passes_it_on_and_moves_it_on_a_mark() {
+        use crate::Value;
+        let t = |s: &str| Value::Text(s.into());
+        // A text no text leaf gives back unchanged (spaces, both cases, a sign, an escape
+        // `uri_decode` reads, an accent written in two code points that `normalize` joins), and a
+        // value of every other kind: a number of each sign, a Boolean, a record and a list
+        // holding the text.
+        let marked = t(" MaRk-%41-e\u{301} ");
+        let others = [
+            Value::Number(-4242.25),
+            Value::Number(4242.25),
+            Value::Boolean(true),
+            Value::Record([("a".to_string(), marked.clone())].into_iter().collect()),
+            Value::List(vec![marked.clone(), Value::Number(1.0)]),
+        ];
+        let mut wrong = Vec::new();
+        for &name in crate::catalog::GENESIS {
+            let Some(unit) = interface_of(name) else { continue };
+            let inputs: Vec<&Port> = unit.inputs.iter().filter(|p| p.name != crate::TRIGGER).collect();
+            if inputs.len() != 1 {
+                continue;
+            }
+            let given = |v: &Value| crate::primitives::compute(name, &[v], &unit.params);
+            let gives_back = given(&marked).as_ref() == Some(&marked) && others.iter().all(|v| given(v).is_none_or(|out| out == *v));
+            if gives_back && (!PASSES_LITERALLY.contains(&name) || on_a_mark(name) != Some(OnAMark::Moves)) {
+                wrong.push(name);
+            }
+        }
+        assert!(wrong.is_empty(), "give their input back as it is, but aren't taken as passing it on and moving it: {wrong:?}");
     }
     /// As [`fed_on`], for what is clean and followed all the same: whether each output of `unit`,
     /// its input `port` fed the secret, is where a hash or a signature of it is made
