@@ -807,6 +807,19 @@ route.websocket("/room/:name", {
             // (the catch's message or the `?.` read below the try) is written in two parts, the
             // second on a line of its own: the condition, written in each, read back as two steps.
             ("catch (e) answering with its message, a ?. read below the try", "import { flow, route, status } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  let mine\n  try {\n    mine = JSON.parse(req.body)\n  } catch (e) {\n    return status(400, e.message)\n  }\n  return mine?.status\n})\n", None),
+            // Stage 3's step of four refusals (hq's piles, 2026-12-19): each taken, its steps written
+            // back as the same. A parameter passed on through the guard the lowering shares it by
+            // (print.rs `prepare`'s captures); a piece holding a step tied to a branch of its own,
+            // above a choice that doesn't choose it (`Block::lift_out_of_branches`: `?.`, `&&`, `?:`
+            // and `??`, and one written in the branch, kept there); a function whose every value
+            // answers a call (`one_value`); a function written in place, one expression
+            // (`read_past_itself`); a function's lines in the chain's order (`chain_in_order`'s
+            // `ahead`).
+            ("a function's parameter read in an arrow and beside it", "import { flow, range, route, text_length } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction codes(nm) {\n  return range(text_length(nm)).map((i) => nm.charCodeAt(i))\n}\n\nroute.post(\"/\", (req) => codes(req.json.name))\n", None),
+            ("a value made before a choice, a step in it in a branch of its own", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction chained(x, s, t) {\n  const v = x?.b.c\n  return t === 1 ? v : s\n}\n\nfunction both(x, s, t) {\n  const v = x && s.n\n  return t === 1 ? v : 0\n}\n\nfunction chosen(x, s, t) {\n  const v = x ? s.n : 0\n  return t === 1 ? v : 1\n}\n\nfunction fallen(x, s) {\n  const sid = x.id ?? `S${s.n + 1}`\n  return x.t === \"\" ? { bad: 1 } : { id: sid }\n}\n\nfunction twice(x, s, t) {\n  const v = x ?? s.n\n  const w = v ?? t.k\n  return t === 1 ? w : 0\n}\n\nfunction inside(x, s, t) {\n  return t === 1 ? (x.id ?? s.n) : 0\n}\n\nroute.post(\"/\", (req) => {\n  const j = req.json\n  return { a: chained(j.x, j.s, j.t), b: both(j.x, j.s, j.t), c: chosen(j.x, j.s, j.t), d: fallen(j.x, j.s), e: twice(j.x, j.s, j.t), f: inside(j.x, j.s, j.t) }\n})\n", None),
+            ("an arrow calling a function whose last list method can fail", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction waits(t) {\n  return (t.plan ?? []).filter((x) => x.state === \"waiting\").map((x) => x.waits.task)\n}\n\nroute.post(\"/\", (req) => req.json.map((t) => waits(t)))\n", None),
+            ("an arrow reading what it uses from around it past a ?? whose fallback can fail", "import { flow, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nroute.post(\"/\", (req) => {\n  const j = req.json\n  return (j.keys ?? []).map((k) => [k, (j.whole ?? {})[k] ?? JSON.parse(\"null\")])\n})\n", None),
+            ("a function's outputs each on a line, in the unit's order and not the chain's", "import { flow, json_stringify, route } from \"holon\"\n\nflow(\"f\", { deployment: { port: 8080 } })\n\nfunction misc(a, b) {\n  return { x: (a / 2).toFixed(1), y: json_stringify([1]) === json_stringify([1]), z: b + 1 }\n}\n\nroute.post(\"/\", (req) => misc(req.json.a, req.json.b))\n", None),
         ];
         let mut wrong = Vec::new();
         for (what, src, want) in rows {
