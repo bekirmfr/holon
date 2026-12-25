@@ -2917,7 +2917,7 @@ route is given and its `params`, `query` and `headers` (its `json` is missing wh
 isn't JSON: `req.json?.name` reads it only where it is), and a record or a list the text builds.
 Where JavaScript differs, Holon's meaning holds: `{ ...x }` with `x` absent is absent, not `{}`.
 Absence is not a value: it cannot be stored, compared or passed to a function. `undefined` is the
-text's word for it, written only as a branch and in `x !== undefined`; `null` is refused. `none()`
+text's word for it, written only as a branch and in `x === undefined` and `x !== undefined`; `null` is refused. `none()`
 is a value (the optional's empty arm) and is unrelated.
 
 A comparison that can't be made fails too, stricter than JavaScript, which converts or answers

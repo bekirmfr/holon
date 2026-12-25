@@ -1144,6 +1144,18 @@ static SAMPLES: &[Sample] = &[
         text: include_str!("../samples/error-reasons.holon.ts"),
     },
     Sample {
+        name: "missing-values",
+        title: "Missing values (a plain read fails, ?. gives nothing, === undefined asks)",
+        description: "Reads a customer's name and an age as JavaScript does. A field of nothing, or of null, fails, and nothing catching it the route answers 500; the same read with ?. gives nothing, and ?? answers in its place. An age is asked for with === undefined before it is read, and one written as a text can't be compared with a number: the comparison fails as a TypeError, which the catch answers.",
+        shows: &["a read of nothing fails", "?.", "??", "=== undefined", "a comparison that fails", "catch (e)"],
+        port: Some("8211"),
+        secrets: &[],
+        optional: &[],
+        browsers: None,
+        try_it: r#"curl -X POST -d '{"customer":{"name":"Ada"}}' http://127.0.0.1:8211/name answers {"name":"Ada"}; -d '{}' answers 500 {"error":"cannot read \"name\" of nothing"}; -d '{"customer":null}' to /greeting answers {"greeting":"Hello, guest"}; -d '{}' to /adult answers 400, and -d '{"age":"21"}' 422 {"error":"TypeError: cannot compare a text with a number"}"#,
+        text: include_str!("../samples/missing-values.holon.ts"),
+    },
+    Sample {
         name: "js-refusals",
         title: "JS refusals (a js() body that throws fails on its line)",
         description: "Grades a score with a js() body that throws a RangeError for one out of range. Called in a try, its catch (e) answers 422 with what the body said; called with none, the failure ends the route, which answers 500. A body that runs past its fuel fails the same way, in the js call's own words.",

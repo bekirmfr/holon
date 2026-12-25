@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **A flow does what the same JavaScript does with a missing value, and fails where JavaScript
+  throws.** This changes what existing flows answer. Reading a field of nothing or of `null` now
+  fails, as JavaScript throws a `TypeError`. For example, `req.json.customer.name` with no
+  customer used to give nothing, and the route answered 404; now it answers 500 with `cannot read
+  "name" of nothing`, and a `try` around the read catches it. Where a value may be missing, write
+  `req.json.customer?.name`: `?.` gives nothing there, and `?? "guest"` answers in its place. A
+  JSON `null` now counts as missing for `??` and `?.`, as in JavaScript. The same holds for a
+  method called on nothing (`cannot read "toUpperCase" of nothing`), a comparison that can't be
+  made (`"21" >= 18`: `cannot compare a text with a number`) and a calculation that can't be made
+  (`price * qty` with no `qty`, or a division by zero). `a === b` is `false` where only one side
+  is there, and fails where neither is, so two missing values never count as equal; `x ===
+  undefined` asks whether `x` is there. `a || b` and `a && b` give the side that decides, as
+  JavaScript's do, so `name || "anonymous"` works. In a list's function, a failure names its item
+  (`cannot compare a text with a number, at the 3rd item`), and an item that gives nothing no
+  longer stops the items after it. A run stopped at one of its limits tells whoever ran it which,
+  `the run took more than 2000 steps in one round (max_steps)`, where it said "the handler produced
+  no response". On the canvas, `?.` is the read step with its setting "missing: nothing", and the
+  check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
+  each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
+  before it pauses until it is deployed again from its code, and from then on answers as above.
+  What to do: before deploying it again, look at each read that may be missing, and write `?.`,
+  `?? default`, a check with `=== undefined`, or a `try` where you mean one.
+
 ## 0.1.0-rc.42
 
 - **A flow's code says its deployment in one `deployment` block; `port`, `limits`, `keep` and

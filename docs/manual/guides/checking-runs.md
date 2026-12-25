@@ -39,12 +39,11 @@ the note adds "as far as the record sees".
 
 An effect the flow itself chose to leave out isn't named. That covers an `if` not taken, an early
 `return`, the side of `??` not needed, a throw its own `catch` took, and a write tied to a value the
-flow tested (`if (x !== undefined)`). A throw in the handler's own body is its answer, a `return`
-of nothing (a route's 404), so what comes after it isn't named either. A function that throws,
-with no `catch` around it, fails instead: it gives nothing, and neither does anything fed by it.
-**loyalty**'s `earned` throws on an amount of 0, its `catch` takes the throw, and the points write
-is named "not made: earned failed: an amount is more than 0". A run that failed, or waits, names none: its failure, or its
-wait, is what it says. The editor's
+flow tested (`if (x !== undefined)`). **loyalty**'s `earned` throws on an amount of 0, its `catch`
+takes the throw, and the points write is named "not made: earned failed: an amount is more than
+0". A run that failed, or waits, names none: its failure, or its wait, is what it says. A throw
+nothing catches, in the handler or in a function it calls, fails the run, as an uncaught throw ends
+a JavaScript handler (a route answers 500), and so does any step that fails outside a `try`. The editor's
 view mode shows the same notes, in the same words
 ([View mode](editor.md#view-mode-replaying-runs)).
 

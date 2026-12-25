@@ -209,7 +209,7 @@ and a record or list is written as JSON.
 | `if (x !== undefined) { … }` | Its writes and calls tied to `x` (see [What a handler holds](#what-a-handler-holds)). With an `else`, or a `return` inside, it is an `if` like any, on whether `x` has a value. |
 | `switch (s) { case …: … }` | Chooses by value (see below). |
 | `try { … } catch { … } finally { … }` | Runs the catch block where something in the try block failed, and the `finally` block either way (see below). |
-| `throw new Error(message)` | A failure: nothing, its message in the run's log (see below). |
+| `throw new Error(message)` | A failure: a `try` around it catches it; outside one the handler ends there, and a route answers 500 with the message (see below). |
 | `return …` | What a route or an action answers (see [Routes](#routes)). |
 | `expr` | An effect, such as `notes.put(k, v)` or an `await api.post(…)` whose answer isn't used: a call is made for what it does, read or not. |
 
@@ -249,8 +249,9 @@ compares, so a subject with no value equals no case, and the `default` runs, as 
 With no case equal and no `default`, the `switch` has no value.
 
 **`try`, `catch` and `throw`.** A step can fail: a `JSON.parse` of what isn't JSON, a request
-that got no answer, a read of a field of nothing, and `throw new Error(message)`, which fails with
-its message, kept in the run's log too. The try block succeeds where no step in it failed, and
+that got no answer, a read of a field of nothing or of `null` (`a.b`, and a method, `a.trim()`), a
+comparison or a calculation that can't be made (`"21" >= 18`, `price * qty` with no `qty`), and
+`throw new Error(message)`, which fails with its message, kept in the run's log too. The try block succeeds where no step in it failed, and
 otherwise the catch block runs. As in JavaScript, the block stops at the line that failed: what it
 did above that line (a write, a send, a request) is done and kept, what is below it isn't, and the
 catch, and what follows the `try`, see each name as the block last set it. `finally` runs either
@@ -1219,7 +1220,7 @@ broken.holon.ts:5:23: unknown name "nope"
 | a route answers and is done, so it doesn't wait | the `await` |
 | a method no leaf does; a global the flow has none of | the method or the name |
 | a loop | the statement |
-| `catch (e)`; a throw that isn't `new Error(message)`; a `return` in `finally` | the name, the throw, the `finally` |
+| `catch ({ message })`; a throw that isn't `new Error(message)`; a `return` in `finally` | the binding, the throw, the `finally` |
 | nothing in a try block can fail, so its catch never runs | the `try` |
 | a period, a file handler or an action name written twice | the second handler |
 | `map` gives its function `n` inputs; this one takes `m` | the function |
