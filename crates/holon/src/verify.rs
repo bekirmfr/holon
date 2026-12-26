@@ -2059,6 +2059,16 @@ fn rerun(
         marks: marks.clone(),
     };
     let limits = rerun_limits();
+    // Where its line says each of its limits ran out (`stopped`): run again, it stops there, each
+    // limit counted by none of this build's steps, fuel, bytes or time (owner 2026-12-26, "Yes,
+    // in stage 3"). A line from before says none: it is run to its end, and may say less.
+    let mut stops = Vec::new();
+    for stop in &entry.stopped {
+        match stop.to_host() {
+            Ok(stop) => stops.push(stop),
+            Err(why) => return Rerun::Differs(format!("where its line says a limit stopped it ({why})")),
+        }
+    }
     let mut host = RecordingHost::new();
     // What may be computed from a secret it was given, by the walk the server withholds and
     // marks it by (`firing::without_secret_derived`, `FiredRun::withholds_output`,
@@ -2071,7 +2081,7 @@ fn rerun(
     // the server's did (R115): a run that failed so fails so again. A retry's earlier parts
     // (before a wait) hold back theirs too (firing.rs).
     let held_by: &[Round] = if entry.retries > 0 { &prior } else { tried };
-    let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, held_by, marks);
+    let outcome = holon_host::run_rounds_stopping(root, &inputs, &sourced, resolver, &mut host, &network, &limits, &mut observer, &mut waits, &prior, held_by, marks, &stops);
     // A node computed on its placeholders gives what the run gave, written with them; the log
     // recording other for it is a record that isn't the run's.
     if observer.belied {
@@ -2427,6 +2437,28 @@ fn rerun(
     if outcome.error.is_some() && entry.error.is_none() {
         differs.push("whether it finished");
     }
+    // One a limit stopped where its line says, run again to that place, is held to all its line
+    // says, as one that finished is, and to what the server says of such a run: where each limit
+    // ran out (made again the server's way), its error (the limit's words, with the number its
+    // line keeps) and what it answered (those words, `FiredRun::limit_said`); the state it left,
+    // the one it began with, the states' check holds. A refused run's error and answer are the
+    // refusal's (above).
+    if !stops.is_empty() {
+        let again: Vec<recorder::LoggedStop> = outcome.stops.iter().map(recorder::LoggedStop::from_host).collect();
+        if json(&again) != json(&entry.stopped) {
+            differs.push("where its limits ran out (run again to the places its line names, it stops elsewhere)");
+        }
+        let said = outcome.error.as_ref().map(holon_host::RunError::message);
+        if !refusal_held && said != entry.error {
+            differs.push("its error (the words of the limit that stopped it)");
+        }
+        if !refusal_held
+            && let Some(said) = &said
+            && !answered_stopped(entry, said, fed.derives_output(0))
+        {
+            differs.push("what it answered (the words of the limit that stopped it)");
+        }
+    }
 
     // What its writes make of the state it began with, for `check_states`: a placeholder in it
     // would hash as itself, not as the value it stands for.
@@ -2469,8 +2501,10 @@ fn rerun(
         // it keeps as computed, what it did and sent the start of what it does again, and the
         // status it answered either that or a failure's. A changed line can take away, not change.
         // A refused run's error is the refusal, never a limit's: it isn't one a limit stopped.
+        // A line that says where its limits stopped it is run to there: it says all it does.
         false if let Some(e) = &entry.error
-            && !refusal_held =>
+            && !refusal_held
+            && stops.is_empty() =>
         {
             let starts =|logged: &[PerformedEntry], again: &[PerformedEntry]| logged.len() <= again.len() && json(&logged) == json(&&again[..logged.len()]);
             let failure = |status: u16| status >= 500 || (status == 409 && e.starts_with(databases::UNMET));
@@ -2633,6 +2667,23 @@ fn answered_as_said(entry: &LogEntry, first: Option<&Value>, derived: bool, mark
         secrets::cut_written(&mut made);
     }
     made == *said
+}
+
+/// Whether `entry`'s status and answer are what the server keeps for a run a limit stopped,
+/// `said` its error's words (listeners.rs, deploy.rs, websockets.rs: `FiredRun::limit_said`):
+/// a route's caller, a person running its action and a WebSocket's block answered 500 with them
+/// (an action `null`, its caller told them), the answer withheld where it may be computed from a
+/// secret (`derived`), as a run's that finished is. Every other kind keeps neither (`ill_formed`).
+fn answered_stopped(entry: &LogEntry, said: &str, derived: bool) -> bool {
+    let told = || recorder::body_text(&data::DataResponse::json_error(500, said).body);
+    let (status, body) = match entry.kind.as_str() {
+        "request" => (Some(500), Some(told())),
+        "trigger" => (Some(500), Some(deploy::action_json(None).unwrap_or_default())),
+        "websocket" => (Some(500), (entry.route.as_deref().and_then(|r| r.rsplit(' ').next()) != Some("close")).then(told)),
+        _ => return true,
+    };
+    let body_as_said = entry.response_body == body || (derived && entry.response_body.as_deref() == Some(taint::WITHHELD));
+    entry.status == status && body_as_said
 }
 
 /// Whether `entry`'s kind keeps no answer: a WebSocket's close block, and every kind but a
@@ -2860,6 +2911,9 @@ impl Waits for Logged {
     }
     fn token(&mut self, name: &str) -> String {
         self.marks.of("token", name)
+    }
+    fn all_made(&self) -> bool {
+        !self.unasked() && self.events.keys().all(|name| self.reached.contains_key(name))
     }
 }
 

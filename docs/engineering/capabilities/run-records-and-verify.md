@@ -223,10 +223,20 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    computed, and what its writes made of its state (none, where its error says the commit refused
    them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (panicked, no outputs
    kept for such a node, failed and gets further run again, a file read whose text neither the
-   export nor `--files DIR` holds) are counted, not failed (`Rerun::Skipped`). A run stopped for
-   its memory (`max_memory`) is one of these: what a round holds isn't counted alike on every
-   build (`holon_core::memory`), and verify runs it again with the ceiling's 4 GiB, so it gets
-   further. A request no route
+   export nor `--files DIR` holds) are counted, not failed (`Rerun::Skipped`). A run one of its
+   limits stopped (`RunError::limit`) is not one of these: its line says where each limit ran out
+   (`LogEntry::stopped`, `LoggedStop`: the limit, the round, and the step last entered or left
+   before it as `Asking` saw it; for fuel the call; for requests and time between rounds, before
+   or after the round's calls), and verify runs it again with `run_rounds_stopping`, which makes
+   each limit run out at its place and counts none of them (`Asking::make_stops`: fuel at its call,
+   the others once the run has asked every read its line kept and reached every event, taking
+   steps one at a time meanwhile so a map's batch doesn't carry it past; memory by
+   `holon_core::memory::stop`), then holds the run to all its line says: its steps exactly, where
+   its limits ran out, its error's words and its answer (`answered_stopped`). What a round holds
+   isn't counted alike on every build (`holon_core::memory`), and the steps a build takes may
+   change; neither changes the check. That it ran out there is the server's word, held by the
+   chain, not counted again. A line without `stopped` (one from before, or a run the server
+   dropped past a limit of its own) is still read as saying less. A request no route
    took and a run turned away (`firing::TURNED_AWAY`) ran nothing: their entries must say so
    (`Rerun::NothingRan`), and the state checks pass over them.
 4. **The states** (`check_states`): each run began from the state the run before it left, and left
@@ -367,8 +377,10 @@ class test of forged records (every value of every line of an action's, a reques
 approval's exports changed one at a time and the lines chained again, and an approval's decisions
 forged whole: each fails unless it is `NOT_HELD`, and with the witnessed head every one fails;
 none passes saying it checked less); `a_stopped_runs_line_changed_reads_as_stopped_only_saying_less`,
-beside it (a run whose `js()` calls ran out of the round's fuel: every value of its line changed,
-and each two neighbouring steps swapped, reads as stopped only where it says less, or is a step
+beside it (a run whose `js()` calls ran out of the round's fuel: its line, saying where, reads as
+matched, and every value of it changed, and each two neighbouring steps swapped, fails but in a
+field verify doesn't hold, or where it takes the place out, `STOPPED_PLACE_OUT`; without the place,
+as a line from before, every value changed and each two steps swapped reads as stopped only where it says less, or is a step
 past the stop, a field `NOT_HELD`, or one of two kinds listed for a decision: four fields, the
 answer's body, the state after, a `parked` put in and the error, and a step past the stop named as
 another that the run again takes later); `a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;

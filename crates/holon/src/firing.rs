@@ -144,6 +144,9 @@ pub(crate) struct FiredRun {
     pub(crate) timeline: Vec<recorder::NodeTiming>,
     /// The outbound requests it made, round by round.
     pub(crate) rounds: Vec<Round>,
+    /// Where each of its limits ran out, for a run one stopped (`holon_host::RunOutcome::stops`):
+    /// its record's `stopped`.
+    pub(crate) stops: Vec<holon_host::Stop>,
     /// Why it failed (a run budget), if it did: then nothing was performed.
     pub(crate) error: Option<String>,
     /// The run's id (hex): its deployment and the Merkle root of what it started from.
@@ -1179,6 +1182,7 @@ fn run_attempt(
         skipped: not_made,
         timeline,
         rounds: outcome.rounds,
+        stops: outcome.stops,
         limit: limit.filter(|l| error.as_ref() == Some(l)),
         error,
         run_id: run_hex,
@@ -1922,6 +1926,7 @@ fn entry_with(
         uncaught: run.uncaught_said(),
         timeline: without_secret_derived(without_kept_files(timeline, &run.reads, &run.performed), &run.secret_fed, run.born.whole),
         rounds: run.rounds.iter().map(|r| logged_round(r, &run.secret_fed, run.born.whole)).collect(),
+        stopped: run.stops.iter().map(recorder::LoggedStop::from_host).collect(),
         run_id: run.run_id.clone(),
         unit: run.unit.clone(),
         nonce: run.nonce.clone(),
@@ -2046,6 +2051,7 @@ impl FiredRun {
             skipped: vec![],
             timeline: vec![],
             rounds: vec![],
+            stops: vec![],
             error: None,
             run_id: String::new(),
             unit: String::new(),

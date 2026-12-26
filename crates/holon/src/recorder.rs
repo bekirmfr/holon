@@ -164,6 +164,13 @@ pub struct LogEntry {
     /// from these instead of the network. Absent when it made none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<LoggedRound>,
+    /// Where each of its limits ran out, for a run one stopped (its `error` says which, in its
+    /// words): the server's account of where, which `holon verify` makes the run stop at again,
+    /// counting none of its steps, fuel, bytes or time, and holds everything before it to
+    /// (owner 2026-12-26, "Yes, in stage 3"). Absent for any other run, and in entries logged
+    /// before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stopped: Vec<LoggedStop>,
     /// The run's id (hex; §4.4), recomputable from this entry with `nonce`. Empty for a request
     /// that matched no route (no run).
     pub run_id: String,
@@ -743,6 +750,72 @@ pub struct LoggedExchange {
     pub response: SValue,
     pub start_us: f64,
     pub end_us: f64,
+}
+
+/// Where one of a run's limits ran out ([`holon_host::Stop`]), as its line writes it:
+/// `{"limit": "max_steps", "max": 5000, "round": 0, "after_leaving": [0, 3]}`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct LoggedStop {
+    /// The limit, as a grant names it: `max_steps`, `max_fuel`, `max_memory`, `run_budget_ms`,
+    /// `max_requests`, or the server's `server_max_memory`.
+    pub limit: String,
+    /// The number it was set to, in the unit its name says, on the stop the run's error names
+    /// (whose words say it); absent on another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    /// The round it ran out in.
+    pub round: u32,
+    /// The path of the step last entered, or left, before it ran out, as the round computed:
+    /// one of the two, or neither before the round's first step, or for a stop between rounds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_entering: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_leaving: Option<Vec<u32>>,
+    /// For fuel: how many js and module calls the round had made before the one that ran out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js_calls: Option<u64>,
+    /// For a stop between rounds: `"before"` the round's calls went out, or `"after"` they were
+    /// answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls: Option<String>,
+}
+
+impl LoggedStop {
+    pub fn from_host(stop: &holon_host::Stop) -> LoggedStop {
+        let mut logged = LoggedStop { limit: stop.limit.name().to_string(), max: stop.max, round: stop.round, ..LoggedStop::default() };
+        match &stop.at {
+            holon_host::StopAt::Step { after, left, js_calls } => {
+                match left {
+                    false => logged.after_entering = after.clone(),
+                    true => logged.after_leaving = after.clone(),
+                }
+                logged.js_calls = *js_calls;
+            }
+            holon_host::StopAt::BeforeCalls => logged.calls = Some("before".into()),
+            holon_host::StopAt::AfterCalls => logged.calls = Some("after".into()),
+        }
+        logged
+    }
+
+    /// The stop it says, or why it says none: a limit by no name a grant gives, a place said two
+    /// ways, or a call count for a limit but fuel.
+    pub fn to_host(&self) -> Result<holon_host::Stop, String> {
+        let limit = holon_host::Limit::named(&self.limit).ok_or_else(|| format!("no limit is named {:?}", self.limit))?;
+        let at = match (&self.after_entering, &self.after_leaving, self.calls.as_deref()) {
+            (_, _, Some(calls)) if self.after_entering.is_some() || self.after_leaving.is_some() || self.js_calls.is_some() => return Err(format!("it stopped between rounds ({calls} its calls) and at a step")),
+            (_, _, Some("before")) => holon_host::StopAt::BeforeCalls,
+            (_, _, Some("after")) => holon_host::StopAt::AfterCalls,
+            (_, _, Some(calls)) => return Err(format!("its calls are {calls:?}, not before or after")),
+            (Some(_), Some(_), None) => return Err("it ran out after entering a step and after leaving one".into()),
+            (after, None, None) => holon_host::StopAt::Step { after: after.clone(), left: false, js_calls: self.js_calls },
+            (None, after, None) => holon_host::StopAt::Step { after: after.clone(), left: true, js_calls: self.js_calls },
+        };
+        if (limit == holon_host::Limit::Fuel) != self.js_calls.is_some() && matches!(at, holon_host::StopAt::Step { .. }) {
+            return Err("only fuel counts its calls, and fuel always does".into());
+        }
+        Ok(holon_host::Stop { limit, round: self.round, at, max: self.max })
+    }
 }
 
 impl LoggedRound {
@@ -3857,6 +3930,7 @@ mod tests {
             uncaught: None,
             timeline: vec![],
             rounds: vec![],
+            stopped: vec![],
             run_id: String::new(),
             nonce: String::new(),
             grant: String::new(),

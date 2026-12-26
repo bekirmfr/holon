@@ -152,10 +152,10 @@ past 16,777,216 UTF-16 units, a list past 1,048,576 items or bytes past 64 MiB (
 instead), so a run goes past its memory by no more than one step makes. A run takes the same steps
 and instructions on any machine, and `holon verify` runs it again with up to the ceilings' steps,
 instructions and bytes, so it finishes every run that finished (for that, a policy may lower the
-ceilings of `max_steps`, `max_fuel` and `max_memory` but not raise them); a run stopped short of
-the ceilings it reports as not run again to its end, as it can't know the host's defaults. The
-bytes a run holds aren't the same on every build (a 32-bit build's values are smaller), so a run
-stopped for its memory it reports so too. An outbound call past a limit, or one that gets no
+ceilings of `max_steps`, `max_fuel` and `max_memory` but not raise them). A run a limit stopped
+says in its record where (the step, or for fuel the call), and `holon verify` stops it there again
+rather than counting, so it checks the same on every build, though the bytes a run holds aren't
+the same on every build (a 32-bit build's values are smaller). An outbound call past a limit, or one that gets no
 answer, fails as JavaScript's `fetch` rejects: `fetch failed (kind)`, which a `try` catches and
 which ends its handler outside one, with the kind one of `timeout`, `connect`,
 `dns`, `too_large`, `too_many_redirects`, `blocked_host`, `blocked_secret` (it holds a secret's value bound for a

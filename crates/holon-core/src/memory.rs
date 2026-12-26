@@ -12,8 +12,9 @@
 //!
 //! What a round holds isn't the same on every build: a 32-bit build's values are smaller than a
 //! 64-bit one's, and an allocator rounds sizes its own way. A round stopped for its memory is
-//! therefore one a check can't run again to the same end (`holon verify` reads it as not run
-//! again to its end, as it does one stopped for time); what is the same everywhere is that no
+//! therefore one a check can't count again to the same end: its record says where it stopped,
+//! and `holon verify` makes it stop there ([`stop`]), as it does one stopped for time, its steps
+//! or its fuel, counting none of them again; what is the same everywhere is that no
 //! leaf joins a text past `MAX_TEXT` units, a list past `MAX_ITEMS` items or bytes past
 //! `MAX_BYTES`, or reads more than `MAX_ITEMS` values out of one text or bytes, refused before
 //! it is made.
@@ -184,6 +185,17 @@ pub fn room() -> bool {
     };
     STOPPED.with(|s| s.set(Some(over)));
     false
+}
+
+/// Stop the round holding this thread for memory, past `over`, as [`room`] does once it finds the
+/// thread or the process past what it may hold: from here on it may make nothing more. For a
+/// check that runs a recorded run again and makes it stop where its record says it stopped for
+/// its memory (`holon verify`), whatever this build holds there: a round's bytes aren't the same
+/// on every build. Nothing, when no round holds the thread.
+pub fn stop(over: Over) {
+    if HOLDING.with(Cell::get) && STOPPED.with(Cell::get).is_none() {
+        STOPPED.with(|s| s.set(Some(over)));
+    }
 }
 
 /// Why the round holding this thread stopped for memory, if it did ([`room`]).

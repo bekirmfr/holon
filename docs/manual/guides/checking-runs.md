@@ -458,13 +458,22 @@ run whose such node the log keeps no outputs for (it computed from a secret some
 stands for, or the node's outputs are larger than 16 KiB or deeper than the log's timeline
 records), a run that panicked (its record says what it did by then
 isn't in it, and must say it did nothing), a run that failed and, run again, gets further than its
-entry says (a budget ran out, a claim waited too long, or the server dropped what it did past a
-limit of its own), a run
+entry says (a claim waited too long, the server dropped what it did past a limit of its own, or
+a budget ran out in a log from before entries said where), a run
 that read a file whose text the export doesn't hold, and a run that wrote a secret's value, or
 one computed from it (which the server refused). A failed run's entry may say less than the run does again, never other: the
 same run id, each output it keeps as computed, what it did and sent the start of what it does
 again, and the status it answered either that or a failure's (a 5xx, or 409 for an unmet
-`expect:`). One that says other differs, as a run that didn't fail would. A run turned away before it began (a resource
+`expect:`). One that says other differs, as a run that didn't fail would.
+
+A run one of its limits stopped (its steps, fuel, memory, time or outbound requests) is checked
+as one that finished is. Its entry says where each limit ran out (`stopped`: the limit, its
+number, the round, and the step it had last entered or left; for fuel, the call), and verify
+runs it again to that place and stops it there, counting none of it itself. So it checks the same
+on any build, whatever that build counts: it must take the same steps, each giving the same, send
+the same calls, run out at the same places, fail with the same error, and answer as the server
+answers a stopped run (a 500 with the error's words). That it ran out there is the server's word,
+which the chain holds; verify doesn't count it again. A run turned away before it began (a resource
 an admin set to `run` was held) ran nothing: its entry is checked to say it did nothing, and it
 doesn't count; neither does a request no route took in a log from before such requests were only
 counted. A run whose request body its entry keeps by hash is run again with the body the export

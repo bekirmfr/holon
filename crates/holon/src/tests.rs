@@ -13245,6 +13245,7 @@ fn changes_of(line: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
         ("lost_since", serde_json::json!(0)),
         ("state_after", serde_json::json!("00".repeat(32))),
         ("response_body", serde_json::json!("x")),
+        ("stopped", serde_json::json!([{ "limit": "max_steps", "round": 0 }])),
     ];
     for (k, value) in sometimes {
         if !fields.contains_key(k) {
@@ -13777,10 +13778,16 @@ export const pay = action(async (order) => {
     let _ = std::fs::remove_dir_all(&papers);
 }
 
-/// **Guards:** a run a limit stopped reads as one, never as forged: `holon verify` reads its entry
-/// as saying less than the run again does (not run again to its end, exit 3). And its line, one
-/// value of it changed (each way `changes_of` knows) or two neighbouring steps swapped, the lines
-/// chained again, still reads so only where the change says less: a step's outputs or the last
+/// **Guards:** a run a limit stopped reads as one, never as forged. Its line says where it stopped
+/// (`stopped`), and `holon verify`, made to stop it there, reads it as matched; that line, one value
+/// of it changed (each way `changes_of` knows) or two neighbouring steps swapped, the lines chained
+/// again, passes only where the change is in a field verify doesn't hold (`verify::NOT_HELD`), or
+/// takes the place out ([`STOPPED_PLACE_OUT`], listed for a decision): then it reads as a line from
+/// before that kept no place, as below. Every other change reads as forged.
+///
+/// A line from before (its `stopped` taken out) reads as saying less than the run again does (not
+/// run again to its end, exit 3). And it, one value changed or two steps swapped, still reads so
+/// only where the change says less: a step's outputs or the last
 /// step taken out, a field taken out, anything of a step's outputs at or past the stop (what a
 /// step computed from what the stop left missing isn't checked, `verify::steps_of`), its status
 /// another failure's, and a field verify doesn't hold (`verify::NOT_HELD`). Every other change
@@ -13807,14 +13814,17 @@ export const pay = action(async (order) => {
 /// would add about 17 minutes; here, beside it, without the witnessed head (which that sweep holds
 /// on every other flow), about 10.
 ///
-/// **If it fails:** "honest" means a stopped run's entry no longer reads as stopped (verify.rs
-/// `rerun`, its `less`; `steps_of`'s `start`); "passes as stopped" names a change that branch reads
+/// **If it fails:** "honest" means a stopped run's entry no longer reads as matched (verify.rs
+/// `rerun` with `run_rounds_stopping`), or, without its place, as stopped (its `less`;
+/// `steps_of`'s `start`); "passes, saying where it stopped" names a change of a line that says
+/// where it stopped that passes, and "the place taken out … no longer" a change of
+/// [`STOPPED_PLACE_OUT`] that verify holds now (strike it); "passes as stopped" names a change that branch reads
 /// as a stopped run's though it says other than less; "no longer passes" names a field of
 /// [`STOPPED_SAY_SO`] now held, or a place of [`RENAMED_PAST_THE_STOP`]: strike it there (a place
 /// moved, the flow's steps renumbered, fails as "passes as stopped" at the new one: list that one
 /// in its stead); "no change … passes as" a kind means verify holds it now: take the kind out.
 #[test]
-#[ignore = "heavy: about 10 minutes, run by .github/workflows/heavy.yml (CLAUDE.md, Heavy tests)"]
+#[ignore = "heavy: about 20 minutes, run by .github/workflows/heavy.yml (CLAUDE.md, Heavy tests)"]
 fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     let state = test_state();
     // Each call is about 11M (four answer within 50M, five don't): one within 15M, two past it.
@@ -13841,9 +13851,32 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     let line = &values[1];
     let seq = line["seq"].as_u64().unwrap();
     assert!(line["error"].as_str().is_some_and(|e| e.starts_with(holon_host::STEP_BUDGET) && e.contains("max_fuel")), "{}", line["error"]);
+    assert!(line["stopped"].as_array().is_some_and(|s| !s.is_empty()), "its line says where it stopped: {}", line["stopped"]);
     let stopped = |r: &verify::Report| r.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.starts_with("it failed, and run again it gets further")));
+    // The lines, the second one `changed`, chained again.
+    let export_of = |changed: &serde_json::Value| {
+        let mut lines: Vec<String> = Vec::new();
+        for (j, v) in values.iter().enumerate() {
+            let mut v = if j == 1 { changed.clone() } else { v.clone() };
+            if let Some(before) = lines.last() {
+                v["prev"] = recorder::line_hash(before).into();
+            }
+            lines.push(serde_json::to_string(&v).unwrap());
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() }
+    };
     let honest = verify::check(&export, None, &BTreeMap::new());
-    assert!(honest.ok() && stopped(&honest) && matches!(honest.reruns.first(), Some((_, verify::Rerun::Matched))), "honest: {}", verify::describe(&honest, None));
+    assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {}", verify::describe(&honest, None));
+    // As a line from before says it, with no place.
+    let placed = line.clone();
+    let line = &{
+        let mut before = line.clone();
+        before.as_object_mut().unwrap().remove("stopped");
+        before
+    };
+    let honest = verify::check(&export_of(line), None, &BTreeMap::new());
+    assert!(honest.ok() && stopped(&honest) && matches!(honest.reruns.first(), Some((_, verify::Rerun::Matched))), "honest, from before: {}", verify::describe(&honest, None));
     // Where it stopped: the first step that gave nothing, the call that ran out. Past it, steps
     // that gave something: the round went on.
     let steps = line["timeline"].as_array().unwrap();
@@ -13874,17 +13907,7 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
         }
         tried += 1;
         swaps += usize::from(at.starts_with("swap "));
-        let mut lines: Vec<String> = Vec::new();
-        for (j, v) in values.iter().enumerate() {
-            let mut v = if j == 1 { changed.clone() } else { v.clone() };
-            if let Some(before) = lines.last() {
-                v["prev"] = recorder::line_hash(before).into();
-            }
-            lines.push(serde_json::to_string(&v).unwrap());
-        }
-        let head = recorder::line_hash(lines.last().unwrap());
-        let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
-        let report = verify::check(&copy, None, &BTreeMap::new());
+        let report = verify::check(&export_of(&changed), None, &BTreeMap::new());
         if !report.ok() {
             continue;
         }
@@ -13929,7 +13952,48 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     assert!(held.is_empty(), "no longer passes as stopped, strike it from STOPPED_SAY_SO: {held:?}");
     let held: Vec<&&str> = RENAMED_PAST_THE_STOP.iter().filter(|f| !say_so.contains(**f)).collect();
     assert!(held.is_empty(), "no longer passes as stopped, strike it from RENAMED_PAST_THE_STOP: {held:?}");
+
+    // The line that says where it stopped: no change passes but in a field verify doesn't hold,
+    // or one that takes the place out.
+    let said = read(&placed);
+    let mut changes = changes_of(&placed);
+    for k in 0..steps.len() - 1 {
+        let mut swapped = placed.clone();
+        swapped["timeline"].as_array_mut().unwrap().swap(k, k + 1);
+        changes.push((format!("swap {k} {}", k + 1), swapped));
+    }
+    let (mut tried, mut passing, mut out, mut wrong) = (0, BTreeMap::<&str, usize>::new(), BTreeSet::new(), Vec::new());
+    for (at, changed) in changes {
+        if said.is_some() && read(&changed) == said {
+            continue;
+        }
+        tried += 1;
+        let report = verify::check(&export_of(&changed), None, &BTreeMap::new());
+        if !report.ok() {
+            continue;
+        }
+        let kind = if not_held(&at) {
+            "a field verify doesn't hold"
+        } else if STOPPED_PLACE_OUT.contains(&at.as_str()) && stopped(&report) {
+            out.insert(at.clone());
+            "the place taken out, read as a line from before, listed for a decision"
+        } else {
+            wrong.push(format!("{at}: passes: {:?}", report.reruns));
+            continue;
+        };
+        *passing.entry(kind).or_default() += 1;
+    }
+    eprintln!("{tried} changes of a stopped run's line that says where it stopped tried; passing: {passing:?}");
+    assert!(wrong.is_empty(), "{} changes of a stopped run's line pass, saying where it stopped:\n{}", wrong.len(), wrong.join("\n"));
+    let held: Vec<&&str> = STOPPED_PLACE_OUT.iter().filter(|f| !out.contains(**f)).collect();
+    assert!(held.is_empty(), "the place taken out no longer passes, strike it from STOPPED_PLACE_OUT: {held:?}");
 }
+
+/// The changes of a stopped run's line that says where it stopped (as `tests::changes_of` names
+/// them) that take the place out, all of it: the line then reads as one from before that kept no
+/// place, checked as saying less (exit 3), not as forged. Listed for a decision (the owner's): a
+/// line from before is one this Holon no longer writes. The list only shrinks.
+const STOPPED_PLACE_OUT: &[&str] = &["stopped/out", "stopped/-"];
 
 /// What a stopped run's line says that reads as stopped whatever it is changed to (as
 /// `tests::changes_of` names the change), listed for a decision (the owner's): the body it
@@ -14163,15 +14227,18 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
 
 /// Guards: a round that takes more steps than its grant's `max_steps` fails, answers 500 and
 /// performs nothing; a flow that asks for more steps (`limits: { max_steps }`) waits for a person
-/// to approve them and then gets them; and `holon verify` reads the failed run as not run again
-/// to its end (exit 3), the runs either side of it as matched.
+/// to approve them and then gets them; and the failed run's record says where its steps ran out
+/// (`stopped`), so `holon verify`, made to stop it there, reads it as matched as it does the runs
+/// either side of it (exit 0).
 /// Why: without the budget one request (`range(10000).map(.. range(10000) ..)`) holds a worker
 /// for as long as it computes, and enough of them stall the server. The budget is the server's
-/// only bound on a round's work, and verify must not read a run it stopped as one forged.
+/// only bound on a round's work, and a run it stopped checks as one that finished does, whatever
+/// Holon reads its record (owner 2026-12-26).
 /// If it fails: on the 200, the step check (`Asking::step` in rounds.rs, `told`/`at_item` in
 /// eval.rs) isn't counting or isn't read after the round; on the write, the failure comes after
-/// the effects; on the verdict, verify's limits (verify.rs `rerun`) aren't the ceiling's steps,
-/// or a StepBudget line isn't one that says less.
+/// the effects; on the verdict, the run's record doesn't say where its steps ran out
+/// (`LogEntry::stopped`, `Asking::here` in rounds.rs), or verify doesn't make it stop there
+/// (`run_rounds_stopping`).
 #[test]
 fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let state = test_state();
@@ -14211,6 +14278,10 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let error = entries.last().unwrap()["error"].as_str().unwrap_or_default().to_string();
     assert!(error.starts_with(holon_host::STEP_BUDGET) && error.contains("5000"), "{error}");
     assert_eq!(entries.last().unwrap()["performed"], serde_json::json!([]), "{error}");
+    // Where: the one stop its error names, with its number.
+    let stopped = &entries.last().unwrap()["stopped"];
+    assert!(stopped.as_array().is_some_and(|s| s.iter().filter(|s| s.get("max").is_some()).count() == 1), "{stopped}");
+    assert!(stopped.as_array().unwrap().iter().any(|s| s["limit"] == "max_steps" && s["max"] == 5000), "{stopped}");
 
     // A flow that asks for more steps waits for them to be approved, then has them.
     let more = text(", limits: { max_steps: 100000 }");
@@ -14223,7 +14294,7 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     assert_eq!(loop_of(100).0, 200);
     assert_eq!(total(), serde_json::json!(24502500.0));
 
-    // Verify runs each run again: the stopped one is skipped, not called forged.
+    // Verify runs each run again: the stopped one to where its record says it stopped.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/steps/export", vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let text = verify::describe(&report, None);
@@ -14237,25 +14308,26 @@ fn a_round_past_its_steps_fails_performs_nothing_and_a_flow_may_ask_for_more() {
             verify::Rerun::NothingRan(_) => "nothing ran",
         })
         .collect();
-    assert_eq!(came, ["matched", "skipped", "matched"], "{text}");
+    assert_eq!(came, ["matched", "matched", "matched"], "{text}");
     let file = unique_temp_path("steps-export");
     std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
-    assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{text}");
+    assert_eq!(verify::run(std::slice::from_ref(&file)), 0, "{text}");
     let _ = std::fs::remove_file(&file);
 }
 
 /// Guards: a round whose `js()` calls burn more than its grant's `max_fuel` in all fails,
 /// answers 500 and performs nothing, though each call is within its own fuel; a flow that asks
-/// for more (`limits: { max_fuel }`) waits for a person to approve it and then has it; and
-/// `holon verify` reads the failed run as not run again to its end (exit 3), the runs either side
-/// of it as matched.
+/// for more (`limits: { max_fuel }`) waits for a person to approve it and then has it; and the
+/// failed run's record says at which call its fuel ran out (`stopped`), so `holon verify`, made to
+/// stop it there, reads it as matched as it does the runs either side of it (exit 0).
 /// Why: a call's fuel bounds one call, and a `js()` function mapped over a request's items is as
 /// many calls as items: without the round's pool, one request computes for as long as it has
-/// items. The pool is what bounds it, and verify must not read a run it stopped as one forged.
+/// items. The pool is what bounds it, and a run it stopped checks as one that finished does.
 /// If it fails: on the 200, the round's fuel (`Asking::take_fuel` in rounds.rs,
 /// `run_module_outputs` in eval.rs) isn't charged or isn't read after the round, or the policy's
 /// `max_fuel` isn't the permit's; on the write, the failure comes after the effects; on the
-/// verdict, verify's limits (verify.rs `rerun_limits`) aren't the ceiling's fuel.
+/// verdict, the record doesn't say at which call the fuel ran out (`js_calls`), or verify doesn't
+/// make it run out there (`Asking::make_stops`).
 #[test]
 fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let state = test_state();
@@ -14295,6 +14367,10 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     let error = entries.last().unwrap()["error"].as_str().unwrap_or_default().to_string();
     assert!(error.starts_with(holon_host::STEP_BUDGET) && error.contains("50000000") && error.contains("max_fuel"), "{error}");
     assert_eq!(entries.last().unwrap()["performed"], serde_json::json!([]), "{error}");
+    // Where: the one stop its error names, with its number.
+    let stopped = &entries.last().unwrap()["stopped"];
+    assert!(stopped.as_array().is_some_and(|s| s.iter().filter(|s| s.get("max").is_some()).count() == 1), "{stopped}");
+    assert!(stopped.as_array().unwrap().iter().any(|s| s["limit"] == "max_fuel" && s["max"] == 50000000), "{stopped}");
 
     // A flow that asks for more fuel waits for it to be approved, then has it.
     let more = text(", limits: { max_fuel: 300000000 }");
@@ -14307,8 +14383,7 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
     assert_eq!(twice(10).0, 200);
     assert_eq!(total(), serde_json::json!(90.0));
 
-    // Verify runs each run again with the ceiling's fuel: the stopped one is skipped, not called
-    // forged.
+    // Verify runs each run again: the stopped one to the call its record says its fuel ran out at.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/fuel/export", vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let text = verify::describe(&report, None);
@@ -14322,30 +14397,30 @@ fn a_round_past_its_fuel_fails_performs_nothing_and_a_flow_may_ask_for_more() {
             verify::Rerun::NothingRan(_) => "nothing ran",
         })
         .collect();
-    assert_eq!(came, ["matched", "skipped", "matched"], "{text}");
+    assert_eq!(came, ["matched", "matched", "matched"], "{text}");
     let file = unique_temp_path("fuel-export");
     std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
-    assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{text}");
+    assert_eq!(verify::run(std::slice::from_ref(&file)), 0, "{text}");
     let _ = std::fs::remove_file(&file);
 }
 
 /// Guards: a round that comes to hold more than its grant's `max_memory` fails, answers 500 and
 /// performs nothing, whatever it holds when it finishes: a request copying its body into each of
 /// many items does, the same with a few items is answered and written; a flow that asks for more
-/// (`limits: { max_memory }`) waits for a person to approve it and then has it; and `holon verify`
-/// reads the failed run as not run again to its end (exit 3), the runs either side of it as
-/// matched. What a `js()` call holds and what the engine keeps of it don't count as the run's:
+/// (`limits: { max_memory }`) waits for a person to approve it and then has it; and the failed
+/// run's record says where its memory ran out (`stopped`), so `holon verify`, made to stop it
+/// there, reads it as matched as it does the runs either side of it (exit 0). What a `js()` call holds and what the engine keeps of it don't count as the run's:
 /// two of its answers are within the grant, its module compiled in that run.
 /// Why: steps and fuel bound what a round computes, not what it keeps: a request that makes a
 /// copy of a body for each of ten thousand items holds gigabytes within its steps, and the
 /// process aborts, every deployment with it. What a round holds isn't counted alike on every
-/// build, so verify must read a run stopped for it as one it can't take to its end, not forged.
+/// build, so verify counts none of it: it stops the run where its record says it stopped.
 /// The process keeps a compiled module for every run after, and a call's own memory is its
 /// `module_memory`; counted as a run's, a first call fails a run well within its grant.
 /// If it fails: on the 200, the round's memory (`Asking`'s budget in rounds.rs, `with_memory`)
 /// isn't held to the permit's `max_memory`, isn't read after the round, or the policy's isn't the
-/// permit's; on the write, the failure comes after the effects; on the verdict, verify's limits
-/// (verify.rs `rerun_limits`) aren't the ceiling's memory; on the answers, `run_metered`
+/// permit's; on the write, the failure comes after the effects; on the verdict, the record doesn't
+/// say where the memory ran out, or verify doesn't stop it there (`holon_core::memory::stop`); on the answers, `run_metered`
 /// (holon-module) counts what the call holds or the engine keeps.
 #[test]
 fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() {
@@ -14387,6 +14462,10 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     let error = entries.last().unwrap()["error"].as_str().unwrap_or_default().to_string();
     assert!(error.starts_with(holon_host::STEP_BUDGET) && error.contains("4194304") && error.contains("max_memory"), "{error}");
     assert_eq!(entries.last().unwrap()["performed"], serde_json::json!([]), "{error}");
+    // Where: the one stop its error names, with its number.
+    let stopped = &entries.last().unwrap()["stopped"];
+    assert!(stopped.as_array().is_some_and(|s| s.iter().filter(|s| s.get("max").is_some()).count() == 1), "{stopped}");
+    assert!(stopped.as_array().unwrap().iter().any(|s| s["limit"] == "max_memory" && s["max"] == 4194304), "{stopped}");
     // Two of a js() function's answers, 64 KiB each, within it, though its module is compiled
     // in this run.
     let (status, _, _) = data_call(&state, "memory", "POST", "/answers", "{\"n\":2}");
@@ -14403,8 +14482,7 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
     assert_eq!(copies(100).0, 200);
     assert_eq!(count(), serde_json::json!(100.0));
 
-    // Verify runs each run again with the ceiling's memory: the stopped one is skipped, not called
-    // forged.
+    // Verify runs each run again: the stopped one to where its record says its memory ran out.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", "/deployments/memory/export", vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let text = verify::describe(&report, None);
@@ -14418,24 +14496,30 @@ fn a_round_past_its_memory_fails_performs_nothing_and_a_flow_may_ask_for_more() 
             verify::Rerun::NothingRan(_) => "nothing ran",
         })
         .collect();
-    assert_eq!(came, ["matched", "skipped", "matched", "matched"], "{text}");
+    assert_eq!(came, ["matched", "matched", "matched", "matched"], "{text}");
     let file = unique_temp_path("memory-export");
     std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
-    assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{text}");
+    assert_eq!(verify::run(std::slice::from_ref(&file)), 0, "{text}");
     let _ = std::fs::remove_file(&file);
 }
 
 /// Guards: a run stopped at one of its limits tells whoever ran it which, in its record's words,
 /// for each limit: a round's steps, fuel and memory, its time and its outbound requests. A route's
 /// caller is answered 500 `{"error": <the record's error>}`, and so are a person running an action
-/// and a WebSocket's open; nothing it would write is written.
+/// and a WebSocket's open; nothing it would write is written. Each record says where its limit ran
+/// out, and `holon verify`, made to stop each run there, reads every one as matched: each limit's,
+/// the action's and the WebSocket's open.
 /// Why: owner 2026-12-24 ("Yes, record's words", stage 3 step 7a). Told only "the handler produced
 /// no response", a caller can't tell a run its deployment stopped from a handler that answers
 /// nothing, and the words are the limit and the number the deployment set, never a value the run
-/// computed.
+/// computed. And a run a limit stopped checks as one that finished does, whichever Holon reads it
+/// (owner 2026-12-26, "Yes, in stage 3"): its time and its requests too, which a check counts
+/// none of.
 /// If it fails: `RunError::is_limit` (rounds.rs) misses a limit, `FiredRun::limit` isn't kept where
 /// the run's error is the limit's (firing.rs), or a path that answers (listeners.rs, deploy.rs's
-/// action run, websockets.rs) doesn't answer `FiredRun::limit_said`.
+/// action run, websockets.rs) doesn't answer `FiredRun::limit_said`; on the check, the record
+/// doesn't say where (`FiredRun::stops`), verify doesn't stop it there (`run_rounds_stopping`), or
+/// doesn't hold its answer as the server answers it (verify.rs `answered_stopped`).
 #[test]
 fn a_run_stopped_at_a_limit_tells_its_caller_which() {
     let mut state = test_state();
@@ -14557,6 +14641,23 @@ export const total = action((input) => {
     };
     let told = format!("500 {}", String::from_utf8(data::DataResponse::json_error(500, &words).body).unwrap());
     assert_eq!(opened, Err(told), "the WebSocket's open");
+
+    // Each run's record says where it stopped, and verify, made to stop it there, matches it.
+    for (limit, ..) in &rows {
+        let slug = format!("limits-{}", limit.replace('_', "-"));
+        let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+        let kinds: Vec<(String, bool)> = export
+            .lines
+            .iter()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .map(|v| (v["kind"].as_str().unwrap_or_default().to_string(), v["stopped"].as_array().is_some_and(|s| !s.is_empty())))
+            .collect();
+        let stopped: Vec<&str> = kinds.iter().filter(|(_, s)| *s).map(|(k, _)| k.as_str()).collect();
+        let want: &[&str] = if *limit == "max_steps" { &["request", "trigger", "websocket"] } else { &["request"] };
+        assert_eq!(stopped, want, "{limit}: the runs that say where they stopped: {kinds:?}");
+        let report = verify::check(&export, None, &BTreeMap::new());
+        assert!(report.ok() && report.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "{limit}: {}", verify::describe(&report, None));
+    }
 }
 
 /// Guards: a replay holds each round to the steps and the fuel the deployment is granted, for

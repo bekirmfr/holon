@@ -213,15 +213,21 @@ impl RunError {
     /// deployment (or the server) set, never a value the run computed, and a caller is answered
     /// with it (stage 3 step 7a).
     pub fn is_limit(&self) -> bool {
-        matches!(
-            self,
-            RunError::RequestBudget { .. }
-                | RunError::TimeBudget { .. }
-                | RunError::StepBudget { .. }
-                | RunError::FuelBudget { .. }
-                | RunError::MemoryBudget { .. }
-                | RunError::ServerMemory { .. }
-        )
+        self.limit().is_some()
+    }
+
+    /// The limit it stopped the run at, and the number it was set to, in the unit the limit's
+    /// name says ([`Stop::max`]): none for a failure that isn't one of its limits.
+    pub fn limit(&self) -> Option<(Limit, u64)> {
+        match self {
+            RunError::StepBudget { max } => Some((Limit::Steps, *max)),
+            RunError::FuelBudget { max } => Some((Limit::Fuel, *max)),
+            RunError::MemoryBudget { max } => Some((Limit::Memory, *max)),
+            RunError::ServerMemory { cap } => Some((Limit::ServerMemory, *cap)),
+            RunError::TimeBudget { budget } => Some((Limit::Time, u64::try_from(budget.as_millis()).unwrap_or(u64::MAX))),
+            RunError::RequestBudget { max } => Some((Limit::Requests, *max as u64)),
+            RunError::Overtaken | RunError::Busy { .. } | RunError::HeldBack { .. } => None,
+        }
     }
 
     pub fn message(&self) -> String {
@@ -251,6 +257,100 @@ pub const STEP_BUDGET: &str = "the run took more than ";
 /// ([`RunError::HeldBack`]).
 pub const HELD_BACK: &str = "a call held back";
 
+/// One of the limits that stop a run ([`RunError::is_limit`]), by the name a grant gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// The steps a round may take (`max_steps`).
+    Steps,
+    /// The fuel a round's js and module calls may burn in all (`max_fuel`).
+    Fuel,
+    /// The memory a round may come to hold (`max_memory`).
+    Memory,
+    /// What the server may hold in all, every run's together (its `--max-memory`).
+    ServerMemory,
+    /// The run's time (`run_budget_ms`).
+    Time,
+    /// The run's outbound requests (`max_requests`).
+    Requests,
+}
+
+impl Limit {
+    const ALL: [Limit; 6] = [Limit::Steps, Limit::Fuel, Limit::Memory, Limit::ServerMemory, Limit::Time, Limit::Requests];
+
+    /// Its name, as a grant names it (the server's own, `server_max_memory`, as its option does).
+    pub fn name(self) -> &'static str {
+        match self {
+            Limit::Steps => "max_steps",
+            Limit::Fuel => "max_fuel",
+            Limit::Memory => "max_memory",
+            Limit::ServerMemory => "server_max_memory",
+            Limit::Time => "run_budget_ms",
+            Limit::Requests => "max_requests",
+        }
+    }
+
+    /// The limit named `name` ([`Limit::name`]).
+    pub fn named(name: &str) -> Option<Limit> {
+        Limit::ALL.into_iter().find(|l| l.name() == name)
+    }
+
+    /// Whether a round it ran out in takes no step more: each but fuel, past which the round goes
+    /// on, its calls given none.
+    fn ends_the_steps(self) -> bool {
+        !matches!(self, Limit::Fuel | Limit::Requests)
+    }
+}
+
+/// Where in its round a limit stopped a run: a place the run comes to wherever it runs, whatever
+/// the steps, fuel, bytes or time it takes there, so a check that runs it again makes it stop
+/// there and counts none of them again (`holon verify`, [`run_rounds_stopping`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StopAt {
+    /// As the round computed. `after`: the path of the step last entered ([`Observer::enter`]), or
+    /// left (`left`), before the limit ran out; none before its round's first. Each step of a
+    /// round has its own path (each child, and each application of a function, its own number),
+    /// so it is entered once. A function applied to each item tells of no step inside it, so
+    /// where in the leaf that applies it the limit ran out is said another way: fuel by
+    /// `js_calls`, how many js and module calls the round had made before the one that ran out
+    /// (the round goes on past it, its calls given none); any other limit by the reads the round
+    /// had made, all those its run made (`Waits::all_made`), past which it takes no step more.
+    /// `js_calls` is none for a limit but fuel.
+    Step { after: Option<Vec<u32>>, left: bool, js_calls: Option<u64> },
+    /// Once the round had computed, before its calls went out.
+    BeforeCalls,
+    /// Once its calls were answered, before the next round.
+    AfterCalls,
+}
+
+/// A limit that ran out as a run went, and where (its record keeps these: `holon verify` makes
+/// the run stop at each, `run_rounds_stopping`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stop {
+    pub limit: Limit,
+    /// The round it ran out in.
+    pub round: u32,
+    pub at: StopAt,
+    /// The number the limit was set to, in the unit its name says (steps, instructions, bytes,
+    /// requests, milliseconds), on the stop the run's error names, whose words say it: none on
+    /// another (fuel that ran out before the round's steps did).
+    pub max: Option<u64>,
+}
+
+impl Stop {
+    /// The error a run stopped here fails with, on the stop its error names ([`Stop::max`]).
+    pub fn error(&self) -> Option<RunError> {
+        let max = self.max?;
+        Some(match self.limit {
+            Limit::Steps => RunError::StepBudget { max },
+            Limit::Fuel => RunError::FuelBudget { max },
+            Limit::Memory => RunError::MemoryBudget { max },
+            Limit::ServerMemory => RunError::ServerMemory { cap: max },
+            Limit::Time => RunError::TimeBudget { budget: Duration::from_millis(max) },
+            Limit::Requests => RunError::RequestBudget { max: usize::try_from(max).ok()? },
+        })
+    }
+}
+
 /// What a run produced: its outputs (all absent if it failed), the requests each round made,
 /// why it failed, if it did, and the waiting points it is waiting at, if any. Effects were
 /// performed only if it neither failed nor waits.
@@ -260,6 +360,9 @@ pub struct RunOutcome {
     pub rounds: Vec<Round>,
     pub error: Option<RunError>,
     pub waiting: Vec<Waiting>,
+    /// Where each of its limits ran out, in the order they did, for a run one of them stopped
+    /// (its `error`'s carries its number): none for any other.
+    pub stops: Vec<Stop>,
 }
 
 /// A waiting point a run is waiting at: an `await` with no event yet, or an `approval` with no
@@ -318,6 +421,15 @@ pub trait Waits {
     fn claim(&mut self) -> Claim {
         Claim::Held
     }
+    /// For a check that runs a recorded run again and makes it stop where its record says
+    /// ([`run_rounds_stopping`]): whether it has made every read its record holds, and come to
+    /// every waiting point it was delivered an event at, so far. A limit other than fuel stops it
+    /// at its next step once it has, past the step its record says it ran out after: inside a
+    /// function applied to each item, the reads are what tell where it was. Yes (the default) for
+    /// a host that runs a run as it comes.
+    fn all_made(&self) -> bool {
+        true
+    }
 }
 
 /// No events and no tokens (an empty token): a run that can't be resumed.
@@ -345,7 +457,8 @@ impl Waits for NoWaits {
 /// answer, asked from a node one of them sent a call from (its path, item numbers out,
 /// [`node_path`]), is held back, and the run fails, nothing more sent ([`RunError::HeldBack`]). A
 /// node they never called out from sends as any does.
-/// The outcome's rounds are the new ones, each exchange with the key it was sent with.
+/// The outcome's rounds are the new ones, each exchange with the key it was sent with, and its
+/// stops where each limit ran out, for a run one stopped.
 #[allow(clippy::too_many_arguments)]
 pub fn run_rounds(
     root: &Unit,
@@ -360,6 +473,34 @@ pub fn run_rounds(
     prior: &[Round],
     tried: &[Round],
     keys: &dyn Keys,
+) -> RunOutcome {
+    run_rounds_stopping(root, inputs, sourced, real, host, performer, limits, observer, waits, prior, tried, keys, &[])
+}
+
+/// [`run_rounds`], each limit `stops` names running out where it says (a run's record's, as
+/// `holon verify` runs it again): whatever the steps, fuel, bytes or time the run takes there,
+/// the limit runs out at that place ([`StopAt`]), and nowhere else, and the run fails with the
+/// error the stop its error named says, its number as recorded. None counted again: `limits`
+/// stay what holds the run short of them. Before the place of a limit that ends a round's
+/// steps, the round is given its steps one at a time, so none is held where a function is
+/// applied to each item (core's batches) past the place. Each stop's own `stops` are where the
+/// run, run so, ran out, made the same way the server makes them: a check holds the record's to
+/// them.
+#[allow(clippy::too_many_arguments)]
+pub fn run_rounds_stopping(
+    root: &Unit,
+    inputs: &[Option<Value>],
+    sourced: &[(Capability, &Value)],
+    real: &impl Resolver,
+    host: &mut impl Host,
+    performer: &impl Performer,
+    limits: &Limits,
+    observer: &mut impl Observer,
+    waits: &mut impl Waits,
+    prior: &[Round],
+    tried: &[Round],
+    keys: &dyn Keys,
+    stops: &[Stop],
 ) -> RunOutcome {
     let started = Instant::now();
     // The run's time runs out at its budget's end, inside a round as between them: a round that
@@ -381,14 +522,28 @@ pub fn run_rounds(
     let called: std::collections::BTreeSet<Vec<u32>> = tried.iter().flat_map(|r| &r.exchanges).map(|x| node_path(root, real, &x.path)).collect();
     let mut rounds: Vec<Round> = Vec::new();
     let mut sent = 0usize;
-    let fail = |rounds: Vec<Round>, error: RunError| RunOutcome {
-        outputs: vec![None; root.outputs.len()],
-        rounds,
-        error: Some(error),
-        waiting: Vec::new(),
+    // A run a limit stopped says where each ran out in the round it stopped in (`ran_out`), its
+    // error's with its number.
+    let fail = |rounds: Vec<Round>, error: RunError, ran_out: Vec<(Limit, StopAt)>| {
+        let round = rounds.len() as u32;
+        let named = error.limit();
+        let stops = ran_out.into_iter().map(|(limit, at)| Stop { limit, round, at, max: named.filter(|(l, _)| *l == limit).map(|(_, max)| max) }).collect();
+        RunOutcome { outputs: vec![None; root.outputs.len()], rounds, error: Some(error), waiting: Vec::new(), stops }
     };
+    // A stop of a check's (`stops`) between a round's computing and its calls, or after them.
+    let between = |round: usize, at: &StopAt| stops.iter().find(|s| s.round as usize == round && s.at == *at).and_then(|s| Some((s.limit, s.error()?)));
     loop {
         observer.round(rounds.len());
+        let making: Vec<Making> = stops
+            .iter()
+            .filter(|s| s.round as usize == rounds.len())
+            .filter_map(|s| match &s.at {
+                StopAt::Step { after, left, js_calls } => {
+                    Some(Making { limit: s.limit, after: after.clone(), left: *left, js_calls: *js_calls, reached: after.is_none(), made: false })
+                }
+                StopAt::BeforeCalls | StopAt::AfterCalls => None,
+            })
+            .collect();
         let mut asking = Asking {
             inner: &mut *observer,
             answers: &answers,
@@ -401,29 +556,44 @@ pub fn run_rounds(
             deadline,
             late: false,
             clock_in: CLOCK_EVERY,
+            last: Vec::new(),
+            last_left: false,
+            stepped: false,
+            js_calls: 0,
+            ran_out: Vec::new(),
+            one_at_a_time: making.iter().any(|m| m.limit.ends_the_steps()),
+            making,
         };
         // The round's thread is held to its budget, and the process to its cap, by a leaf that
         // makes many values in a step as by the steps ([`memory::room`]).
         let hold = memory::Hold::new(asking.budget.at_most);
+        // A stop of a check's before the round's first step.
+        asking.make_stops();
         let outputs = eval_observed(root, inputs, &resolver, &mut asking).into_vec();
+        // A leaf stopped for memory as the round's last step: no step came after it to say so.
+        asking.memory_stopped();
         let stopped = memory::stopped();
         drop(hold);
+        // The limit a check made run out, by the number its record says (the stop its error
+        // names): `limits` are the check's own.
+        let round = rounds.len();
+        let max = |limit: Limit, own: u64| stops.iter().find(|s| s.round as usize == round && s.limit == limit).and_then(|s| s.max).unwrap_or(own);
+        let ran_out = std::mem::take(&mut asking.ran_out);
         if asking.late {
-            return fail(rounds, RunError::TimeBudget { budget: limits.run_budget });
+            let budget = stops.iter().find(|s| s.round as usize == round && s.limit == Limit::Time).and_then(|s| s.max).map_or(limits.run_budget, Duration::from_millis);
+            return fail(rounds, RunError::TimeBudget { budget }, ran_out);
         }
         if asking.budget.exhausted {
-            return fail(rounds, RunError::StepBudget { max: limits.max_steps });
+            return fail(rounds, RunError::StepBudget { max: max(Limit::Steps, limits.max_steps) }, ran_out);
         }
         if asking.budget.out_of_fuel {
-            return fail(rounds, RunError::FuelBudget { max: limits.max_fuel });
+            return fail(rounds, RunError::FuelBudget { max: max(Limit::Fuel, limits.max_fuel) }, ran_out);
         }
         if stopped == Some(memory::Over::Process) {
-            return fail(rounds, RunError::ServerMemory { cap: memory::process_cap() });
+            return fail(rounds, RunError::ServerMemory { cap: max(Limit::ServerMemory, memory::process_cap()) }, ran_out);
         }
-        // A leaf stopped for the round's own memory as the round's last node: no step came after
-        // it to say so.
         if asking.budget.out_of_memory || stopped == Some(memory::Over::Round) {
-            return fail(rounds, RunError::MemoryBudget { max: limits.max_memory });
+            return fail(rounds, RunError::MemoryBudget { max: max(Limit::Memory, limits.max_memory) }, ran_out);
         }
         let (pending, waiting) = (asking.pending, asking.waiting);
         if pending.is_empty() {
@@ -433,26 +603,29 @@ pub fn run_rounds(
                     perform_effects(output, host);
                 }
             }
-            return RunOutcome { outputs, rounds, error: None, waiting };
+            return RunOutcome { outputs, rounds, error: None, waiting, stops: Vec::new() };
         }
         if !called.is_empty()
             && let Some(node) = pending.iter().map(|(path, _)| node_path(root, real, path)).find(|node| called.contains(node))
         {
-            return fail(rounds, RunError::HeldBack { node });
+            return fail(rounds, RunError::HeldBack { node }, Vec::new());
+        }
+        if let Some((limit, error)) = between(rounds.len(), &StopAt::BeforeCalls) {
+            return fail(rounds, error, vec![(limit, StopAt::BeforeCalls)]);
         }
         sent += pending.len();
         if sent > limits.max_requests {
-            return fail(rounds, RunError::RequestBudget { max: limits.max_requests });
+            return fail(rounds, RunError::RequestBudget { max: limits.max_requests }, vec![(Limit::Requests, StopAt::BeforeCalls)]);
         }
         let Some(left) = limits.run_budget.checked_sub(started.elapsed()).filter(|d| !d.is_zero()) else {
-            return fail(rounds, RunError::TimeBudget { budget: limits.run_budget });
+            return fail(rounds, RunError::TimeBudget { budget: limits.run_budget }, vec![(Limit::Time, StopAt::BeforeCalls)]);
         };
         // Before anything is sent, the keys this run read and may write are its until it
         // commits; a read that changed meanwhile ends the attempt with nothing sent.
         match waits.claim() {
             Claim::Held => {}
-            Claim::Overtaken => return fail(rounds, RunError::Overtaken),
-            Claim::Busy { key } => return fail(rounds, RunError::Busy { key }),
+            Claim::Overtaken => return fail(rounds, RunError::Overtaken, Vec::new()),
+            Claim::Busy { key } => return fail(rounds, RunError::Busy { key }, Vec::new()),
         }
         // No request may outlast the run.
         let this_round = Limits { request_timeout: limits.request_timeout.min(left), ..limits.clone() };
@@ -465,8 +638,19 @@ pub fn run_rounds(
             as_sent.insert((ex.path.clone(), request_key(&ex.request)), ex.response.clone());
         }
         rounds.push(Round { exchanges });
+        // Said as of the round whose calls these were.
+        let answered = rounds.len() - 1;
+        let after_calls = |rounds: Vec<Round>, error: RunError, limit: Limit| {
+            let mut out = fail(rounds, error, Vec::new());
+            let max = out.error.as_ref().and_then(RunError::limit).map(|(_, max)| max);
+            out.stops = vec![Stop { limit, round: answered as u32, at: StopAt::AfterCalls, max }];
+            out
+        };
+        if let Some((limit, error)) = between(answered, &StopAt::AfterCalls) {
+            return after_calls(rounds, error, limit);
+        }
         if started.elapsed() > limits.run_budget {
-            return fail(rounds, RunError::TimeBudget { budget: limits.run_budget });
+            return after_calls(rounds, RunError::TimeBudget { budget: limits.run_budget }, Limit::Time);
         }
     }
 }
@@ -522,6 +706,135 @@ struct Asking<'a, O: Observer, W: Waits> {
     late: bool,
     /// Steps until the clock is read again ([`CLOCK_EVERY`]).
     clock_in: u32,
+    /// The path of the step last entered or left in the round ([`Observer::enter`], `leave`), and
+    /// whether it was left; `stepped`: whether one was. Where a limit runs out
+    /// ([`StopAt::Step`]): copied into place at each, nothing made.
+    last: Vec<u32>,
+    last_left: bool,
+    stepped: bool,
+    /// The js and module calls the round has asked fuel for ([`Observer::take_fuel`]).
+    js_calls: u64,
+    /// Where each of its limits ran out in the round, in the order they did.
+    ran_out: Vec<(Limit, StopAt)>,
+    /// The stops a check makes the round come to ([`run_rounds_stopping`]).
+    making: Vec<Making>,
+    /// Whether the round's steps are given one at a time ([`run_rounds_stopping`]).
+    one_at_a_time: bool,
+}
+
+/// A stop a check makes a round come to, where its record says: the place, whether the round has
+/// come to it, and whether its limit has run out there.
+struct Making {
+    limit: Limit,
+    after: Option<Vec<u32>>,
+    left: bool,
+    js_calls: Option<u64>,
+    reached: bool,
+    made: bool,
+}
+
+impl<O: Observer, W: Waits> Asking<'_, O, W> {
+    /// Where the round is: past the step last entered or left, and for fuel, at the call it asks
+    /// fuel for, the round's `js_calls`th.
+    fn here(&self, limit: Limit) -> StopAt {
+        StopAt::Step {
+            after: self.stepped.then(|| self.last.clone()),
+            left: self.stepped && self.last_left,
+            js_calls: (limit == Limit::Fuel).then(|| self.js_calls.saturating_sub(1)),
+        }
+    }
+
+    /// `limit` ran out here: noted once, where it first did.
+    fn ran_out_here(&mut self, limit: Limit) {
+        if !self.ran_out.iter().any(|(l, _)| *l == limit) {
+            let at = self.here(limit);
+            self.ran_out.push((limit, at));
+        }
+    }
+
+    /// A step refused: which limit ran out, as the round's error will say it.
+    fn refused(&mut self) {
+        let limit = if self.late {
+            Limit::Time
+        } else if memory::stopped() == Some(memory::Over::Process) {
+            Limit::ServerMemory
+        } else if self.budget.out_of_memory || memory::stopped().is_some() {
+            Limit::Memory
+        } else if self.budget.exhausted {
+            Limit::Steps
+        } else {
+            return;
+        };
+        self.ran_out_here(limit);
+    }
+
+    /// Whether a leaf stopped for memory as it made (a parser asks `memory::room`, telling no
+    /// step): noted where the round was, before the step that tells of it next.
+    fn memory_stopped(&mut self) {
+        match memory::stopped() {
+            Some(memory::Over::Process) => self.ran_out_here(Limit::ServerMemory),
+            Some(memory::Over::Round) => self.ran_out_here(Limit::Memory),
+            None => {}
+        }
+    }
+
+    /// The stops a check makes the round come to: each whose place the round has come to runs
+    /// its limit out now, fuel at its call (`js_calls`, the call about to ask for fuel), another
+    /// limit once the round has made every read its record holds ([`Waits::all_made`]). Run out
+    /// as the round's own budget runs out: what refuses the next step is the budget's, as on the
+    /// server.
+    fn make_stops(&mut self) {
+        if self.making.iter().all(|m| m.made || !m.reached) {
+            return;
+        }
+        let made = self.waits.all_made();
+        let calls = self.js_calls;
+        for i in 0..self.making.len() {
+            let m = &self.making[i];
+            let ready = match m.limit {
+                Limit::Fuel => m.js_calls == Some(calls),
+                _ => made,
+            };
+            if m.made || !m.reached || !ready {
+                continue;
+            }
+            self.making[i].made = true;
+            match self.making[i].limit {
+                Limit::Steps => self.budget.left = 0,
+                Limit::Fuel => self.budget.fuel = 0,
+                Limit::Memory => {
+                    self.budget.out_of_memory = true;
+                    memory::stop(memory::Over::Round);
+                }
+                Limit::ServerMemory => {
+                    self.budget.out_of_memory = true;
+                    memory::stop(memory::Over::Process);
+                }
+                Limit::Time => self.late = true,
+                Limit::Requests => {}
+            }
+        }
+    }
+
+    /// The round past a step entered (`left` false) or left: where its limits run out from here.
+    fn passed(&mut self, path: &[u32], left: bool) {
+        // A leaf that stopped for memory since the last step ran out there.
+        if memory::stopped().is_some() {
+            self.memory_stopped();
+        }
+        self.last.clear();
+        self.last.extend_from_slice(path);
+        self.last_left = left;
+        self.stepped = true;
+        if !self.making.is_empty() {
+            for m in &mut self.making {
+                if !m.reached && m.left == left && m.after.as_deref() == Some(path) {
+                    m.reached = true;
+                }
+            }
+            self.make_stops();
+        }
+    }
 }
 
 /// The steps a round takes one at a time between readings of the clock. Each is a node of the
@@ -555,8 +868,8 @@ fn text_field<'v>(request: &'v Value, key: &str) -> Option<&'v str> {
     }
 }
 
-impl<O: Observer, W: Waits> Observer for Asking<'_, O, W> {
-    fn step(&mut self) -> bool {
+impl<O: Observer, W: Waits> Asking<'_, O, W> {
+    fn given_step(&mut self) -> bool {
         self.clock_in = match self.clock_in.checked_sub(1) {
             Some(left) if !self.late => left,
             _ if self.late() => return false,
@@ -569,29 +882,70 @@ impl<O: Observer, W: Waits> Observer for Asking<'_, O, W> {
         };
         self.budget.step()
     }
-    fn take_steps(&mut self, want: u32) -> u32 {
+
+    fn given_steps(&mut self, want: u32) -> u32 {
         if want > 0 && self.late() {
             return 0;
         }
         memory::room();
         self.budget.take_steps(want)
     }
+}
+
+impl<O: Observer, W: Waits> Observer for Asking<'_, O, W> {
+    fn step(&mut self) -> bool {
+        if !self.making.is_empty() {
+            self.make_stops();
+        }
+        let given = self.given_step();
+        if !given {
+            self.refused();
+        }
+        given
+    }
+    fn take_steps(&mut self, want: u32) -> u32 {
+        let want = match self.making.is_empty() {
+            true => want,
+            false => {
+                self.make_stops();
+                if self.one_at_a_time { want.min(1) } else { want }
+            }
+        };
+        let taken = self.given_steps(want);
+        if taken == 0 && want > 0 {
+            self.refused();
+        }
+        taken
+    }
     fn give_back(&mut self, steps: u32) {
         self.budget.give_back(steps);
     }
     fn take_fuel(&mut self, want: u64) -> u64 {
-        self.budget.take_fuel(want)
+        if !self.making.is_empty() {
+            self.make_stops();
+        }
+        self.js_calls += 1;
+        let taken = self.budget.take_fuel(want);
+        if taken == 0 && want > 0 {
+            self.ran_out_here(Limit::Fuel);
+        }
+        taken
     }
     fn give_back_fuel(&mut self, unburned: u64, short: bool) {
         self.budget.give_back_fuel(unburned, short);
+        if short {
+            self.ran_out_here(Limit::Fuel);
+        }
     }
     fn held_at_most(&self) -> i64 {
         self.budget.held_at_most()
     }
     fn enter(&mut self, path: &[u32]) {
+        self.passed(path, false);
         self.inner.enter(path);
     }
     fn leave(&mut self, path: &[u32]) {
+        self.passed(path, true);
         self.inner.leave(path);
     }
     fn produced(&mut self, path: &[u32], outputs: &[Slot]) {
@@ -1145,6 +1499,263 @@ mod tests {
         assert!(performed.is_empty(), "nothing performed");
         let message = out.error.unwrap().message();
         assert!(message.starts_with(STEP_BUDGET) && message.contains("max_fuel"), "{message}");
+    }
+
+    /// Every step a round took, entered, given and left, in order, its round said: what a run
+    /// made to stop again where its stops say is held to.
+    #[derive(Default)]
+    struct Told(Vec<String>);
+    impl Observer for Told {
+        fn round(&mut self, n: usize) {
+            self.0.push(format!("round {n}"));
+        }
+        fn enter(&mut self, path: &[u32]) {
+            self.0.push(format!("enter {path:?}"));
+        }
+        fn produced(&mut self, path: &[u32], outputs: &[Slot]) {
+            self.0.push(format!("gave {path:?} {:?}", outputs.iter().map(|o| o.value().cloned()).collect::<Vec<_>>()));
+        }
+        fn failed(&mut self, path: &[u32], reason: &str) {
+            self.0.push(format!("failed {path:?} {reason}"));
+        }
+        fn leave(&mut self, path: &[u32]) {
+            self.0.push(format!("leave {path:?}"));
+        }
+    }
+
+    /// **Guards:** a run a limit stopped, run again with a check's limits (the ceilings, no time
+    /// or count of requests) and made to stop where its stops say (`run_rounds_stopping`), takes
+    /// the same steps, each giving the same, makes the same calls, fails with the same error and
+    /// says the same stops: its steps run out at each place they can (every `max_steps` short of
+    /// what it takes, inside a map's items too), its fuel at each call (`max_fuel` short of each,
+    /// and none left for the next), its memory at each item of a map, its requests before a
+    /// round's calls, and its time made to run out where its steps did, before a round's calls
+    /// and after them.
+    ///
+    /// **Why:** a run's record says where it stopped, and `holon verify` makes it stop there
+    /// again, counting none of its steps, fuel, bytes or time, so a record checks the same
+    /// whichever Holon reads it (owner 2026-12-26: "reading runs should not actually depend on a
+    /// holon version", "Yes, in stage 3"). Before, a check ran a stopped run on with its own
+    /// limits, further than it went, and could hold its record only to saying less.
+    ///
+    /// **If it fails:** the place a limit ran out at isn't the last step before it did
+    /// (`Asking::here`, `passed`; fuel's call, `js_calls`), the stop isn't made there
+    /// (`Asking::make_stops`), a batch of steps taken where a function is applied to each item
+    /// carries the run past it (`one_at_a_time`), or a stop between rounds (`StopAt::BeforeCalls`,
+    /// `AfterCalls`) isn't made where the server's is.
+    #[test]
+    fn a_run_made_to_stop_where_its_stops_say_does_what_it_did() {
+        // What a check holds a run to: as `holon verify`'s limits (`verify::rerun_limits`).
+        let check = Limits { run_budget: Duration::from_secs(3600), max_requests: usize::MAX, ..Limits::ceilings() };
+        type Ran = (RunOutcome, Vec<String>);
+        let calls = |o: &RunOutcome| o.rounds.iter().map(|r| r.exchanges.iter().map(|x| (x.path.clone(), x.request.clone(), x.response.clone())).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let same = |what: &str, stopped: &Ran, again: &Ran| {
+            assert!(stopped.0.error.as_ref().is_some_and(RunError::is_limit), "{what}: stopped by a limit: {:?}", stopped.0.error);
+            assert!(!stopped.0.stops.is_empty() && stopped.0.stops.iter().filter(|s| s.max.is_some()).count() == 1, "{what}: its stops, one its error's: {:?}", stopped.0.stops);
+            assert_eq!(again.0.error, stopped.0.error, "{what}: its error");
+            assert_eq!(again.0.stops, stopped.0.stops, "{what}: where it stopped");
+            assert_eq!(again.0.outputs, stopped.0.outputs, "{what}: its outputs");
+            assert_eq!(calls(&again.0), calls(&stopped.0), "{what}: its calls");
+            assert_eq!(again.1, stopped.1, "{what}: its steps");
+        };
+        let mut r = MapResolver::new();
+        let requests = chained(&mut r);
+        let through = chained_through_a_module(&mut r);
+        // A module mapped over a list: a function applied to each item tells of no step inside it.
+        let module = Unit { body: UnitBody::Module { bytes: b"passes its input on".to_vec() }, params: vec![Param::frozen("fuel", "100")], ..leaf("module", vec![], 1, Type::Any) };
+        let module = r.insert(module).unwrap();
+        let map = r.insert(Unit { params: vec![Param::frozen("fn", module.iter().map(|b| format!("{b:02x}")).collect::<String>())], ..leaf("map", vec![], 1, Type::list_any()) }).unwrap();
+        let mapped = Unit {
+            body: UnitBody::Composite { children: vec![map], edges: vec![e(BOUNDARY, 0, 0, 0), e(0, 0, BOUNDARY, 0)] },
+            params: vec![],
+            inputs: vec![Port { name: "xs".into(), ty: Type::list_any() }],
+            outputs: vec![Port { name: "out".into(), ty: Type::list_any() }],
+        };
+        let items = [Some(Value::List((0..32).map(|i| Value::Number(i as f64)).collect()))];
+
+        // Its steps, wherever they run out: the requests' flow at each of its places, a round's
+        // first included, and the map at each of its items.
+        let on = |flow: &Unit, inputs: &[Option<Value>], resolver: &MapResolver, limits: &Limits, stops: &[Stop]| -> Ran {
+            let (echo, mut host, mut told) = (Echo::default(), Performed::default(), Told::default());
+            let out = run_rounds_stopping(flow, inputs, &[], resolver, &mut host, &echo, limits, &mut told, &mut NoWaits, &[], &[], &Whole, stops);
+            assert!(out.error.is_some() || host.0.is_empty() || stops.is_empty(), "a run made to stop performed");
+            (out, told.0)
+        };
+        let mut stopped_at = std::collections::BTreeMap::new();
+        for (name, flow, inputs) in [("the requests' flow", &requests, &[][..]), ("the map", &mapped, &items[..])] {
+            let mut places = 0;
+            for max_steps in 0.. {
+                let stopped = on(flow, inputs, &r, &Limits { max_steps, ..Limits::request_run() }, &[]);
+                if stopped.0.error.is_none() {
+                    break;
+                }
+                let again = on(flow, inputs, &r, &check, &stopped.0.stops);
+                same(&format!("{name}, its steps at {max_steps}"), &stopped, &again);
+                places += 1;
+                stopped_at.entry(name).or_insert_with(Vec::new).push(stopped.0.stops.clone());
+                // Its time, made to run out where its steps did.
+                let timed: Vec<Stop> = stopped.0.stops.iter().map(|s| Stop { limit: Limit::Time, max: s.max.map(|_| 25_000), ..s.clone() }).collect();
+                let again = on(flow, inputs, &r, &check, &timed);
+                assert_eq!(again.0.error, Some(RunError::TimeBudget { budget: Duration::from_secs(25) }), "{name}: its time at {max_steps}'s place");
+                assert_eq!((&again.0.stops, &again.1), (&timed, &stopped.1), "{name}: its time at {max_steps}'s place");
+            }
+            assert!(places > 5, "{name}: stopped at {places} places");
+        }
+        // Inside the map, its steps ran out with no step told after the map's own: at each item
+        // all the same (the map gave nothing, and no step told inside it), not at its first.
+        assert!(stopped_at["the map"].iter().filter(|s| matches!(&s[0].at, StopAt::Step { after: Some(p), left: false, .. } if p == &vec![0])).count() > 2, "{:?}", stopped_at["the map"]);
+
+        // Its steps, inside a map whose function reads a collection at each item: made to run out
+        // again only once it has read all its record says it read, and read nothing past that.
+        #[derive(Default)]
+        struct Reads {
+            kept: Vec<(Vec<u32>, Value, Option<Value>)>,
+            asked: Vec<bool>,
+            again: bool,
+            past: usize,
+        }
+        impl Waits for Reads {
+            fn event(&self, _: &str) -> Option<Value> {
+                None
+            }
+            fn token(&mut self, name: &str) -> String {
+                name.to_string()
+            }
+            fn read(&mut self, path: &[u32], request: &Value) -> Result<Option<Value>, String> {
+                if !self.again {
+                    let answer = Some(Value::Number(self.kept.len() as f64));
+                    self.kept.push((path.to_vec(), request.clone(), answer.clone()));
+                    return Ok(answer);
+                }
+                match self.kept.iter().position(|(p, r, _)| p == path && r == request) {
+                    Some(at) => {
+                        self.asked[at] = true;
+                        Ok(self.kept[at].2.clone())
+                    }
+                    None => {
+                        self.past += 1;
+                        Ok(None)
+                    }
+                }
+            }
+            fn all_made(&self) -> bool {
+                !self.again || !self.asked.contains(&false)
+            }
+        }
+        let get = r.insert(leaf("collection_get", vec![Param::frozen("collection", "prices")], 1, Type::Any)).unwrap();
+        let price = r
+            .insert(Unit {
+                body: UnitBody::Composite { children: vec![get], edges: vec![e(BOUNDARY, 0, 0, 0), e(0, 0, BOUNDARY, 0)] },
+                params: vec![],
+                inputs: vec![Port { name: "key".into(), ty: Type::Any }],
+                outputs: vec![Port { name: "price".into(), ty: Type::Any }],
+            })
+            .unwrap();
+        let map = r.insert(Unit { params: vec![Param::frozen("fn", price.iter().map(|b| format!("{b:02x}")).collect::<String>())], ..leaf("map", vec![], 1, Type::list_any()) }).unwrap();
+        let priced = Unit {
+            body: UnitBody::Composite { children: vec![map], edges: vec![e(BOUNDARY, 0, 0, 0), e(0, 0, BOUNDARY, 0)] },
+            params: vec![],
+            inputs: vec![Port { name: "keys".into(), ty: Type::list_any() }],
+            outputs: vec![Port { name: "out".into(), ty: Type::list_any() }],
+        };
+        let keys = [Some(Value::List((0..32).map(|i| txt(&format!("k{i}"))).collect()))];
+        let read_on = |limits: &Limits, stops: &[Stop], reads: &mut Reads| -> Ran {
+            let (echo, mut host, mut told) = (Echo::default(), Performed::default(), Told::default());
+            let out = run_rounds_stopping(&priced, &keys, &[], &r, &mut host, &echo, limits, &mut told, reads, &[], &[], &Whole, stops);
+            (out, told.0)
+        };
+        let mut every = Reads::default();
+        let all = read_on(&Limits::request_run(), &[], &mut every);
+        assert!(all.0.error.is_none(), "{:?}", all.0.error);
+        assert_eq!(every.kept.len(), 32, "{:?} {:?}", all.0.outputs, all.1);
+        let mut counts = std::collections::BTreeSet::new();
+        for max_steps in 0.. {
+            let mut reads = Reads::default();
+            let stopped = read_on(&Limits { max_steps, ..Limits::request_run() }, &[], &mut reads);
+            if stopped.0.error.is_none() {
+                break;
+            }
+            let read = reads.kept.len();
+            reads.asked = vec![false; read];
+            reads.again = true;
+            let again = read_on(&check, &stopped.0.stops, &mut reads);
+            same(&format!("the map's reads, its steps at {max_steps}"), &stopped, &again);
+            assert_eq!((reads.asked.contains(&false), reads.past), (false, 0), "the map's reads, its steps at {max_steps}: read {read}, again all of them and none past");
+            counts.insert(read);
+        }
+        assert!(counts.len() > 8, "the map's reads stopped after {counts:?} reads");
+
+        // Its fuel at each call, and with none left for the next.
+        for (name, flow, inputs, calls_made, places) in [("the module between requests", &through, &[][..], 2u64, 1), ("the mapped module", &mapped, &items[..], 32, 8)] {
+            const COST: u64 = 40;
+            let engine = Burning(&r, COST, std::cell::Cell::new(0));
+            let on = |limits: &Limits, stops: &[Stop]| -> Ran {
+                let (echo, mut host, mut told) = (Echo::default(), Performed::default(), Told::default());
+                let out = run_rounds_stopping(flow, inputs, &[], &engine, &mut host, &echo, limits, &mut told, &mut NoWaits, &[], &[], &Whole, stops);
+                (out, told.0)
+            };
+            let mut calls_stopped = std::collections::BTreeSet::new();
+            for max_fuel in (0..COST * calls_made + COST).step_by(7).chain((1..=calls_made).map(|k| k * COST)) {
+                let stopped = on(&Limits { max_fuel, ..Limits::request_run() }, &[]);
+                if stopped.0.error.is_none() {
+                    continue;
+                }
+                let again = on(&check, &stopped.0.stops);
+                same(&format!("{name}, its fuel at {max_fuel}"), &stopped, &again);
+                if let Some(StopAt::Step { js_calls: Some(n), .. }) = stopped.0.stops.first().map(|s| &s.at) {
+                    calls_stopped.insert(*n);
+                }
+            }
+            // A round's fuel is its own: the module between requests, one call a round, runs out
+            // only at its round's first; the mapped one at many of its 32.
+            assert!(calls_stopped.len() >= places && (places > 1 || calls_stopped == [0].into()), "{name}: ran out at calls {calls_stopped:?}");
+        }
+
+        // Its memory at each item of the map: each call keeps a mebibyte.
+        let engine = Keeping(&r, std::cell::RefCell::new(Vec::new()));
+        let kept = |limits: &Limits, stops: &[Stop]| -> Ran {
+            engine.1.borrow_mut().clear();
+            let (echo, mut host, mut told) = (Echo::default(), Performed::default(), Told::default());
+            let out = run_rounds_stopping(&mapped, &items, &[], &engine, &mut host, &echo, limits, &mut told, &mut NoWaits, &[], &[], &Whole, stops);
+            (out, told.0)
+        };
+        let mut memory_stopped = 0;
+        for halves in 0..70 {
+            let stopped = kept(&Limits { max_memory: halves * KEEPS as u64 / 2, ..Limits::request_run() }, &[]);
+            if !matches!(stopped.0.error, Some(RunError::MemoryBudget { .. })) {
+                continue;
+            }
+            let again = kept(&check, &stopped.0.stops);
+            same(&format!("the map, its memory at {halves} halves of a mebibyte"), &stopped, &again);
+            memory_stopped += 1;
+        }
+        assert!(memory_stopped > 10, "the map stopped for its memory {memory_stopped} times");
+
+        // Its requests, before a round's calls went out; and its time there.
+        let stopped = on(&requests, &[], &r, &Limits { max_requests: 1, ..Limits::request_run() }, &[]);
+        assert!(matches!(stopped.0.stops.as_slice(), [Stop { limit: Limit::Requests, at: StopAt::BeforeCalls, max: Some(1), .. }]), "{:?}", stopped.0.stops);
+        let again = on(&requests, &[], &r, &check, &stopped.0.stops);
+        same("its requests", &stopped, &again);
+        let timed = vec![Stop { limit: Limit::Time, max: Some(25_000), ..stopped.0.stops[0].clone() }];
+        let again = on(&requests, &[], &r, &check, &timed);
+        assert_eq!((again.0.error, &again.0.stops, &again.1), (Some(RunError::TimeBudget { budget: Duration::from_secs(25) }), &timed, &stopped.1), "its time before a round's calls");
+
+        // Its time, after a round's calls were answered: the server's, and made so again.
+        struct Slow;
+        impl Performer for Slow {
+            fn perform(&self, _: &Value, limits: &Limits) -> Value {
+                std::thread::sleep(Duration::from_millis(30).min(limits.request_timeout));
+                record(&[("status", Value::Number(200.0)), ("body", txt("/x"))])
+            }
+        }
+        let slow = |limits: &Limits, stops: &[Stop]| -> Ran {
+            let (mut host, mut told) = (Performed::default(), Told::default());
+            let out = run_rounds_stopping(&requests, &[], &[], &r, &mut host, &Slow, limits, &mut told, &mut NoWaits, &[], &[], &Whole, stops);
+            (out, told.0)
+        };
+        let stopped = slow(&Limits { run_budget: Duration::from_millis(20), ..Limits::request_run() }, &[]);
+        assert!(matches!(stopped.0.stops.as_slice(), [Stop { limit: Limit::Time, round: 0, at: StopAt::AfterCalls, max: Some(20) }]), "{:?}", stopped.0.stops);
+        same("its time after a round's calls", &stopped, &slow(&check, &stopped.0.stops));
     }
 
     #[test]

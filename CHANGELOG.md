@@ -18,7 +18,9 @@
   (`cannot compare a text with a number, at the 3rd item`), and an item that gives nothing no
   longer stops the items after it. A run stopped at one of its limits tells whoever ran it which,
   `the run took more than 2000 steps in one round (max_steps)`, where it said "the handler produced
-  no response". On the canvas, `?.` is the read step with its setting "missing: nothing", and the
+  no response". Its record says where it stopped, and `holon verify` stops it there again and
+  checks it as one that finished, where it reported it as not run again to its end (exit 3), so
+  such a run checks the same whichever Holon reads it. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
   check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.
