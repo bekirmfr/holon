@@ -13796,7 +13796,8 @@ export const pay = action(async (order) => {
 /// ([`STOPPED_SAY_SO`]: what it answered, the state it left, a `parked` put in, and its error,
 /// which the report quotes); and a step past the stop named as another that the run again takes
 /// after it (its path changed: `[0, 24, 10]` written `[0, 24, 11]`, a step the run again takes
-/// later), since ceb91a50 reads the steps past the stop as a subsequence of the run again's.
+/// later), since ceb91a50 reads the steps past the stop as a subsequence of the run again's: at
+/// the two places it does so today ([`RENAMED_PAST_THE_STOP`]), and nowhere else.
 ///
 /// **Why:** ceb91a50 read a stopped run's steps past the stop as a subsequence of the run again's,
 /// not at the same places, and `no_line_changed_and_chained_again_passes_as_checked` has no run a
@@ -13809,8 +13810,9 @@ export const pay = action(async (order) => {
 /// **If it fails:** "honest" means a stopped run's entry no longer reads as stopped (verify.rs
 /// `rerun`, its `less`; `steps_of`'s `start`); "passes as stopped" names a change that branch reads
 /// as a stopped run's though it says other than less; "no longer passes" names a field of
-/// [`STOPPED_SAY_SO`] now held: strike it there; "no change … passes as" a kind listed for a
-/// decision means verify holds it now: take the kind out.
+/// [`STOPPED_SAY_SO`] now held, or a place of [`RENAMED_PAST_THE_STOP`]: strike it there (a place
+/// moved, the flow's steps renumbered, fails as "passes as stopped" at the new one: list that one
+/// in its stead); "no change … passes as" a kind means verify holds it now: take the kind out.
 #[test]
 #[ignore = "heavy: about 10 minutes, run by .github/workflows/heavy.yml (CLAUDE.md, Heavy tests)"]
 fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
@@ -13899,7 +13901,8 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
             "a swap"
         } else if parts[0] == "timeline" && step.is_some_and(|n| n >= stop) && parts.get(2) == Some(&"outputs") {
             "a step's outputs at or past the stop"
-        } else if parts[0] == "timeline" && step.is_some_and(|n| n > stop) && parts.get(2) == Some(&"path") {
+        } else if RENAMED_PAST_THE_STOP.contains(&at.as_str()) {
+            say_so.insert(at.clone());
             "a step past the stop named as a later one, listed for a decision"
         } else if (parts.len() == 2 && taken_out(&parts)) || (parts.len() == 4 && parts[0] == "timeline" && parts[2] == "outputs" && taken_out(&parts)) {
             "taken out"
@@ -13919,11 +13922,13 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     eprintln!("{tried} changes of a stopped run's line tried ({swaps} swaps), the stop at step {stop} of {}; passing: {kinds:?}", steps.len());
     assert!(wrong.is_empty(), "{} changes of a stopped run's line pass as stopped, saying other than less:\n{}", wrong.len(), wrong.join("\n"));
     assert!(swaps >= steps.len() - 1 - stop, "too few swaps: {swaps}");
-    for kind in ["taken out", "a step's outputs at or past the stop", "another failure's status", "a step past the stop named as a later one, listed for a decision"] {
+    for kind in ["taken out", "a step's outputs at or past the stop", "another failure's status"] {
         assert!(kinds.get(kind).is_some_and(|n| *n > 0), "no change of a stopped run's line passes as {kind}: {kinds:?}");
     }
     let held: Vec<&&str> = STOPPED_SAY_SO.iter().filter(|f| !say_so.contains(**f)).collect();
     assert!(held.is_empty(), "no longer passes as stopped, strike it from STOPPED_SAY_SO: {held:?}");
+    let held: Vec<&&str> = RENAMED_PAST_THE_STOP.iter().filter(|f| !say_so.contains(**f)).collect();
+    assert!(held.is_empty(), "no longer passes as stopped, strike it from RENAMED_PAST_THE_STOP: {held:?}");
 }
 
 /// What a stopped run's line says that reads as stopped whatever it is changed to (as
@@ -13931,6 +13936,12 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
 /// answered, the state it left, a `parked` put in, and its error, which verify's report quotes.
 /// The list only shrinks: one verify comes to hold is struck.
 const STOPPED_SAY_SO: &[&str] = &["response_body", "state_after", "parked/in", "error"];
+
+/// Where a step past the stop, its path changed to one the run again takes later (`[0, 24, 10]`
+/// written `[0, 24, 11]`, as `tests::changes_of` changes it), reads as stopped today: ceb91a50's
+/// subsequence takes it, listed for a decision (the owner's) as [`STOPPED_SAY_SO`] is. Pinned to
+/// its places, so a path changed anywhere else that passes fails by name. The list only shrinks.
+const RENAMED_PAST_THE_STOP: &[&str] = &["timeline/40/path/2", "timeline/41/path/2"];
 
 /// `v` with every value in it that is `from` (a whole JSON value: a string, a record's field as
 /// its pair) made `to`: a line changed each place it says something, kept as one.
