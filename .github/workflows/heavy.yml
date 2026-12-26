@@ -5,7 +5,8 @@ name: heavy
 # here, beside the other checks, holding none of them up. Two groups:
 #
 # - grids: how a flow's text is translated to steps and run (the handler grids and the list grid);
-# - records: how run records are kept, exported, chained and verified (the long sweep).
+# - records: how run records are kept, exported, chained and verified (the long sweep, and beside
+#   it a run a limit stopped, changed value by value).
 #
 # A group runs on a pull request (and a push to main) when the change touches a file it guards
 # (.github/file-rules.txt, sections [grids] and [records], read by .github/what-changed.sh), on a
@@ -52,6 +53,7 @@ env:
     tests::text_deploy::a_flow_past_the_old_limit_deploys_and_is_proposed_as_its_text
   RECORDS: >-
     tests::no_line_changed_and_chained_again_passes_as_checked
+    tests::a_stopped_runs_line_changed_reads_as_stopped_only_saying_less
 
 jobs:
   grids:

@@ -366,7 +366,12 @@ In `tests.rs`, through the routes: `no_line_changed_and_chained_again_passes_as_
 class test of forged records (every value of every line of an action's, a request's and an
 approval's exports changed one at a time and the lines chained again, and an approval's decisions
 forged whole: each fails unless it is `NOT_HELD`, and with the witnessed head every one fails;
-none passes saying it checked less); `a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;
+none passes saying it checked less); `a_stopped_runs_line_changed_reads_as_stopped_only_saying_less`,
+beside it (a run whose `js()` calls ran out of the round's fuel: every value of its line changed,
+and each two neighbouring steps swapped, reads as stopped only where it says less, or is a step
+past the stop, a field `NOT_HELD`, or one of two kinds listed for a decision: four fields, the
+answer's body, the state after, a `parked` put in and the error, and a step past the stop named as
+another that the run again takes later); `a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;
 `exported_runs_verify_and_a_rewritten_log_doesnt` (every run re-runs to its entry; a copy
 re-chained after a change links but that run no longer re-runs; a witnessed head is found only in
 its own copy); `verify_checks_that_each_runs_state_follows_from_the_one_before`;
