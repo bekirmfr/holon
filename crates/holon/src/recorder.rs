@@ -772,7 +772,8 @@ pub struct LoggedStop {
     pub after_entering: Option<Vec<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_leaving: Option<Vec<u32>>,
-    /// For fuel: how many js and module calls the round had made before the one that ran out.
+    /// For a stop at a step: how many js and module calls the round had asked fuel for before it
+    /// ran out (for fuel, before the call it ran out on), 0 among them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub js_calls: Option<u64>,
     /// For a stop between rounds: `"before"` the round's calls went out, or `"after"` they were
@@ -790,7 +791,7 @@ impl LoggedStop {
                     false => logged.after_entering = after.clone(),
                     true => logged.after_leaving = after.clone(),
                 }
-                logged.js_calls = *js_calls;
+                logged.js_calls = Some(*js_calls);
             }
             holon_host::StopAt::BeforeCalls => logged.calls = Some("before".into()),
             holon_host::StopAt::AfterCalls => logged.calls = Some("after".into()),
@@ -799,7 +800,7 @@ impl LoggedStop {
     }
 
     /// The stop it says, or why it says none: a limit by no name a grant gives, a place said two
-    /// ways, or a call count for a limit but fuel.
+    /// ways, or a stop at a step that doesn't count its calls.
     pub fn to_host(&self) -> Result<holon_host::Stop, String> {
         let limit = holon_host::Limit::named(&self.limit).ok_or_else(|| format!("no limit is named {:?}", self.limit))?;
         let at = match (&self.after_entering, &self.after_leaving, self.calls.as_deref()) {
@@ -808,12 +809,10 @@ impl LoggedStop {
             (_, _, Some("after")) => holon_host::StopAt::AfterCalls,
             (_, _, Some(calls)) => return Err(format!("its calls are {calls:?}, not before or after")),
             (Some(_), Some(_), None) => return Err("it ran out after entering a step and after leaving one".into()),
-            (after, None, None) => holon_host::StopAt::Step { after: after.clone(), left: false, js_calls: self.js_calls },
-            (None, after, None) => holon_host::StopAt::Step { after: after.clone(), left: true, js_calls: self.js_calls },
+            (_, _, None) if self.js_calls.is_none() => return Err("it ran out at a step, and doesn't say after how many js calls".into()),
+            (after, None, None) => holon_host::StopAt::Step { after: after.clone(), left: false, js_calls: self.js_calls.unwrap_or_default() },
+            (None, after, None) => holon_host::StopAt::Step { after: after.clone(), left: true, js_calls: self.js_calls.unwrap_or_default() },
         };
-        if (limit == holon_host::Limit::Fuel) != self.js_calls.is_some() && matches!(at, holon_host::StopAt::Step { .. }) {
-            return Err("only fuel counts its calls, and fuel always does".into());
-        }
         Ok(holon_host::Stop { limit, round: self.round, at, max: self.max })
     }
 }

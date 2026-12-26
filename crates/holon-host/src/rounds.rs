@@ -310,12 +310,13 @@ pub enum StopAt {
     /// left (`left`), before the limit ran out; none before its round's first. Each step of a
     /// round has its own path (each child, and each application of a function, its own number),
     /// so it is entered once. A function applied to each item tells of no step inside it, so
-    /// where in the leaf that applies it the limit ran out is said another way: fuel by
-    /// `js_calls`, how many js and module calls the round had made before the one that ran out
-    /// (the round goes on past it, its calls given none); any other limit by the reads the round
-    /// had made, all those its run made (`Waits::all_made`), past which it takes no step more.
-    /// `js_calls` is none for a limit but fuel.
-    Step { after: Option<Vec<u32>>, left: bool, js_calls: Option<u64> },
+    /// where in the leaf that applies it the limit ran out is said two more ways, for every
+    /// limit: `js_calls`, how many js and module calls the round had asked fuel for before it ran
+    /// out (fuel: before the call it ran out on; the round goes on past that, its calls given
+    /// none), and the reads the round had made: for a limit past which it takes no step more, all
+    /// those its run made (`Waits::all_made`). Two limits that run out inside one leaf, fuel at
+    /// one call and steps at a later item, are told apart by their calls.
+    Step { after: Option<Vec<u32>>, left: bool, js_calls: u64 },
     /// Once the round had computed, before its calls went out.
     BeforeCalls,
     /// Once its calls were answered, before the next round.
@@ -728,19 +729,22 @@ struct Making {
     limit: Limit,
     after: Option<Vec<u32>>,
     left: bool,
-    js_calls: Option<u64>,
+    js_calls: u64,
     reached: bool,
     made: bool,
 }
 
 impl<O: Observer, W: Waits> Asking<'_, O, W> {
-    /// Where the round is: past the step last entered or left, and for fuel, at the call it asks
-    /// fuel for, the round's `js_calls`th.
+    /// Where the round is: past the step last entered or left, and past the calls it has asked
+    /// fuel for, but for fuel the one it asks for now, which is the one fuel runs out on.
     fn here(&self, limit: Limit) -> StopAt {
         StopAt::Step {
             after: self.stepped.then(|| self.last.clone()),
             left: self.stepped && self.last_left,
-            js_calls: (limit == Limit::Fuel).then(|| self.js_calls.saturating_sub(1)),
+            js_calls: match limit {
+                Limit::Fuel => self.js_calls.saturating_sub(1),
+                _ => self.js_calls,
+            },
         }
     }
 
@@ -778,11 +782,12 @@ impl<O: Observer, W: Waits> Asking<'_, O, W> {
         }
     }
 
-    /// The stops a check makes the round come to: each whose place the round has come to runs
-    /// its limit out now, fuel at its call (`js_calls`, the call about to ask for fuel), another
-    /// limit once the round has made every read its record holds ([`Waits::all_made`]). Run out
-    /// as the round's own budget runs out: what refuses the next step is the budget's, as on the
-    /// server.
+    /// The stops a check makes the round come to: each whose place the round has come to, past as
+    /// many calls as its record says (`js_calls`: fuel at the call about to ask for it), runs its
+    /// limit out now; a limit but fuel once the round has also made every read its record holds
+    /// ([`Waits::all_made`]). One rule for every limit, so two that ran out inside one leaf come
+    /// in their order. Run out as the round's own budget runs out: what refuses the next step is
+    /// the budget's, as on the server.
     fn make_stops(&mut self) {
         if self.making.iter().all(|m| m.made || !m.reached) {
             return;
@@ -791,10 +796,7 @@ impl<O: Observer, W: Waits> Asking<'_, O, W> {
         let calls = self.js_calls;
         for i in 0..self.making.len() {
             let m = &self.making[i];
-            let ready = match m.limit {
-                Limit::Fuel => m.js_calls == Some(calls),
-                _ => made,
-            };
+            let ready = m.js_calls == calls && (m.limit == Limit::Fuel || made);
             if m.made || !m.reached || !ready {
                 continue;
             }
@@ -1539,7 +1541,7 @@ mod tests {
     /// limits, further than it went, and could hold its record only to saying less.
     ///
     /// **If it fails:** the place a limit ran out at isn't the last step before it did
-    /// (`Asking::here`, `passed`; fuel's call, `js_calls`), the stop isn't made there
+    /// (`Asking::here`, `passed`; the calls before it, `js_calls`), the stop isn't made there
     /// (`Asking::make_stops`), a batch of steps taken where a function is applied to each item
     /// carries the run past it (`one_at_a_time`), or a stop between rounds (`StopAt::BeforeCalls`,
     /// `AfterCalls`) isn't made where the server's is.
@@ -1702,7 +1704,7 @@ mod tests {
                 }
                 let again = on(&check, &stopped.0.stops);
                 same(&format!("{name}, its fuel at {max_fuel}"), &stopped, &again);
-                if let Some(StopAt::Step { js_calls: Some(n), .. }) = stopped.0.stops.first().map(|s| &s.at) {
+                if let Some(StopAt::Step { js_calls: n, .. }) = stopped.0.stops.first().map(|s| &s.at) {
                     calls_stopped.insert(*n);
                 }
             }
@@ -1710,6 +1712,61 @@ mod tests {
             // only at its round's first; the mapped one at many of its 32.
             assert!(calls_stopped.len() >= places && (places > 1 || calls_stopped == [0].into()), "{name}: ran out at calls {calls_stopped:?}");
         }
+
+        // Two limits inside one leaf: fuel at a call of the mapped module, then its steps, or its
+        // memory, at a later item. The module tells of no step, so both ran out past the map's
+        // entering: told apart by their calls. And its time, made to run out where the steps did,
+        // after the fuel.
+        const COST: u64 = 40;
+        struct Both<'a>(&'a MapResolver, std::cell::RefCell<Vec<Vec<u8>>>);
+        impl Resolver for Both<'_> {
+            fn resolve(&self, hash: &Hash) -> Option<&Unit> {
+                self.0.resolve(hash)
+            }
+            // Keeps a mebibyte at each call it is given fuel for, and burns `COST`, all it is
+            // given if that's less.
+            fn run_module(&self, _bytes: &[u8], limits: &holon_core::ModuleLimits, inputs: &[Option<Value>]) -> holon_core::ModuleRun {
+                self.1.borrow_mut().push(vec![1; KEEPS]);
+                match limits.fuel < COST {
+                    true => holon_core::ModuleRun { outputs: Err(holon_core::ModuleFailed::new("fuel", "out of fuel")), burned: limits.fuel, out_of_fuel: true },
+                    false => holon_core::ModuleRun { outputs: Ok(vec![inputs[0].clone()]), burned: COST, out_of_fuel: false },
+                }
+            }
+        }
+        let engine = Both(&r, std::cell::RefCell::new(Vec::new()));
+        let both = |limits: &Limits, stops: &[Stop]| -> Ran {
+            engine.1.borrow_mut().clear();
+            let (echo, mut host, mut told) = (Echo::default(), Performed::default(), Told::default());
+            let out = run_rounds_stopping(&mapped, &items, &[], &engine, &mut host, &echo, limits, &mut told, &mut NoWaits, &[], &[], &Whole, stops);
+            (out, told.0)
+        };
+        let (mut later, mut kinds) = (0, std::collections::BTreeSet::new());
+        for short_at in 1..=8u64 {
+            let max_fuel = COST * (short_at - 1) + COST / 2;
+            let mut grids: Vec<Limits> = (0..120).map(|max_steps| Limits { max_fuel, max_steps, ..Limits::request_run() }).collect();
+            grids.extend((0..40).map(|halves| Limits { max_fuel, max_memory: halves * KEEPS as u64 / 2, ..Limits::request_run() }));
+            for limits in grids {
+                let stopped = both(&limits, &[]);
+                let [fuel, then] = stopped.0.stops.as_slice() else { continue };
+                if fuel.limit != Limit::Fuel {
+                    continue;
+                }
+                let (StopAt::Step { after: a, js_calls: f, .. }, StopAt::Step { after: b, js_calls: t, .. }) = (&fuel.at, &then.at) else { panic!("{:?}", stopped.0.stops) };
+                assert_eq!(a, b, "both past the map's entering");
+                let again = both(&check, &stopped.0.stops);
+                same(&format!("fuel at call {short_at}, then its {}", then.limit.name()), &stopped, &again);
+                kinds.insert(then.limit.name());
+                if *t > f + 1 {
+                    later += 1;
+                    if then.limit == Limit::Steps {
+                        let timed = vec![fuel.clone(), Stop { limit: Limit::Time, max: then.max.map(|_| 25_000), ..then.clone() }];
+                        let again = both(&check, &timed);
+                        assert_eq!((&again.0.stops, &again.1), (&timed, &stopped.1), "fuel at call {short_at}, then its time where its steps ran out");
+                    }
+                }
+            }
+        }
+        assert!(later > 20 && kinds == ["max_memory", "max_steps"].into(), "fuel, then another limit at a later item: {later}, {kinds:?}");
 
         // Its memory at each item of the map: each call keeps a mebibyte.
         let engine = Keeping(&r, std::cell::RefCell::new(Vec::new()));

@@ -468,11 +468,11 @@ again, and the status it answered either that or a failure's (a 5xx, or 409 for 
 
 A run one of its limits stopped (its steps, fuel, memory, time or outbound requests) is checked
 as one that finished is. Its entry says where each limit ran out (`stopped`: the limit, its
-number, the round, and the step it had last entered or left; for fuel, the call), and verify
-runs it again to that place and stops it there, counting none of it itself. So it checks the same
-on any build, whatever that build counts: it must take the same steps, each giving the same, send
-the same calls, run out at the same places, fail with the same error, and answer as the server
-answers a stopped run (a 500 with the error's words). That it ran out there is the server's word,
+number, the round, the step it had last entered or left, and how many `js()` calls it had
+made), and verify runs it again to that place and stops it there, counting none of it itself.
+So it checks the same on any build, whatever that build counts: it must take the same steps, each
+giving the same, send the same calls, run out at the same places, fail with the same error, and
+answer as the server answers a stopped run (a 500 with the error's words). That it ran out there is the server's word,
 which the chain holds; verify doesn't count it again. A run turned away before it began (a resource
 an admin set to `run` was held) ran nothing: its entry is checked to say it did nothing, and it
 doesn't count; neither does a request no route took in a log from before such requests were only

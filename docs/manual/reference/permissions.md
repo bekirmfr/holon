@@ -153,7 +153,7 @@ instead), so a run goes past its memory by no more than one step makes. A run ta
 and instructions on any machine, and `holon verify` runs it again with up to the ceilings' steps,
 instructions and bytes, so it finishes every run that finished (for that, a policy may lower the
 ceilings of `max_steps`, `max_fuel` and `max_memory` but not raise them). A run a limit stopped
-says in its record where (the step, or for fuel the call), and `holon verify` stops it there again
+says in its record where (the step, and how many `js()` calls it had made), and `holon verify` stops it there again
 rather than counting, so it checks the same on every build, though the bytes a run holds aren't
 the same on every build (a 32-bit build's values are smaller). An outbound call past a limit, or one that gets no
 answer, fails as JavaScript's `fetch` rejects: `fetch failed (kind)`, which a `try` catches and

@@ -226,10 +226,12 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    export nor `--files DIR` holds) are counted, not failed (`Rerun::Skipped`). A run one of its
    limits stopped (`RunError::limit`) is not one of these: its line says where each limit ran out
    (`LogEntry::stopped`, `LoggedStop`: the limit, the round, and the step last entered or left
-   before it as `Asking` saw it; for fuel the call; for requests and time between rounds, before
+   before it as `Asking` saw it, and the js and module calls it had asked fuel for, fuel's own
+   call not among them; for requests and time between rounds, before
    or after the round's calls), and verify runs it again with `run_rounds_stopping`, which makes
-   each limit run out at its place and counts none of them (`Asking::make_stops`: fuel at its call,
-   the others once the run has asked every read its line kept and reached every event, taking
+   each limit run out at its place and counts none of them (`Asking::make_stops`: each past as
+   many calls as its line says, so fuel at its call, the others also once the run has asked
+   every read its line kept and reached every event, taking
    steps one at a time meanwhile so a map's batch doesn't carry it past; memory by
    `holon_core::memory::stop`), then holds the run to all its line says: its steps exactly, where
    its limits ran out, its error's words and its answer (`answered_stopped`). What a round holds
