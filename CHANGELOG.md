@@ -28,7 +28,10 @@
   and it ends `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said
   above)`, exit 3 as before. What it quotes from an export it writes with control and direction
   characters escaped, and it names the Holon that wrote a line only if that is a version, so a
-  changed export can't print a line of its own in the report. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
+  changed export can't print a line of its own in the report. Why it couldn't check a run that
+  used a secret it says in plain words, the cause first (``Failed to check: run 4 made a number
+  from the secret api_key in the step `hash`, and without the secret Holon can check only a text
+  of 6 characters or more made from one``). On the canvas, `?.` is the read step with its setting "missing: nothing", and the
   check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.

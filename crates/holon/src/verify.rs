@@ -48,9 +48,41 @@ pub(crate) use replay::{replay, Granted};
 /// What an export says it is.
 pub(crate) const FORMAT: &str = "holon-runs/1";
 
+// Why a run computed from a secret isn't run again, in the owner's plain words (relayed
+// 2026-12-27, "Yes, as drafted"; the rule of 2026-12-05: the plain cause first, no internal
+// names). Each says "it" of one run and "the record" of its line, so `said_of` puts several runs
+// in as it puts one ("runs 3, 5 and 9 made a number from …").
+
 /// Why a run isn't run again when a node it needs computed something from a secret: the log keeps
 /// none of that (`firing::without_secret_derived`), and only the secret's value could make it again.
-pub(crate) const WITHHELD_NODE: &str = "it computed a value from a secret, which the log never keeps: only the secret could compute it again";
+pub(crate) const WITHHELD_NODE: &str = "it made something from a secret, which the record never keeps, and only the secret could work it out again";
+
+/// It computed with a secret where the log follows no steps (`SecretFed::followed_to`): inside a
+/// function applied to each item, a module, or deeper than [`recorder::Timer::DEPTH`].
+pub(crate) const WITHHELD_DEEP: &str = "it used a secret inside a function run on each item of a list, inside a module, or deeper than the record follows a run's steps, so the record leaves out what was made there, and only the secret could work it out again";
+
+/// It wrote, past a step its line doesn't keep, what it may have read out of a reply that echoed
+/// a secret, a write the server refuses (`secrets::echoed`).
+pub(crate) const REPLY_STORED: &str = "it stored something taken from a reply that sent a secret back, through a step the record doesn't keep, so Holon can't tell whether the server refused to store it";
+
+/// The same for its answer to its caller.
+pub(crate) const REPLY_ANSWERED: &str = "it answered with something taken from a reply that sent a secret back, through a step the record doesn't keep, so Holon can't tell whether the server refused to answer with it";
+
+/// Run again, it writes a secret's value or one computed from it, which the server refuses.
+pub(crate) const SECRET_STORED: &str = "it tried to store a secret, or something made from one, which the server refuses to do";
+
+/// It computed a step the log left out (too large) on a record keyed by a mark (`keyed`).
+pub(crate) const KEYED_BY_SECRET: &str = "it made an object whose key came from a secret, in a step too large for the record to keep; Holon checks with a stand-in for the secret, and an object orders and finds its keys by the stand-in, so the step may come out otherwise";
+
+/// It computed with a secret or a resume token at a node whose outputs the log doesn't keep.
+pub(crate) const NO_RESULTS_KEPT: &str = "it used a secret or a resume token in a step whose results the record doesn't keep, as they were too large or too deeply nested";
+
+/// How a reason ends where a step gave a number, a true or false, a list or an object from a
+/// secret: what no mark stands for ([`withheld_why`]).
+pub(crate) const ONLY_A_LONG_TEXT: &str = "Holon can check only a text of 6 characters or more made from one";
+
+/// How a reason ends where the line doesn't say why a step's text from a secret was left out.
+pub(crate) const RECORD_DOESNT_SAY: &str = "and the record doesn't say which";
 
 /// What of a run's line `holon verify` doesn't hold it to by running the run again, by field (a
 /// field's path, as `tests::changes_of` names it, `*` any index), and what it is as `describe`
@@ -231,8 +263,6 @@ fn in_another_shape_heading(line: &str) -> Option<LogEntry> {
     (!h.format.is_this_holons()).then(|| LogEntry { seq: h.seq, prev: h.prev, lost_since: h.lost_since, format: h.format, holon: h.holon, ..LogEntry::default() })
 }
 
-/// What a mark stands for, as a reason for a run not run again ends: said once, here.
-pub(crate) const MARK_STANDS_FOR: &str = "only a text of 6 characters or more, in a step the log keeps, is carried through a replay";
 
 /// Why a run that came out other than its entry says isn't said to differ, if the log left out
 /// what it would take to run it again: the outputs of a node that may compute from a secret,
@@ -261,9 +291,9 @@ fn left_out(root: &holon_core::Unit, resolver: &impl Resolver, entry: &LogEntry,
         return None;
     }
     if keyed {
-        return Some("it computed a step the log leaves out (too large) on a record keyed by a mark, which orders and finds by the mark, not by the value it stands for".into());
+        return Some(KEYED_BY_SECRET.into());
     }
-    (!unrecorded.is_empty()).then(|| "it computed with a secret or a resume token at a node the log keeps no outputs for (too large, or too deep)".into())
+    (!unrecorded.is_empty()).then(|| NO_RESULTS_KEPT.into())
 }
 
 /// Whether output `port` of `unit` is declared a true or false.
@@ -283,7 +313,7 @@ fn port_is_boolean(unit: &holon_core::Unit, port: usize) -> bool {
 /// log can't tell which.
 fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::SecretFed, entry: &LogEntry, never_keep: &[String]) -> String {
     if !fed.followed_to(recorder::Timer::DEPTH) {
-        return "it computed with a secret inside a function applied to each item, inside a module, or deeper than the log records a run's steps: the values made there can't each be marked, so the log withholds them, and only the secret could compute them again".into();
+        return WITHHELD_DEEP.into();
     }
     let unit_at = |path: &[u32]| {
         path.iter().try_fold(root, |unit, &child| match &unit.body {
@@ -299,7 +329,7 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
             holon_core::Type::Number => Some("a number"),
             holon_core::Type::Boolean => Some("a true or false"),
             holon_core::Type::List(_) | holon_core::Type::Product(_) => Some("a list"),
-            holon_core::Type::Record => Some("a record"),
+            holon_core::Type::Record => Some("an object"),
             _ => None,
         })
     };
@@ -307,22 +337,24 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
     let Some((path, unit, what)) = ran.iter().find_map(|(path, unit)| Some((*path, *unit, Some(gives(unit, path)?)))).or(ran.first().map(|(path, unit)| (*path, *unit, None))) else {
         return WITHHELD_NODE.into();
     };
-    let leaf = match &unit.body {
-        holon_core::UnitBody::Primitive { name } => format!("its step `{name}`"),
-        _ => "it".into(),
+    let in_step = match &unit.body {
+        holon_core::UnitBody::Primitive { name } => format!(" in the step `{name}`"),
+        _ => String::new(),
     };
     let from: Vec<&str> = entry.secrets.keys().filter(|name| taint::SecretFed::of_secret(root, resolver, name).derives(path)).map(String::as_str).collect();
-    let from = match from.as_slice() {
-        [] => "a secret".to_string(),
-        [name] => format!("the secret {name}"),
-        names => format!("the secrets {}", names.join(", ")),
+    let (from, without) = match from.as_slice() {
+        [] => ("a secret".to_string(), "the secret"),
+        [name] => (format!("the secret {name}"), "the secret"),
+        names => (format!("the secrets {}", names.join(", ")), "the secrets"),
     };
+    // A text from a secret is left out too short, as no text, holding a value the flow never
+    // keeps (`never_keep`, no hash of it kept), or in a step too large even marked or carrying a
+    // file it keeps by its hash (`secrets::Measured`): the line doesn't say which.
+    let never = if never_keep.is_empty() { String::new() } else { format!(" a text holding a value the flow never keeps ({}),", never_keep.join(", ")) };
     match what {
-        Some(what) => format!("{leaf} computed {what} from {from}: {MARK_STANDS_FOR}"),
-        None if never_keep.is_empty() => format!("{leaf} computed from {from} a value no mark stands for (too short, or not a text), or one a step the log doesn't keep gave (too large even marked, or carrying a file it keeps by its hash): {MARK_STANDS_FOR}"),
+        Some(what) => format!("it made {what} from {from}{in_step}, and without {without} {ONLY_A_LONG_TEXT}"),
         None => format!(
-            "{leaf} computed from {from} a value no mark stands for (too short, not a text, or a text holding a value under a key its flow never keeps, {}, of which the record keeps no hash), or one a step the log doesn't keep gave (too large even marked, or carrying a file it keeps by its hash): {MARK_STANDS_FOR}",
-            never_keep.join(", ")
+            "it made something from {from}{in_step} that the record left out: a text shorter than 6 characters, something other than a text,{never} or the result of a step too large for the record or holding a file, {RECORD_DOESNT_SAY}"
         ),
     }
 }
@@ -2389,7 +2421,7 @@ fn rerun(
         let waiting = if outcome.waiting.is_empty() { Vec::new() } else { channels::settled_sends(&outcome.outputs) };
         let logged = |c: &Capability| entry.performed.iter().chain(&entry.progress).any(|l| l.capability == format!("{c:?}"));
         if host.performed.iter().chain(&waiting).any(|(c, _)| keeps(c) && most.feeds_effect(c) && !least.feeds_effect(c) && !logged(c)) {
-            return Rerun::Skipped("it wrote what it read out of a reply that sent a secret back, past a step whose outputs its line doesn't keep: whether the server refused that write can't be told, so it isn't run again".into());
+            return Rerun::Skipped(REPLY_STORED.into());
         }
         // Each noted as the server notes it, in its order: one holding a secret's value by that
         // rule (`secrets::secret_in`: here its mark, or one for a spelling no mark stands for),
@@ -2408,7 +2440,7 @@ fn rerun(
 
     // What is left of its writes: one of those is refused there by its value.
     if host.performed.iter().any(|(c, p)| keeps(c) && marks.carries_secret(p)) {
-        return Rerun::Skipped("it wrote a secret's value, or one computed from it, which the server refuses: not run again".into());
+        return Rerun::Skipped(SECRET_STORED.into());
     }
     // And one computed from a secret too short to be a mark (a number, a true or false): refused
     // there all the same, by where it came from (noted above).
@@ -2536,7 +2568,7 @@ fn rerun(
         if !unapproved.is_empty() && least.reaches_output(0) {
             refusals = unapproved.into_iter().map(|n| (firing::echo_refused(&echo_hosts, n), n.clone())).collect();
         } else if !unapproved.is_empty() && most.reaches_output(0) {
-            return Rerun::Skipped("its answer was read out of a reply that sent a secret back, past a step whose outputs its line doesn't keep: whether the server refused it can't be told, so it isn't run again".into());
+            return Rerun::Skipped(REPLY_ANSWERED.into());
         }
     }
     let says_refused = |e: &str| e.starts_with("refused to answer with the secret ") || e.starts_with("refused to answer with what ");

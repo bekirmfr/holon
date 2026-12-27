@@ -10206,7 +10206,7 @@ fn what_is_read_from_a_reply_that_sent_the_secret_back_is_the_secrets() {
                 // reply, so it is made only where the parse didn't fail: with the parse's outputs
                 // gone the check can't tell the write was reached, and doesn't run the line again.
                 // Still no forgery found (the stated limit), now said as not checked.
-                ("a step that read the reply taken out of its line", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::Value::Null), Says::Skipped("past a step whose outputs its line doesn't keep")),
+                ("a step that read the reply taken out of its line", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::Value::Null), Says::Skipped("through a step the record doesn't keep")),
                 ("a name in the reply as read changed", at("kept"), Box::new(move |v| v["timeline"][read]["outputs"] = serde_json::from_str(&v["timeline"][read]["outputs"].to_string().replace("Alice Example", "Bob Example")).unwrap()), Says::Differs),
             ];
             for (what, line, change, says) in changes {
@@ -11284,8 +11284,8 @@ route.get("/basic", (req) => {
     // false, which none does: the reason names a leaf, the secret and why.
     match &report.reruns[1].1 {
         verify::Rerun::Skipped(why) => {
-            assert!(why.starts_with("its step `") && (why.contains("computed a number from the secret api_token: ") || why.contains("computed a true or false from the secret api_token: ")), "{why}");
-            assert!(why.ends_with(verify::MARK_STANDS_FOR), "{why}");
+            assert!(why.starts_with("it made a number from the secret api_token in the step `") || why.starts_with("it made a true or false from the secret api_token in the step `"), "{why}");
+            assert!(why.ends_with(&format!(", and without the secret {}", verify::ONLY_A_LONG_TEXT)), "{why}");
         }
         other => panic!("a run that computed a true or false from the secret is not run again: {other:?}\n{text}"),
     }
@@ -11670,7 +11670,7 @@ route.post("/open", async (req) => {{
     assert!(!export.lines[0].contains(token) && !export.lines[1].contains(token));
     let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
     assert_eq!(report.reruns[0], (0, verify::Rerun::Matched), "{}", verify::describe(&report, None));
-    assert!(matches!(&report.reruns[1], (1, verify::Rerun::Skipped(why)) if why.contains("wrote a secret's value")), "{}", verify::describe(&report, None));
+    assert!(matches!(&report.reruns[1], (1, verify::Rerun::Skipped(why)) if why == verify::SECRET_STORED), "{}", verify::describe(&report, None));
     assert!(report.ok(), "{}", verify::describe(&report, None));
     // Where the token went: to the host its approval shows what is answered to the secret going.
     assert_eq!((report.token_requests, report.tokens_outside.len()), (1, 0), "{}", verify::describe(&report, None));
@@ -11829,7 +11829,7 @@ route.post("/past", (req) => {
     let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
     match &report.reruns[..] {
         [(0, verify::Rerun::Skipped(go)), (1, verify::Rerun::Matched)] => {
-            assert!(go.contains("which the server refuses"), "{go}");
+            assert_eq!(go, verify::SECRET_STORED);
         }
         other => panic!("{other:?}\n{}", verify::describe(&report, None)),
     }
@@ -12180,7 +12180,7 @@ fn a_runs_record_reads_the_same_whatever_its_secret() {
             }
             match (marked, rerun) {
                 (true, verify::Rerun::Matched) => {}
-                (false, verify::Rerun::Skipped(why)) if why.ends_with(verify::MARK_STANDS_FOR) || why.contains("inside a function applied to each item") => {}
+                (false, verify::Rerun::Skipped(why)) if why.ends_with(verify::ONLY_A_LONG_TEXT) || why.ends_with(verify::RECORD_DOESNT_SAY) || why == verify::WITHHELD_DEEP => {}
                 // A true or false that only steers stands in the record (S2 2i): run again.
                 (false, verify::Rerun::Matched) if *path == "ternary" => {}
                 // The bytes of a mark, read back, are the mark: the check computes the step the
@@ -13543,7 +13543,7 @@ export const pay = action(async (order) => {
                 assert_eq!(skipped(seq), signs, "{slug} run {seq}:\n{}", verify::describe(&honest, None));
                 assert!(!line.to_string().contains("cvc=737"), "{slug} run {seq} keeps the CVC: {line}");
             }
-            assert!(honest.ok() && honest.reruns.iter().any(|(_, r)| matches!(r, verify::Rerun::Skipped(why) if why.contains("never keeps, cvc"))), "{slug} as the server wrote it:\n{}", verify::describe(&honest, None));
+            assert!(honest.ok() && honest.reruns.iter().any(|(_, r)| matches!(r, verify::Rerun::Skipped(why) if why.contains("a text holding a value the flow never keeps (cvc),"))), "{slug} as the server wrote it:\n{}", verify::describe(&honest, None));
         } else if slug == counted {
             assert!(honest.ok() && !honest.reruns.is_empty() && honest.reruns.iter().all(|(s, _)| skipped(*s)), "{slug} as the server wrote it:\n{}", verify::describe(&honest, None));
         } else {
