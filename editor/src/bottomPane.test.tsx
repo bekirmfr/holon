@@ -286,7 +286,7 @@ describe("Replay the draft", () => {
 
   it("a call the deployed version never made has no recorded answer, and the row says so", () => {
     expect(outcomeSaid(replayed.runs[2])).toBe("no recorded answer");
-    expect(outcomeSaid({ ...replayed.runs[2], why: ["it computes with a secret, a token or a tainted value, which the log never holds"] })).toBe("can't tell");
+    expect(outcomeSaid({ ...replayed.runs[2], why: ["it uses a secret, a token or a caller's value the server never keeps (like an API key in a header), which the record never holds"] })).toBe("can't tell");
     expect(outcomeSaid(replayed.runs[0])).toBe("same");
   });
 

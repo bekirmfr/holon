@@ -9250,7 +9250,7 @@ route.post(\"/sign\", (req) => {answer})
     };
     // The log holds the key's placeholder: what the signing gives with it isn't the run's.
     let r = replay(&text);
-    assert_eq!((&r["cant_tell"], &r["runs"][0]["why"][0]), (&serde_json::json!(1), &serde_json::json!("it computes with a secret, a token or a tainted value, which the log never holds")), "{r}");
+    assert_eq!((&r["cant_tell"], &r["runs"][0]["why"][0]), (&serde_json::json!(1), &serde_json::json!(verify::USES_WHAT_IS_NEVER_HELD)), "{r}");
     // One that passes the key along computes the same with its placeholder, and is told.
     let r = replay(&signer("({ signed: req.body, key: signing_key }).signed"));
     assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["its answer"])), "{r}");
@@ -9298,7 +9298,7 @@ fn a_replay_computes_with_a_secret_on_a_budget_of_its_own() {
         (r.differ, r.cant_tell, r.runs[0].why.join("; "))
     };
     let computed = |r: (usize, usize, String)| r.0 == 1 && r.2 == "its answer";
-    let too_much = |r: &(usize, usize, String)| r.1 == 1 && r.2.contains("more than a replay does in a round");
+    let too_much = |r: &(usize, usize, String)| r.1 == 1 && r.2.starts_with(verify::USES_MORE_THAN_A_ROUND);
     let rows: [(&str, &str, holon_host::Limits, bool); 7] = [
         ("steps, within", mapped, again.clone(), true),
         ("steps, past", mapped, holon_host::Limits { max_steps: 100, ..again.clone() }, false),

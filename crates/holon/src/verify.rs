@@ -43,7 +43,7 @@ use recorder::{line_hash, LogEntry};
 mod replay;
 pub(crate) use replay::{handle_get_replay, Replays};
 #[cfg(test)]
-pub(crate) use replay::{replay, Granted};
+pub(crate) use replay::{replay, Granted, USES_MORE_THAN_A_ROUND, USES_WHAT_IS_NEVER_HELD};
 
 /// What an export says it is.
 pub(crate) const FORMAT: &str = "holon-runs/1";

@@ -244,6 +244,18 @@ pub(crate) fn replay(export: &Export, unit: Hash, resolver: &impl holon_core::Re
     out
 }
 
+// Why a replay can't tell a run that used a secret, in the owner's plain words (relayed
+// 2026-12-27, "Yes, those too", beside verify's: no internal names, the plain cause first).
+
+/// It computes with a secret, a token or a tainted value, which the log never holds (`Fed`).
+pub(crate) const USES_WHAT_IS_NEVER_HELD: &str = "it uses a secret, a token or a caller's value the server never keeps (like an API key in a header), which the record never holds";
+
+/// It computes with one of those more than a replay does in a round: what it says begins so.
+pub(crate) const USES_MORE_THAN_A_ROUND: &str = "it uses a secret, a token or a caller's value the server never keeps more than a replay can follow in one round";
+
+/// Run again, it writes a secret's value, which the server refuses.
+pub(crate) const STORES_A_SECRET: &str = "it tries to store a secret, which the server refuses to do";
+
 enum Replay {
     /// With the status it answers, a request's.
     Same(Option<u16>),
@@ -365,13 +377,11 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
         return Replay::CantTell(missed);
     }
     if observer.consumed {
-        return Replay::CantTell("it computes with a secret, a token or a tainted value, which the log never holds".into());
+        return Replay::CantTell(USES_WHAT_IS_NEVER_HELD.into());
     }
     if observer.too_much {
         let (steps, fuel, memory) = observer.each_round;
-        return Replay::CantTell(format!(
-            "it computes with a secret, a token or a tainted value more than a replay does in a round ({steps} steps, {fuel} instructions of js and module code, {memory} bytes of memory)"
-        ));
+        return Replay::CantTell(format!("{USES_MORE_THAN_A_ROUND} ({steps} steps, {fuel} instructions of js and module code, {memory} bytes of memory)"));
     }
     // As the server has it: what holds a value the version never keeps, under its key, is refused
     // (never_keep.rs).
@@ -379,7 +389,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     // As `rerun` has it: the server refuses a write of a secret's value.
     let keeps = |c: &Capability| matches!(c, Capability::StateWrite(_) | Capability::CollectionWrite(_) | Capability::DbWrite(_) | Capability::ChannelSend(_) | Capability::FileWrite(_));
     if host.performed.iter().any(|(c, p)| keeps(c) && marks.carries_secret(p)) {
-        return Replay::CantTell("it writes a secret's value, which the server refuses".into());
+        return Replay::CantTell(STORES_A_SECRET.into());
     }
     let status = (entry.kind == "request").then(|| data::respond(outcome.outputs.first().and_then(Option::as_ref)).status);
     if let Some(e) = &outcome.error {
