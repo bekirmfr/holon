@@ -49,7 +49,9 @@
   (`notes-api: 1 run, run 5`, `line 3 ISN'T A RUN`), and runs are listed as `runs 3, 5 and 9`. A
   script that reads the report's lines must change; its exit codes don't. Where a run could not
   have received something at a wait, the report says which wait, and why, right beside that reason,
-  and keeps it when the run's record says it failed. On the canvas, `?.` is
+  and keeps it when the run's record says it failed. A crashed run's record says `it crashed:`
+  where it said `it panicked:`; records kept before keep their words and still check as crashes.
+  On the canvas, `?.` is
   the read step with its setting "missing: nothing", and the check before a method is a step of its own,
   `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed

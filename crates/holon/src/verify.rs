@@ -21,7 +21,7 @@
 //!
 //! A run that failed is run again too: what it computed before it failed, and what its writes made
 //! of its state, are checked as any run's; its status may be its failure's. Some runs can't be run
-//! again at all: one that panicked (its record says what it did by then isn't in it, and is checked
+//! again at all: one that crashed (its record says what it did by then isn't in it, and is checked
 //! to), one whose such node the log keeps no outputs for (computed from a secret, which it never
 //! keeps; too large; or too deep), one that read a file whose text neither the export nor
 //! `--files` holds (its folder keeps only hashes). They are counted, not failed, and an export with
@@ -1476,7 +1476,7 @@ fn check_sends(entries: &[(LogEntry, &str)], resolver: &impl holon_core::Resolve
 /// panicked ran, but its entry keeps nothing of it (`firing::panicked`): no state it began from or
 /// left.
 fn ran(e: &LogEntry) -> bool {
-    !e.run_id.is_empty() && !e.error.as_deref().is_some_and(|e| e.ends_with(firing::TURNED_AWAY) || e.starts_with(firing::PANICKED))
+    !e.run_id.is_empty() && !e.error.as_deref().is_some_and(|e| e.ends_with(firing::TURNED_AWAY) || firing::crashed(e))
 }
 
 /// When a run ran, to the millisecond, its commit included (`duration_ms` is taken as it returns).
@@ -2174,10 +2174,10 @@ fn rerun(
         Some(e) if e.ends_with(firing::TURNED_AWAY) => return nothing_ran(entry, "the run was turned away before it began: it waited too long for its turn to run"),
         // As the server writes it (`firing::panicked`): nothing it did is in it, so nothing is
         // checked, and one that says it did something is no such entry.
-        Some(e) if e.starts_with(firing::PANICKED) && did_something(entry) => {
+        Some(e) if firing::crashed(e) && did_something(entry) => {
             return Rerun::Differs("its record says the run crashed, and yet says it did something".into());
         }
-        Some(e) if e.starts_with(firing::PANICKED) => return Rerun::Skipped(format!("it crashed, and the record keeps nothing done before the crash (the record's error: {e})")),
+        Some(e) if firing::crashed(e) => return Rerun::Skipped(format!("it crashed, and the record keeps nothing done before the crash (the record's error: {e})")),
         _ => {}
     }
     let Some(deployment) = parse_hash(&entry.unit) else {

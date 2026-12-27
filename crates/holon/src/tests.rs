@@ -6438,7 +6438,7 @@ on.file.created(inbox, (f) => {{
     // handler panicked before its run has none (G3's limit). Nothing of the deployment beside it
     // failed.
     let failed = |name: &str| -> Vec<String> {
-        log_entries(&state, name).iter().filter(|e| e["error"].as_str().is_some_and(|e| e.starts_with(crate::firing::PANICKED))).map(|e| e["kind"].as_str().unwrap().to_string()).collect()
+        log_entries(&state, name).iter().filter(|e| e["error"].as_str().is_some_and(crate::firing::crashed)).map(|e| e["kind"].as_str().unwrap().to_string()).collect()
     };
     let mut expected: Vec<String> = rows.iter().filter_map(|row| row.logged.map(String::from)).collect();
     expected.sort();
@@ -6451,6 +6451,77 @@ on.file.created(inbox, (f) => {{
         assert_eq!(route(&state, &req("POST", &format!("/deployments/{name}/stop"), vec![])).status_code, 200);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Guards:** the record of a run that crashed says so in the owner's words ("it crashed: …",
+/// `firing::CRASHED`), and that record, and one kept before records said it ("it panicked: …",
+/// `firing::PANICKED`), each read as a crash end to end. Three runs, the middle one crashing: its
+/// record keeps the new words; the export, as it is and with that record in the older words and
+/// the lines chained again as the server then chained them, each checks with its own witnessed
+/// head: the chain unbroken, the run before and after it run again and matched, the crashed one
+/// failed to check, quoting its record's error as it is, and the run after it beginning from the
+/// state the run before it left (a crashed run began from none and left none); exit 3.
+///
+/// **Why:** the owner's answer 2 (2026-12-27, "Yes, crashed"): a crash's record said "it
+/// panicked". Holon tells a crash by its record's opening (`firing::crashed`), so the records kept
+/// before still have to read as crashes: told only the new opening, an older crash would read as
+/// an ordinary failure, run again and said to differ, and the state after it as not following.
+///
+/// **If it fails:** "the new words" means the server's record of a crash is no longer the owner's
+/// words; "older" names what an older record no longer reads as (the crash, the chain, the state
+/// after it, the exit).
+#[test]
+fn a_crashed_runs_record_reads_as_a_crash_whether_it_says_crashed_or_panicked() {
+    use crate::listeners::panic_for_tests as fault;
+    let state = test_state();
+    let text = format!(
+        "import {{ flow, route }} from \"holon\"\nimport state from \"state\"\n\nflow(\"crash-words\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/hit\", () => `hit ${{++state.hits}}`)\n",
+        free_port()
+    );
+    let slug = deploy_plain_text(&state, &text);
+    assert_eq!(data_call(&state, &slug, "POST", "/hit", "").1, "hit 1");
+    fault::on(&format!("a run of {slug}"));
+    let crashed = data_call(&state, &slug, "POST", "/hit", "");
+    fault::off(&format!("a run of {slug}"));
+    assert_eq!(crashed.0, 500, "its caller is told: {}", crashed.1);
+    assert_eq!(data_call(&state, &slug, "POST", "/hit", "").1, "hit 2", "the crash left no state");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(values.len(), 3);
+    let new = "it crashed: a fault in Holon, named on the server's console; what the run had sent or written by then is not in its record";
+    assert_eq!(values[1]["error"], new, "the new words");
+    assert!(firing::crashed(new) && new.starts_with(firing::CRASHED));
+    // As the server wrote a crash's record before: the words, then the lines chained again.
+    let older = format!("{}a fault in Holon, named on the server's console. What it had sent or written by then isn't in this record", firing::PANICKED);
+    let mut lines = export.lines[..1].to_vec();
+    for (i, v) in values.iter().enumerate().skip(1) {
+        let mut v = v.clone();
+        if i == 1 {
+            v["error"] = older.clone().into();
+        }
+        v["prev"] = recorder::line_hash(lines.last().unwrap()).into();
+        lines.push(serde_json::to_string(&v).unwrap());
+    }
+    let head = recorder::line_hash(lines.last().unwrap());
+    let before = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+
+    let seqs: Vec<u64> = values.iter().map(|v| v["seq"].as_u64().unwrap()).collect();
+    for (what, export, error) in [("new", &export, new), ("older", &before, older.as_str())] {
+        let report = verify::check(export, Some(&export.head), &BTreeMap::new());
+        let said = verify::describe(&report, None);
+        assert!(report.ok() && report.witnessed == Some(Some(seqs[2])) && said.contains("chain: unbroken"), "{what}: its chain and head:\n{said}");
+        let why = format!("it crashed, and the record keeps nothing done before the crash (the record's error: {error})");
+        let came: Vec<(u64, String)> = report.reruns.iter().map(|(s, r)| (*s, format!("{r:?}"))).collect();
+        let expected = vec![(seqs[0], format!("{:?}", verify::Rerun::Matched)), (seqs[1], format!("{:?}", verify::Rerun::Skipped(why))), (seqs[2], format!("{:?}", verify::Rerun::Matched))];
+        assert_eq!(came, expected, "{what}: the crash:\n{said}");
+        assert!(said.contains(&format!("Failed to check: run {} crashed, and the record keeps nothing done before the crash (the record's error: {error})", seqs[1])), "{what}:\n{said}");
+        let states = report.states.as_ref().expect("its runs kept the state they left");
+        assert!(states.began.contains(&seqs[2]) && states.breaks.is_empty() && states.unchecked.is_empty(), "{what}: the state after it:\n{said}");
+        let file = unique_temp_path("crash-words");
+        std::fs::write(&file, serde_json::to_vec(export).unwrap()).unwrap();
+        assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{what}: the exit:\n{said}");
+        let _ = std::fs::remove_file(&file);
+    }
 }
 
 /// **Guards:** a server told to stop starts no run, whichever way a run starts, and the runs going
@@ -13945,7 +14016,7 @@ fn rewritten(v: &serde_json::Value, from: &serde_json::Value, to: &serde_json::V
 /// (`stopped`), one whose writes and sends the server dropped past a limit says which (`dropped`),
 /// and one that found a key it claimed busy says so in its error: each is run again to there and
 /// held to all it says. One that says none of those and, run again, gets further than its entry
-/// says differs, whatever else it says (owner 2026-12-27, "Yes, in stage 3"). One that panicked
+/// says differs, whatever else it says (owner 2026-12-27, "Yes, in stage 3"). One that crashed
 /// isn't run again, and the export checks only so far: exit 3, and its entry must say it did
 /// nothing. A request no route took, and a run turned away before it began, ran nothing: their
 /// entries must say they did nothing, and a run said turned away is no run the state follows from.
@@ -14074,11 +14145,17 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
             v["state_after"] = state_left(1);
         })), vec![m, m, m], 0),
         ("the same, its line naming the state its writes make", on(2, Box::new(|v| failed(v, refused.clone()))), vec![m, m, m], 1),
-        ("the last panicked, its line saying it did nothing", on(2, Box::new(|v| {
+        ("the last crashed, its line saying it did nothing", on(2, Box::new(|v| {
+            failed(v, format!("{}a fault in Holon", firing::CRASHED));
+            emptied(v);
+        })), vec![m, m, s], 3),
+        ("the same, its line saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::CRASHED)))), vec![m, m, d], 1),
+        // A crash recorded before records said "it crashed" (the owner's answer 2) reads as one.
+        ("the last crashed, its record from before saying it panicked and did nothing", on(2, Box::new(|v| {
             failed(v, format!("{}a fault in Holon", firing::PANICKED));
             emptied(v);
         })), vec![m, m, s], 3),
-        ("the same, its line saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::PANICKED)))), vec![m, m, d], 1),
+        ("the same, its record from before saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::PANICKED)))), vec![m, m, d], 1),
         ("the last said to have failed at a claim it makes none of: run again, it finishes", on(2, Box::new(|v| stopped(v))), vec![m, m, d], 1),
         // What it says is less than what it does run again, but other.
         ("the same, its line keeping an output it didn't compute", on(2, Box::new(|v| {

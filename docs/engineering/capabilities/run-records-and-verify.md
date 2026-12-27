@@ -244,7 +244,7 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    types, 32 bytes for a hash) and, across the export, to itself (`Taken`): one leaf, the same
    inputs, the same record. A run that failed is run again too, its status aside: what it
    computed, and what its writes made of its state (none, where its error says the commit refused
-   them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (panicked, no outputs
+   them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (crashed, no outputs
    kept for such a node, a file read whose text neither the export nor `--files DIR` holds, a
    line in another format, [Formats](#formats)) are counted, not failed (`Rerun::Skipped`). A run
    that failed and, run again, gets further than its line says, which names no place a limit

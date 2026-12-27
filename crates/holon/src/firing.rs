@@ -223,8 +223,20 @@ fn changed_from(start: &State, live: &State) -> bool {
     start.len() != live.len() || start.iter().zip(live.iter()).any(|((a, _), (b, _))| a != b || start.hash_of(a) != live.hash_of(b))
 }
 
-/// What a run that panicked says first ([`panicked`]).
+/// What the record of a run that crashed says first ([`panicked`]): a panic in Holon's own code.
+pub(crate) const CRASHED: &str = "it crashed: ";
+
+/// What the record of a run that crashed said first, before records said [`CRASHED`]: read, never
+/// written.
 pub(crate) const PANICKED: &str = "it panicked: ";
+
+/// Whether a run's error is a crash's ([`panicked`]). New records open with [`CRASHED`] (the owner's
+/// answer 2, 2026-12-27: "Yes, crashed"), and records kept before keep their [`PANICKED`]: both are
+/// read, so a crash recorded before still reads as one (a 500 to its caller, no state it began
+/// from or left, and `holon verify` failing to check it, not saying it differs).
+pub(crate) fn crashed(error: &str) -> bool {
+    error.starts_with(CRASHED) || error.starts_with(PANICKED)
+}
 
 /// What the error of a run turned away before it began ends with ([`turned_away`]): it did
 /// nothing. It begins `busy: `, as a claim's that waited past claim_wait does, of a run that ran.
@@ -670,7 +682,7 @@ fn panicked(permit: &Permit, secrets: &Vault, inputs: &[Option<Value>], extra_so
     run.unit = to_hex(&permit.deployment);
     run.nonce = hex_bytes(nonce);
     run.grant = permit.grant.clone();
-    run.error = Some(format!("{PANICKED}a fault in Holon, named on the server's console. What it had sent or written by then isn't in this record"));
+    run.error = Some(format!("{CRASHED}a fault in Holon, named on the server's console; what the run had sent or written by then is not in its record"));
     eprintln!("holon: run {} panicked (said above): it is logged as failed, and the next run goes on", run.run_id);
     run
 }

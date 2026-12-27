@@ -251,7 +251,7 @@ fn serve_flow(
     }
     // One that panicked computed nothing to answer with: a 500, as where a panic is caught past
     // the run (dataplane.rs), not the "not found" of an answer that isn't there.
-    if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(crate::firing::PANICKED)) {
+    if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(crate::firing::crashed) {
         answer = data::DataResponse::json_error(500, "the request's handler failed");
     }
     // One stopped at one of its limits answers which, as its record says it

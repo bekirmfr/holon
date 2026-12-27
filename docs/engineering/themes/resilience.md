@@ -127,13 +127,13 @@ after 5 ms, doubling to 1 s, and said once a run of failures (audit R16).
 ### G3. A panic ends its run and nothing else
 
 A panic is caught where every run passes, `fire_with_state` (firing.rs), whatever started the run:
-it becomes a run that failed (`panicked`, its error starting `PANICKED`), logged and counted like
-another, and a caller is told 500 ("the request's handler failed"). One in a request's handler
-before its run is caught where the connection is answered, by the blocking pool's join error (R1;
-before, the connection was dropped with no answer). Before the first, a panic in a clock's run ended
-the thread that ticks every deployment's clocks and the deadlines of every waiting run, and one in a
-feed's, a queue's or a mailbox's run ended the thread that reads it, for good and with nothing in
-any log.
+it becomes a run that failed (`panicked`, its error starting `CRASHED`, where a record kept before
+says `PANICKED`: `crashed` reads both), logged and counted like another, and a caller is told 500
+("the request's handler failed"). One in a request's handler before its run is caught where the
+connection is answered, by the blocking pool's join error (R1; before, the connection was dropped
+with no answer). Before the first, a panic in a clock's run ended the thread that ticks every
+deployment's clocks and the deadlines of every waiting run, and one in a feed's, a queue's or a
+mailbox's run ended the thread that reads it, for good and with nothing in any log.
 
 - **Locks.** A lock held where the panic was is taken again by the next run, as the panic left
   what it guards: the server's locks are its own (`sync.rs`: std's, taken back from a panic, their
@@ -142,12 +142,14 @@ any log.
   or request that took it failed the same way until the server restarted: one panic holding the
   deployments table stopped the server.
 - **Limits.** A panic in a request's handler before its run leaves no log entry. A run that
-  panicked says so, and that what it had sent or written by then isn't in its record: a panic
-  past its first round, or in its commit, is past things done. What a panic left half changed
-  under a lock stays so (no lock rolls it back). logs.rs keeps std's lock, left to the work that
-  owns that file.
+  panicked says it crashed, and that what it had sent or written by then is not in its record: a
+  panic past its first round, or in its commit, is past things done. What a panic left half
+  changed under a lock stays so (no lock rolls it back). logs.rs keeps std's lock, left to the
+  work that owns that file.
 - **Tests.** `a_panic_ends_its_run_and_nothing_else` (every way a run starts that a test drives
   without a far side, a panic in the run and before it, the deployment beside it unharmed),
+  `a_crashed_runs_record_reads_as_a_crash_whether_it_says_crashed_or_panicked` (its record, and
+  one kept before in the older words, each verified as a crash),
   `a_staged_unit_loads_or_is_refused_whatever_its_wiring` (an effect wired into a write, the
   wiring that once panicked a run under the state lock, is among what it refuses at deploy),
   `a_panic_holding_what_every_run_takes_stops_no_run_after_it` (the deployments table, a log, a
