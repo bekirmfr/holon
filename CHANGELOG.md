@@ -24,8 +24,8 @@
   key another run held, and one whose mails or queue messages went past what a run may send: its
   record says which limit, and nothing it did went out. Past a limit its deployment sets (its
   packs, how many files it touches, what it writes to them), `holon verify` says it failed to
-  check that number. A record of a run that went on after a wait, saying it was delivered other
-  than its record before said, reads FAILED. A record
+  check that number. If a later part of a run says it received something other than its earlier
+  part recorded, its record reads FAILED. A record
   that says a run failed and gets further run again, naming none of these, reads FAILED, where it
   read as saying less (exit 3). A record with a read taken out reads
   FAILED, where one whose read found nothing passed as checked. Each run's record names its format and the

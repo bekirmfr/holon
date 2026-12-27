@@ -2691,7 +2691,7 @@ fn rerun(
         b.events.iter().all(|(name, was)| b.parked.contains(name) || entry.events.get(name).is_some_and(|is| marks.read(is, entry.escaped) == marks.read(was, b.escaped)))
     });
     if !as_before {
-        differs.push("what its run was delivered before it (its earlier part's line says other)");
+        differs.push("a later part of this run says it received something other than its earlier part recorded");
     }
     // A run that finished and changed its state kept the state it left (`firing::keep_state`), or
     // failed saying why: a line that keeps none is no such run's.
