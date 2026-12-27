@@ -227,7 +227,11 @@ run before it here is in a record format this Holon doesn't check, and may have 
 state it began from is theirs to say. Either way it
 exits 3, never 1: nothing was found changed, and not all of it was checked. A line's format is its
 own say-so, as the fields below are: changed, and the lines after it chained again, the run reads
-as another Holon's; with a witnessed head it fails.
+as another Holon's; with a witnessed head it fails. So is the Holon it names: only a version
+(`0.2.0`, `0.1.0-rc.42`) is printed as one, and any other text reads as `a Holon its line doesn't
+name`. Whatever the report quotes from an export (a file's name, a route, a host, an error) it
+writes with the characters that would move, recolour or turn around what a terminal shows as
+their escapes (`\n`, `\u{1b}`), so no line of the report is one the export wrote.
 
 ### What only the chain holds
 

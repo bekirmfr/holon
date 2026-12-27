@@ -281,6 +281,13 @@ made in one place beside it: each reason, which says "it" of one run wherever it
 the runs put in (`Failed to check: run 4 read …`, `runs 3, 5 and 9 …`, `14 runs (3, 5, 9, …)
 …`), a state's as `Failed to check where run 12 began: …` or `what run 12 left: …`, and the one
 last line `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)`.
+`describe` writes from `Report::shown`, the report with every text taken from the export (each
+field named, so a new one is sorted when it is added) as `shown` makes it: control, direction
+and zero-width characters as their escapes, so an export changed and chained again can't write a
+line of the report or recolour one. A line's writer is printed as advice ("check it with Holon
+…") only in a version's shape (`a_version`), else as a Holon its line doesn't name.
+`tests::kept_records::no_text_of_an_export_reaches_the_report_as_it_is` holds both, every text
+of every line poisoned one at a time.
 A run with no run before it here is checked where it began only in an export from the
 log's first line, and only if its line says it began from nothing (`began_from_nothing`: an
 empty state, after no commit); else it is `NONE_BEFORE` (the export begins later) or

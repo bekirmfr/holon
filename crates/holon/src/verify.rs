@@ -92,10 +92,115 @@ pub(crate) const NOT_HELD: &[(&str, &str)] = &[
 /// what to do"). Read by nothing but the person: the words may change here alone.
 fn in_another_shape(entry: &LogEntry) -> String {
     let this = recorder::RECORD_FORMAT;
-    match (entry.format.0, entry.holon.0.as_ref()) {
+    // The line's say-so, printed as advice: only a version's shape is taken as one.
+    let holon = entry.holon.0.as_ref();
+    let holon = if a_version(holon) { holon } else { "" };
+    match (entry.format.0, holon) {
         (0, _) => format!("it was written before records named their format; {THIS_HOLON_CHECKS} {this}; check it with the Holon that wrote it"),
         (n, "") => format!("it was written by a Holon its line doesn't name (record format {n}); {THIS_HOLON_CHECKS} {this}"),
         (n, holon) => format!("it was written by Holon {holon} (record format {n}); {THIS_HOLON_CHECKS} {this}; check it with Holon {holon}"),
+    }
+}
+
+/// Whether `text` has a version's shape (`0.1.0-rc.42`, `1.2.3+build.5`): a digit first, then
+/// letters, digits, dots, hyphens and pluses, 64 at most. A line's writer is its say-so, which
+/// the report would print as what to do: any other text is a writer the line doesn't name.
+fn a_version(text: &str) -> bool {
+    text.len() <= 64 && text.starts_with(|c: char| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// `text` as the report shows it: each character that would move or recolour what a terminal
+/// shows, end the line, or turn the text around (a control character, a direction or zero-width
+/// mark) written as its escape (`\n`, `\u{1b}`, `\u{202e}`), so no text from an export makes
+/// a line of the report, or changes how one reads, that `describe` didn't write.
+pub(crate) fn shown(text: &str) -> std::borrow::Cow<'_, str> {
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}');
+    if !text.chars().any(hidden) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        match c {
+            c if c.is_control() => out.extend(c.escape_debug()),
+            c if hidden(c) => out.extend(c.escape_unicode()),
+            c => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+impl Report {
+    /// The report with every text it took from the export as [`shown`]: what `describe` writes.
+    /// Each field is named, so a new one doesn't compile here until it is said whether it holds
+    /// such a text (`tests::kept_records`' poisoned lines hold the rule).
+    fn shown(&self) -> Report {
+        let mut r = self.clone();
+        let s = |t: &mut String| {
+            if let std::borrow::Cow::Owned(o) = shown(t) {
+                *t = o;
+            }
+        };
+        let Report {
+            deployment,
+            runs: _,
+            first: _,
+            last: _,
+            trimmed: _,
+            after,
+            bad_lines: _,
+            malformed,
+            breaks: _,
+            lost: _,
+            gaps: _,
+            given_up,
+            given_up_unmatched: _,
+            given_up_unsealed: _,
+            head,
+            head_matches: _,
+            witnessed: _,
+            bad_units,
+            reruns,
+            given,
+            ids_given: _,
+            called_out: _,
+            events: _,
+            bad_event_lines: _,
+            event_breaks: _,
+            events_lost: _,
+            event_gaps: _,
+            events_head_matches: _,
+            witnessed_event: _,
+            states,
+            secret_requests: _,
+            secrets_outside,
+            token_requests: _,
+            tokens_outside,
+        } = &mut r;
+        s(deployment);
+        s(after);
+        s(head);
+        malformed.iter_mut().for_each(|(_, why)| s(why));
+        given_up.iter_mut().filter_map(|g| g.by.as_mut()).for_each(s);
+        bad_units.iter_mut().for_each(s);
+        for (_, came) in reruns.iter_mut() {
+            match came {
+                Rerun::Differs(why) | Rerun::Skipped(why) | Rerun::NothingRan(why) => s(why),
+                Rerun::Matched => {}
+            }
+        }
+        for stood in given.values_mut().flatten() {
+            let Stood { leaf, secrets, tokens, tainted, never_kept, derived: _, respelled: _ } = stood;
+            s(leaf);
+            secrets.iter_mut().chain(tokens.iter_mut()).chain(tainted.iter_mut()).chain(never_kept.iter_mut()).for_each(s);
+        }
+        for (_, name, host) in secrets_outside.iter_mut().chain(tokens_outside.iter_mut()) {
+            s(name);
+            s(host);
+        }
+        if let Some(States { began: _, beside: _, restored: _, fresh: _, left: _, unchecked: _, breaks }) = states {
+            breaks.iter_mut().for_each(|(_, how)| s(how));
+        }
+        r
     }
 }
 
@@ -640,7 +745,7 @@ pub(crate) fn bytes_of(hex: &str) -> Option<Vec<u8>> {
 }
 
 /// What one run came to when run again.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Rerun {
     /// It produced what the log says.
     Matched,
@@ -654,7 +759,7 @@ pub(crate) enum Rerun {
 }
 
 /// What checking an export found.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Report {
     pub(crate) deployment: String,
     /// The runs in it, oldest and newest seq.
@@ -744,7 +849,7 @@ pub(crate) struct Report {
 }
 
 /// What checking that each run's state follows from the one before found (`check_states`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct States {
     /// The runs that began from the state the run before them left; of those, the ones that ran
     /// beside another run (`beside`), whose state may be one an earlier run left or began with,
@@ -3835,6 +3940,10 @@ examples:
 
 /// What a report says, in a few lines.
 pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
+    // No text from the export reaches the report as it is (`shown`).
+    let r = &r.shown();
+    let head = head.map(shown);
+    let head = head.as_deref();
     let short = |h: &str| h.get(..12).unwrap_or(h).to_string();
     let mut out = String::new();
     let span = match (r.first, r.last) {

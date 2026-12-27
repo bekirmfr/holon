@@ -179,3 +179,97 @@ fn a_kept_record_checks_while_its_format_is_this_holons() {
     let states = report.states.as_ref().expect("the states are checked");
     assert!(states.unchecked.get(verify::OTHER_SHAPE_BEFORE).is_some_and(|seqs| *seqs == [report.reruns[2].0]), "two formats: the first in this one isn't checked where it began:\n{said}");
 }
+
+/// `v` with each of its texts, values and keys, replaced by `by`, one at a time.
+fn each_text_replaced(v: &serde_json::Value, by: &str) -> Vec<serde_json::Value> {
+    use serde_json::Value as J;
+    match v {
+        J::String(_) => vec![J::String(by.to_string())],
+        J::Array(items) => (0..items.len())
+            .flat_map(|i| {
+                each_text_replaced(&items[i], by).into_iter().map(move |changed| {
+                    let mut copy = items.clone();
+                    copy[i] = changed;
+                    J::Array(copy)
+                })
+            })
+            .collect(),
+        J::Object(fields) => {
+            let mut out = Vec::new();
+            for (k, field) in fields {
+                let mut renamed = fields.clone();
+                let taken = renamed.remove(k).unwrap();
+                renamed.insert(by.to_string(), taken);
+                out.push(J::Object(renamed));
+                for changed in each_text_replaced(field, by) {
+                    let mut copy = fields.clone();
+                    copy.insert(k.clone(), changed);
+                    out.push(J::Object(copy));
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// **Guards:** no text of an export reaches `holon verify`'s report as it is. Every text of every
+/// line of an export, each value and each key, and the deployment's name and a witnessed head,
+/// replaced one at a time by one that clears a terminal, ends the line with a verdict of its own
+/// and turns the text around, the lines chained again: the report holds none of those characters
+/// (each is written as its escape), and no line of it is a verdict but its last. A line's writer,
+/// which the report prints as what to do, is printed only in a version's shape.
+///
+/// **Why:** the report is what people trust to say whether a record was changed, and it quotes the
+/// record: a file's name, an error, a route, a host, and the writer's version as advice ("check it
+/// with Holon …"). Someone who changes a line and chains the lines again could have it print any
+/// line, or recolour the ones it prints (the coordinator's read of 7b455728).
+///
+/// **If it fails:** a text reaches `describe` without passing `verify::shown` (`Report::shown`
+/// names each field: one holding a text from the export is shown), or `shown` misses a kind of
+/// character, or `a_version` takes a text that isn't one.
+#[test]
+fn no_text_of_an_export_reaches_the_report_as_it_is() {
+    const POISON: &str = "x\u{1b}[2J\nok\r\u{202e}\u{200b}y";
+    let raw = |said: &str| said.chars().any(|c| matches!(c, '\u{1b}' | '\r' | '\u{202e}' | '\u{200b}'));
+    let clean = |said: &str, what: &str| {
+        assert!(!raw(said), "{what}: the report holds a character from the export as it is:\n{said}");
+        let lines: Vec<&str> = said.lines().collect();
+        let verdict = |l: &str| l == "ok" || l == "FAILED" || l.starts_with("INCOMPLETE");
+        assert!(lines[..lines.len() - 1].iter().all(|l| !verdict(l)) && lines.last().is_some_and(|l| verdict(l)), "{what}: a line of the report is a verdict but its last:\n{said}");
+    };
+    let fresh = written();
+    let values: Vec<serde_json::Value> = fresh.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let mut tried = 0;
+    for (i, line) in values.iter().enumerate() {
+        for changed in each_text_replaced(line, POISON) {
+            let export = rechained(&fresh, &|j, v| {
+                if j == i {
+                    *v = changed.clone();
+                }
+            });
+            let report = verify::check(&export, None, &BTreeMap::new());
+            clean(&verify::describe(&report, None), &format!("line {i}"));
+            tried += 1;
+        }
+    }
+    assert!(tried > 100, "{tried}");
+    // The deployment's name, and a witnessed head given on the command line.
+    let named = verify::Export { deployment: POISON.into(), ..serde_json::from_value(serde_json::to_value(&fresh).unwrap()).unwrap() };
+    clean(&verify::describe(&verify::check(&named, None, &BTreeMap::new()), None), "the deployment's name");
+    clean(&verify::describe(&verify::check(&fresh, Some(POISON), &BTreeMap::new()), Some(POISON)), "a witnessed head");
+    // A line in another format names its writer only as a version.
+    let this = recorder::RECORD_FORMAT;
+    for (holon, named) in [(POISON, false), ("0.2.0; run rm -rf now", false), (&*"9".repeat(65), false), ("0.2.0-rc.1+build.5", true)] {
+        let export = rechained(&fresh, &|_, v| {
+            v["format"] = (this + 1).into();
+            v["holon"] = holon.into();
+        });
+        let said = verify::describe(&verify::check(&export, None, &BTreeMap::new()), None);
+        clean(&said, holon);
+        let advice = format!("(record format {}); this Holon checks format {this}; check it with Holon {holon}", this + 1);
+        assert_eq!(said.contains(&advice), named, "{holon:?}:\n{said}");
+        assert_eq!(said.contains("written by a Holon its line doesn't name"), !named, "{holon:?}:\n{said}");
+    }
+    eprintln!("{tried} texts of the export's lines poisoned, one at a time");
+}
