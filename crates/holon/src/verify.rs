@@ -309,7 +309,7 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
     };
     let leaf = match &unit.body {
         holon_core::UnitBody::Primitive { name } => format!("its step `{name}`"),
-        _ => "one of its steps".into(),
+        _ => "it".into(),
     };
     let from: Vec<&str> = entry.secrets.keys().filter(|name| taint::SecretFed::of_secret(root, resolver, name).derives(path)).map(String::as_str).collect();
     let from = match from.as_slice() {
@@ -4473,6 +4473,12 @@ mod tests {
         assert_eq!(failed_to_check(&[7], written), "Failed to check: run 7 was written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0");
         assert_eq!(failed_to_check(&[7, 8], written), "Failed to check: runs 7 and 8 were written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0");
         assert_eq!(failed_to_check(&[4], "its request's body is kept by hash"), "Failed to check: run 4's request's body is kept by hash");
+        // Each skipped reason begins "it" and a verb in the past ("it read", "it failed", "it
+        // wrote", "it computed", "it was"), which several runs take as they are, or "its" (a
+        // request's body, an answer, a named step); none "it is" or "it has".
+        assert_eq!(failed_to_check(&[3, 5], "it failed: boom"), "Failed to check: runs 3 and 5 failed: boom");
+        assert_eq!(failed_to_check(&[3, 5], "it computed a number from the secret api_key: x"), "Failed to check: runs 3 and 5 computed a number from the secret api_key: x");
+        assert_eq!(failed_to_check(&[4], "its step `hash` computed a number"), "Failed to check: run 4's step `hash` computed a number");
         assert_eq!(failed_to_check_state(&[12], NONE_BEFORE), format!("Failed to check where run 12 began: {}", &NONE_BEFORE["where it began: ".len()..]));
         assert_eq!(failed_to_check_state(&[3, 5], LOST_AT_START), format!("Failed to check what runs 3 and 5 left: {}", &LOST_AT_START["what it left: ".len()..]));
     }
