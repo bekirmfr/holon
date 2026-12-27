@@ -195,7 +195,7 @@ check, with what failed:
   run 23 DIFFERS: …
   run 26 SENT the secret "stripe_key" to hooks.example.com, where its approval doesn't show it going
   run 27 SENT a token (answer access_token) to hooks.example.com, where its approval doesn't show what is answered to its secret going
-  run 30's state DOESN'T FOLLOW: it began from a state the run before it (run 29) didn't leave, nor a run beside it
+  run 30's state DOESN'T FOLLOW: the state its record says it began with is not the one the run before it (run 29) left, nor one a run beside it left
 FAILED
 ```
 
@@ -205,7 +205,7 @@ found changed, and not all of it was checked, so a script reading the exit code 
 as checked. The report says which runs, and why:
 
 ```
-  Failed to check: run 12 read inbox/sales.csv, whose text the export doesn't hold (its folder keeps hashes, the server no longer keeps it, or the export left it out): give it with --files
+  Failed to check: run 12 read inbox/sales.csv, whose text the export does not hold, because its folder keeps only fingerprints (--keep hash), the server no longer keeps the text, or the export left it out: give it with --files
 INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)
 ```
 
@@ -217,20 +217,20 @@ Of any other it checks the chain around it, says which Holon wrote it, and leave
 one:
 
 ```
-  Failed to check: runs 41 and 42 were written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0
+  Failed to check: runs 41 and 42 were recorded by Holon 0.2.0 (record format 2); this Holon checks format 1; check the export with Holon 0.2.0
 INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)
 ```
 
-A line written before lines named their shape says so: `Failed to check: run 7 was written
-before records named their format; this Holon checks format 1; check it with the Holon that wrote
-it`. The run after such lines isn't checked where it began (`Failed to check where run 8 began: a
-run before it here is in a record format this Holon doesn't check, and may have left it`): the
-state it began from is theirs to say. Either way it
+A line written before lines named their shape says so: `Failed to check: run 7 was recorded by a
+Holon from before records named their format; this Holon checks format 1; check the export with
+that Holon`. The run after such lines isn't checked where it began (`Failed to check where run 8
+began: a run before it in the export is in a record format this Holon does not check, and may have
+left the state it began with`): the state it began from is theirs to say. Either way it
 exits 3, never 1: nothing was found changed, and not all of it was checked. A line's format is its
 own say-so, as the fields below are: changed, and the lines after it chained again, the run reads
 as another Holon's; with a witnessed head it fails. So is the Holon it names: only a version
-(`0.2.0`, `0.1.0-rc.42`) is printed as one, and any other text reads as `a Holon its line doesn't
-name`. Whatever the report quotes from an export (a file's name, a route, a host, an error) it
+(`0.2.0`, `0.1.0-rc.42`) is printed as one, and any other text reads as `a Holon the record does
+not name`. Whatever the report quotes from an export (a file's name, a route, a host, an error) it
 writes with the characters that would move, recolour or turn around what a terminal shows as
 their escapes (`\n`, `\u{1b}`), so no line of the report is one the export wrote.
 
@@ -483,13 +483,14 @@ request that held no secret is an ordinary value. Only those field names are rec
 Some runs can't be run again at all, and are counted, not failed; an export with any exits 3: a
 run whose such node the log keeps no outputs for (it computed from a secret something no mark
 stands for, or the node's outputs are larger than 16 KiB or deeper than the log's timeline
-records), a run that panicked (its record says what it did by then
+records), a run that crashed (its record says what it did by then
 isn't in it, and must say it did nothing), a run
 that read a file whose text the export doesn't hold, and a run that wrote a secret's value, or
 one computed from it (which the server refused). A run that failed is held to all its entry says,
-as a run that didn't fail is. If, run again, it gets further than its entry says, and its entry
-says neither where a limit stopped it nor that the server dropped what it did, it differs: the
-server writes one or the other for every run that ends so.
+as a run that didn't fail is. If, run again, it gets further than its entry says, and nothing
+explains the failure (its entry names no limit that stopped it and no key another run held,
+neither its entry nor the run again shows a refusal to answer with a secret, and nothing is dropped
+past a limit when run again), it differs: one of those shows for every run that ends so.
 
 A run whose mails, queue messages, packs or file writes went past a limit the server holds a run
 to once it is over had all of them dropped: none went out or landed. Its entry says which limit,

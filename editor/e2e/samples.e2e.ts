@@ -1940,13 +1940,13 @@ test("a deployment's runs export from view mode and from holon export, and holon
   expect(((await posted.json()) as { balance: number }).balance).toBe(6);
   const again = join(dir, "restored.json");
   execFileSync(holon, ["export", "ledger", "--server", SERVER, "-o", again], { encoding: "utf8", env: { ...process.env, HOLON_TOKEN: adminToken } });
-  // That run is the newest, and it wrote a collection: no run here began from the state it left,
+  // That run is the newest, and it wrote a collection: no run in the export began from the state it left,
   // so what it left isn't checked. Verify says so, and ends 3 (R26): nothing fails, and a script
   // reading the exit code doesn't take it as checked.
   const restored = spawnSync(holon, ["verify", again], { encoding: "utf8" });
   expect(restored.status).toBe(3);
   expect(restored.stdout).toContain("(1 of them after a restore, from the state it put back)");
-  expect(restored.stdout).toMatch(/^  Failed to check what run \d+ left: it wrote a collection, and no run here began from the state it left$/m);
+  expect(restored.stdout).toMatch(/^  Failed to check what run \d+ left: it wrote a collection, and no run in the export began from the state it left$/m);
   expect(restored.stdout.trim().split("\n").pop()).toBe("INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)");
 });
 

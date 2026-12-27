@@ -901,7 +901,7 @@ impl LoggedStop {
             (_, _, Some("after")) => holon_host::StopAt::AfterCalls,
             (_, _, Some(calls)) => return Err(format!("it says the run stopped {calls:?} its calls, where it can only be before or after them")),
             (Some(_), Some(_), None) => return Err("it says the run stopped both after entering a step and after leaving one".into()),
-            (_, _, None) if self.js_calls.is_none() => return Err("it says the run stopped at a step, but not after how many js() calls".into()),
+            (_, _, None) if self.js_calls.is_none() => return Err("it says the run stopped at a step, but not after how many JavaScript and module calls".into()),
             (after, None, None) => holon_host::StopAt::Step { after: after.clone(), left: false, js_calls: self.js_calls.unwrap_or_default() },
             (None, after, None) => holon_host::StopAt::Step { after: after.clone(), left: true, js_calls: self.js_calls.unwrap_or_default() },
         };

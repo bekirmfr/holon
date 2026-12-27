@@ -209,7 +209,7 @@ fn a_run_dropped_however_it_read_reads_as_its_limit_says() {
         ("a pack with no JSON form", vec![("/bytes", r#"{"text":"x"}"#.into())], 500, "pack_json", "", Some((verify::DROPPED, verify::PAST_OWN))),
         ("an empty queue message alone", vec![("/empty", r#"{"text":""}"#.into())], 200, "queue_message", "", None),
         ("an empty queue message after one the queue takes", vec![("/after", r#"{"text":""}"#.into())], 200, "queue_message", "", Some((verify::DROPPED, verify::PAST_OWN))),
-        ("a part that waits, its packs past its deployment's limit", vec![("/parks", String::new())], 200, "max_packs_per_run", "", Some((verify::PARKED_DROPPED, verify::PAST_UNHELD))),
+        ("a part that waits, its packs past its deployment's limit", vec![("/parks", String::new())], 200, "max_packs_per_run", "", Some((verify::PARKED_DROPPED, verify::PARKED_UNHELD))),
     ];
     let mut seqs = Vec::new();
     for (why, sends, status, limit, words, _) in &rows {

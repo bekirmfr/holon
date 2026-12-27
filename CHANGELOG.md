@@ -42,8 +42,11 @@
   of 6 characters or more made from one``), and so does a replay that can't tell such a run
   (`holon replay`, the editor's). What differs in a run it says as a plain sentence too: `run 9
   DIFFERS: the answer the run gives when run again is not the answer in its record`, where it said
-  `what it answered`. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
-  check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
+  `what it answered`, and several reasons for one run are joined by semicolons. So is why it
+  couldn't check a run, why a record isn't one the server writes and why a run's state doesn't
+  follow, saying `each of runs 3 and 5` where it speaks of several. On the canvas, `?.` is the read
+  step with its setting "missing: nothing", and the check before a method is a step of its own,
+  `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.
   What to do: before deploying it again, look at each read that may be missing, and write `?.`,

@@ -8894,7 +8894,7 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     let text = verify::describe(&report, None);
     assert!(report.ok() && !report.complete(), "{text}");
     assert_eq!(report.states.as_ref().unwrap().unchecked[verify::NONE_BEFORE], vec![1], "{text}");
-    assert!(text.contains("  Failed to check where run 1 began: no run before it here, as the export begins after the log's first run") && text.ends_with(verify::INCOMPLETE), "{text}");
+    assert!(text.contains("  Failed to check where run 1 began: the export begins after the deployment's first run and holds no run it could have begun after") && text.ends_with(verify::INCOMPLETE), "{text}");
     // The log's first line, saying it began from a state: not from nothing, so not checked.
     let said_more = rechained(&|i, v| {
         if i == 0 {
@@ -8916,11 +8916,11 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     assert!(report.reruns.iter().all(|(_, r)| *r == verify::Rerun::Matched), "{:?}", report.reruns);
     assert!(!report.ok());
     let breaks = vec![
-        (1, "the state it left isn't the one it began with, its writes applied".to_string()),
-        (2, "it began after run 1's commit, from a state other than the one that run left".to_string()),
+        (1, "the state its record says it left is not what its writes, when run again, make of the state it began with".to_string()),
+        (2, "its record says it began after run 1's commit, but the state it says it began with is not the one run 1 left".to_string()),
     ];
     assert_eq!(states(&forged).3, breaks);
-    assert!(verify::describe(&report, None).contains("run 2's state DOESN'T FOLLOW: it began after run 1's commit, from a state other than the one that run left"));
+    assert!(verify::describe(&report, None).contains("run 2's state DOESN'T FOLLOW: its record says it began after run 1's commit, but the state it says it began with is not the one run 1 left"));
 
     // Run 2 began from the state run 1 began with, as it would have beside it: it follows, and
     // what it left (beside another) is checked in no later run's state. Its line is without the
@@ -8953,7 +8953,7 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     let restored = changed.events.iter().position(|l| l.contains("\"restore\"")).unwrap();
     changed.events[restored] = changed.events[restored].replace("\"run 0\"", "\"run 1\"");
     let s = verify::check(&changed, None, &BTreeMap::new()).states.unwrap();
-    assert_eq!(s.breaks, vec![(3, "it began from a state other than the one the restore before it put back (run 1's)".to_string())]);
+    assert_eq!(s.breaks, vec![(3, "the state its record says it began with is not the one the restore before it put back (the state run 1 left)".to_string())]);
 }
 
 /// A deployment's runs, exported and checked offline: every run runs again to what its entry
@@ -11415,11 +11415,11 @@ route.post("/sign", (req) => hmac_sha256(signing_key, req.body) ?? status(400))
     };
     let print = said(1).0.split_once(" #").unwrap().1.to_string();
     let (came_to, ok) = rechained(&|v| v["committed"]["signing_key"]["commitment"] = serde_json::json!("0".repeat(64)));
-    assert_eq!(came_to, verify::Rerun::Differs(format!("the commitment its entry has for the secret signing_key v1 #{print}: run 0 recorded another for the same value")));
+    assert_eq!(came_to, verify::Rerun::Differs(format!("its record's commitment to version 1 of the secret \"signing_key\" (fingerprint #{print}) is not the one run 0's record gives for the same value")));
     assert!(!ok);
     // To something that is no commitment.
     let (came_to, ok) = rechained(&|v| v["committed"]["signing_key"]["commitment"] = serde_json::json!("not one"));
-    assert_eq!(came_to, verify::Rerun::Differs("what its entry says the secret \"signing_key\" is held to isn't a kind and a commitment".into()));
+    assert_eq!(came_to, verify::Rerun::Differs("its record's commitment to the secret \"signing_key\" is not written as the server writes one (a kind, local or reference, and 64 hex digits)".into()));
     assert!(!ok);
     // Taken out: the key that marks what a run computes from a secret is made of a
     // commitment's salt, and the server withholds without one, so a line that withholds
@@ -12724,7 +12724,7 @@ fn runs_beside_each_other_numbered_the_other_way_round_follow() {
 
     // The same lines without their numbers, as a log written before them: run 2 broke.
     let (s, _) = swapped_states(&swapped(&|_, v| drop(v.as_object_mut().unwrap().remove("commit"))));
-    assert_eq!(s.breaks, vec![(2, "it began from a state the run before it (run 1) didn't leave, nor a run beside it".to_string())]);
+    assert_eq!(s.breaks, vec![(2, "the state its record says it began with is not the one the run before it (run 1) left, nor one a run beside it left".to_string())]);
 
     // Run 0 says it left another state: run 2 began after its commit, from a state it didn't
     // leave, whatever run beside it began from that state (R62).
@@ -12733,7 +12733,7 @@ fn runs_beside_each_other_numbered_the_other_way_round_follow() {
             v["state_after"] = serde_json::json!("00".repeat(32));
         }
     }));
-    assert_eq!(s.breaks, vec![(2, "it began after run 0's commit, from a state other than the one that run left".to_string())], "{text}");
+    assert_eq!(s.breaks, vec![(2, "its record says it began after run 0's commit, but the state it says it began with is not the one run 0 left".to_string())], "{text}");
     assert!(text.contains("run 2's state DOESN'T FOLLOW"), "{text}");
 }
 
@@ -12786,7 +12786,7 @@ fn a_run_after_a_commit_the_trimmed_log_lost_has_no_run_before_it() {
     y["prev"] = serde_json::Value::String(recorder::line_hash(&x));
     let y = serde_json::to_string(&y).unwrap();
     let report = verify::check(&verify::Export { head: recorder::line_hash(&y), ..trimmed(vec![x, y]) }, None, &BTreeMap::new());
-    assert_eq!(report.states.unwrap().breaks, vec![(3, "it began from a state the run before it (run 2) didn't leave, nor a run beside it".to_string())]);
+    assert_eq!(report.states.unwrap().breaks, vec![(3, "the state its record says it began with is not the one the run before it (run 2) left, nor one a run beside it left".to_string())]);
 }
 
 /// **Guards:** a write that fails is never taken as done (release audit R28). For each write a
@@ -12990,7 +12990,7 @@ fn verify_tells_a_run_the_server_lost_from_one_removed() {
     assert_eq!((report.runs, &report.breaks, &report.lost), (3, &vec![], &vec![(1, 1)]), "{text}");
     assert!(text.contains("run 1 isn't in the file: the server couldn't write its line, and the line after says so"), "{text}");
     let s = report.states.unwrap();
-    let why = "where it began: a run between it and the run before it here, whose line the server couldn't write, may have left it";
+    let why = "where it began: a run since the run before it, whose record the server could not write, may have left the state it began with";
     assert_eq!((&s.breaks, s.unchecked.get(why)), (&vec![], Some(&vec![2])), "{text}");
 
     // The lines: run 0's, run 2's (saying run 1 was lost), run 3's. Each rewrite keeps run 0's line
@@ -16393,7 +16393,7 @@ fn a_run_shows_which_secret_value_it_had_and_still_checks_after_it_rotates() {
     let no_list = recorder::line_hash(&v.to_string());
     let odd = verify::Export { lines: vec![v.to_string()], head: no_list.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&odd, Some(&no_list), &BTreeMap::new());
-    assert!(matches!(&report.reruns[0].1, verify::Rerun::Differs(why) if why.contains("doesn't list which version")), "{}", verify::describe(&report, None));
+    assert!(matches!(&report.reruns[0].1, verify::Rerun::Differs(why) if why.contains("does not say which version of it the run was given")), "{}", verify::describe(&report, None));
     v.as_object_mut().unwrap().remove("committed").expect("a run given a secret commits to it");
     let bare = v.to_string().replace(&format!(" {}›", given[0]), "›");
     assert!(bare.contains("‹secret:signing_key›") && !bare.contains(&given[0]), "{bare}");
@@ -20142,7 +20142,7 @@ fn a_leaf_with_ports_of_its_own_is_refused_wherever_a_unit_is_taken() {
         }
         let changed = verify::Export { head: recorder::line_hash(lines.last().unwrap()), lines, units: file_units, ..export };
         let report = verify::check(&changed, None, &BTreeMap::new());
-        let reran: Vec<_> = report.reruns.iter().filter(|(_, r)| matches!(r, verify::Rerun::Differs(why) if said(why) && why.contains("the server doesn't run it"))).collect();
+        let reran: Vec<_> = report.reruns.iter().filter(|(_, r)| matches!(r, verify::Rerun::Differs(why) if said(why) && why.contains("the server does not run such a version"))).collect();
         assert!(!reran.is_empty() && reran.len() == report.reruns.len(), "{what}, a run file: {}", verify::describe(&report, None));
 
         // A deployments file that holds it, as one deployed before the rule would: the server
@@ -20934,14 +20934,14 @@ fn what_an_unrecorded_writer_leaves_out_is_unchecked_not_a_break() {
     let said = verify::describe(&report, None);
     assert!(report.ok(), "{said}");
     let states = report.states.as_ref().unwrap();
-    let why = "where it began: an unrecorded handler that writes the state may have run before it, which the log doesn't hold";
+    let why = "where it began: the state's keys that changed since the run before it are all written by unrecorded handlers, one of which may have run in between";
     assert_eq!(states.unchecked.get(why), Some(&vec![1]), "{said}");
     assert!(said.contains(&format!("  Failed to check where run 1 began: {}\n", &why["where it began: ".len()..])), "{said}");
 
     // Only what it may write: a cell it doesn't write that moved is a break, and so is what moved
     // where its units aren't all here, as it may then write any.
     let copy = || -> verify::Export { serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
-    let broke = (1, "it began from a state the run before it (run 0) didn't leave, nor a run beside it".to_string());
+    let broke = (1, "the state its record says it began with is not the one the run before it (run 0) left, nor one a run beside it left".to_string());
     let mut moved = copy();
     let mut line: serde_json::Value = serde_json::from_str(&moved.lines[1]).unwrap();
     line["state_before"]["k"] = serde_json::json!({ "type": "Number", "value": 5.0 });
@@ -21009,11 +21009,11 @@ fn what_a_lost_lazy_record_moved_is_unchecked_not_a_break() {
         report.states.unwrap()
     };
     let states = lost(&|_| {});
-    let why = "where it began: a lazy handler that writes the state may have run before it, its record or the state it saved lost to a crash";
+    let why = "where it began: the state's keys that changed since the run before it are all written by lazy or unrecorded handlers, and a lazy one may have run in between, its record or saved state lost to a crash";
     assert_eq!(states.unchecked.get(why), Some(&vec![2]), "{:?}", states.unchecked);
     assert!(states.breaks.is_empty(), "{:?}", states.breaks);
     let states = lost(&|after| after["state_before"]["k"] = serde_json::json!({ "type": "Number", "value": 5.0 }));
-    assert!(states.breaks.contains(&(2, "it began from a state the run before it (run 0) didn't leave, nor a run beside it".to_string())), "{:?}", states.breaks);
+    assert!(states.breaks.contains(&(2, "the state its record says it began with is not the one the run before it (run 0) left, nor one a run beside it left".to_string())), "{:?}", states.breaks);
     let _ = std::fs::remove_file(state.deployments_path.at().unwrap());
     let _ = std::fs::remove_dir_all(state.deployments_path.beside("logs").unwrap());
 }

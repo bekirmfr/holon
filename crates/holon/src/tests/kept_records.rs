@@ -118,7 +118,7 @@ fn a_kept_record_checks_while_its_format_is_this_holons() {
             );
         } else {
             assert_eq!(code, 3, "the kept record of format {n}, this Holon checking {this}:\n{said}");
-            assert!(said.contains(&format!("(record format {n}); this Holon checks format {this}; check it with Holon")), "format {n}:\n{said}");
+            assert!(said.contains(&format!("(record format {n}); this Holon checks format {this}; check the export with Holon")), "format {n}:\n{said}");
         }
         kept.push(n);
     }
@@ -139,7 +139,7 @@ fn a_kept_record_checks_while_its_format_is_this_holons() {
         o.remove("format");
         o.remove("holon");
     });
-    another(&before, &format!("it was written before records named their format; this Holon checks format {this}; check it with the Holon that wrote it"), "no format");
+    another(&before, &format!("it was recorded by a Holon from before records named their format; this Holon checks format {this}; check the export with that Holon"), "no format");
     // A later format, whose lines don't read as this Holon's entries.
     let later = rechained(&fresh, &|_, v| {
         v["format"] = (this + 1).into();
@@ -147,13 +147,17 @@ fn a_kept_record_checks_while_its_format_is_this_holons() {
         v["kind"] = serde_json::json!({ "said": "otherwise" });
     });
     assert!(later.lines.iter().all(|l| crate::wire::read_json::<recorder::LogEntry>(l.as_bytes()).is_err()), "a later format's lines don't read as this Holon's entries");
-    another(&later, &format!("it was written by Holon 9.9.9 (record format {}); this Holon checks format {this}; check it with Holon 9.9.9", this + 1), "a later format");
-    // A format its line doesn't name the writer of.
+    another(&later, &format!("it was recorded by Holon 9.9.9 (record format {}); this Holon checks format {this}; check the export with Holon 9.9.9", this + 1), "a later format");
+    // A format whose record doesn't name the Holon that recorded it.
     let unnamed = rechained(&fresh, &|_, v| {
         v["format"] = (this + 1).into();
         v.as_object_mut().unwrap().remove("holon");
     });
-    another(&unnamed, &format!("it was written by a Holon its line doesn't name (record format {}); this Holon checks format {this}", this + 1), "no writer");
+    another(
+        &unnamed,
+        &format!("it was recorded by a Holon the record does not name (record format {n}); this Holon checks format {this}; check the export with a Holon that checks format {n}", n = this + 1),
+        "no writer",
+    );
 
     // Two formats in one export: the first two runs in another, the rest in this one. Those are
     // checked, and the first of them isn't checked where it began.
@@ -267,9 +271,9 @@ fn no_text_of_an_export_reaches_the_report_as_it_is() {
         });
         let said = verify::describe(&verify::check(&export, None, &BTreeMap::new()), None);
         clean(&said, holon);
-        let advice = format!("(record format {}); this Holon checks format {this}; check it with Holon {holon}", this + 1);
+        let advice = format!("(record format {}); this Holon checks format {this}; check the export with Holon {holon}", this + 1);
         assert_eq!(said.contains(&advice), named, "{holon:?}:\n{said}");
-        assert_eq!(said.contains("written by a Holon its line doesn't name"), !named, "{holon:?}:\n{said}");
+        assert_eq!(said.contains("recorded by a Holon the record does not name"), !named, "{holon:?}:\n{said}");
     }
     eprintln!("{tried} texts of the export's lines poisoned, one at a time");
 }

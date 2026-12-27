@@ -276,7 +276,8 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    deployment or its queue sets, or one of the server's own that such a limit checked before it
    may have come before (`unchecked_drop`), the export holds no number to check: matched in all
    else, it reads as failed to check, saying which (`DROPPED`, `PAST_UNHELD`, `PAST_OWN`;
-   `PARKED_DROPPED` for a waiting part's packs). A run that failed at a claim
+   `PARKED_DROPPED`, `PARKED_UNHELD`, `PARKED_OWN` for a waiting part's packs, whose limits only
+   its deployment sets). A run that failed at a claim
    another run held past its wait (`RunError::Busy`, its error in those words) is run again to
    that claim: `Logged::claim` finds the key held at the claim its line's rounds come to
    (`busy_at`), and the run is held to all its line says, its answer the server's to such a run
@@ -301,13 +302,14 @@ weren't run again or some states weren't checked (`States::unchecked`), 2 when i
 export. What it couldn't check, `describe` says in the owner's words (relayed 2026-12-27), all
 made in one place beside it: each reason, which says "it" of one run wherever it is made, with
 the runs put in (`Failed to check: run 4 read …`, `runs 3, 5 and 9 …`, `14 runs (3, 5, 9, …)
-…`), a state's as `Failed to check where run 12 began: …` or `what run 12 left: …`, and the one
+…`), a state's as `Failed to check where run 12 began: …` or `what run 12 left: …` (of several
+runs, `where each of runs 3 and 5 began: …`, as each reason is written of one run), and the one
 last line `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)`.
 `describe` writes from `Report::shown`, the report with every text taken from the export (each
 field named, so a new one is sorted when it is added) as `shown` makes it: control, direction
 and zero-width characters as their escapes, so an export changed and chained again can't write a
-line of the report or recolour one. A line's writer is printed as advice ("check it with Holon
-…") only in a version's shape (`a_version`), else as a Holon its line doesn't name.
+line of the report or recolour one. A line's writer is printed as advice ("check the export with
+Holon …") only in a version's shape (`a_version`), else as a Holon the record does not name.
 `tests::kept_records::no_text_of_an_export_reaches_the_report_as_it_is` holds both, every text
 of every line poisoned one at a time.
 A run with no run before it here is checked where it began only in an export from the
