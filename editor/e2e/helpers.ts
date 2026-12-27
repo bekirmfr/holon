@@ -221,7 +221,7 @@ export async function marked(pane: Locator, cls: "mark" | "dim" | "step"): Promi
 /** View mode on the active tab, with the newest run selected (the log follows it live). */
 export async function viewNewestRun(page: Page) {
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
-  await expect(page.locator(".hl-view__bottom")).toContainText("replay reproduces the run");
+  await expect(page.locator(".hl-view__bottom")).toContainText("the run gives what its record says");
 }
 
 /** What the editor says once, in the corner (ui/Toast.tsx): saved, updated, not saved. */

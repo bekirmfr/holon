@@ -2727,7 +2727,7 @@ pub(crate) fn replayed(c: &Client, slug: &str, unit: &str) -> Vec<Said> {
 
 /// Replay what `review` deploys, its lines put at its top (in place of an earlier replay's).
 fn replay_into(c: &Client, slug: &str, unit: &str, review: &mut Review) {
-    review.top.retain(|(_, l)| !l.starts_with("Replay:") && !l.starts_with("This version replayed") && !l.starts_with("  run ") && !l.contains("has no runs yet to replay"));
+    review.top.retain(|(_, l)| !l.starts_with("Replay:") && !l.starts_with("The new version, replayed") && !l.starts_with("  run ") && !l.contains("has no runs yet to replay"));
     let mut lines = replayed(c, slug, unit);
     lines.append(&mut review.top);
     review.top = lines;

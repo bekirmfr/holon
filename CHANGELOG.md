@@ -53,6 +53,9 @@
   where it said `it panicked:`; records kept before keep their words and still check as crashes.
   A run dropped past its deployment's pack limits says so in a sentence (`it sends 3 packs, more
   than the 2 a run may (max_packs_per_run)`); records kept before keep their words and still check.
+  `holon replay` names both sides, the new version and the run as its record has it, and says what
+  differs in plain words (`2 changes to its state "count", where the run made 1`); the editor's
+  replay cards, the draft tab and the run pane's verdict read the same way.
   On the canvas, `?.` is
   the read step with its setting "missing: nothing", and the check before a method is a step of its own,
   `called_on`. The new sample **missing-values** shows

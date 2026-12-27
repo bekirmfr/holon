@@ -488,7 +488,7 @@ test("ticker's clock ticks beside its routes: its count grows on its own, tick n
   // Its run is logged under its label: view run opens view mode on it, replayed over its block.
   await page.getByRole("button", { name: "view run" }).click();
   await expect(page.locator(".hl-view__bottom")).toContainText(/· action reset · session/);
-  await expect(page.locator(".hl-view__bottom")).toContainText("replay reproduces the run");
+  await expect(page.locator(".hl-view__bottom")).toContainText("the run gives what its record says");
   // Its page runs it too, without opening the flow; its grant lets agents run it.
   await page.goto("/#ticker");
   const actions = page.getByRole("region", { name: "actions" });
@@ -520,7 +520,7 @@ test("shop runs billing's actions: an order calls billing and stores what it ans
   // The shop's run replays exactly, the call answered from its record.
   await request.post(at(shop, "/orders"), { data: { id: `${id}-again`, amount: 7 } });
   await viewNewestRun(page);
-  await expect(page.locator(".hl-view__bottom")).toContainText("replay reproduces the run");
+  await expect(page.locator(".hl-view__bottom")).toContainText("the run gives what its record says");
   await page.locator(".hl-canvas").getByRole("button", { name: "edit", exact: true }).click();
   // Its page names what it may run.
   await page.goto("/#shop");
@@ -682,7 +682,7 @@ test("price-rules: a new version is replayed on its recent runs before it goes l
   const dialog = page.getByRole("dialog");
   const replayed = dialog.getByRole("group", { name: "on recent runs" });
   await expect(replayed.getByLabel("replay summary")).toHaveText("3 replayed · 2 same · 1 differs", { timeout: WAITS.replay });
-  await expect(replayed.locator(".hl-replay__run--differs")).toContainText("its answer");
+  await expect(replayed.locator(".hl-replay__run--differs")).toContainText("is not the answer the run gave");
   await expect(replayed.locator(".hl-replay__run--differs")).toContainText("POST /price");
   // Nothing was sent or changed: the version deployed still answers 72.
   expect(await (await price({ total: 80, member: true })).json()).toEqual({ total: 80, price: 72 });
@@ -704,7 +704,7 @@ test("price-rules: a new version is replayed on its recent runs before it goes l
   await page.getByRole("region", { name: "deploys" }).getByRole("row").filter({ hasText: "price-rules" }).getByRole("link", { name: "review price-rules" }).click();
   const card = page.getByRole("group", { name: "on recent runs" });
   await expect(card.getByLabel("replay summary")).toHaveText(/^\d+ replayed · \d+ same · \d+ differs?/, { timeout: WAITS.replay });
-  await expect(card.locator(".hl-replay__run--differs").first()).toContainText("its answer");
+  await expect(card.locator(".hl-replay__run--differs").first()).toContainText("is not the answer the run gave");
 });
 
 test("live-board's page gets each ticket posted as a pack on its channel, and a reconnect gets the ones it missed", async ({ page, browser, request }) => {
@@ -1437,7 +1437,7 @@ test("drop-box runs once for a file dropped in its folder, sends it by handle, w
   // A run with no answer to compare has no verdict; its replay still ran the nodes the run ran.
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
   await expect(page.locator(".hl-view__bottom")).toContainText(`new file ${name}`);
-  await expect(page.locator(".hl-view__bottom")).not.toContainText("replay differs from the run");
+  await expect(page.locator(".hl-view__bottom")).not.toContainText("gives something other than its record says");
 
   // Its runs check offline: the file's handle is what arrived, the server's answer what the log says.
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
@@ -1627,12 +1627,12 @@ test("price-feed runs on each event its feed sends, and opens the feed again fro
   await page.locator(".hl-view__bottom").getByText("(on feed prices)").first().click();
   const picked = page.locator(".hl-view__said");
   await expect(picked).toContainText("(on feed prices)");
-  await expect(picked).toContainText("replay reproduces the run");
-  // And the Inspector's Record tab, which said "its version's canvas isn't shown" of a run its
-  // replay couldn't judge, on the version shown.
+  await expect(picked).toContainText("the run gives what its record says");
+  // And the Inspector's Record tab, which said "the canvas does not show the version of the flow
+  // that ran" of a run its replay couldn't judge, on the version shown.
   const inspector = page.getByRole("complementary", { name: "Inspector" });
   await inspector.getByRole("button", { name: "Record", exact: true }).click();
-  await expect(inspector).toContainText("✓ gives what it recorded");
+  await expect(inspector).toContainText("✓ the run gives what its record says");
 
   // The admin's resources show the feed without its query; permissions, that price-feed listens.
   await page.goto("/");
@@ -1824,7 +1824,7 @@ test("file-audit runs on a csv dropped in the inbox and on a file removed from i
   expect(entries().some((e) => e.endsWith(`-new-audit-${stamp}.txt.json`)), "a .txt dropped in starts nothing").toBe(false);
   await page.locator(".hl-canvas").getByRole("button", { name: "view", exact: true }).dispatchEvent("click");
   await expect(page.locator(".hl-view__bottom")).toContainText(`deleted file audit-${stamp}.txt`);
-  await expect(page.locator(".hl-view__bottom")).not.toContainText("replay differs from the run");
+  await expect(page.locator(".hl-view__bottom")).not.toContainText("gives something other than its record says");
 
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
   const holon = join(target, "debug", process.platform === "win32" ? "holon.exe" : "holon");

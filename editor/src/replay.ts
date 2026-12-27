@@ -1033,9 +1033,9 @@ function valueKey(v: unknown): string {
  *  the run is on a version whose canvas isn't shown (its replay would be another flow's), or its
  *  record holds nothing to hold the replay to (no answer, no step the replay ran). */
 export function verdictSays(verdict: boolean | null, otherVersion: boolean): string {
-  if (otherVersion) return "not checked: its version's canvas isn't shown";
+  if (otherVersion) return "not checked: the canvas does not show the version of the flow that ran";
   if (verdict === null) return "not checked: its record holds nothing to compare the replay with";
-  return verdict ? "✓ gives what it recorded" : "✗ gives something else than it recorded";
+  return verdict ? "✓ the run gives what its record says" : "✗ the run gives something other than its record says";
 }
 
 export function sameNodesRan(group: string[], run: Replay, timings: Map<string, unknown>, waited: boolean): boolean | null {

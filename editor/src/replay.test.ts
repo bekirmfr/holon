@@ -431,13 +431,14 @@ describe("a replay's verdict", () => {
     expect(replayVerdict(entry, replayed(2, null), nodes, logged, null)).toBe(false);
     expect(replayVerdict(entry, replayed(1, null), nodes, new Map(), null)).toBe(null);
   });
-  // The Record tab, without a verdict, says which of its two reasons it is: it said "its version's
-  // canvas isn't shown" for a run whose record held nothing to compare, on the canvas shown.
+  // The Record tab, without a verdict, says which of its two reasons it is: it said "the canvas does
+  // not show the version of the flow that ran" for a run whose record held nothing to compare, on
+  // the canvas shown.
   it("says, when there is none, why: another version's canvas, or nothing to compare", () => {
-    expect(verdictSays(null, true)).toBe("not checked: its version's canvas isn't shown");
+    expect(verdictSays(null, true)).toBe("not checked: the canvas does not show the version of the flow that ran");
     expect(verdictSays(null, false)).toBe("not checked: its record holds nothing to compare the replay with");
-    expect(verdictSays(true, false)).toBe("✓ gives what it recorded");
-    expect(verdictSays(false, false)).toBe("✗ gives something else than it recorded");
+    expect(verdictSays(true, false)).toBe("✓ the run gives what its record says");
+    expect(verdictSays(false, false)).toBe("✗ the run gives something other than its record says");
   });
 });
 

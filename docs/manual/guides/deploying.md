@@ -365,8 +365,9 @@ request, a WebSocket's message, a tick, a file, a mail, a feed's event, a queue'
 action, a waiting run's later part), with the state, clock and random that run had, through the
 new version's handler for it. The card
 **On recent runs** says how it went, `20 replayed · 17 same · 3 differ`, and for each run that
-differs, how: the status it answers where it answered another (`it answers 422 where it answered
-200`), its answer, the effects it performs (`StateWrite("count") 2 where 1`), where it waits.
+differs, how: the status it answers where it answered another (`the new version answers with
+status code 422, where the run answered with 200`), its answer, the effects it performs (`2
+changes to its state "count", where the run made 1`), where it waits.
 The **Price rules** sample is a flow to try it with.
 
 A replay is offline: nothing is sent and nothing is written. Each request the version sends is
@@ -381,8 +382,8 @@ A replay computes no more than the deployment is granted: each part of a run bet
 outbound calls within the deployment's `max_steps`, `max_fuel` and `max_memory`, and the run within
 its `run_budget` and `max_requests`, as its own runs of that kind are (a request's limits, or a
 clock's: [Permissions](../reference/permissions.md)), since a replay needs no approval. A version
-that asks for more has it once deployed; replayed, a run that needs it differs, `it doesn't finish
-within what the deployment is granted`, with the limit it ran past. A run that sends a request, or
+that asks for more has it once deployed; replayed, a run that needs it differs, `the new version does
+not finish within what the deployment is granted`, with the limit it ran past. A run that sends a request, or
 reads something, its run didn't goes no further: it can't be told, whatever it does next.
 
 A replay as a whole runs for 30 seconds at most, and the server runs two at a time. The runs it

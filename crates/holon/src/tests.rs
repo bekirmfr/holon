@@ -2631,7 +2631,7 @@ export const price = action((n) => {{
     let v2 = stage_text(&state, &quote("return n > 10 ? n * 3 : n * 2"));
     let r = body_json(replay(v2, ""));
     assert_eq!(counts(&r), (3, 2, 1, 0), "{r}");
-    assert_eq!((&r["runs"][0]["outcome"], &r["runs"][0]["why"]), (&serde_json::json!("differs"), &serde_json::json!(["its outputs"])), "{r}");
+    assert_eq!((&r["runs"][0]["outcome"], &r["runs"][0]["why"]), (&serde_json::json!("differs"), &serde_json::json!(["what the new version produces is not what the run produced"])), "{r}");
     assert_eq!(counts(&body_json(replay(v2, "&runs=2"))), (2, 1, 1, 0), "the last two");
 
     let asks = "import { action, flow } from \"holon\"
@@ -2649,7 +2649,7 @@ export const price = action(async (n) => {
     let r = body_json(replay(stage_text(&state, asks), ""));
     assert_eq!(counts(&r), (3, 0, 0, 3), "{r}");
     let why = r["runs"][0]["why"][0].as_str().unwrap();
-    assert!(why.starts_with("it sends GET https://api.example.com/rate, which the run didn't"), "{why}");
+    assert!(why.starts_with("the new version sends GET https://api.example.com/rate, which the run did not"), "{why}");
 
     let renamed = "import { action, flow } from \"holon\"
 
@@ -2659,7 +2659,7 @@ export const quote = action((n) => n * 2)
 ";
     let r = body_json(replay(stage_text(&state, renamed), ""));
     assert_eq!(counts(&r), (3, 0, 3, 0), "{r}");
-    assert_eq!(r["runs"][0]["why"], serde_json::json!(["the version has no action \"price\""]));
+    assert_eq!(r["runs"][0]["why"], serde_json::json!(["the new version has no action \"price\", which started the run"]));
 
     // It changed nothing: the deployment's log and state are as the runs left them.
     assert_eq!(log_entries(&state, "quote").len(), 3);
@@ -2775,7 +2775,7 @@ export const call = action(async (path) => {{
     // The body alone, from the answer the run had: it differs, and is told.
     let r = version("  const r = await api.get(path)
   return r.body");
-    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["its outputs"])), "{r}");
+    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["what the new version produces is not what the run produced"])), "{r}");
     let r = version("  const r = await api.get(path)
   return r");
     assert_eq!(r["same"], 1, "{r}");
@@ -2785,7 +2785,7 @@ export const call = action(async (path) => {{
   return [r, s]");
     assert_eq!(r["cant_tell"], 1, "{r}");
     // Named as it would go on the wire: plain HTTP, as the grant has it, where the request says https.
-    assert!(r["runs"][0]["why"][0].as_str().unwrap().starts_with(&format!("it sends GET http://{host}/more")), "{r}");
+    assert!(r["runs"][0]["why"][0].as_str().unwrap().starts_with(&format!("the new version sends GET http://{host}/more")), "{r}");
 }
 
 /// **Guards:** a replay needs no approval, and anyone who may read a deployment starts one with a
@@ -2841,7 +2841,7 @@ fn a_replay_is_bounded_whatever_the_version_does() {
     let r = body_json(replay(&state, version(&state, &many)));
     assert_eq!(counts(&r), [3, 0, 3, 0, 0], "requests: {r}");
     let why = r["runs"][0]["why"][0].as_str().unwrap();
-    assert!(why.starts_with("it doesn't finish within what the deployment is granted") && why.contains(&format!("more than {granted} outbound requests")), "requests: {why}");
+    assert!(why.starts_with("the new version does not finish within what the deployment is granted") && why.contains(&format!("more than {granted} outbound requests")), "requests: {why}");
 
     // The deadline: past it before the first run, none run, each counted, and said.
     state.replays = verify::Replays::new(2, Duration::ZERO);
@@ -9326,10 +9326,10 @@ route.post(\"/sign\", (req) => {answer})
     assert_eq!((&r["cant_tell"], &r["runs"][0]["why"][0]), (&serde_json::json!(1), &serde_json::json!(verify::USES_WHAT_IS_NEVER_HELD)), "{r}");
     // One that passes the key along computes the same with its placeholder, and is told.
     let r = replay(&signer("({ signed: req.body, key: signing_key }).signed"));
-    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["its answer"])), "{r}");
+    assert_eq!((&r["differ"], &r["runs"][0]["why"]), (&serde_json::json!(1), &serde_json::json!(["the answer the new version gives is not the answer the run gave"])), "{r}");
     assert_eq!((&r["runs"][0]["status"], &r["runs"][0]["now_status"]), (&serde_json::json!(200), &serde_json::json!(200)));
     let r = replay(&signer("status(503)"));
-    assert_eq!(r["runs"][0]["why"][0], "it answers 503 where it answered 200", "{r}");
+    assert_eq!(r["runs"][0]["why"][0], "the new version answers with status code 503, where the run answered with 200", "{r}");
 }
 
 /// Guards: a replay computes a node fed a secret, a token or a tainted value (`Fed`: twice, with
@@ -9370,7 +9370,7 @@ fn a_replay_computes_with_a_secret_on_a_budget_of_its_own() {
         let r = verify::replay(&export, unit, &resolver, 1, &verify::Granted { request: limits, clock: limits }, std::time::Instant::now() + Duration::from_secs(3600), &BTreeSet::new());
         (r.differ, r.cant_tell, r.runs[0].why.join("; "))
     };
-    let computed = |r: (usize, usize, String)| r.0 == 1 && r.2 == "its answer";
+    let computed = |r: (usize, usize, String)| r.0 == 1 && r.2 == "the answer the new version gives is not the answer the run gave";
     let too_much = |r: &(usize, usize, String)| r.1 == 1 && r.2.starts_with(verify::USES_MORE_THAN_A_ROUND);
     let rows: [(&str, &str, holon_host::Limits, bool); 7] = [
         ("steps, within", mapped, again.clone(), true),
@@ -14719,7 +14719,7 @@ fn a_replay_computes_no_more_in_a_round_than_the_deployment_is_granted() {
     for (limit, label, granted) in rows {
         let (outcome, why) = &held[label];
         assert_eq!(outcome, "differs", "{limit}: {why}");
-        assert!(why.starts_with("it doesn't finish within what the deployment is granted: the run took more than ") && why.contains(granted) && why.contains(limit), "{limit}: {why}");
+        assert!(why.starts_with("the new version does not finish within what the deployment is granted: the run took more than ") && why.contains(granted) && why.contains(limit), "{limit}: {why}");
         assert_eq!(own[label].0, "same", "{limit}: its own version, within its grant: {:?}", own[label]);
     }
 
@@ -14732,7 +14732,7 @@ fn a_replay_computes_no_more_in_a_round_than_the_deployment_is_granted() {
     assert_eq!(code, 200, "{}", body_json(r));
     let held = replay(&heavier);
     for (limit, label, _) in rows {
-        assert_eq!(held[label], ("differs".to_string(), "its answer".to_string()), "{limit}: granted more, it finishes");
+        assert_eq!(held[label], ("differs".to_string(), "the answer the new version gives is not the answer the run gave".to_string()), "{limit}: granted more, it finishes");
     }
 }
 

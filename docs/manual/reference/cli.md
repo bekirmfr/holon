@@ -249,8 +249,8 @@ deployed: each run's request, tick or action again, through this version. It pri
 answers the same, then each run that differs, and how, or can't be told, and why:
 
 ```
-This version replayed on "price-rules"'s last 3 runs, offline (nothing sent or written): 3 replayed · 2 same · 1 differs
-  run 0  POST /price  differs: its answer
+The new version, replayed on "price-rules"'s last 3 runs, offline (nothing sent or written): 3 replayed · 2 same · 1 differs
+  run 0  POST /price  differs: the answer the new version gives is not the answer the run gave
 ```
 
 A replay runs for 30 seconds at most: the runs it didn't reach by then are counted, `12 not reached

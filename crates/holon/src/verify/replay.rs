@@ -145,12 +145,12 @@ pub(crate) fn handle_get_replay(
     request: &Request,
 ) -> Response {
     let Some(unit) = request.get_param("unit").as_deref().and_then(parse_hash) else {
-        return err(400, "unit: the version to replay, as its hash (hex), staged with POST /unit");
+        return err(400, "the request does not name the version to replay: give its fingerprint, in hex (the unit parameter), once it is staged (POST /unit)");
     };
     let runs = match request.get_param("runs").map(|v| v.parse::<usize>()) {
         None => RUNS,
         Some(Ok(n)) if (1..=MOST_RUNS).contains(&n) => n,
-        Some(_) => return err(400, format!("runs: how many recent runs, 1 to {MOST_RUNS}")),
+        Some(_) => return err(400, format!("the number of recent runs to replay must be from 1 to {MOST_RUNS} (the runs parameter)")),
     };
     let (log, redactor, request_limits, clock_limits, plain_http) = match deployments.lock().unwrap().get(slug) {
         Some(dep) => (
@@ -163,7 +163,7 @@ pub(crate) fn handle_get_replay(
         None => return err(404, format!("no deployment {slug:?}")),
     };
     let Some(_going) = replays.enter() else {
-        return err(503, format!("the server is running {} replays already: try again in a moment", replays.at_once)).with_additional_header("Retry-After", "5");
+        return err(503, format!("the server is already running {} replays, as many as it runs at once: try again in a moment", replays.at_once)).with_additional_header("Retry-After", "5");
     };
     let deadline = Instant::now() + replays.deadline;
     let loaded = match units::closure(store, unit) {
@@ -171,11 +171,11 @@ pub(crate) fn handle_get_replay(
         Err(e) => return e.response(),
     };
     if loaded.resolve(&unit).is_none() {
-        return err(404, format!("no unit {}: stage it first (POST /unit)", to_hex(&unit)));
+        return err(404, format!("the server holds no version with the fingerprint {}: stage it first (POST /unit)", to_hex(&unit)));
     }
     let resolver = holon_module::WithEngine::new(&loaded, holon_module::shared());
     if read_server(loaded.resolve(&unit).expect("resolved above"), &resolver).is_err() {
-        return err(400, "this unit isn't a flow's version: it has no routes, clocks or actions to replay");
+        return err(400, "what the server holds under that fingerprint is not a version of a flow: it has no routes, clocks or actions to replay");
     }
     // Read with the log's lock released: its runs go on meanwhile (release audit R45).
     // All of them, or an error: a replay of fewer would say the others answer as before.
@@ -245,16 +245,18 @@ pub(crate) fn replay(export: &Export, unit: Hash, resolver: &impl holon_core::Re
 }
 
 // Why a replay can't tell a run that used a secret, in the owner's plain words (relayed
-// 2026-12-27, "Yes, those too", beside verify's: no internal names, the plain cause first).
+// 2026-12-27, "Yes, those too", beside verify's: no internal names, the plain cause first), each
+// naming the new version and the run's record (the owner's answer 6, "Yes, new words").
 
 /// It computes with a secret, a token or a tainted value, which the log never holds (`Fed`).
-pub(crate) const USES_WHAT_IS_NEVER_HELD: &str = "it uses a secret, a token or a caller's value the server never keeps (like an API key in a header), which the record never holds";
+pub(crate) const USES_WHAT_IS_NEVER_HELD: &str = "the new version uses a secret, a token or a caller's value the server never keeps (like an API key in a header), which the run's record never holds";
 
 /// It computes with one of those more than a replay does in a round: what it says begins so.
-pub(crate) const USES_MORE_THAN_A_ROUND: &str = "it uses a secret, a token or a caller's value the server never keeps more than a replay can follow in one round";
+pub(crate) const USES_MORE_THAN_A_ROUND: &str = "the new version uses a secret, a token or a caller's value the server never keeps more than a replay can follow in one round";
 
-/// Run again, it writes a secret's value, which the server refuses.
-pub(crate) const STORES_A_SECRET: &str = "it tries to store a secret, which the server refuses to do";
+/// Run again, it writes a secret's value, or a value made from one, which the server refuses (the
+/// cause and words of verify's `SECRET_STORED`).
+pub(crate) const STORES_A_SECRET: &str = "the new version tries to store a secret, or something made from one, which the server refuses to do";
 
 enum Replay {
     /// With the status it answers, a request's.
@@ -272,7 +274,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     };
     let entry = filled.as_ref().unwrap_or(entry);
     if let Some(e) = &entry.error {
-        return Replay::CantTell(format!("it failed then: {e}"));
+        return Replay::CantTell(format!("the run failed then: {e}"));
     }
     let Some(version) = resolver.resolve(&unit) else {
         return Replay::CantTell("the version isn't here".into());
@@ -290,24 +292,24 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
         // A request no route takes is answered 404 (http.rs); any other run the version has no
         // handler for doesn't run.
         Err(_) if entry.kind == "request" => {
-            let why = vec![format!("the version has no route {label:?}")];
+            let why = vec![format!("the new version has no route {label:?}, so it answers with status code 404, unlike the run")];
             return if entry.status == Some(404) { Replay::Same(Some(404)) } else { Replay::Differs(why, Some(404)) };
         }
         // An action's label is `action <name>`.
         Err(what) => {
             let name = label.strip_prefix("action ").unwrap_or(&label);
-            return Replay::Differs(vec![format!("the version has no {what} {name:?}")], None);
+            return Replay::Differs(vec![format!("the new version has no {what} {name:?}, which started the run")], None);
         }
     };
     let Some(root) = resolver.resolve(&handler) else {
-        return Replay::CantTell(format!("the handler of {label:?} isn't in the version"));
+        return Replay::CantTell(format!("the server does not hold the part of the new version that handles {label:?}: stage all its parts first (POST /unit for each)"));
     };
     let inputs = if sent { vec![entry.request.as_ref().map(|r| marks.read(r, entry.escaped))] } else { Vec::new() };
 
     let mut extra = Vec::new();
     for (name, value) in &entry.sourced {
         let Some(cap) = durable::capability_named(name) else {
-            return Replay::CantTell(format!("it read {name}, which a replay can't supply"));
+            return Replay::CantTell(format!("the run read {name}, which a replay cannot give the new version"));
         };
         extra.push((cap, marks.read(value, entry.escaped)));
     }
@@ -316,12 +318,12 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     for cap in caps.iter() {
         let lent = matches!(cap, Capability::Clock | Capability::Random | Capability::FileArrival(_) | Capability::MailArrival(_) | Capability::FeedEvent(_) | Capability::QueueMessage(_));
         if lent && !extra.iter().any(|(c, _)| *c == cap) {
-            return Replay::CantTell(format!("the version reads {}, which the run didn't", lent_name(&cap)));
+            return Replay::CantTell(format!("the new version reads {}, which the run did not, so what it would read cannot be told offline", lent_name(&cap)));
         }
     }
     let values: BTreeMap<String, Value> = entry.state_before.iter().map(|(k, v)| (k.clone(), marks.read(v, entry.escaped))).collect();
     let Ok(state) = State::from_values(values) else {
-        return Replay::CantTell("its state isn't data a state holds".into());
+        return Replay::CantTell("the state its record says the run began with is not something a flow's state can hold".into());
     };
     let mut placeholders = Vec::new();
     for cap in caps.iter() {
@@ -371,7 +373,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     let outcome = run_rounds(root, &inputs, &sourced, resolver, &mut host, &performer, limits, &mut observer, &mut waits, &[], &[], marks);
 
     if let Some(missed) = performer.missed.lock().unwrap().first().cloned() {
-        return Replay::CantTell(format!("it sends {missed}, which the run didn't: what it would be answered can't be told offline"));
+        return Replay::CantTell(format!("the new version sends {missed}, which the run did not, so what it would be answered cannot be told offline"));
     }
     if let Some(missed) = waits.missed.into_iter().next() {
         return Replay::CantTell(missed);
@@ -381,7 +383,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     }
     if observer.too_much {
         let (steps, fuel, memory) = observer.each_round;
-        return Replay::CantTell(format!("{USES_MORE_THAN_A_ROUND} ({steps} steps, {fuel} instructions of js and module code, {memory} bytes of memory)"));
+        return Replay::CantTell(format!("{USES_MORE_THAN_A_ROUND} ({steps} steps, {fuel} instructions of JavaScript and module code, {memory} bytes of memory)"));
     }
     // As the server has it: what holds a value the version never keeps, under its key, is refused
     // (never_keep.rs).
@@ -395,10 +397,10 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     if let Some(e) = &outcome.error {
         // The server short of memory says nothing of the version: every run's memory together.
         if let holon_host::RunError::ServerMemory { .. } = e {
-            return Replay::CantTell(format!("the server was short of memory as it ran: {}", e.message()));
+            return Replay::CantTell(format!("the server was short of memory during the replay, which says nothing of the new version, so replay again later: {}", e.message()));
         }
         if cut_short && matches!(e, holon_host::RunError::TimeBudget { .. }) {
-            return Replay::CantTell("the replay's time ran out before it finished".into());
+            return Replay::CantTell("the replay's time ran out before the new version finished the run".into());
         }
         let why = match e {
             holon_host::RunError::StepBudget { .. }
@@ -406,9 +408,9 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
             | holon_host::RunError::MemoryBudget { .. }
             | holon_host::RunError::RequestBudget { .. }
             | holon_host::RunError::TimeBudget { .. } => {
-                format!("it doesn't finish within what the deployment is granted: {}", e.message())
+                format!("the new version does not finish within what the deployment is granted: {}", e.message())
             }
-            _ => format!("it doesn't finish: {}", e.message()),
+            _ => format!("the new version does not finish: {}", e.message()),
         };
         return Replay::Differs(vec![why], now_status(status));
     }
@@ -417,7 +419,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     if let (Some(now), Some(then)) = (status, entry.status)
         && now != then
     {
-        differs.push(format!("it answers {now} where it answered {then}"));
+        differs.push(format!("the new version answers with status code {now}, where the run answered with {then}"));
     }
     let outputs: Vec<Option<SValue>> =
         outcome.outputs.iter().map(|o| o.as_ref().map(|v| marks.write(SValue::from_core(&folders::loggable_output(v))))).collect();
@@ -427,7 +429,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     // leaves empty. Compared whole, every run of the version differed in its outputs.
     let given = |o: &[Option<SValue>]| json(&&o[..o.iter().rposition(Option::is_some).map_or(0, |i| i + 1)]);
     if given(&outputs) != given(&entry.outputs) {
-        differs.push(if entry.kind == "request" { "its answer".into() } else { "its outputs".into() });
+        differs.push(if entry.kind == "request" { "the answer the new version gives is not the answer the run gave".into() } else { "what the new version produces is not what the run produced".into() });
     }
     let performed: Vec<PerformedEntry> = host
         .performed
@@ -442,7 +444,7 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
         .map(|(c, p)| PerformedEntry { capability: format!("{c:?}"), payload: marks.write(SValue::from_core(p)) })
         .collect();
     if json(&progress) != json(&entry.progress) {
-        differs.push("the packs it sends as it waits".into());
+        differs.push("the packs the new version sends as it begins to wait are not the packs the run sent".into());
     }
     let mut waiting: Vec<String> = outcome.waiting.iter().map(|w| w.name.clone()).collect();
     let mut parked = entry.parked.clone();
@@ -450,9 +452,9 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     parked.sort();
     if waiting != parked {
         differs.push(match (waiting.is_empty(), parked.is_empty()) {
-            (true, _) => "it doesn't wait where the run waited".into(),
-            (_, true) => format!("it waits, at {}, where the run finished", waiting.join(", ")),
-            _ => format!("it waits at {} where the run waited at {}", waiting.join(", "), parked.join(", ")),
+            (true, _) => "the new version does not wait, where the run waited".into(),
+            (_, true) => format!("the new version waits at {}, where the run finished", waiting.join(", ")),
+            _ => format!("the new version waits at {}, where the run waited at {}", waiting.join(", "), parked.join(", ")),
         });
     }
     match differs.is_empty() {
@@ -461,20 +463,74 @@ fn replay_one(entry: &LogEntry, earlier: &[&LogEntry], texts: &Texts, unit: Hash
     }
 }
 
-/// A lent capability as a person reads it.
+/// A lent capability as a person reads it, its name as the review's descriptions say it
+/// (`the folder "…"`, `the feed "…"`, `the queue "…"`).
 fn lent_name(cap: &Capability) -> String {
     match cap {
         Capability::Clock => "the clock".into(),
         Capability::Random => "a random number".into(),
-        Capability::FileArrival(folder) => format!("a new file in {folder}"),
-        Capability::MailArrival(mail) => format!("a mail to {mail}"),
-        Capability::FeedEvent(feed) => format!("an event of {feed}"),
-        Capability::QueueMessage(queue) => format!("a message of {queue}"),
+        Capability::FileArrival(folder) => format!("a new file in the folder \"{folder}\""),
+        Capability::MailArrival(mail) => format!("a mail to \"{mail}\""),
+        Capability::FeedEvent(feed) => format!("an event from the feed \"{feed}\""),
+        Capability::QueueMessage(queue) => format!("a message from the queue \"{queue}\""),
         other => format!("{other:?}"),
     }
 }
 
-/// How the effects differ, by kind: `the effects it performs (StateWrite("n") 2 where 1)`.
+/// What `n` effects of the kind `kind` (an effect's capability as its record writes it,
+/// `StateWrite("count")`) are, as a person reads them, one or several: `change` or `changes to its
+/// state "count"`, `pack` or `packs sent on its channel "board"`. Parsed as holon-author's
+/// `describe_item` parses a consent name; a kind with no plain name is said as it is written.
+fn effect_noun(kind: &str, n: usize) -> String {
+    let one = n == 1;
+    let of = |prefix: &str| -> Option<&str> {
+        let inner = kind.strip_prefix(prefix)?.strip_prefix('(')?.strip_suffix(')')?;
+        Some(inner.strip_prefix('"').and_then(|i| i.strip_suffix('"')).unwrap_or(inner))
+    };
+    let changes = if one { "change" } else { "changes" };
+    if let Some(key) = of("StateWrite") {
+        return format!("{changes} to its state \"{key}\"");
+    }
+    if let Some(collection) = of("CollectionWrite") {
+        return format!("{changes} to its collection \"{collection}\"");
+    }
+    if let Some(at) = of("DbWrite") {
+        // `database/table` (a document database's collection, as `describe_item` says it too):
+        // each table its own kind, so two tables of one database never read alike.
+        return match at.split_once('/') {
+            Some((database, table)) => format!("{changes} to the table \"{table}\" in the database \"{database}\""),
+            None => format!("{changes} to the database \"{at}\""),
+        };
+    }
+    if let Some(folder) = of("FileWrite") {
+        return format!("{changes} to files in the folder \"{folder}\"");
+    }
+    if let Some(channel) = of("ChannelSend") {
+        return format!("{} sent on its channel \"{channel}\"", if one { "pack" } else { "packs" });
+    }
+    if let Some(level) = of("Log") {
+        return format!("{level} {} written to its log", if one { "line" } else { "lines" });
+    }
+    if let Some(mail) = of("MailSend") {
+        // An effect a run performs names the mail alone, `MailSend("ops")`, its recipients in its
+        // payload (holon-core mail.rs; the host's `parse_sink` gives it no `to`): said whole.
+        return format!("{} sent through \"{mail}\"", if one { "mail" } else { "mails" });
+    }
+    if let Some(queue) = of("QueueSend") {
+        return format!("{} sent to the queue \"{queue}\"", if one { "message" } else { "messages" });
+    }
+    if let Some((flow, action)) = of("RunsAction").and_then(|a| a.split_once('/')) {
+        return format!("{} of the action {action} of the flow {flow}", if one { "run" } else { "runs" });
+    }
+    kind.to_string()
+}
+
+/// The new version's effects are not the run's (kind and payload, in order).
+const DOES_OTHERWISE: &str = "what the new version does (its effects, such as writes, sends and log lines) is not what the run did";
+
+/// How the effects differ, by kind, each kind whose count differs with the new version's count and
+/// the run's: `what the new version does (…) is not what the run did: 2 changes to its state
+/// "count", where the run made 1`.
 fn effects(then: &[PerformedEntry], now: &[PerformedEntry]) -> String {
     let count = |es: &[PerformedEntry]| {
         let mut by: BTreeMap<String, usize> = BTreeMap::new();
@@ -490,11 +546,16 @@ fn effects(then: &[PerformedEntry], now: &[PerformedEntry]) -> String {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .filter(|k| then.get(*k) != now.get(*k))
-        .map(|k| format!("{k} {} where {}", now.get(k).copied().unwrap_or(0), then.get(k).copied().unwrap_or(0)))
+        .map(|k| {
+            let (made, was) = (now.get(k).copied().unwrap_or(0), then.get(k).copied().unwrap_or(0));
+            let some = if made == 0 { "no".to_string() } else { made.to_string() };
+            let none_or = if was == 0 { "none".to_string() } else { was.to_string() };
+            format!("{some} {}, where the run made {none_or}", effect_noun(k, made))
+        })
         .collect();
     match changed.is_empty() {
-        true => "the effects it performs".into(),
-        false => format!("the effects it performs ({})", changed.join(", ")),
+        true => DOES_OTHERWISE.into(),
+        false => format!("{DOES_OTHERWISE}: {}", changed.join(", and ")),
     }
 }
 
@@ -582,7 +643,7 @@ impl Waits for ByRead<'_> {
                 Ok(None)
             }
             None => {
-                self.missed.push("it reads what the run didn't: what it would find can't be told offline".into());
+                self.missed.push("the new version reads something the run did not read, so what it would find cannot be told offline".into());
                 Ok(None)
             }
         }
@@ -685,6 +746,39 @@ fn swap(v: &Value, from: &str, to: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards: how a replay says the new version's effects differ from the run's names each kind
+    /// whose count differs in plain words, one and several, with the new version's count and the
+    /// run's, as the owner approved them ("2 changes to its state "count", where the run made 1"),
+    /// and names it whole, so two kinds never read alike (two tables of one database).
+    /// Why: it said `StateWrite("count") 2 where 1`, the program's own name for the effect.
+    /// If it fails: `effect_noun` or `effects` says a kind, a count or the frame otherwise.
+    #[test]
+    fn a_replay_says_which_effects_differ_in_plain_words() {
+        let made = |kinds: &[&str]| kinds.iter().map(|k| PerformedEntry { capability: k.to_string(), payload: SValue::Boolean(true) }).collect::<Vec<_>>();
+        let frame = "what the new version does (its effects, such as writes, sends and log lines) is not what the run did";
+        for (row, then, now, said) in [
+            ("one kind, more", &["StateWrite(\"count\")"][..], &["StateWrite(\"count\")", "StateWrite(\"count\")"][..], "2 changes to its state \"count\", where the run made 1"),
+            ("none now", &["ChannelSend(\"board\")"][..], &[][..], "no packs sent on its channel \"board\", where the run made 1"),
+            ("none then", &[][..], &["Log(\"info\")"][..], "1 info line written to its log, where the run made none"),
+            (
+                "two kinds",
+                &["MailSend(\"ops\")", "QueueSend(\"jobs\")"][..],
+                &["RunsAction(\"billing/charge\")", "QueueSend(\"jobs\")", "QueueSend(\"jobs\")"][..],
+                "no mails sent through \"ops\", where the run made 1, and 2 messages sent to the queue \"jobs\", where the run made 1, and 1 run of the action charge of the flow billing, where the run made none",
+            ),
+            (
+                "two tables of one database",
+                &["DbWrite(\"shop/items\")", "DbWrite(\"shop/items\")", "DbWrite(\"shop/orders\")"][..],
+                &["DbWrite(\"shop/items\")", "DbWrite(\"shop/orders\")", "DbWrite(\"shop/orders\")"][..],
+                "1 change to the table \"items\" in the database \"shop\", where the run made 2, and 2 changes to the table \"orders\" in the database \"shop\", where the run made 1",
+            ),
+            ("named otherwise", &["DbWrite(\"ledger\")", "FileWrite(\"out\")"][..], &["CollectionWrite(\"notes\")", "Spawn"][..], "1 change to its collection \"notes\", where the run made none, and no changes to the database \"ledger\", where the run made 1, and no changes to files in the folder \"out\", where the run made 1, and 1 Spawn, where the run made none"),
+        ] {
+            assert_eq!(effects(&made(then), &made(now)), format!("{frame}: {said}"), "{row}");
+        }
+        assert_eq!(effects(&made(&["StateWrite(\"count\")"]), &made(&["StateWrite(\"count\")"])), frame, "the same count of each kind");
+    }
 
     /// Guards: a replayed run that asks what its run didn't, a request or a read, goes no further:
     /// `ByRead::claim`, which the host asks before each round it sends, ends it as an overtaken

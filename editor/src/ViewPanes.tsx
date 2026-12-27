@@ -316,7 +316,7 @@ export function BottomPane({
           )}
           {verdict !== null && (
             <span style={{ color: verdict ? good : bad }}>
-              {verdict ? "✓ replay reproduces the run" : "✗ replay differs from the run"}
+              {verdict ? "✓ replayed, the run gives what its record says" : "✗ replayed, the run gives something other than its record says"}
             </span>
           )}
           {versionNote && <span style={{ color: dim }}>{versionNote}</span>}

@@ -338,8 +338,8 @@ fuel and memory, the run's `run_budget`, and its `max_requests` times its parts 
 its earlier parts' requests again). A replay needs no approval, and runs a version anyone who may
 read the deployment stages (an agent, with its `replay` tool) on up to 200 runs, so it computes no
 more than a person approved for the deployment's own runs. A version asking for more has it once
-deployed; replayed, a run that needs it differs ("it doesn't finish within what the deployment is
-granted"). A run that has missed a request or a read is `cant_tell` whatever it does next, so it
+deployed; replayed, a run that needs it differs ("the new version does not finish within what the
+deployment is granted"). A run that has missed a request or a read is `cant_tell` whatever it does next, so it
 goes no further: `ByRead::claim`, which the host asks before each round it sends, ends it as an
 overtaken run ends. And the replay as a whole is held (`Replays`, on `AppState`): it runs for
 `DEADLINE` (30 s) at most, a run's budget cut to what is left, the runs not reached by then counted

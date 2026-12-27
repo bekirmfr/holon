@@ -2192,15 +2192,15 @@ mod tests {
         }
         let preview = json_of(&person, "POST", "/deploy/preview", Some(Body::Json(json!({ "slug": "price", "unit": plan.unit })))).unwrap();
         json_of(&person, "POST", "/deploy", Some(Body::Json(json!({ "slug": "price", "unit": plan.unit, "acknowledge": preview["needs_approval"], "text": text })))).unwrap();
-        assert_eq!(replay(text, None).unwrap(), "\"price\" has no runs yet to replay this version on.");
+        assert_eq!(replay(text, None).unwrap(), "\"price\" has no runs yet to replay the new version on.");
         for body in [r#"{"total":80,"member":true}"#, r#"{"total":80}"#, "{}"] {
             call(&agent, &json!({ "slug": "price", "method": "POST", "path": "/price", "body": body, "headers": { "content-type": "application/json" } })).unwrap();
         }
 
         let said = replay(&text.replace("total * 0.9", "total * 0.85"), None).unwrap();
         let lines: Vec<&str> = said.lines().collect();
-        assert_eq!(lines[0], "This version replayed on \"price\"'s last 3 runs, offline (nothing sent or written): 3 replayed · 2 same · 1 differs", "{said}");
-        assert_eq!(lines[1..], ["  run 0  POST /price  differs: its answer"], "{said}");
+        assert_eq!(lines[0], "The new version, replayed on \"price\"'s last 3 runs, offline (nothing sent or written): 3 replayed · 2 same · 1 differs", "{said}");
+        assert_eq!(lines[1..], ["  run 0  POST /price  differs: the answer the new version gives is not the answer the run gave"], "{said}");
         let said = replay(&text.replace("if (!(total > 0))", "if (!(total > 10))"), Some(1)).unwrap();
         assert!(said.ends_with("1 replayed · 1 same"), "the newest alone, refused either way: {said}");
         // A mistake in the text is said, as check says it; nothing was deployed.

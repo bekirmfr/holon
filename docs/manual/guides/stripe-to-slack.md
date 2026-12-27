@@ -124,7 +124,7 @@ Switch the flow's tab to **view**. Each delivery is a run in the **Log**. Pick o
 - the call to `hooks.slack.com` and Slack's answer, between rounds;
 - what the route answered: `200`.
 
-**✓ replay reproduces the run**: the editor ran the flow again from the log and got the same.
+**✓ replayed, the run gives what its record says**: the editor ran the flow again from the log and got the same.
 
 ## 7. A failure, and finding it
 
