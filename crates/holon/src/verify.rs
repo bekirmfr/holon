@@ -1280,6 +1280,12 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
             continue;
         }
         let same_run = |e: &LogEntry| !entry.run_id.is_empty() && e.run_id == entry.run_id;
+        // Its earlier parts: each line of its run before it, one in another record format among
+        // them as this Holon reads it (their rounds answer this part's calls, the first names who
+        // started the run, the last's events are held to this one's). Fine while format 1 is the
+        // only one written: such a line is from before formats, which nothing promises to check
+        // (owner, "Start at the launch"). How a part after a line of another format reads once
+        // there is a second (as a state after one, OTHER_SHAPE_BEFORE, say) is the owner's.
         let earlier: Vec<&LogEntry> = entries[..i].iter().map(|(e, _)| e).filter(|e| same_run(e)).collect();
         let waited_before: BTreeMap<String, Option<String>> = entries[..i].iter().zip(&waited).filter(|((e, _), _)| same_run(e)).flat_map(|(_, w)| w.clone()).collect();
         let mut given = Given::default();
