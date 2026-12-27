@@ -9436,7 +9436,7 @@ fn a_look_alike_of_a_placeholder_is_computed_with_not_taken_as_given() {
     let head = recorder::line_hash(&line);
     let forged = verify::Export { lines: vec![line], head: head.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
-    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("what the run produces when run again is not what its record says it produced, the steps the run takes when run again, or what each step gives, are not the ones in its record, the answer the run gives when run again is not the answer in its record".into()))], "{}", verify::describe(&report, None));
+    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("what the run produces when run again is not what its record says it produced; the steps the run takes when run again, or what each step gives, are not the ones in its record; the answer the run gives when run again is not the answer in its record".into()))], "{}", verify::describe(&report, None));
 }
 
 /// A run that received a real token was given its id from the value, which the log never holds
@@ -11349,7 +11349,7 @@ route.get("/me", (req) => {
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
     let came_to = &report.reruns[2].1;
-    assert_eq!(*came_to, verify::Rerun::Differs("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says, the steps the run takes when run again, or what each step gives, are not the ones in its record".into()), "{}", verify::describe(&report, None));
+    assert_eq!(*came_to, verify::Rerun::Differs("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says; the steps the run takes when run again, or what each step gives, are not the ones in its record".into()), "{}", verify::describe(&report, None));
     assert!(!report.ok());
 }
 
@@ -11429,7 +11429,7 @@ route.post("/sign", (req) => hmac_sha256(signing_key, req.body) ?? status(400))
     });
     assert_eq!(
         came_to,
-        verify::Rerun::Differs("its line says it withholds nothing the run computed from a secret, and commits to no secret: the server has no key to mark such values without one".into())
+        verify::Rerun::Differs("its record says it withholds nothing the run computed from a secret, but it holds no commitment to a secret, and without one the server withholds such values".into())
     );
     assert!(!ok);
 }
@@ -11474,12 +11474,12 @@ fn what_is_taken_from_the_log_agrees_with_itself_across_an_export() {
     // To another signature of the right shape: run 0 recorded other for the same body.
     let forged: String = again.chars().rev().collect();
     let (came_to, ok, said) = rewritten(&forged);
-    assert_eq!(came_to, verify::Rerun::Differs("what the log recorded for hmac_sha256, taken from it: run 0 recorded other for the same inputs".into()), "{said}");
+    assert_eq!(came_to, verify::Rerun::Differs("its record and run 0's record give different values for a hmac_sha256 step fed the same inputs".into()), "{said}");
     assert!(!ok, "{said}");
     // To the signature the other body got: of the right shape, and a real one, but not this
     // body's, as run 0 says.
     let (came_to, _, said) = rewritten(&other);
-    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("run 0 recorded other")), "{said}");
+    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("its record and run 0's record give different values")), "{said}");
     // Cut short: no HMAC-SHA-256 is 30 bytes, whatever the secret.
     let (came_to, ok, said) = rewritten(&again[..60]);
     assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("its record says a step gave a kind of value that step can never give")), "{said}");

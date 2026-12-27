@@ -894,14 +894,14 @@ impl LoggedStop {
     /// The stop it says, or why it says none: a limit by no name a grant gives, a place said two
     /// ways, or a stop at a step that doesn't count its calls.
     pub fn to_host(&self) -> Result<holon_host::Stop, String> {
-        let limit = holon_host::Limit::named(&self.limit).ok_or_else(|| format!("no limit is named {:?}", self.limit))?;
+        let limit = holon_host::Limit::named(&self.limit).ok_or_else(|| format!("no limit is called {:?}", self.limit))?;
         let at = match (&self.after_entering, &self.after_leaving, self.calls.as_deref()) {
-            (_, _, Some(calls)) if self.after_entering.is_some() || self.after_leaving.is_some() || self.js_calls.is_some() => return Err(format!("it stopped between rounds ({calls} its calls) and at a step")),
+            (_, _, Some(_)) if self.after_entering.is_some() || self.after_leaving.is_some() || self.js_calls.is_some() => return Err("it says the run stopped both around its calls and at a step".into()),
             (_, _, Some("before")) => holon_host::StopAt::BeforeCalls,
             (_, _, Some("after")) => holon_host::StopAt::AfterCalls,
-            (_, _, Some(calls)) => return Err(format!("its calls are {calls:?}, not before or after")),
-            (Some(_), Some(_), None) => return Err("it ran out after entering a step and after leaving one".into()),
-            (_, _, None) if self.js_calls.is_none() => return Err("it ran out at a step, and doesn't say after how many js calls".into()),
+            (_, _, Some(calls)) => return Err(format!("it says the run stopped {calls:?} its calls, where it can only be before or after them")),
+            (Some(_), Some(_), None) => return Err("it says the run stopped both after entering a step and after leaving one".into()),
+            (_, _, None) if self.js_calls.is_none() => return Err("it says the run stopped at a step, but not after how many js() calls".into()),
             (after, None, None) => holon_host::StopAt::Step { after: after.clone(), left: false, js_calls: self.js_calls.unwrap_or_default() },
             (None, after, None) => holon_host::StopAt::Step { after: after.clone(), left: true, js_calls: self.js_calls.unwrap_or_default() },
         };

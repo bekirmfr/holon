@@ -1311,7 +1311,7 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
         }
         let came_to = match (came_to, belied) {
             (Rerun::Differs(why), _) => Rerun::Differs(why),
-            (_, Some((leaf, first))) => Rerun::Differs(format!("what the log recorded for {leaf}, taken from it: run {first} recorded other for the same inputs")),
+            (_, Some((leaf, first))) => Rerun::Differs(format!("its record and run {first}'s record give different values for a {leaf} step fed the same inputs")),
             (came_to, None) => came_to,
         };
         // What it says of its secrets agrees with itself, and with the runs before it.
@@ -1945,7 +1945,7 @@ impl Texts<'_> {
             )));
         };
         if blake3::hash(text.as_bytes()).to_hex().as_str() != body.hash {
-            return Err(Rerun::Differs("the text kept for its request's body isn't the body it was sent".into()));
+            return Err(Rerun::Differs("the text kept for the request's body is not the body the run was sent".into()));
         }
         let mut filled = entry.clone();
         filled.put_body(text);
@@ -1959,7 +1959,7 @@ impl Texts<'_> {
         let Some(file) = &read.file else {
             // The server keeps the hash and size of every whole file a run read (folders.rs).
             if read.answer.is_some() && reads_a_file(&read.request) {
-                return Err(Rerun::Differs(format!("its line keeps no hash or size for {}, which it read", what(read))));
+                return Err(Rerun::Differs(format!("its record keeps no fingerprint or size for {}, which the run read", what(read))));
             }
             return Ok(read.answer.as_ref().map(|a| marks.read(a, escaped)));
         };
@@ -1977,7 +1977,7 @@ impl Texts<'_> {
             if let Some(bytes) = bytes.filter(|_| !marks.carried(&answer))
                 && (blake3::hash(bytes).to_hex().as_str() != file.hash || bytes.len() as u64 != file.size)
             {
-                return Err(Rerun::Differs(format!("the text its line keeps for {} isn't the file it names (its hash and size)", what(read))));
+                return Err(Rerun::Differs(format!("the text its record keeps for {} does not match the fingerprint and size the record gives for that file", what(read))));
             }
             return Ok(Some(answer));
         }
@@ -1987,7 +1987,7 @@ impl Texts<'_> {
         }
         if let Some(text) = file.blob.as_ref().and_then(|b| self.blobs.get(b)) {
             if blake3::hash(text.as_bytes()).to_hex().as_str() != file.hash || text.len() as u64 != file.size {
-                return Err(Rerun::Differs(format!("the text kept for {} isn't the file it read", what())));
+                return Err(Rerun::Differs(format!("the text the export keeps for {} does not match the fingerprint and size its record gives for that file", what())));
             }
             return Ok(Some(Value::Text(text.clone())));
         }
@@ -2007,9 +2007,9 @@ impl Texts<'_> {
     /// file given with `--files`, checked against the file's hash.
     fn bytes(&self, file: &recorder::LoggedFile, what: &str) -> Result<Option<Value>, Rerun> {
         if let Some(kept) = file.blob.as_ref().and_then(|b| self.blob_bytes.get(b)) {
-            let bytes = holon_core::text_bytes(kept, "base64").ok_or_else(|| Rerun::Differs(format!("the bytes kept for {what} aren't base64")))?;
+            let bytes = holon_core::text_bytes(kept, "base64").ok_or_else(|| Rerun::Differs(format!("the bytes kept for {what} cannot be read (they are not base64)")))?;
             if blake3::hash(&bytes).to_hex().as_str() != file.hash || bytes.len() as u64 != file.size {
-                return Err(Rerun::Differs(format!("the bytes kept for {what} aren't the file it read")));
+                return Err(Rerun::Differs(format!("the bytes the export keeps for {what} do not match the fingerprint and size its record gives for that file")));
             }
             return Ok(Some(Value::Bytes(bytes)));
         }
@@ -2030,14 +2030,14 @@ impl Texts<'_> {
         if let Some(text) = kept {
             let proof: Option<Vec<[u8; 32]>> = range.proof.iter().map(|h| blake3::Hash::from_hex(h).ok().map(|h| *h.as_bytes())).collect();
             let (Some(before), Some(after), Some(proof)) = (ranges::unhex(&range.before), ranges::unhex(&range.after), proof) else {
-                return Err(Rerun::Differs(format!("the proof kept for {} isn't hex", what(read))));
+                return Err(Rerun::Differs(format!("the proof its record keeps for the part of {} it read cannot be read (it is not hex)", what(read))));
             };
             let bytes = [before.as_slice(), text.as_bytes(), after.as_slice()].concat();
             let a = range.start.checked_sub(before.len() as u64);
             let fits = range.end.checked_sub(range.start) == Some(text.len() as u64)
                 && a.and_then(|a| ranges::root_of(file.size, a, &bytes, &proof)).is_some_and(|h| h.to_hex().as_str() == file.hash);
             if !fits {
-                return Err(Rerun::Differs(format!("bytes {}..{} kept for {} aren't part of the file it read", range.start, range.end, what(read))));
+                return Err(Rerun::Differs(format!("bytes {} to {} kept for {} are not part of the file the run read", range.start, range.end, what(read))));
             }
             return Ok(Some(folders::range_answer(lines, &text)));
         }
@@ -2134,20 +2134,20 @@ fn rerun(
     };
     let entry = filled.as_ref().unwrap_or(entry);
     match &entry.error {
-        Some(e) if e.ends_with(firing::TURNED_AWAY) => return nothing_ran(entry, "it was turned away before it began (a run lock)"),
+        Some(e) if e.ends_with(firing::TURNED_AWAY) => return nothing_ran(entry, "the run was turned away before it began: it waited too long for its turn to run"),
         // As the server writes it (`firing::panicked`): nothing it did is in it, so nothing is
         // checked, and one that says it did something is no such entry.
         Some(e) if e.starts_with(firing::PANICKED) && did_something(entry) => {
-            return Rerun::Differs("it panicked, and yet its entry says it did something".into());
+            return Rerun::Differs("its record says the run crashed, and yet says it did something".into());
         }
         Some(e) if e.starts_with(firing::PANICKED) => return Rerun::Skipped(format!("it failed: {e}")),
         _ => {}
     }
     let Some(deployment) = parse_hash(&entry.unit) else {
-        return Rerun::Differs("its entry doesn't name its unit".into());
+        return Rerun::Differs("its record does not name the version of the flow that ran".into());
     };
     let Some(deployed) = resolver.resolve(&deployment) else {
-        return Rerun::Differs(format!("its unit {} isn't in the export", holon_author::first_chars(&entry.unit, 12)));
+        return Rerun::Differs(format!("the version of the flow that ran ({}) is not in the export", holon_author::first_chars(&entry.unit, 12)));
     };
 
     // What it ran: the handler its kind and label name (`handler_of`), with what was sent, or
@@ -2155,14 +2155,14 @@ fn rerun(
     let (root, inputs) = match &entry.route {
         Some(label) => {
             let Ok(server) = read_server(deployed, resolver) else {
-                return Rerun::Differs("it names a handler, but its unit isn't a server".into());
+                return Rerun::Differs("its record names a handler, but the version that ran has no handlers".into());
             };
             let (handler, sent) = match handler_of(&server, &entry.kind, label) {
                 Ok(found) => found,
-                Err(what) => return Rerun::Differs(format!("its unit has no {what} {label:?}")),
+                Err(what) => return Rerun::Differs(format!("the version that ran has no {what} {label:?}")),
             };
             let Some(root) = resolver.resolve(&handler) else {
-                return Rerun::Differs(format!("the handler of {label:?} isn't in the export"));
+                return Rerun::Differs(format!("the handler of {label:?} is not in the export"));
             };
             (root, if sent { vec![entry.request.as_ref().map(|r| marks.read(r, entry.escaped))] } else { Vec::new() })
         }
@@ -2178,7 +2178,7 @@ fn rerun(
     }
     let values: BTreeMap<String, Value> = entry.state_before.iter().map(|(k, v)| (k.clone(), marks.read(v, entry.escaped))).collect();
     let Ok(state) = State::from_values(values) else {
-        return Rerun::Differs("its state isn't data a state holds, or doesn't encode".into());
+        return Rerun::Differs("the state its record says the run began with is not something a flow's state can hold".into());
     };
 
     // A secret stands in as its placeholder (a token too: `Logged::token`), as the marks the log
@@ -2301,7 +2301,7 @@ fn rerun(
     for stop in &entry.stopped {
         match stop.to_host() {
             Ok(stop) => stops.push(stop),
-            Err(why) => return Rerun::Differs(format!("where its line says a limit stopped it ({why})")),
+            Err(why) => return Rerun::Differs(format!("where its record says a limit stopped the run cannot be read ({why})")),
         }
     }
     let mut host = RecordingHost::new();
@@ -2538,13 +2538,13 @@ fn rerun(
         && !entry.timeline.iter().any(|t| fed.derives(&t.path))
         && entry.timeline.iter().filter(|t| fed.taken(&t.path)).all(|t| t.outputs.is_some());
     if entry.withheld && (fed.is_empty() || nothing_withheld || entry.timeline.iter().any(|t| t.outputs.is_some() && fed.derives(&t.path))) {
-        return Rerun::Differs("its line says it withholds what the run computed from a secret, and keeps a step that may hold it, computed with none, or did nothing that makes it withhold".into());
+        return Rerun::Differs("its record says it withholds what the run computed from a secret, but that does not fit the run: it keeps a step that may hold such a value, or no step used a secret, or nothing called for withholding".into());
     }
     // And one that says it withholds nothing had a key to mark what it computed with: the
     // server has one just where the entry commits to a secret (its salt), and withholds
     // without one.
     if !entry.withheld && given_one && !fed.is_empty() && entry.committed.is_empty() {
-        return Rerun::Differs("its line says it withholds nothing the run computed from a secret, and commits to no secret: the server has no key to mark such values without one".into());
+        return Rerun::Differs("its record says it withholds nothing the run computed from a secret, but it holds no commitment to a secret, and without one the server withholds such values".into());
     }
     // The steps it took, as the log keeps them.
     kept.extend(folders::written_texts(&host.performed).into_iter().filter_map(|t| carried_text(&Value::Text(t.to_string()))));
@@ -2814,11 +2814,11 @@ fn rerun(
                 && starts(&entry.progress, &progress)
                 && steps.start
                 && (entry.kind != "request" || entry.status.is_none_or(|status| failure(status) || answered() == status));
-            Rerun::Differs(format!("{} ({})", differs.join(", "), if less { SAYS_NO_PLACE } else { SAYS_OTHER }))
+            Rerun::Differs(format!("{} ({})", differs.join("; "), if less { SAYS_NO_PLACE } else { SAYS_OTHER }))
         }
         false => Rerun::Differs(match delivered {
-            Some(why) => format!("{} ({why})", differs.join(", ")),
-            None => differs.join(", "),
+            Some(why) => format!("{} ({why})", differs.join("; ")),
+            None => differs.join("; "),
         }),
     }
 }
@@ -3114,7 +3114,7 @@ fn did_something(entry: &LogEntry) -> bool {
 /// What an entry of a run that didn't run comes to: nothing, if it says it did nothing.
 fn nothing_ran(entry: &LogEntry, why: &str) -> Rerun {
     match did_something(entry) {
-        true => Rerun::Differs(format!("{why}, and yet its entry says it did something")),
+        true => Rerun::Differs(format!("{why}, and yet its record says it did something")),
         false => Rerun::NothingRan(why.into()),
     }
 }

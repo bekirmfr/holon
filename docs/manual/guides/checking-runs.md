@@ -341,8 +341,8 @@ name, version and fingerprint, as the run's entry has them), how many nodes and 
 `hmac_sha256 fed the secret stripe_key v3 #a1b2c3d4: 3 nodes in 3 runs: 4, 17, 30, as recorded`.
 What is taken from the log is still held to itself: a leaf gives the same for the same inputs,
 so two runs that record other for one leaf fed the same message under the same secret can't both
-be the leaf's, and the later one differs (`what the log recorded for hmac_sha256, taken from it:
-run 4 recorded other for the same inputs`); and a recorded signature that isn't 32 bytes is no
+be the leaf's, and the later one differs (`its record and run 4's record give different values for
+a hmac_sha256 step fed the same inputs`); and a recorded signature that isn't 32 bytes is no
 HMAC's, whatever the secret (`its record says a step gave a kind of value that step can never give`).
 The line that counts the runs that matched says how many matched given such a step. What such a
 node produced is taken from the log, not checked: a run whose signature check the log says passed
