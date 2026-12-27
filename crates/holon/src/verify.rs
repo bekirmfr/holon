@@ -2255,6 +2255,7 @@ fn rerun(
         events: entry.events.iter().map(|(k, v)| (k.clone(), marks.read(v, entry.escaped))).collect(),
         reached: BTreeMap::new(),
         marks: marks.clone(),
+        unrecorded: false,
     };
     let limits = rerun_limits();
     // Where its line says each of its limits ran out (`stopped`): run again, it stops there, each
@@ -2296,6 +2297,9 @@ fn rerun(
     // And each read: the server records one once, however often the run asks it (`RunWaits`).
     if waits.unasked() {
         differs.push("a read its line records that no node makes run again");
+    }
+    if waits.unrecorded {
+        differs.push("a read a node makes run again that its line doesn't record");
     }
     given.taken = observer.taken.values().cloned().collect();
     // Each node stood in for, its secrets as the run's entry shows them (their version and
@@ -3080,6 +3084,8 @@ struct Logged {
     /// steps, none for an event's.
     reached: BTreeMap<String, Option<String>>,
     marks: Marks,
+    /// Whether a node, run again, made a read its line doesn't record.
+    unrecorded: bool,
 }
 
 impl Logged {
@@ -3091,7 +3097,12 @@ impl Logged {
 
 impl Waits for Logged {
     fn read(&mut self, path: &[u32], request: &Value) -> Result<Option<Value>, String> {
-        let Some(at) = self.reads.iter().position(|(p, r, _)| p == path && r == request) else { return Ok(None) };
+        // The server records every read a run makes, once (`RunWaits::read`): one its line doesn't
+        // hold is one it leaves out, whatever the read answered (a key that wasn't there, say).
+        let Some(at) = self.reads.iter().position(|(p, r, _)| p == path && r == request) else {
+            self.unrecorded = true;
+            return Ok(None);
+        };
         if let Some(asked) = self.asked.get_mut(at) {
             *asked = true;
         }

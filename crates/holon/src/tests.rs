@@ -14841,6 +14841,52 @@ fn busy_after_claim_wait() {
     assert!(busy["error"].as_str().unwrap().contains("seen[k6]"), "{busy}");
 }
 
+/// **Guards:** a run's line holds every read its run makes: one with a read taken out reads as
+/// forged, whatever the read answered, a key that wasn't there included (`verify::Logged::read`,
+/// as the server records each, `RunWaits::read`).
+///
+/// **Why:** run again, a read the line didn't hold was answered as a key that isn't there, so a
+/// line with a read that found nothing taken out passed as checked.
+///
+/// **If it fails:** a read taken out passes: verify answers a read its line doesn't hold without
+/// saying the line leaves it out; or the honest export doesn't pass.
+#[test]
+fn a_line_without_a_read_its_run_makes_reads_as_forged() {
+    let (host, _hits) = counting_server();
+    let state = claims_state("");
+    let slug = deploy_text(&state, &idem_text(&host), &host);
+    // A key that isn't there, one set, then read.
+    data_call(&state, &slug, "GET", "/seen/a", "");
+    assert_eq!(data_call(&state, &slug, "PUT", "/set/b", "1").0, 200);
+    data_call(&state, &slug, "GET", "/seen/b", "");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    assert!(honest.ok(), "honest: {}", verify::describe(&honest, None));
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let mut tried = 0;
+    for (i, v) in values.iter().enumerate() {
+        for k in 0..v["reads"].as_array().map_or(0, Vec::len) {
+            tried += 1;
+            let mut lines: Vec<String> = Vec::new();
+            for (j, w) in values.iter().enumerate() {
+                let mut w = w.clone();
+                if j == i {
+                    w["reads"].as_array_mut().unwrap().remove(k);
+                }
+                if let Some(before) = lines.last() {
+                    w["prev"] = recorder::line_hash(before).into();
+                }
+                lines.push(serde_json::to_string(&w).unwrap());
+            }
+            let head = recorder::line_hash(lines.last().unwrap());
+            let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+            let report = verify::check(&copy, None, &BTreeMap::new());
+            assert!(!report.ok(), "run {i}'s read {k} taken out passes: {}", verify::describe(&report, None));
+        }
+    }
+    assert!(tried >= 2, "too few reads: {tried}");
+}
+
 /// A run that parks lets go of its claims: the next run on its key waits for nothing.
 #[test]
 fn a_parked_run_releases_its_claims() {

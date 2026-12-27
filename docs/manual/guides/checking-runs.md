@@ -166,8 +166,9 @@ ok
    what each was answered is the log's say-so, which no run again makes, held by the chain alone
    (and a witnessed head), and the report says so of the runs that called out, `ok` or not.
    Reads are answered from the log too, and each read the log records is one the run makes
-   again: the server records a read once, however often a run asks it, so one put in twice, or
-   one no step asks for, differs. A whole file it read is the file its line names, by its hash
+   again: the server records a read once, however often a run asks it, so one put in twice, one
+   no step asks for, or one a step asks for that the log leaves out (one that found nothing
+   too), differs. A whole file it read is the file its line names, by its hash
    and size, whether the line keeps its text or the export does. A
    run that failed is run again too: what it computed is checked, what its writes made of its
    state, and its status, unless that is its failure's. What a resumed run was delivered is held
