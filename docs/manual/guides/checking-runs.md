@@ -505,6 +505,16 @@ one dropped past a limit of the server's own where one its deployment sets, chec
 have dropped it before, and of a run that waits whose packs, settled as it began to wait, were
 past its deployment's pack limits and weren't sent.
 
+**What this check cannot see by itself.** Some runs are stopped because they did too much: too
+many files, too much written to files, too many or too big packs, or a queue message that is too
+big. Holon throws away what such a run did and writes that down.
+
+Someone who can edit the records could rewrite that entry so the run looks like it finished
+normally, and then fix up the entries after it so nothing looks out of place. The check would pass.
+
+To catch this, keep a copy of the record's fingerprint somewhere they cannot reach ([a
+witness](#witnesses)). With that copy, the check fails.
+
 A run that waited too long for a key another run held, before it called out, is checked as one
 that finished is: verify runs it again to that claim, where the key is held again, and the run
 must stop there and say all its entry says, its error naming the key and its answer the server's
