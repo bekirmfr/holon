@@ -950,9 +950,18 @@ pub(crate) fn ungranted(mail: &str, message: &Value, granted: &BTreeSet<String>)
 }
 
 /// Mails past what one run may send: why, if so.
-pub(crate) fn past_limit(performed: &[(Capability, Value)]) -> Option<String> {
+pub(crate) fn past_limit(performed: &[(Capability, Value)]) -> Option<firing::Past> {
     let n = performed.iter().filter(|(c, _)| matches!(c, Capability::MailSend(_))).count();
-    (n > holon_core::mail::MAX_MAILS_PER_RUN).then(|| format!("a run sends {} mails at most, and this one sent {n}", holon_core::mail::MAX_MAILS_PER_RUN))
+    let most = holon_core::mail::MAX_MAILS_PER_RUN;
+    (n > most).then(|| firing::Past {
+        limit: "max_mails_per_run",
+        max: Some(most as u64),
+        queue: None,
+        why: format!("a run sends {most} mails at most, and this one sent {n}"),
+        own: true,
+        after: 0,
+        said: SEND_FAILED,
+    })
 }
 
 /// A message as the log keeps it: whole, but each attachment by its size and hash, as a written
@@ -1399,7 +1408,7 @@ pub(crate) mod tests {
         assert!(ungranted("alerts", &message(&["approvals@acme.com"], "s"), &granted).is_some());
         assert_eq!(ungranted("ops", &message(&["anyone@acme.com"], "s"), &["ops/*".to_string()].into()), None);
         let many: Vec<(Capability, Value)> = (0..101).map(|_| (Capability::MailSend("ops".into()), Value::Boolean(true))).collect();
-        assert!(past_limit(&many).unwrap().contains("100 mails at most"));
+        assert!(past_limit(&many).unwrap().why.contains("100 mails at most"));
         assert_eq!(past_limit(&many[..100]), None);
     }
 

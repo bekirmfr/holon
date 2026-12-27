@@ -273,7 +273,7 @@ fn serve_flow(
     }
     // One whose packs were past its limits did nothing.
     if ran.as_ref().and_then(|r| r.error.as_deref()).is_some_and(|e| e.starts_with(channels::SEND_FAILED)) {
-        answer = data::DataResponse::json_error(500, "this flow's packs were past its channel limits: its run log says why");
+        answer = data::DataResponse::json_error(500, channels::PAST_LIMITS_TOLD);
     }
     // A file it answered with, checked before its record is written, so the record says what was
     // sent: what went wrong is its entry's error.

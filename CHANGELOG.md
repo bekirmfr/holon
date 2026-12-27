@@ -21,7 +21,11 @@
   no response". Its record says where it stopped, and `holon verify` stops it there again and
   checks it as one that finished, where it reported it as not run again to its end (exit 3), so
   such a run checks the same whichever Holon reads it. So does a run that waited too long for a
-  key another run held. A record with a read taken out reads
+  key another run held, and one whose mails or queue messages went past what a run may send: its
+  record says which limit, and nothing it did went out. Past a limit its deployment sets (its
+  packs, what it writes to files), `holon verify` says it failed to check that number. A record
+  that says a run failed and gets further run again, naming none of these, reads FAILED, where it
+  read as saying less (exit 3). A record with a read taken out reads
   FAILED, where one whose read found nothing passed as checked. Each run's record names its format and the
   Holon that wrote it, and `holon verify` checks only records in the format it writes: of another
   it says which Holon wrote it and to check it with that one (exit 3), where a record an older

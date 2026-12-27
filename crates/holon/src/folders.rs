@@ -1841,6 +1841,22 @@ fn text<'v>(r: &'v BTreeMap<String, Value>, k: &str) -> Option<&'v str> {
     }
 }
 
+/// Whether a read of a granted folder (`{folder, …}`, [`Readable::answer`]) counts as a file its
+/// run reads, toward `max_files_per_run`: a handle, a range of a file named with whole numbers, or
+/// a read. `holon verify` counts a run's so, from its record, as the server's write limits count
+/// them (`past_write_limits`).
+pub(crate) fn reads_a_file(r: &BTreeMap<String, Value>) -> bool {
+    let whole = |q: &BTreeMap<String, Value>, k: &str| matches!(q.get(k), Some(Value::Number(n)) if n.fract() == 0.0);
+    if text(r, "handle").is_some() {
+        return true;
+    }
+    match (r.get("lines"), r.get("slice")) {
+        (Some(Value::Record(q)), _) => text(q, "name").is_some() && whole(q, "from") && whole(q, "limit"),
+        (_, Some(Value::Record(q))) => text(q, "name").is_some() && whole(q, "offset") && whole(q, "length"),
+        _ => text(r, "read").is_some(),
+    }
+}
+
 impl Readable {
     /// What its deployment lets a run read.
     pub(crate) fn new(folders: Arc<Scoped>, permit: &Permit) -> Readable {
@@ -1875,8 +1891,10 @@ impl Readable {
         if !self.granted.contains(name) {
             return Err(ReadError::new("not_granted", format!("the folder {name:?} isn't granted to this deployment")));
         }
-        if let Some(file) = text(r, "handle") {
+        if reads_a_file(r) {
             self.one_more_file()?;
+        }
+        if let Some(file) = text(r, "handle") {
             return Ok((self.folders.handle(name, file)?, None));
         }
         let ranged = match (r.get("lines"), r.get("slice")) {
@@ -1893,7 +1911,6 @@ impl Readable {
                 return Ok((None, None));
             };
             let span = if lines { Span::Lines { from: a, limit: b.max(0) as u64 } } else { Span::Slice { offset: a, length: b.max(0) as u64 } };
-            self.one_more_file()?;
             let (max, limit) = self.read_limit();
             let Some(read) = self.folders.range(name, file, span, max, keep).map_err(|e| past(e, limit))? else { return Ok((None, None)) };
             self.read_bytes += read.bytes.len() as u64;
@@ -1922,7 +1939,6 @@ impl Readable {
             return Ok((Some(answer), Some(Seen { hash: read.hash, size: read.size, inline, blob, range: Some(range) })));
         }
         if let Some(file) = text(r, "read") {
-            self.one_more_file()?;
             let (max, limit) = self.read_limit();
             let Some(bytes) = self.folders.read(name, file, max).map_err(|e| past(e, limit))? else { return Ok((None, None)) };
             self.read_bytes += bytes.len() as u64;
@@ -1968,7 +1984,8 @@ fn past(e: ReadError, limit: &str) -> ReadError {
 
 /// Why a run's file writes are past its limits, if they are: what it writes and copies (a copy
 /// is its handle's size), and how many files it touches, the `read` it read included.
-pub(crate) fn past_write_limits(performed: &[(Capability, Value)], read: u64, limits: &crate::permissions::FileLimits) -> Option<String> {
+pub(crate) fn past_write_limits(performed: &[(Capability, Value)], read: u64, limits: &crate::permissions::FileLimits) -> Option<firing::Past> {
+    let past = |limit: &'static str, max: u64, why: String| firing::Past { limit, max: Some(max), queue: None, why, own: false, after: 0, said: WRITE_FAILED };
     let (mut bytes, mut files) = (0u64, read);
     for (cap, payload) in performed {
         if !matches!(cap, Capability::FileWrite(_)) {
@@ -1987,10 +2004,10 @@ pub(crate) fn past_write_limits(performed: &[(Capability, Value)], read: u64, li
         });
     }
     if bytes > limits.max_file_write_bytes {
-        return Some(format!("it writes {bytes} bytes to files, more than the {} a run may (max_file_write_bytes)", limits.max_file_write_bytes));
+        return Some(past("max_file_write_bytes", limits.max_file_write_bytes, format!("it writes {bytes} bytes to files, more than the {} a run may (max_file_write_bytes)", limits.max_file_write_bytes)));
     }
     if files > limits.max_files_per_run {
-        return Some(format!("it touches {files} files, more than the {} a run may (max_files_per_run)", limits.max_files_per_run));
+        return Some(past("max_files_per_run", limits.max_files_per_run, format!("it touches {files} files, more than the {} a run may (max_files_per_run)", limits.max_files_per_run)));
     }
     None
 }

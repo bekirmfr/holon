@@ -484,14 +484,26 @@ Some runs can't be run again at all, and are counted, not failed; an export with
 run whose such node the log keeps no outputs for (it computed from a secret something no mark
 stands for, or the node's outputs are larger than 16 KiB or deeper than the log's timeline
 records), a run that panicked (its record says what it did by then
-isn't in it, and must say it did nothing), a run that failed and, run again, gets further than its
-entry says (the server dropped what it did past a limit of its own, or a budget ran out in a
-log from before entries said where), a run
+isn't in it, and must say it did nothing), a run
 that read a file whose text the export doesn't hold, and a run that wrote a secret's value, or
-one computed from it (which the server refused). A failed run's entry may say less than the run does again, never other: the
-same run id, each output it keeps as computed, what it did and sent the start of what it does
-again, and the status it answered either that or a failure's (a 5xx, or 409 for an unmet
-`expect:`). One that says other differs, as a run that didn't fail would.
+one computed from it (which the server refused). A run that failed is held to all its entry says,
+as a run that didn't fail is. If, run again, it gets further than its entry says, and its entry
+says neither where a limit stopped it nor that the server dropped what it did, it differs: the
+server writes one or the other for every run that ends so.
+
+A run whose mails, queue messages, packs or file writes went past a limit the server holds a run
+to once it is over had all of them dropped: none went out or landed. Its entry says which limit,
+and its number (`dropped`), and verify runs it to its end and drops it again by the same check.
+Past one of the server's own limits (100 mails or 100 queue messages a run, a queue message
+that is empty or holds bytes, a pack with no JSON form), it is checked as one that finished is: the same
+limit, its error's words, and its answer (a route's caller is told 500 where a file wasn't
+written or its packs were past their limits, and otherwise gets what the run answers). Past one
+its deployment or its queue sets (`max_packs_per_run`, `max_pack_bytes`, `max_file_write_bytes`,
+`max_files_per_run`, the largest message a queue takes), the export doesn't hold the number, so
+verify takes its entry's and says it failed to check that number (exit 3). It says the same of
+one dropped past a limit of the server's own where one its deployment sets, checked first, may
+have dropped it before, and of a run that waits whose packs, settled as it began to wait, were
+past its deployment's pack limits and weren't sent.
 
 A run that waited too long for a key another run held, before it called out, is checked as one
 that finished is: verify runs it again to that claim, where the key is held again, and the run

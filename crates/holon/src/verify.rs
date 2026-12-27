@@ -23,15 +23,16 @@
 //! of its state, are checked as any run's; its status may be its failure's. Some runs can't be run
 //! again at all: one that panicked (its record says what it did by then isn't in it, and is checked
 //! to), one whose such node the log keeps no outputs for (computed from a secret, which it never
-//! keeps; too large; or too deep), one that failed, and run again gets further (a limit of the server's stopped it, or dropped what it did), one
-//! that read a file whose text neither the export nor `--files` holds (its folder keeps only
-//! hashes). They are counted, not failed, and an export with any checks only so far: `holon
-//! verify` exits 3, not 0. So does one with a run whose state isn't checked (`States::unchecked`):
-//! nothing in it fails, and not everything in it was checked. One that failed may say less than it does run again, never other: the
-//! same run id, the outputs it keeps as computed, what it did and sent the start of what it does,
-//! and its status that or a failure's; one that says other differs. A request no route took, and a
-//! run turned away before it began, ran nothing: there is nothing to run again, and their entries
-//! are checked to say they did nothing.
+//! keeps; too large; or too deep), one that read a file whose text neither the export nor
+//! `--files` holds (its folder keeps only hashes). They are counted, not failed, and an export with
+//! any checks only so far: `holon verify` exits 3, not 0. So does one with a run whose state isn't
+//! checked (`States::unchecked`), and one the server dropped past a limit its deployment or its
+//! queue sets (`unchecked_drop`): nothing in it fails, and not everything in it was checked. One
+//! that failed is held to all its line says: where a limit stopped it (`stopped`), which limit the
+//! server dropped what it did past (`dropped`), or that a claim found a key busy, each run again to
+//! there; one that says none of those and, run again, gets further differs. A request no route
+//! took, and a run turned away before it began, ran nothing: there is nothing to run again, and
+//! their entries are checked to say they did nothing.
 
 use std::collections::BTreeSet;
 
@@ -83,6 +84,20 @@ pub(crate) const ONLY_A_LONG_TEXT: &str = "Holon can check only a text of 6 char
 
 /// How a reason ends where the line doesn't say why a step's text from a secret was left out.
 pub(crate) const RECORD_DOESNT_SAY: &str = "and the record doesn't say which";
+
+/// What Holon can't check of a run the server dropped past a limit (`unchecked_drop`): how the run
+/// ended, for one that failed and for a part that waits; and why, for a limit its deployment or its
+/// queue sets and for one of the server's own that such a limit may have come before. Then the
+/// limit's words.
+pub(crate) const DROPPED: &str = "it failed, and the server dropped what it did";
+pub(crate) const PARKED_DROPPED: &str = "it waits, and the server didn't send the packs it settled";
+pub(crate) const PAST_UNHELD: &str = "past a limit the export doesn't hold (its deployment's or its queue's), so Holon can't check that number";
+pub(crate) const PAST_OWN: &str = "past one of the server's own limits, and a limit the export doesn't hold (its deployment's or its queue's) may have come first";
+
+/// Why a run that failed, run again, differs: it gets further than its entry says, which names no
+/// place a limit stopped it and nothing the server dropped; or its entry says other than that.
+pub(crate) const SAYS_NO_PLACE: &str = "it failed, and run again it gets further than its entry says, and its entry says neither where a limit stopped it nor that the server dropped what it did";
+pub(crate) const SAYS_OTHER: &str = "it failed, and its entry says other than what it does run again, not only less";
 
 /// What of a run's line `holon verify` doesn't hold it to by running the run again, by field (a
 /// field's path, as `tests::changes_of` names it, `*` any index), and what it is as `describe`
@@ -1016,6 +1031,9 @@ struct Given {
     /// What was taken from the log for a leaf that is a function of its inputs, each of which
     /// tells its value from another (`Asserting::taken`).
     taken: Vec<Taken>,
+    /// Where it settled waiting, run again, by name: an approval's steps, none for an event's.
+    /// What a later part of its run is delivered there is held to it (`rerun`'s `waited`).
+    waited: BTreeMap<String, Option<String>>,
 }
 
 /// What the log recorded for one leaf fed what it never holds, taken as recorded: what the leaf
@@ -1252,21 +1270,26 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     // The commitment each value of a secret was recorded with: by whose secret it is, its name
     // and version and the value's fingerprint, the first run that recorded it, and what.
     let mut committed: BTreeMap<(bool, String, u32, String), (u64, String)> = BTreeMap::new();
+    // Where each run settled waiting, run again ([`Given::waited`]).
+    let mut waited: Vec<BTreeMap<String, Option<String>>> = Vec::new();
     for (i, (entry, line)) in entries.iter().enumerate() {
         if !entry.format.is_this_holons() {
             lefts.push(None);
+            waited.push(BTreeMap::new());
             report.reruns.push((entry.seq, Rerun::Skipped(in_another_shape(entry))));
             continue;
         }
-        let earlier: Vec<&LogEntry> =
-            entries[..i].iter().map(|(e, _)| e).filter(|e| !entry.run_id.is_empty() && e.run_id == entry.run_id).collect();
+        let same_run = |e: &LogEntry| !entry.run_id.is_empty() && e.run_id == entry.run_id;
+        let earlier: Vec<&LogEntry> = entries[..i].iter().map(|(e, _)| e).filter(|e| same_run(e)).collect();
+        let waited_before: BTreeMap<String, Option<String>> = entries[..i].iter().zip(&waited).filter(|((e, _), _)| same_run(e)).flat_map(|(_, w)| w.clone()).collect();
         let mut given = Given::default();
         let mut left = None;
         let came_to = match past_bounds(&entry.unit, &refs, &resolver) {
             Some(why) => Rerun::Differs(why),
-            None => rerun(entry, &earlier, &texts, &holon_module::WithEngine::new(&resolver, holon_module::shared()), &marks, &mut given, &mut left),
+            None => rerun(entry, &earlier, &waited_before, &texts, &holon_module::WithEngine::new(&resolver, holon_module::shared()), &marks, &mut given, &mut left),
         };
         lefts.push(left);
+        waited.push(std::mem::take(&mut given.waited));
         // A leaf is a function of its inputs: what the log recorded for it here is what it
         // recorded for the same leaf and inputs in every other run, or one of the two isn't what
         // the leaf gave. Which one, only the secret could say; the later one is said to differ.
@@ -2085,9 +2108,11 @@ pub(crate) fn handler_of(server: &Server, kind: &str, label: &str) -> Result<(Ha
 /// Run `entry` again from what it records (and what the earlier parts of the same run, `earlier`,
 /// record: a resumed run's outbound answers and reads), and compare. `given` is set to what the
 /// log's record stood in for: nodes (`Asserting`), and the run id.
+#[allow(clippy::too_many_arguments)]
 fn rerun(
     entry: &LogEntry,
     earlier: &[&LogEntry],
+    waited: &BTreeMap<String, Option<String>>,
     texts: &Texts,
     resolver: &impl holon_core::Resolver,
     marks: &Marks,
@@ -2265,7 +2290,7 @@ fn rerun(
     let limits = rerun_limits();
     // Where its line says each of its limits ran out (`stopped`): run again, it stops there, each
     // limit counted by none of this build's steps, fuel, bytes or time (owner 2026-12-26, "Yes,
-    // in stage 3"). A line from before says none: it is run to its end, and may say less.
+    // in stage 3"). A line that says none is run to its end.
     let mut stops = Vec::new();
     for stop in &entry.stopped {
         match stop.to_host() {
@@ -2454,6 +2479,18 @@ fn rerun(
     // And one computed from a secret too short to be a mark (a number, a true or false): refused
     // there all the same, by where it came from (noted above).
     host.performed.retain(|(c, _)| !(keeps(c) && fed.derives_effect(c)));
+    // What the server holds a run's writes and sends to once it is over (`firing::past_its_limits`):
+    // past one of those limits it drops all the run did, and its line says which (`dropped`). Run
+    // again, the same check drops it again, each limit at the server's own number or, where its
+    // deployment or its queue sets it (the export holds neither), at the number its line keeps, the
+    // others of those held to none ([`Held`]). So a line that names none is held to the server's own
+    // limits, and one that names one to its number too.
+    let held = Held::of(entry.dropped.as_ref());
+    let past = firing::past_its_limits(&host.performed, files_read(entry), &held.files, &held.channels, |queue| held.largest(queue));
+    let unchecked = past.as_ref().and_then(|past| unchecked_drop(past, &host.performed, entry));
+    if past.is_some() {
+        host.performed.clear();
+    }
     // What it produced, as the log would write it, to compare with what the log wrote.
     let outputs: Vec<Option<SValue>> =
         outcome.outputs.iter().map(|o| o.as_ref().map(|v| marks.write(SValue::from_core(&folders::loggable_output(v))))).collect();
@@ -2526,14 +2563,20 @@ fn rerun(
     if !steps.whole {
         differs.push("the steps it took (its timeline)");
     }
-    // A part that settled waiting: the packs it sent as it parked are what it settled.
-    let progress: Vec<PerformedEntry> = if outcome.waiting.is_empty() { Vec::new() } else { channels::settled_sends(&outcome.outputs) }
+    // A part that settled waiting: the packs it sent as it parked are what it settled, unless they
+    // were past its channel limits, held as above: then none, and its line says so (`dropped`).
+    let settled: Vec<(Capability, Value)> = if outcome.waiting.is_empty() { Vec::new() } else { channels::settled_sends(&outcome.outputs) }.into_iter().filter(|(c, _)| !refused(c)).collect();
+    let parked_past = channels::past_pack_limits(&settled, &held.channels);
+    let progress: Vec<PerformedEntry> = settled
         .iter()
-        .filter(|(c, _)| !refused(c))
+        .filter(|_| parked_past.is_none())
         .map(|(c, p)| PerformedEntry { capability: format!("{c:?}"), payload: marks.write(SValue::from_core(p)) })
         .collect();
     if json(&progress) != json(&entry.progress) {
         differs.push("the packs it sent as it waited");
+    }
+    if json(&past.as_ref().or(parked_past.as_ref()).map(firing::Past::logged)) != json(&entry.dropped) {
+        differs.push("where the server dropped what it did past a limit (run again, the same check drops it elsewhere, or nowhere)");
     }
     // A file's status is the host's checks' too: a 304 for the request's cached copy, or what its
     // entry's error says they found.
@@ -2619,9 +2662,13 @@ fn rerun(
     }
     // What was delivered to it: each at a point it reached waiting, and an approval's what its
     // decisions deliver, taken as the server takes them, by the steps it asks for there and
-    // whoever started it (its first part's line says who).
+    // whoever started it (its first part's line says who). A part that failed before it got
+    // there (its last try held back at a call before the point, say: its first took the event)
+    // is held to the point its earlier part settled waiting at, run again: the waiting the server
+    // kept and delivered it to (`durable::decide`, `resume_parked`).
+    given.waited = outcome.waiting.iter().map(|w| (w.name.clone(), w.approval.clone())).collect();
     let starter = earlier.iter().find(|e| e.kind != "resume").and_then(|e| e.by.as_deref());
-    let delivered = waits.events.iter().find_map(|(name, event)| match waits.reached.get(name) {
+    let delivered = waits.events.iter().find_map(|(name, event)| match waits.reached.get(name).or(entry.error.as_ref().and(waited.get(name))) {
         None => Some(format!("{name:?} was delivered, and it doesn't wait there")),
         Some(Some(steps)) => durable::StoredWaiting::decided_as(name, steps, event, starter).err(),
         Some(None) => None,
@@ -2643,6 +2690,19 @@ fn rerun(
     // limit of the server's.
     if outcome.error.is_some() && entry.error.is_none() {
         differs.push("whether it finished");
+    }
+    // One the server dropped past a limit (`dropped`), run again to its end and dropped again, is
+    // held to the limit's words as its error and to the server's answer to such a run. A refused
+    // run's are the refusal's (above).
+    if let Some(past) = &past
+        && !refusal_held
+    {
+        if entry.error.as_deref() != Some(past.error().as_str()) {
+            differs.push("its error (the words of the limit past which the server dropped what it did)");
+        }
+        if !answered_dropped(entry, past, outcome.outputs.first().and_then(Option::as_ref), answered(), fed.derives_output(0), marks) {
+            differs.push("what it answered (the server's answer to a run whose writes and sends it dropped)");
+        }
     }
     // One a limit stopped where its line says, run again to that place, is held to all its line
     // says, as one that finished is, and to what the server says of such a run: where each limit
@@ -2705,8 +2765,10 @@ fn rerun(
         *left = Some(Left { state: after, wrote, collections });
     }
 
+    // A drop at a limit the export doesn't hold, or one that such a limit may have come before.
+    let unchecked = unchecked.or_else(|| parked_past.as_ref().map(unchecked_parked));
     match differs.is_empty() {
-        true => Rerun::Matched,
+        true => unchecked.map_or(Rerun::Matched, Rerun::Skipped),
         // The log keeps no outputs for a node that may compute with a secret unless it has a mark
         // for every value the run computed from one, by the rule the server withholds them by
         // (`firing::without_secret_derived`): run again without them, such a run isn't the run
@@ -2714,20 +2776,19 @@ fn rerun(
         // secret inside a function applied to each item is asked for nothing). For other nodes,
         // the outputs were too large or too deep to keep. Each is a different thing to be told.
         false if let Some(why) = left_out(root, resolver, entry, &observer.unrecorded, observer.keyed, &never_keep) => Rerun::Skipped(why),
-        // Stopped by a limit verify isn't held to (its budget, the clock), or one past which the
-        // server dropped what it did (a file's, a queue's size): run again, it goes further. So
-        // its entry may say less than the run again does, never other: the same run, each output
-        // it keeps as computed, what it did and sent the start of what it does again, and the
-        // status it answered either that or a failure's. A changed line can take away, not change.
-        // A refused run's error is the refusal, never a limit's: it isn't one a limit stopped.
-        // A line that says where its limits stopped it, or that a claim found a key busy, is run to
-        // there: it says all it does.
+        // One that failed and, run again, gets further than its line says, saying no more than the
+        // start of what it does: a limit stopped it and its line names no place (`stopped`), the
+        // server dropped what it did and its line names no limit (`dropped`), or a claim found a
+        // key busy and its line names another. Each is one the server writes with its place, and
+        // a line without it isn't one the server wrote (owner 2026-12-27, "Yes, in stage 3"):
+        // it differs, said so.
         false if let Some(e) = &entry.error
             && !refusal_held
             && stops.is_empty()
-            && busy.is_none() =>
+            && busy.is_none()
+            && past.is_none() =>
         {
-            let starts =|logged: &[PerformedEntry], again: &[PerformedEntry]| logged.len() <= again.len() && json(&logged) == json(&&again[..logged.len()]);
+            let starts = |logged: &[PerformedEntry], again: &[PerformedEntry]| logged.len() <= again.len() && json(&logged) == json(&&again[..logged.len()]);
             let failure = |status: u16| status >= 500 || (status == 409 && e.starts_with(databases::UNMET));
             let less = id_matches
                 && entry.outputs.len() <= outputs.len()
@@ -2736,10 +2797,7 @@ fn rerun(
                 && starts(&entry.progress, &progress)
                 && steps.start
                 && (entry.kind != "request" || entry.status.is_none_or(|status| failure(status) || answered() == status));
-            match less {
-                true => Rerun::Skipped(format!("it failed, and run again it gets further than its entry says (a limit of the server's stopped it, or dropped what it did): {e}")),
-                false => Rerun::Differs(format!("{} (it failed, and its entry says other than what it does run again, not only less)", differs.join(", "))),
-            }
+            Rerun::Differs(format!("{} ({})", differs.join(", "), if less { SAYS_NO_PLACE } else { SAYS_OTHER }))
         }
         false => Rerun::Differs(match delivered {
             Some(why) => format!("{} ({why})", differs.join(", ")),
@@ -2750,8 +2808,8 @@ fn rerun(
 
 /// The limits a run is run again with, here and by `replay`: no clock or count of requests to
 /// stop it, and the most steps, fuel and memory any grant gives a round (`max_steps`,
-/// `max_fuel`, `max_memory`), so a run within its own runs again in full, and one stopped by its
-/// own gets further, as a run past its budget does.
+/// `max_fuel`, `max_memory`), so a run within its own runs again in full; one its own stopped is
+/// stopped again where its line says (`stopped`).
 pub(crate) fn rerun_limits() -> Limits {
     let ceilings = Limits::ceilings();
     Limits {
@@ -2908,6 +2966,101 @@ fn answered_failed(entry: &LogEntry, said: &str, busy: bool, derived: bool) -> b
     };
     let body_as_said = entry.response_body == body || (derived && entry.response_body.as_deref() == Some(taint::WITHHELD));
     entry.status == status && body_as_said
+}
+
+/// The limits a run's writes and sends are held to again (`firing::past_its_limits`): the server's
+/// own as they are, and each its deployment or its queue sets at the number its line keeps where
+/// its `dropped` names it, else at none (the export holds neither).
+struct Held {
+    files: permissions::FileLimits,
+    channels: channels::ChannelLimits,
+    /// A queue's largest message, its line's.
+    queue: Option<(String, u64)>,
+}
+
+impl Held {
+    fn of(dropped: Option<&recorder::LoggedDrop>) -> Held {
+        let named = |limit: &str| dropped.filter(|d| d.limit == limit).and_then(|d| d.max).unwrap_or(u64::MAX);
+        Held {
+            files: permissions::FileLimits { max_file_write_bytes: named("max_file_write_bytes"), max_files_per_run: named("max_files_per_run"), ..permissions::FileLimits::defaults() },
+            channels: channels::ChannelLimits { max_packs_per_run: named("max_packs_per_run"), max_pack_bytes: named("max_pack_bytes"), ..channels::ChannelLimits::defaults() },
+            queue: dropped.filter(|d| d.limit == "queue_largest").and_then(|d| Some((d.queue.clone()?, d.max?))),
+        }
+    }
+
+    fn largest(&self, queue: &str) -> Option<u64> {
+        Some(match &self.queue {
+            Some((q, most)) if q == queue => *most,
+            _ => u64::MAX,
+        })
+    }
+}
+
+/// How many files `entry`'s run read, as the server counts them toward `max_files_per_run`
+/// (`folders::Readable`): each read of its line that counts as one (`folders::reads_a_file`),
+/// refused or not, but one of a folder it wasn't granted (refused before it counts). A read whose
+/// request is withheld (`taint::withhold_read`) shows only which it was, by its fields; nothing
+/// answers it again, so its run isn't checked whatever this says.
+fn files_read(entry: &LogEntry) -> u64 {
+    let counts = |r: &recorder::LoggedRead| match r.request.clone().into_core() {
+        Value::Record(request) if r.withheld => request.contains_key("folder") && ["handle", "lines", "slice", "read"].iter().any(|k| request.contains_key(*k)),
+        Value::Record(request) => matches!(request.get("folder"), Some(Value::Text(_))) && folders::reads_a_file(&request),
+        _ => false,
+    };
+    entry.reads.iter().filter(|r| r.failed.as_ref().is_none_or(|f| f.kind != "not_granted") && counts(r)).count() as u64
+}
+
+/// Why Holon can't check a run the server dropped past `past`, if it can't: its deployment or its
+/// queue sets the limit, and the export holds neither, so its number is its line's; or the limit
+/// is the server's own, but the run did what one of those, checked before it
+/// (`firing::past_its_limits`), counts (`did`, run again: it wrote a file, a read was refused as
+/// one too many, it sent a pack, or a message went before this one to a queue), and may have been
+/// past that one first.
+fn unchecked_drop(past: &firing::Past, did: &[(Capability, Value)], entry: &LogEntry) -> Option<String> {
+    if !past.own {
+        return Some(format!("{DROPPED}, {PAST_UNHELD}: {}", past.error()));
+    }
+    let wrote = did.iter().any(|(c, _)| matches!(c, Capability::FileWrite(_)));
+    let too_many = entry.reads.iter().any(|r| r.failed.as_ref().is_some_and(|f| f.kind == "too_many"));
+    let packs = did.iter().any(|(c, _)| matches!(c, Capability::ChannelSend(_)));
+    let before = past.limit == "queue_message" && past.after > 0;
+    (wrote || too_many || packs || before).then(|| format!("{DROPPED}, {PAST_OWN}: {}", past.error()))
+}
+
+/// Why Holon can't check a part that waits, whose settled packs the server didn't send past `past`
+/// (its channel limits, its deployment's: or a pack with no JSON form, which its count may have
+/// come before).
+fn unchecked_parked(past: &firing::Past) -> String {
+    format!("{PARKED_DROPPED}, {}: {}", if past.own { PAST_OWN } else { PAST_UNHELD }, past.why)
+}
+
+/// Whether `entry`'s status and answer are what the server keeps for a run whose writes and sends
+/// it dropped past `past` (listeners.rs, deploy.rs, websockets.rs): a route's caller told that a
+/// file wasn't written or its packs were past its limits (500), or else answered as the run
+/// answers (`answered`, a mail or a queue's message dropped); a person running its action
+/// answered as it answers, its status a failure's; a WebSocket's block told it failed. Withheld
+/// where the answer may be computed from a secret (`derived`), as a run's that finished is.
+/// Every other kind keeps neither.
+fn answered_dropped(entry: &LogEntry, past: &firing::Past, first: Option<&Value>, answered: u16, derived: bool, marks: &Marks) -> bool {
+    let told = |words: &str| recorder::body_text(&data::DataResponse::json_error(500, words).body);
+    let withheld = || derived && entry.response_body.as_deref() == Some(taint::WITHHELD);
+    let said = |body: Option<String>| entry.response_body == body || withheld();
+    match entry.kind.as_str() {
+        "request" if past.said == folders::WRITE_FAILED => entry.status == Some(500) && said(Some(told(firing::Unwritten::File.told()))),
+        "request" if past.said == channels::SEND_FAILED => entry.status == Some(500) && said(Some(told(channels::PAST_LIMITS_TOLD))),
+        "request" => entry.status == Some(answered) && answered_as_said(entry, first, derived, marks),
+        // One that threw is answered its reason (its line's `uncaught`, withheld or not).
+        "trigger" => {
+            entry.status == Some(deploy::action_answer(first.cloned()).0.max(500))
+                && match &entry.uncaught {
+                    Some(r) if r == taint::WITHHELD => entry.response_body.as_deref() == Some(taint::WITHHELD),
+                    Some(r) => entry.response_body == Some(serde_json::json!({ "error": r }).to_string()),
+                    None => answered_as_said(entry, first, derived, marks),
+                }
+        }
+        "websocket" => entry.status == Some(500) && said((!made_none(entry)).then(|| told(websockets::BLOCK_FAILED))),
+        _ => true,
+    }
 }
 
 /// Where `entry`'s line says a key its run claimed was held by another run for longer than it may

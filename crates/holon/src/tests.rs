@@ -111,6 +111,8 @@ mod stored_units;
 /// A record kept of each format a run's line has been written in checks while it is this
 /// Holon's, and says which Holon checks it once it isn't.
 mod kept_records;
+/// A run the server dropped past a limit says which, and checks as one where Holon can.
+mod dropped_runs;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.
 mod heavy;
@@ -13790,55 +13792,33 @@ export const pay = action(async (order) => {
     let _ = std::fs::remove_dir_all(&papers);
 }
 
-/// **Guards:** a run a limit stopped reads as one, never as forged. Its line says where it stopped
-/// (`stopped`), and `holon verify`, made to stop it there, reads it as matched; that line, one value
-/// of it changed (each way `changes_of` knows) or two neighbouring steps swapped, the lines chained
-/// again, passes only where the change is in a field verify doesn't hold (`verify::NOT_HELD`),
-/// names another format ([`ANOTHER_FORMAT`]: another Holon's to check, said so), or takes the
-/// place out ([`STOPPED_PLACE_OUT`], listed for a decision): then it reads as a line from before
-/// that kept no place, as below. Every other change reads as forged.
+/// **Guards:** a run a limit stopped reads as one, and a line that says other than it does reads
+/// as forged. Its line says where it stopped (`stopped`), and `holon verify`, made to stop it
+/// there, reads it as matched; that line, one value of it changed (each way `changes_of` knows) or
+/// two neighbouring steps swapped, the lines chained again, passes only where the change is in a
+/// field verify doesn't hold (`verify::NOT_HELD`) or names another format ([`ANOTHER_FORMAT`]:
+/// another Holon's to check, said so). Every other change reads as forged, its place taken out
+/// included (`stopped` removed or emptied): run again, the run gets further than its line says,
+/// and its line names no place a limit stopped it (`verify::SAYS_NO_PLACE`; owner 2026-12-27,
+/// "Yes, in stage 3"). The run is one whose `js()` calls burn the round's fuel: the first answers,
+/// the second runs out, and the round goes on without its value, so the `reduce` past it fails on
+/// the list it left missing and the run again takes steps between the entry's.
 ///
-/// A line from before (its `stopped` taken out) reads as saying less than the run again does (not
-/// run again to its end, exit 3). And it, one value changed or two steps swapped, still reads so
-/// only where the change says less: a step's outputs or the last
-/// step taken out, a field taken out, anything of a step's outputs at or past the stop (what a
-/// step computed from what the stop left missing isn't checked, `verify::steps_of`), its status
-/// another failure's, and a field verify doesn't hold (`verify::NOT_HELD`). Every other change
-/// reads as forged, a swap anywhere included: the steps past the stop are steps the run again
-/// takes, in its order. The run is one whose `js()` calls burn the round's fuel: the first
-/// answers, the second runs out, and the round goes on without its value, so the `reduce` past it
-/// fails on the list it left missing and the run again takes steps between the entry's. Read at
-/// the same places, as before ceb91a50, this honest entry read as forged.
-///
-/// Two kinds of change read as stopped though they say other than less, counted and named as
-/// today's behaviour, and listed for a decision (holding them to "forged" is a change to how
-/// records are checked, the owner's to decide): four fields, whatever they are changed to
-/// ([`STOPPED_SAY_SO`]: what it answered, the state it left, a `parked` put in, and its error,
-/// which the report quotes); and a step past the stop named as another that the run again takes
-/// after it (its path changed: `[0, 24, 10]` written `[0, 24, 11]`, a step the run again takes
-/// later), since ceb91a50 reads the steps past the stop as a subsequence of the run again's: at
-/// the two places it does so today ([`RENAMED_PAST_THE_STOP`]), and nowhere else.
-///
-/// **Why:** ceb91a50 read a stopped run's steps past the stop as a subsequence of the run again's,
-/// not at the same places, and `no_line_changed_and_chained_again_passes_as_checked` has no run a
-/// limit stopped: every change in it reads as a run not run again, so nothing held that the
-/// looser rule still finds a line that says other than less. Here, apart from that sweep, since a
-/// check of this run calls the script engine again (about 0.4 s in a debug build): inside it, it
-/// would add about 17 minutes; here, beside it, without the witnessed head (which that sweep holds
-/// on every other flow), about 10.
+/// **Why:** a line from before kept no place, and verify read one with its place taken out as
+/// saying less than the run again does (exit 3): what it answered, the state it left, its error,
+/// a `parked` put in and a step past the stop named as a later one could then be anything and
+/// still pass. Here, apart from `no_line_changed_and_chained_again_passes_as_checked` (which has
+/// no run a limit stopped), since a check of this run calls the script engine again (about 0.4 s
+/// in a debug build): inside that sweep, it would add about 9 minutes; here, beside it, without the
+/// witnessed head (which that sweep holds on every other flow), about 5.
 ///
 /// **If it fails:** "honest" means a stopped run's entry no longer reads as matched (verify.rs
-/// `rerun` with `run_rounds_stopping`), or, without its place, as stopped (its `less`;
-/// `steps_of`'s `start`); "passes, saying where it stopped" names a change of a line that says
-/// where it stopped that passes, and "the place taken out … no longer" a change of
-/// [`STOPPED_PLACE_OUT`] that verify holds now (strike it); "passes as stopped" names a change that branch reads
-/// as a stopped run's though it says other than less; "no longer passes" names a field of
-/// [`STOPPED_SAY_SO`] now held, or a place of [`RENAMED_PAST_THE_STOP`]: strike it there (a place
-/// moved, the flow's steps renumbered, fails as "passes as stopped" at the new one: list that one
-/// in its stead); "no change … passes as" a kind means verify holds it now: take the kind out.
+/// `rerun` with `run_rounds_stopping`); "its place taken out" that its line without `stopped` no
+/// longer reads as forged, said so (verify's arm for a failed run that names no place); "passes"
+/// names a change of its line that verify no longer holds it to.
 #[test]
-#[ignore = "heavy: about 20 minutes, run by .github/workflows/heavy.yml (CLAUDE.md, Heavy tests)"]
-fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
+#[ignore = "heavy: about 10 minutes, run by .github/workflows/heavy.yml (CLAUDE.md, Heavy tests)"]
+fn a_stopped_runs_line_changed_reads_as_forged() {
     let state = test_state();
     // Each call is about 11M (four answer within 50M, five don't): one within 15M, two past it.
     *state.policy.write().unwrap() = Arc::new(Policy::parse("[limits]\nmax_fuel = 15000000").unwrap());
@@ -13865,7 +13845,6 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     let seq = line["seq"].as_u64().unwrap();
     assert!(line["error"].as_str().is_some_and(|e| e.starts_with(holon_host::STEP_BUDGET) && e.contains("max_fuel")), "{}", line["error"]);
     assert!(line["stopped"].as_array().is_some_and(|s| !s.is_empty()), "its line says where it stopped: {}", line["stopped"]);
-    let stopped = |r: &verify::Report| r.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.starts_with("it failed, and run again it gets further")));
     // The lines, the second one `changed`, chained again.
     let export_of = |changed: &serde_json::Value| {
         let mut lines: Vec<String> = Vec::new();
@@ -13881,15 +13860,12 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     };
     let honest = verify::check(&export, None, &BTreeMap::new());
     assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {}", verify::describe(&honest, None));
-    // As a line from before says it, with no place.
-    let placed = line.clone();
-    let line = &{
-        let mut before = line.clone();
-        before.as_object_mut().unwrap().remove("stopped");
-        before
-    };
-    let honest = verify::check(&export_of(line), None, &BTreeMap::new());
-    assert!(honest.ok() && stopped(&honest) && matches!(honest.reruns.first(), Some((_, verify::Rerun::Matched))), "honest, from before: {}", verify::describe(&honest, None));
+    // Its place taken out, as a line from before kept none: forged, said so.
+    let mut placeless = line.clone();
+    placeless.as_object_mut().unwrap().remove("stopped");
+    let report = verify::check(&export_of(&placeless), None, &BTreeMap::new());
+    let no_place = report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Differs(why) if why.contains(verify::SAYS_NO_PLACE)));
+    assert!(!report.ok() && no_place, "its place taken out: {}", verify::describe(&report, None));
     // Where it stopped: the first step that gave nothing, the call that ran out. Past it, steps
     // that gave something: the round went on.
     let steps = line["timeline"].as_array().unwrap();
@@ -13911,9 +13887,7 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
         swapped["timeline"].as_array_mut().unwrap().swap(k, k + 1);
         changes.push((format!("swap {k} {}", k + 1), swapped));
     }
-    let (mut tried, mut swaps) = (0, 0);
-    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
-    let (mut say_so, mut wrong): (BTreeSet<String>, Vec<String>) = (BTreeSet::new(), Vec::new());
+    let (mut tried, mut swaps, mut passing, mut wrong) = (0, 0, BTreeMap::<&str, usize>::new(), Vec::new());
     for (at, changed) in changes {
         if said.is_some() && read(&changed) == said {
             continue;
@@ -13924,94 +13898,21 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
         if !report.ok() {
             continue;
         }
-        let parts: Vec<&str> = at.split('/').collect();
-        let step = parts.get(1).and_then(|n| n.parse::<usize>().ok());
-        let taken_out = |p: &[&str]| matches!(p.last(), Some(&"out" | &"-"));
         let kind = if not_held(&at) {
             "a field verify doesn't hold"
         } else if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
             "its format, another Holon's to check"
-        } else if !stopped(&report) {
-            // Passing, it is still a run that stopped: never one checked, nor gone from the report.
-            wrong.push(format!("{at}: passes, its run no longer read as stopped: {:?}", report.reruns));
-            continue;
-        } else if at.starts_with("swap ") {
-            "a swap"
-        } else if parts[0] == "timeline" && step.is_some_and(|n| n >= stop) && parts.get(2) == Some(&"outputs") {
-            "a step's outputs at or past the stop"
-        } else if RENAMED_PAST_THE_STOP.contains(&at.as_str()) {
-            say_so.insert(at.clone());
-            "a step past the stop named as a later one, listed for a decision"
-        } else if (parts.len() == 2 && taken_out(&parts)) || (parts.len() == 4 && parts[0] == "timeline" && parts[2] == "outputs" && taken_out(&parts)) {
-            "taken out"
-        } else if at == "status" && changed["status"].as_u64().is_some_and(|s| s >= 500) {
-            "another failure's status"
-        } else if STOPPED_SAY_SO.contains(&at.as_str()) {
-            say_so.insert(at.clone());
-            "one of four fields, listed for a decision"
-        } else {
-            "other"
-        };
-        if matches!(kind, "a swap" | "other") {
-            wrong.push(format!("{at}: passes as stopped"));
-        }
-        *kinds.entry(kind).or_default() += 1;
-    }
-    eprintln!("{tried} changes of a stopped run's line tried ({swaps} swaps), the stop at step {stop} of {}; passing: {kinds:?}", steps.len());
-    assert!(wrong.is_empty(), "{} changes of a stopped run's line pass as stopped, saying other than less:\n{}", wrong.len(), wrong.join("\n"));
-    assert!(swaps >= steps.len() - 1 - stop, "too few swaps: {swaps}");
-    for kind in ["taken out", "a step's outputs at or past the stop", "another failure's status"] {
-        assert!(kinds.get(kind).is_some_and(|n| *n > 0), "no change of a stopped run's line passes as {kind}: {kinds:?}");
-    }
-    let held: Vec<&&str> = STOPPED_SAY_SO.iter().filter(|f| !say_so.contains(**f)).collect();
-    assert!(held.is_empty(), "no longer passes as stopped, strike it from STOPPED_SAY_SO: {held:?}");
-    let held: Vec<&&str> = RENAMED_PAST_THE_STOP.iter().filter(|f| !say_so.contains(**f)).collect();
-    assert!(held.is_empty(), "no longer passes as stopped, strike it from RENAMED_PAST_THE_STOP: {held:?}");
-
-    // The line that says where it stopped: no change passes but in a field verify doesn't hold,
-    // or one that takes the place out.
-    let said = read(&placed);
-    let mut changes = changes_of(&placed);
-    for k in 0..steps.len() - 1 {
-        let mut swapped = placed.clone();
-        swapped["timeline"].as_array_mut().unwrap().swap(k, k + 1);
-        changes.push((format!("swap {k} {}", k + 1), swapped));
-    }
-    let (mut tried, mut passing, mut out, mut wrong) = (0, BTreeMap::<&str, usize>::new(), BTreeSet::new(), Vec::new());
-    for (at, changed) in changes {
-        if said.is_some() && read(&changed) == said {
-            continue;
-        }
-        tried += 1;
-        let report = verify::check(&export_of(&changed), None, &BTreeMap::new());
-        if !report.ok() {
-            continue;
-        }
-        let kind = if not_held(&at) {
-            "a field verify doesn't hold"
-        } else if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
-            "its format, another Holon's to check"
-        } else if STOPPED_PLACE_OUT.contains(&at.as_str()) && stopped(&report) {
-            out.insert(at.clone());
-            "the place taken out, read as a line from before, listed for a decision"
         } else {
             wrong.push(format!("{at}: passes: {:?}", report.reruns));
             continue;
         };
         *passing.entry(kind).or_default() += 1;
     }
-    eprintln!("{tried} changes of a stopped run's line that says where it stopped tried; passing: {passing:?}");
-    assert!(wrong.is_empty(), "{} changes of a stopped run's line pass, saying where it stopped:\n{}", wrong.len(), wrong.join("\n"));
+    eprintln!("{tried} changes of a stopped run's line tried ({swaps} swaps), the stop at step {stop} of {}; passing: {passing:?}", steps.len());
+    assert!(wrong.is_empty(), "{} changes of a stopped run's line pass:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(swaps >= steps.len() - 1 - stop, "too few swaps: {swaps}");
     assert!(passing.contains_key("its format, another Holon's to check"), "its format changed doesn't read as another Holon's to check: {passing:?}");
-    let held: Vec<&&str> = STOPPED_PLACE_OUT.iter().filter(|f| !out.contains(**f)).collect();
-    assert!(held.is_empty(), "the place taken out no longer passes, strike it from STOPPED_PLACE_OUT: {held:?}");
 }
-
-/// The changes of a stopped run's line that says where it stopped (as `tests::changes_of` names
-/// them) that take the place out, all of it: the line then reads as one from before that kept no
-/// place, checked as saying less (exit 3), not as forged. Listed for a decision (the owner's): a
-/// line from before is one this Holon no longer writes. The list only shrinks.
-const STOPPED_PLACE_OUT: &[&str] = &["stopped/out", "stopped/-"];
 
 /// The changes of a line's format (`recorder::RECORD_FORMAT`, as `tests::changes_of` names them):
 /// its line then reads as another Holon's to check, said so with which (exit 3), never as checked.
@@ -14023,18 +13924,6 @@ const ANOTHER_FORMAT: &[&str] = &["format", "format/out"];
 fn another_holons(report: &verify::Report, seq: u64) -> bool {
     report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.contains(verify::THIS_HOLON_CHECKS)))
 }
-
-/// What a stopped run's line says that reads as stopped whatever it is changed to (as
-/// `tests::changes_of` names the change), listed for a decision (the owner's): the body it
-/// answered, the state it left, a `parked` put in, and its error, which verify's report quotes.
-/// The list only shrinks: one verify comes to hold is struck.
-const STOPPED_SAY_SO: &[&str] = &["response_body", "state_after", "parked/in", "error"];
-
-/// Where a step past the stop, its path changed to one the run again takes later (`[0, 24, 10]`
-/// written `[0, 24, 11]`, as `tests::changes_of` changes it), reads as stopped today: ceb91a50's
-/// subsequence takes it, listed for a decision (the owner's) as [`STOPPED_SAY_SO`] is. Pinned to
-/// its places, so a path changed anywhere else that passes fails by name. The list only shrinks.
-const RENAMED_PAST_THE_STOP: &[&str] = &["timeline/40/path/2", "timeline/41/path/2"];
 
 /// `v` with every value in it that is `from` (a whole JSON value: a string, a record's field as
 /// its pair) made `to`: a line changed each place it says something, kept as one.
@@ -14052,10 +13941,11 @@ fn rewritten(v: &serde_json::Value, from: &serde_json::Value, to: &serde_json::V
 
 /// **Guards:** what `holon verify` makes of each kind of run an entry can say it was, and the exit
 /// that follows. A run that failed is run again: what it computed is checked, and what its writes
-/// made of its state (none, if its error says they were refused). Run again, it may get further
-/// than a limit let it, so its entry may say less than the run again does, never other: its run
-/// id, each output it keeps as computed, what it did and sent the start of what it does again, and
-/// the status it answered that or a failure's; one that says other differs. One that panicked
+/// made of its state (none, if its error says they were refused). One a limit stopped says where
+/// (`stopped`), one whose writes and sends the server dropped past a limit says which (`dropped`),
+/// and one that found a key it claimed busy says so in its error: each is run again to there and
+/// held to all it says. One that says none of those and, run again, gets further than its entry
+/// says differs, whatever else it says (owner 2026-12-27, "Yes, in stage 3"). One that panicked
 /// isn't run again, and the export checks only so far: exit 3, and its entry must say it did
 /// nothing. A request no route took, and a run turned away before it began, ran nothing: their
 /// entries must say they did nothing, and a run said turned away is no run the state follows from.
@@ -14241,7 +14131,8 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
         assert_eq!(data_call(&state, "echo", "GET", &format!("/n?n={i}"), "").0, 200);
     }
     let (export, values) = exported(&state, "echo");
-    // As the server writes a request past its budget: nothing computed, answered 500.
+    // A request said to be past its budget, nothing computed, as a line that names no place it
+    // stopped (`stopped`) says it: one the server never writes. Run again, it finishes.
     let over = |v: &mut serde_json::Value, status: u16| {
         failed(v, "the run took longer than 30s".into());
         v["outputs"] = serde_json::json!([null]);
@@ -14249,8 +14140,8 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
     };
     let rows: Vec<Row> = vec![
         ("as the server wrote it", on(0, Box::new(|_| {})), vec![m, m, m], 0),
-        ("the last past its budget, answering a failure's status", on(2, Box::new(|v| over(v, 500))), vec![m, m, s], 3),
-        ("the same, answering what it computes", on(2, Box::new(|v| over(v, 200))), vec![m, m, s], 3),
+        ("the last past its budget, naming no place, answering a failure's status", on(2, Box::new(|v| over(v, 500))), vec![m, m, d], 1),
+        ("the same, answering what it computes", on(2, Box::new(|v| over(v, 200))), vec![m, m, d], 1),
         ("the same, answering another status", on(2, Box::new(|v| over(v, 404))), vec![m, m, d], 1),
     ];
     judge(&export, &values, rows);
@@ -14896,10 +14787,7 @@ fn a_busy_runs_line_reads_as_checked_and_changed_as_forged() {
         let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
         let report = verify::check(&copy, None, &BTreeMap::new());
         let seq = values[at]["seq"].as_u64().unwrap();
-        // Its error another's, the line reads as one that keeps no place and says less than its
-        // run does: the next step holds such a line as forged.
-        let says_less = where_ == "error" && report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.starts_with("it failed, and run again it gets further")));
-        let said_so = says_less || not_held(&where_) || (ANOTHER_FORMAT.contains(&where_.as_str()) && another_holons(&report, seq));
+        let said_so = not_held(&where_) || (ANOTHER_FORMAT.contains(&where_.as_str()) && another_holons(&report, seq));
         if report.ok() && !said_so {
             wrong.push(format!("{where_}: passes: {:?}", report.reruns));
         }
@@ -19268,9 +19156,9 @@ fn payout_events_runs_each_message_once_and_sends_a_failed_payouts_retry_to_its_
     assert!(runs()[6]["error"].as_str().is_some_and(|e| e.starts_with(queues::SEND_FAILED)));
     drop(held);
 
-    // Its runs check offline, and the URL's key is in no log. Those that failed past what the queue
-    // takes aren't checked: what the server dropped, run again, is sent (verify isn't given its
-    // bindings), so the export checks only so far.
+    // Its runs check offline, and the URL's key is in no log. Those the server dropped past what
+    // the queue takes aren't checked: the largest it takes is its binding's, which the export
+    // doesn't hold, so the export checks only so far.
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let failed = |r: &verify::Rerun| matches!(r, verify::Rerun::Skipped(why) if why.contains("message not sent"));

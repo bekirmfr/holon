@@ -240,6 +240,14 @@ pub struct LogEntry {
     /// before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stopped: Vec<LoggedStop>,
+    /// Where the server dropped what it did, past a limit it holds a run's writes and sends to once
+    /// the run is over (`firing::past_its_limits`; its `error` says which, in its words), or the
+    /// packs a part that settled waiting settled (with no error: it goes on waiting): which limit,
+    /// and the number it was set to. `holon verify` runs it to its end and drops it again by the
+    /// same check, at the server's own number, or at this one where its deployment or its queue
+    /// sets it (owner 2026-12-27, "Yes, in stage 3"). Absent for any other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<LoggedDrop>,
     /// The run's id (hex; §4.4), recomputable from this entry with `nonce`. Empty for a request
     /// that matched no route (no run).
     pub run_id: String,
@@ -849,6 +857,21 @@ pub struct LoggedStop {
     /// answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calls: Option<String>,
+}
+
+/// What a run's record keeps of where the server dropped what it did ([`LogEntry::dropped`],
+/// `firing::Past`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoggedDrop {
+    /// The limit, as a grant or the server names it (`firing::Past::limit`).
+    pub limit: String,
+    /// The number it was set to, in the unit its name says, where it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    /// The queue, for one of its messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
 }
 
 impl LoggedStop {
@@ -4001,6 +4024,7 @@ mod tests {
             timeline: vec![],
             rounds: vec![],
             stopped: vec![],
+            dropped: None,
             run_id: String::new(),
             nonce: String::new(),
             grant: String::new(),

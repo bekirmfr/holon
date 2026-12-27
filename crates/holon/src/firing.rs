@@ -147,6 +147,10 @@ pub(crate) struct FiredRun {
     /// Where each of its limits ran out, for a run one stopped (`holon_host::RunOutcome::stops`):
     /// its record's `stopped`.
     pub(crate) stops: Vec<holon_host::Stop>,
+    /// Where the server dropped what it did, past a limit it holds a run's writes and sends to once
+    /// it is over ([`past_its_limits`]), or the packs a part that settled waiting settled: its
+    /// record's `dropped`.
+    pub(crate) dropped: Option<recorder::LoggedDrop>,
     /// Why it failed (a run budget), if it did: then nothing was performed.
     pub(crate) error: Option<String>,
     /// The run's id (hex): its deployment and the Merkle root of what it started from.
@@ -229,6 +233,58 @@ pub(crate) const TURNED_AWAY: &str = "(its run lock) past claim_wait";
 /// What a run whose state's writes were refused at its commit says ([`commit`]): none of them
 /// landed, so the state it left is the one it began with.
 pub(crate) const STATE_NOT_WRITTEN: &str = "so none of its state's writes landed";
+
+/// Why a run's writes and sends are past a limit the server holds them to once the run is over
+/// ([`past_its_limits`]), and which: past one, nothing it did commits or goes out. Its record keeps
+/// the limit, the number it was set to and, for a queue's largest message, the queue
+/// (`recorder::LoggedDrop`); its error says `why` after the words of the kind of thing it held
+/// back (`said`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Past {
+    /// As a grant or the server names it: `max_file_write_bytes`, `max_files_per_run`,
+    /// `max_packs_per_run`, `max_pack_bytes`, `pack_json`, `max_mails_per_run`,
+    /// `max_queue_sends`, `queue_message`, `queue_largest`.
+    pub(crate) limit: &'static str,
+    pub(crate) max: Option<u64>,
+    pub(crate) queue: Option<String>,
+    pub(crate) why: String,
+    /// The limit is the server's own, the same for every deployment (a run's mails and queue
+    /// messages, a pack's and a message's shape), not one its deployment or its queue sets.
+    pub(crate) own: bool,
+    /// For a queue's message: how many of the run's messages come before it.
+    pub(crate) after: usize,
+    pub(crate) said: &'static str,
+}
+
+impl Past {
+    /// What its run's record keeps of it.
+    pub(crate) fn logged(&self) -> recorder::LoggedDrop {
+        recorder::LoggedDrop { limit: self.limit.to_string(), max: self.max, queue: self.queue.clone() }
+    }
+
+    /// Its run's error.
+    pub(crate) fn error(&self) -> String {
+        format!("{}{}", self.said, self.why)
+    }
+}
+
+/// Whether what a run did (`performed`) is past a limit the server holds a run's writes and
+/// sends to once it is over, in this order, the first that is saying why: its file writes (with
+/// the `read` files it read, `folders::reads_a_file`), its packs, its mails, and its queues'
+/// messages, each held to its queue's `largest` (its binding's). The server holds them to its
+/// deployment's limits; `holon verify` to the number its record keeps (`verify::rerun`).
+pub(crate) fn past_its_limits(
+    performed: &[(Capability, Value)],
+    read: u64,
+    files: &crate::permissions::FileLimits,
+    channels: &channels::ChannelLimits,
+    largest: impl Fn(&str) -> Option<u64>,
+) -> Option<Past> {
+    folders::past_write_limits(performed, read, files)
+        .or_else(|| channels::past_pack_limits(performed, channels))
+        .or_else(|| mails::past_limit(performed))
+        .or_else(|| queues::past_limit(performed, largest))
+}
 
 /// The kind of thing a run failed to write, named where the failure is born (each place that
 /// says a write didn't land gives its kind; none falls to a default): the run's error starts with
@@ -1078,19 +1134,16 @@ fn run_attempt(
         // performed.
         !matches!(cap, Capability::ChannelRead(_) | Capability::FileServe(_))
     });
-    // Writes past the run's file limits: it fails before anything it did commits.
+    // Writes past the run's file limits, packs past its channel limits, mails past what a run may
+    // send, messages a queue won't take (held to the largest its binding says): it fails before
+    // anything it did commits, and its record says which limit (`dropped`).
     let files_read = waits.files.as_ref().map_or(0, |f| f.files);
-    let past_limit = folders::past_write_limits(&host.performed, files_read, &permit.files);
-    // Packs past the run's channel limits: likewise.
-    let past_packs = past_limit.is_none().then(|| channels::past_pack_limits(&host.performed, &permit.channels)).flatten();
-    // Mails past what a run may send: likewise.
-    let past_mails = (past_limit.is_none() && past_packs.is_none()).then(|| mails::past_limit(&host.performed)).flatten();
-    // Messages a queue won't take, held to the largest its binding says: likewise.
     let largest = |queue: &str| waits.folders.as_ref().and_then(|f| f.all.queues.resolve(&f.deployment, queue)).map(|b| b.largest);
-    let past_queued = (past_limit.is_none() && past_packs.is_none() && past_mails.is_none()).then(|| queues::past_limit(&host.performed, largest)).flatten();
-    if past_limit.is_some() || past_packs.is_some() || past_mails.is_some() || past_queued.is_some() {
+    let past = past_its_limits(&host.performed, files_read, &permit.files, &permit.channels, largest);
+    if past.is_some() {
         host.performed.clear();
     }
+    let mut dropped = past.as_ref().map(Past::logged);
     // A run that settled waiting performs nothing yet, but the packs it settled that didn't wait
     // go out as it parks, held to the same grant, secrets and limits as any run's.
     let mut progress = if outcome.waiting.is_empty() || outcome.error.is_some() { Vec::new() } else { channels::settled_sends(&outcome.outputs) };
@@ -1101,9 +1154,11 @@ fn run_attempt(
         }
         sends
     });
+    // Its record says so too, with no error: the run goes on waiting.
     if let Some(past) = channels::past_pack_limits(&progress, &permit.channels) {
-        eprintln!("holon: the packs a waiting run settled weren't sent: {past}");
+        eprintln!("holon: the packs a waiting run settled weren't sent: {}", past.why);
         progress.clear();
+        dropped = dropped.or(Some(past.logged()));
     }
 
     // Its steps as its record keeps them: one that carries a file the log keeps by its hash left
@@ -1169,12 +1224,7 @@ fn run_attempt(
         born.values.dedup();
     }
     let limit = outcome.error.as_ref().filter(|e| e.is_limit()).map(holon_host::RunError::message);
-    let error = past_limit
-        .map(|e| format!("{}{e}", Unwritten::File.said()))
-        .or(past_packs.map(|e| format!("{}{e}", channels::SEND_FAILED)))
-        .or(past_mails.map(|e| format!("{}{e}", mails::SEND_FAILED)))
-        .or(past_queued.map(|e| format!("{}{e}", queues::SEND_FAILED)))
-        .or(outcome.error.map(|e| e.message()));
+    let error = past.as_ref().map(Past::error).or(outcome.error.map(|e| e.message()));
     let run = FiredRun {
         outputs: outcome.outputs,
         performed: host.performed,
@@ -1183,6 +1233,7 @@ fn run_attempt(
         timeline,
         rounds: outcome.rounds,
         stops: outcome.stops,
+        dropped,
         limit: limit.filter(|l| error.as_ref() == Some(l)),
         error,
         run_id: run_hex,
@@ -1929,6 +1980,7 @@ fn entry_with(
         timeline: without_secret_derived(without_kept_files(timeline, &run.reads, &run.performed), &run.secret_fed, run.born.whole),
         rounds: run.rounds.iter().map(|r| logged_round(r, &run.secret_fed, run.born.whole)).collect(),
         stopped: run.stops.iter().map(recorder::LoggedStop::from_host).collect(),
+        dropped: run.dropped.clone(),
         run_id: run.run_id.clone(),
         unit: run.unit.clone(),
         nonce: run.nonce.clone(),
@@ -2054,6 +2106,7 @@ impl FiredRun {
             timeline: vec![],
             rounds: vec![],
             stops: vec![],
+            dropped: None,
             error: None,
             run_id: String::new(),
             unit: String::new(),

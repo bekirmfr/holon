@@ -230,7 +230,9 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    `Asserting::at`); the points it waits at; and what it was delivered, each at a point it
    reached waiting (`Waits::event_at`), an approval's decisions replayed by the server's own rules
    (`durable::StoredWaiting::decided_as`: `take`, `Excluded`, the run's starter from its first
-   part's `by`). A node that computed with a secret or a resume token
+   part's `by`); a part that failed before the point it was delivered at (its last try held back
+   at a call before it) is held to the point its earlier part settled waiting at, run again
+   (`Given::waited`), the waiting the server kept. A node that computed with a secret or a resume token
    can't be computed again; what the log kept for it stands in (`Asserting`), and the report names
    each such node by its leaf and the secrets and tokens it was fed (`given`, `Stood`), by run.
    Not every leaf fed one: those core lists as exact on a mark (`taint::on_a_mark`: the ones that
@@ -241,9 +243,10 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    inputs, the same record. A run that failed is run again too, its status aside: what it
    computed, and what its writes made of its state (none, where its error says the commit refused
    them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (panicked, no outputs
-   kept for such a node, failed and gets further run again, a file read whose text neither the
-   export nor `--files DIR` holds, a line in another format, [Formats](#formats)) are counted,
-   not failed (`Rerun::Skipped`). A run one of its
+   kept for such a node, a file read whose text neither the export nor `--files DIR` holds, a
+   line in another format, [Formats](#formats)) are counted, not failed (`Rerun::Skipped`). A run
+   that failed and, run again, gets further than its line says, which names no place a limit
+   stopped it, nothing the server dropped and no busy claim, differs (`SAYS_NO_PLACE`). A run one of its
    limits stopped (`RunError::limit`) is not one of these: its line says where each limit ran out
    (`LogEntry::stopped`, `LoggedStop`: the limit, the round, and the step last entered or left
    before it as `Asking` saw it, and the js and module calls it had asked fuel for, fuel's own
@@ -257,8 +260,21 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    its limits ran out, its error's words and its answer (`answered_failed`). What a round holds
    isn't counted alike on every build (`holon_core::memory`), and the steps a build takes may
    change; neither changes the check. That it ran out there is the server's word, held by the
-   chain, not counted again. A line without `stopped` (one from before, or a run the server
-   dropped past a limit of its own) is still read as saying less. A run that failed at a claim
+   chain, not counted again. A run whose writes and sends the server dropped past a limit it
+   holds them to once the run is over (`firing::past_its_limits`: its file writes, with the
+   files it read; its packs; its mails; its queues' messages) says which, and the number
+   (`LogEntry::dropped`, `LoggedDrop`), as does a part that settled packs as it began to wait
+   past its pack limits (no error: it goes on waiting). Verify runs it to its end and drops it
+   again by the same check (`Held`: the server's own limits as they are, each its deployment or
+   its queue sets at its line's number where `dropped` names it, else at none; `files_read`
+   counts its reads as `folders::reads_a_file` does), clears what it did, and holds it to the
+   same `dropped`, its error's words and its answer (`answered_dropped`: a route's caller told a
+   file wasn't written or its packs were past their limits, 500, else answered as the run
+   answers; an action its answer at a failure's status; a block told it failed). Past a limit its
+   deployment or its queue sets, or one of the server's own that such a limit checked before it
+   may have come before (`unchecked_drop`), the export holds no number to check: matched in all
+   else, it reads as failed to check, saying which (`DROPPED`, `PAST_UNHELD`, `PAST_OWN`;
+   `PARKED_DROPPED` for a waiting part's packs). A run that failed at a claim
    another run held past its wait (`RunError::Busy`, its error in those words) is run again to
    that claim: `Logged::claim` finds the key held at the claim its line's rounds come to
    (`busy_at`), and the run is held to all its line says, its answer the server's to such a run
@@ -419,14 +435,15 @@ checked less); `kept_records::a_kept_record_checks_while_its_format_is_this_holo
 names its format and writer; the kept record of this format checks whole, and every other, a line
 from before lines named one, one in a later format that doesn't read as an entry, and an export
 of two formats, is said to be another Holon's to check, exit 3, the first run after one unchecked
-where it began); `a_stopped_runs_line_changed_reads_as_stopped_only_saying_less`,
-beside it (a run whose `js()` calls ran out of the round's fuel: its line, saying where, reads as
-matched, and every value of it changed, and each two neighbouring steps swapped, fails but in a
-field verify doesn't hold, or where it takes the place out, `STOPPED_PLACE_OUT`; without the place,
-as a line from before, every value changed and each two steps swapped reads as stopped only where it says less, or is a step
-past the stop, a field `NOT_HELD`, or one of two kinds listed for a decision: four fields, the
-answer's body, the state after, a `parked` put in and the error, and a step past the stop named as
-another that the run again takes later); `a_busy_runs_line_reads_as_checked_and_changed_as_forged`
+where it began); `a_stopped_runs_line_changed_reads_as_forged`, beside it (a run whose `js()`
+calls ran out of the round's fuel: its line, saying where, reads as matched, and every value of it
+changed, and each two neighbouring steps swapped, fails but in a field verify doesn't hold or its
+format; its place taken out, it fails, said so);
+`dropped_runs::a_dropped_runs_line_reads_as_checked_and_changed_as_forged` (runs dropped past
+100 mails and 100 queue messages read as matched, past a deployment's pack and file-write limits
+as failed to check, naming the limit; every value of each line changed but deep in a step or an
+output fails but in a field verify doesn't hold or its format, `dropped` taken out included);
+`a_busy_runs_line_reads_as_checked_and_changed_as_forged`
 (a run that waited past `claim_wait`: matched, and every value of its line changed fails but in a
 field verify doesn't hold); `a_line_without_a_read_its_run_makes_reads_as_forged`;
 `a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;

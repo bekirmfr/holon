@@ -3421,6 +3421,7 @@ mod tests {
             timeline: vec![NodeTiming { path: vec![0], start_us: 0.0, end_us: 1.0, round: 0, outputs: Some(vec![Some(v())]), reason: Some(t()) }],
             rounds: vec![LoggedRound { exchanges: vec![LoggedExchange { path: vec![0], request: v(), response: v(), start_us: 0.0, end_us: 1.0 }] }],
             stopped: vec![],
+            dropped: Some(crate::recorder::LoggedDrop { limit: t(), max: Some(1), queue: Some(t()) }),
             run_id: t(),
             unit: t(),
             nonce: t(),
@@ -3486,6 +3487,8 @@ mod tests {
             // Words the host writes and names the flow's text gives: the Holon that wrote it, the
             // kind of run, the route as the flow names it, each capability, waiting point and state.
             ".holon", ".kind", ".route", ".sourced[][]", ".performed[].capability", ".progress[].capability", ".parked[]", ".state_before.{}", ".events.{}",
+            // The limit past which the server dropped what it did, and the queue it named.
+            ".dropped.limit", ".dropped.queue",
             // Who sent it (a principal's name), and the secrets it was given, by name, version and
             // fingerprint; and what each is held to, a word for where it is kept and a hash the
             // host makes of it under a salt.
