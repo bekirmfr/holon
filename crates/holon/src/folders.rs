@@ -1985,7 +1985,7 @@ fn past(e: ReadError, limit: &str) -> ReadError {
 /// Why a run's file writes are past its limits, if they are: what it writes and copies (a copy
 /// is its handle's size), and how many files it touches, the `read` it read included.
 pub(crate) fn past_write_limits(performed: &[(Capability, Value)], read: u64, limits: &crate::permissions::FileLimits) -> Option<firing::Past> {
-    let past = |limit: &'static str, max: u64, why: String| firing::Past { limit, max: Some(max), queue: None, why, own: false, after: 0, said: WRITE_FAILED };
+    let past = |limit: &'static str, max: u64, why: String| firing::Past { limit, max: Some(max), queue: None, why, own: false, after: 0, said: WRITE_FAILED, older: None };
     let (mut bytes, mut files) = (0u64, read);
     for (cap, payload) in performed {
         if !matches!(cap, Capability::FileWrite(_)) {

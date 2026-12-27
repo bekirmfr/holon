@@ -266,6 +266,9 @@ pub(crate) struct Past {
     /// For a queue's message: how many of the run's messages come before it.
     pub(crate) after: usize,
     pub(crate) said: &'static str,
+    /// `why` as records kept before said it, for the same limit and numbers, where its words
+    /// changed since (`channels::past_pack_limits`): never written, only read ([`Past::says`]).
+    pub(crate) older: Option<String>,
 }
 
 impl Past {
@@ -277,6 +280,14 @@ impl Past {
     /// Its run's error.
     pub(crate) fn error(&self) -> String {
         format!("{}{}", self.said, self.why)
+    }
+
+    /// Whether `error` is its run's error: in the words this Holon writes, or in the older words
+    /// (`older`) for the same limit and the same numbers, so a record kept before the words
+    /// changed still checks (the owner's answer 3, 2026-12-27: "Yes, reword"). Nothing else
+    /// passes.
+    pub(crate) fn says(&self, error: &str) -> bool {
+        error == self.error() || self.older.as_deref().is_some_and(|older| error.strip_prefix(self.said) == Some(older))
     }
 }
 

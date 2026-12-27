@@ -265,6 +265,95 @@ fn a_run_dropped_however_it_read_reads_as_its_limit_says() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **Guards:** a run the server dropped past its deployment's pack limits keeps the owner's words
+/// in its record ("it sends 3 packs, more than the 2 a run may (max_packs_per_run)", "a pack holds
+/// 75 bytes, more than the 64 a pack may (max_pack_bytes)"), and that record, and one kept before
+/// in the older words ("3 packs, more than max_packs_per_run (2)", "a pack of 75 bytes, more than
+/// max_pack_bytes (64)"), each checks end to end: the lines chained as the server chains them,
+/// whole under their own witnessed head; the run within its limits matched; each dropped one
+/// failed to check (the export doesn't hold its deployment's limit), saying its record's words as
+/// they are; its caller's answer, which quotes neither, held as the server gives it; exit 3. Older
+/// words with another number read as changed, as the new ones do: only the same limit and the
+/// same numbers pass.
+///
+/// **Why:** the owner's answer 3 (2026-12-27, "Yes, reword"): these were the only limit words that
+/// weren't a sentence. Verify holds a dropped run's error to its record word for word, so a record
+/// kept before has to pass in its own words (`firing::Past::says`).
+///
+/// **If it fails:** "the new words" means the server's error is no longer the owner's; "older"
+/// names what a record kept before no longer passes as; "changed" that a number no longer counts.
+#[test]
+fn a_dropped_runs_pack_words_check_in_the_new_words_and_in_the_older() {
+    let state = claims_state("[limits]\nmax_packs_per_run = 2\nmax_pack_bytes = 64");
+    let text = format!(
+        "import {{ flow, route }} from \"holon\"\nimport news from \"channel:news\"\n\nflow(\"pack-words\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/one\", () => {{\n  news.send({{ n: 1 }})\n  return \"sent\"\n}})\n\nroute.post(\"/three\", () => {{\n  news.send({{ n: 1 }})\n  news.send({{ n: 2 }})\n  news.send({{ n: 3 }})\n  return \"sent\"\n}})\n\nroute.post(\"/big\", (req) => {{\n  news.send({{ text: req.json.text }})\n  return \"sent\"\n}})\n",
+        free_port()
+    );
+    let slug = deploy_text(&state, &text, "");
+    assert_eq!(data_call(&state, &slug, "POST", "/one", "").0, 200);
+    for (path, body) in [("/three", ""), ("/big", r#"{"text":"a text longer than the sixty-four bytes a pack may hold, as JSON"}"#)] {
+        let (code, said, _) = data_call(&state, &slug, "POST", path, body);
+        assert!(code == 500 && said.contains(channels::PAST_LIMITS_TOLD), "{path}: its caller is told: {code} {said}");
+    }
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(values.len(), 3);
+    let seqs: Vec<u64> = values.iter().map(|v| v["seq"].as_u64().unwrap()).collect();
+    let error = |i: usize| values[i]["error"].as_str().unwrap_or_default().to_string();
+    let bytes = error(2).strip_prefix("packs not sent: a pack holds ").and_then(|rest| rest.split(' ').next()?.parse::<u64>().ok()).unwrap_or_else(|| panic!("the new words: {}", error(2)));
+    let new = [
+        "packs not sent: it sends 3 packs, more than the 2 a run may (max_packs_per_run)".to_string(),
+        format!("packs not sent: a pack holds {bytes} bytes, more than the 64 a pack may (max_pack_bytes)"),
+    ];
+    assert_eq!([error(1), error(2)], new, "the new words");
+    assert_eq!(bytes, 75, "the pack as JSON");
+    // As the server wrote them before.
+    let older = ["packs not sent: 3 packs, more than max_packs_per_run (2)".to_string(), format!("packs not sent: a pack of {bytes} bytes, more than max_pack_bytes (64)")];
+    // The export with these errors in the two dropped runs' records, as the server writes a line
+    // but for them, and each line naming the fingerprint of the one before it as it now is.
+    let with = |errors: &[String; 2]| -> verify::Export {
+        let mut lines: Vec<String> = vec![export.lines[0].clone()];
+        for (i, line) in export.lines.iter().enumerate().skip(1) {
+            let quoted = |s: &str| serde_json::to_string(s).unwrap();
+            let line = line.replacen(&quoted(&error(i)), &quoted(&errors[i - 1]), 1);
+            let prev = |hash: &str| format!("\"prev\":\"{hash}\"");
+            let line = line.replacen(&prev(values[i]["prev"].as_str().unwrap()), &prev(&recorder::line_hash(lines.last().unwrap())), 1);
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()["error"], errors[i - 1].as_str(), "its error, in its line");
+            lines.push(line);
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() }
+    };
+    assert_eq!(with(&new).lines, export.lines, "the new words, chained again, are the export");
+    for (what, errors) in [("new", &new), ("older", &older)] {
+        let export = with(errors);
+        let report = verify::check(&export, Some(&export.head), &BTreeMap::new());
+        let said = verify::describe(&report, None);
+        assert!(report.ok() && report.witnessed == Some(Some(seqs[2])) && said.contains("chain: unbroken"), "{what}: its chain and head:\n{said}");
+        let unchecked = |error: &str| verify::Rerun::Skipped(format!("{}, {}: {error}", verify::DROPPED, verify::PAST_UNHELD));
+        let expected = vec![(seqs[0], verify::Rerun::Matched), (seqs[1], unchecked(&errors[0])), (seqs[2], unchecked(&errors[1]))];
+        assert_eq!(report.reruns, expected, "{what}:\n{said}");
+        let file = unique_temp_path("pack-words");
+        std::fs::write(&file, serde_json::to_vec(&export).unwrap()).unwrap();
+        assert_eq!(verify::run(std::slice::from_ref(&file)), 3, "{what}: the exit:\n{said}");
+        let _ = std::fs::remove_file(&file);
+    }
+    // Another number, in either words: changed.
+    let other = (bytes + 1).to_string();
+    let changed = [
+        ("older, another count", [older[0].replacen('3', "4", 1), older[1].clone()]),
+        ("older, another most", [older[0].replace("(2)", "(1)"), older[1].clone()]),
+        ("older, another size", [older[0].clone(), older[1].replace(&bytes.to_string(), &other)]),
+        ("new, another count", [new[0].replace("sends 3", "sends 4"), new[1].clone()]),
+        ("new, another size", [new[0].clone(), new[1].replace(&bytes.to_string(), &other)]),
+    ];
+    for (what, errors) in changed {
+        let report = verify::check(&with(&errors), None, &BTreeMap::new());
+        let differs = report.reruns.iter().any(|(_, r)| matches!(r, verify::Rerun::Differs(why) if why.contains("the error in its record is not that limit's message")));
+        assert!(!report.ok() && differs, "{what}: changed: {}", verify::describe(&report, None));
+    }
+}
+
 /// The flow `a_run_dropped_however_it_read_reads_as_its_limit_says` sends to.
 const COUNTED: &str = r#"import { action, event, flow, range, route, text_to_bytes } from "holon"
 import archive from "folder:archive"

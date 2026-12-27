@@ -2753,7 +2753,7 @@ fn rerun(
     if let Some(past) = &past
         && !refusal_held
     {
-        if entry.error.as_deref() != Some(past.error().as_str()) {
+        if !entry.error.as_deref().is_some_and(|e| past.says(e)) {
             differs.push("the run goes past a limit when run again, but the error in its record is not that limit's message".into());
         }
         if !answered_dropped(entry, past, outcome.outputs.first().and_then(Option::as_ref), answered(), fed.derives_output(0), marks) {
@@ -3082,16 +3082,18 @@ fn files_read(entry: &LogEntry) -> u64 {
 /// is the server's own, but the run did what one of those, checked before it
 /// (`firing::past_its_limits`), counts (`did`, run again: it wrote a file, a read was refused as
 /// one too many, it sent a pack, or a message went before this one to a queue), and may have been
-/// past that one first.
+/// past that one first. The limit's words are the run's error as its record keeps it, which may be
+/// a record kept before they changed (`firing::Past::says`).
 fn unchecked_drop(past: &firing::Past, did: &[(Capability, Value)], entry: &LogEntry) -> Option<String> {
+    let error = entry.error.as_deref().filter(|e| past.says(e)).map_or_else(|| past.error(), str::to_string);
     if !past.own {
-        return Some(format!("{DROPPED}, {PAST_UNHELD}: {}", past.error()));
+        return Some(format!("{DROPPED}, {PAST_UNHELD}: {error}"));
     }
     let wrote = did.iter().any(|(c, _)| matches!(c, Capability::FileWrite(_)));
     let too_many = entry.reads.iter().any(|r| r.failed.as_ref().is_some_and(|f| f.kind == "too_many"));
     let packs = did.iter().any(|(c, _)| matches!(c, Capability::ChannelSend(_)));
     let before = past.limit == "queue_message" && past.after > 0;
-    (wrote || too_many || packs || before).then(|| format!("{DROPPED}, {PAST_OWN}: {}", past.error()))
+    (wrote || too_many || packs || before).then(|| format!("{DROPPED}, {PAST_OWN}: {error}"))
 }
 
 /// Why Holon can't check a part that waits, whose settled packs the server didn't send past `past`

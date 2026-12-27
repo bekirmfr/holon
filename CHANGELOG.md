@@ -51,6 +51,8 @@
   have received something at a wait, the report says which wait, and why, right beside that reason,
   and keeps it when the run's record says it failed. A crashed run's record says `it crashed:`
   where it said `it panicked:`; records kept before keep their words and still check as crashes.
+  A run dropped past its deployment's pack limits says so in a sentence (`it sends 3 packs, more
+  than the 2 a run may (max_packs_per_run)`); records kept before keep their words and still check.
   On the canvas, `?.` is
   the read step with its setting "missing: nothing", and the check before a method is a step of its own,
   `called_on`. The new sample **missing-values** shows

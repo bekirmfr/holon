@@ -270,9 +270,11 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    again by the same check (`Held`: the server's own limits as they are, each its deployment or
    its queue sets at its line's number where `dropped` names it, else at none; `files_read`
    counts its reads as `folders::reads_a_file` does), clears what it did, and holds it to the
-   same `dropped`, its error's words and its answer (`answered_dropped`: a route's caller told a
-   file wasn't written or its packs were past their limits, 500, else answered as the run
-   answers; an action its answer at a failure's status; a block told it failed). Past a limit its
+   same `dropped`, its error's words (a pack limit's in this Holon's words, or in those a record
+   kept before said for the same limit and numbers: `Past::says`) and its answer
+   (`answered_dropped`: a route's caller told a file wasn't written or its packs were past their
+   limits, 500, else answered as the run answers; an action its answer at a failure's status; a
+   block told it failed). Past a limit its
    deployment or its queue sets, or one of the server's own that such a limit checked before it
    may have come before (`unchecked_drop`), the export holds no number to check: matched in all
    else, it reads as failed to check, saying which (`DROPPED`, `PAST_UNHELD`, `PAST_OWN`;
@@ -452,6 +454,9 @@ may touch, however it read them, a failed read, one too many, a resumed part's a
 one overtaken: failed to check, its count in its error; a pack with no JSON form, and a queue
 message the queue won't take after one it would: failed to check; that message alone: matched;
 a waiting part's packs past its deployment's limit: failed to check);
+`dropped_runs::a_dropped_runs_pack_words_check_in_the_new_words_and_in_the_older` (runs past a
+deployment's pack limits, their records in the new words and in the older: each failed to check,
+saying its record's words; another number in either: fails);
 `tried_again::a_part_held_back_before_its_waits_checks_and_keeps_what_its_earlier_parts_took` (a
 part held back before both its waits: matched; its earlier part's event changed: fails);
 `a_busy_runs_line_reads_as_checked_and_changed_as_forged`

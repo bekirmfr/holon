@@ -961,6 +961,7 @@ pub(crate) fn past_limit(performed: &[(Capability, Value)]) -> Option<firing::Pa
         own: true,
         after: 0,
         said: SEND_FAILED,
+        older: None,
     })
 }
 
