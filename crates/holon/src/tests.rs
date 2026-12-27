@@ -14159,8 +14159,10 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
         object.remove("commit");
     };
     let state_left = |i: usize| values[i]["state_after"].clone();
-    // As the server writes a run that failed past a limit: its outputs absent, nothing performed,
-    // its state as it began.
+    // As the server writes a run that failed at a claim another run held: its outputs absent,
+    // nothing performed, its state as it began. This flow calls nothing, so it never claims: run
+    // again, it finishes (`verify::busy_at`; a_busy_runs_line_reads_as_checked_and_changed_as_forged
+    // holds a run that did fail so).
     let stopped = |v: &mut serde_json::Value| {
         failed(v, "busy: count is held by another run".into());
         let outputs = v["outputs"].as_array().unwrap().iter().map(|_| serde_json::Value::Null).collect();
@@ -14187,7 +14189,7 @@ fn every_run_an_entry_can_say_it_was_comes_to_a_verdict_and_the_exit_says_the_wo
             emptied(v);
         })), vec![m, m, s], 3),
         ("the same, its line saying what it did", on(2, Box::new(|v| failed(v, format!("{}a fault in Holon", firing::PANICKED)))), vec![m, m, d], 1),
-        ("the last failed on a claim it waited for past claim_wait: it ran, and isn't run again", on(2, Box::new(|v| stopped(v))), vec![m, m, s], 3),
+        ("the last said to have failed at a claim it makes none of: run again, it finishes", on(2, Box::new(|v| stopped(v))), vec![m, m, d], 1),
         // What it says is less than what it does run again, but other.
         ("the same, its line keeping an output it didn't compute", on(2, Box::new(|v| {
             stopped(v);
@@ -14839,6 +14841,72 @@ fn busy_after_claim_wait() {
     let entries = log_entries(&state, &slug);
     let busy = entries.iter().find(|e| e["status"] == 503).unwrap();
     assert!(busy["error"].as_str().unwrap().contains("seen[k6]"), "{busy}");
+}
+
+/// **Guards:** a run that failed at a claim whose key another run held past `claim_wait` reads as
+/// checked, and as nothing else. Run again, the claim before its call finds the key held and the
+/// run fails there, as the server's did (`verify::busy_at`): its line is held to all it says, its
+/// error the claim's words and its answer the 503 its caller got. Its line, one value of it changed
+/// (each way `changes_of` knows), the lines chained again, passes only where the change is in a
+/// field verify doesn't hold (`verify::NOT_HELD`) or names another format ([`ANOTHER_FORMAT`]).
+///
+/// **Why:** run again, such a run claimed nothing, went further and read as saying less (exit 3),
+/// whatever its line said of where it stopped: a line with no place could not be told from one
+/// whose run the server dropped or stopped.
+///
+/// **If it fails:** "honest" means the busy run no longer reads as matched (`Logged::claim`,
+/// `busy_at`, `answered_failed`); a change named "passes" is one verify takes from the line on
+/// its say-so.
+#[test]
+fn a_busy_runs_line_reads_as_checked_and_changed_as_forged() {
+    let (host, _hits, gate) = gated_counting_server();
+    let state = claims_state("[limits]\nclaim_wait_ms = 50");
+    let slug = deploy_text(&state, &idem_text(&host), &host);
+    let (a, b) = second_while_first_is_out(&gate, || data_call(&state, &slug, "POST", "/go/k6", ""), || data_call(&state, &slug, "POST", "/go/k6", ""));
+    assert_eq!((a.0, b.0), (200, 503), "{a:?} {b:?}");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {}", verify::describe(&honest, None));
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let at = values.iter().position(|v| v["status"] == 503).expect("the busy run's line");
+    assert!(values[at]["error"].as_str().is_some_and(|e| e.starts_with("busy: ")), "{}", values[at]);
+    let not_held = |at: &str| {
+        verify::NOT_HELD.iter().any(|(f, _)| {
+            let (at, f): (Vec<&str>, Vec<&str>) = (at.split('/').collect(), f.split('/').collect());
+            f.len() <= at.len() && f.iter().zip(&at).all(|(f, a)| f == a || *f == "*")
+        })
+    };
+    let read = |v: &serde_json::Value| crate::wire::read_json::<recorder::LogEntry>(serde_json::to_string(v).unwrap().as_bytes()).ok().map(|e| serde_json::to_value(e).unwrap());
+    let said = read(&values[at]);
+    let (mut tried, mut wrong) = (0, Vec::new());
+    for (where_, changed) in changes_of(&values[at]) {
+        if said.is_some() && read(&changed) == said {
+            continue;
+        }
+        tried += 1;
+        let mut lines: Vec<String> = Vec::new();
+        for (j, v) in values.iter().enumerate() {
+            let mut v = if j == at { changed.clone() } else { v.clone() };
+            if let Some(before) = lines.last() {
+                v["prev"] = recorder::line_hash(before).into();
+            }
+            lines.push(serde_json::to_string(&v).unwrap());
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+        let report = verify::check(&copy, None, &BTreeMap::new());
+        let seq = values[at]["seq"].as_u64().unwrap();
+        // Its error another's, the line reads as one that keeps no place and says less than its
+        // run does: the next step holds such a line as forged.
+        let says_less = where_ == "error" && report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.starts_with("it failed, and run again it gets further")));
+        let said_so = says_less || not_held(&where_) || (ANOTHER_FORMAT.contains(&where_.as_str()) && another_holons(&report, seq));
+        if report.ok() && !said_so {
+            wrong.push(format!("{where_}: passes: {:?}", report.reruns));
+        }
+    }
+    eprintln!("{tried} changes of a busy run's line tried");
+    assert!(tried > 50, "too few changes: {tried}");
+    assert!(wrong.is_empty(), "{} changes of a busy run's line pass:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// **Guards:** a run's line holds every read its run makes: one with a read taken out reads as

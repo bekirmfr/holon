@@ -37,7 +37,7 @@ use std::collections::BTreeSet;
 
 use crate::*;
 use holon_core::Observer;
-use holon_host::{Exchange, Limits, Performer, Waiting, Waits};
+use holon_host::{Claim, Exchange, Limits, Performer, Waiting, Waits};
 use recorder::{line_hash, LogEntry};
 
 mod replay;
@@ -2249,6 +2249,9 @@ fn rerun(
         }
         reads.push((read.path.clone(), marks.read(&read.request, escaped), Ok(answer)));
     }
+    // Where its line says a key it claimed was held by another run past its wait: run again, that
+    // claim finds it so, and the run fails there, as the server's did.
+    let busy = busy_at(entry);
     let mut waits = Logged {
         reads,
         asked: vec![false; entry.reads.len()],
@@ -2256,6 +2259,8 @@ fn rerun(
         reached: BTreeMap::new(),
         marks: marks.clone(),
         unrecorded: false,
+        busy: busy.clone(),
+        claims: 0,
     };
     let limits = rerun_limits();
     // Where its line says each of its limits ran out (`stopped`): run again, it stops there, each
@@ -2645,6 +2650,9 @@ fn rerun(
     // line keeps) and what it answered (those words, `FiredRun::limit_said`); the state it left,
     // the one it began with, the states' check holds. A refused run's error and answer are the
     // refusal's (above).
+    //
+    // So is one whose line says a key it claimed was busy, run again to that claim: its error the
+    // claim's words, and what it answered the server's answer to such a run.
     if !stops.is_empty() {
         let again: Vec<recorder::LoggedStop> = outcome.stops.iter().map(recorder::LoggedStop::from_host).collect();
         if json(&again) != json(&entry.stopped) {
@@ -2656,9 +2664,18 @@ fn rerun(
         }
         if !refusal_held
             && let Some(said) = &said
-            && !answered_stopped(entry, said, fed.derives_output(0))
+            && !answered_failed(entry, said, false, fed.derives_output(0))
         {
             differs.push("what it answered (the words of the limit that stopped it)");
+        }
+    }
+    if let Some((_, key)) = &busy
+        && !refusal_held
+    {
+        if outcome.error != Some(holon_host::RunError::Busy { key: key.clone() }) {
+            differs.push("where a key it claimed was held by another run (run again, it makes no claim there)");
+        } else if !answered_failed(entry, entry.error.as_deref().unwrap_or_default(), true, fed.derives_output(0)) {
+            differs.push("what it answered (that a key it claimed was held by another run)");
         }
     }
 
@@ -2703,10 +2720,12 @@ fn rerun(
         // it keeps as computed, what it did and sent the start of what it does again, and the
         // status it answered either that or a failure's. A changed line can take away, not change.
         // A refused run's error is the refusal, never a limit's: it isn't one a limit stopped.
-        // A line that says where its limits stopped it is run to there: it says all it does.
+        // A line that says where its limits stopped it, or that a claim found a key busy, is run to
+        // there: it says all it does.
         false if let Some(e) = &entry.error
             && !refusal_held
-            && stops.is_empty() =>
+            && stops.is_empty()
+            && busy.is_none() =>
         {
             let starts =|logged: &[PerformedEntry], again: &[PerformedEntry]| logged.len() <= again.len() && json(&logged) == json(&&again[..logged.len()]);
             let failure = |status: u16| status >= 500 || (status == 409 && e.starts_with(databases::UNMET));
@@ -2876,16 +2895,30 @@ fn answered_as_said(entry: &LogEntry, first: Option<&Value>, derived: bool, mark
 /// a route's caller, a person running its action and a WebSocket's block answered 500 with them
 /// (an action `null`, its caller told them), the answer withheld where it may be computed from a
 /// secret (`derived`), as a run's that finished is. Every other kind keeps neither (`ill_formed`).
-fn answered_stopped(entry: &LogEntry, said: &str, derived: bool) -> bool {
-    let told = || recorder::body_text(&data::DataResponse::json_error(500, said).body);
+/// Or, `busy`, for one that failed at a claim whose key another run held: a route's caller
+/// answered 503 with its words, a block's told it failed (`websockets::BLOCK_FAILED`).
+fn answered_failed(entry: &LogEntry, said: &str, busy: bool, derived: bool) -> bool {
+    let told = |status: u16, words: &str| recorder::body_text(&data::DataResponse::json_error(status, words).body);
     let (status, body) = match entry.kind.as_str() {
-        "request" => (Some(500), Some(told())),
+        "request" if busy => (Some(503), Some(told(503, said))),
+        "request" => (Some(500), Some(told(500, said))),
         "trigger" => (Some(500), Some(deploy::action_json(None).unwrap_or_default())),
-        "websocket" => (Some(500), (entry.route.as_deref().and_then(|r| r.rsplit(' ').next()) != Some("close")).then(told)),
+        "websocket" => (Some(500), (entry.route.as_deref().and_then(|r| r.rsplit(' ').next()) != Some("close")).then(|| told(500, if busy { websockets::BLOCK_FAILED } else { said }))),
         _ => return true,
     };
     let body_as_said = entry.response_body == body || (derived && entry.response_body.as_deref() == Some(taint::WITHHELD));
     entry.status == status && body_as_said
+}
+
+/// Where `entry`'s line says a key its run claimed was held by another run for longer than it may
+/// wait (`RunError::Busy`, its error in the words the server writes, not a run turned away before
+/// it began, `firing::TURNED_AWAY`): at the claim made before the calls of the round after the
+/// ones it records, the only place a run claims and the claim fails so (`run_rounds`), counted
+/// from its first claim, and the key.
+fn busy_at(entry: &LogEntry) -> Option<(usize, String)> {
+    let error = entry.error.as_deref()?;
+    let key = error.strip_prefix("busy: ")?.strip_suffix(" is held by another run")?;
+    (holon_host::RunError::Busy { key: key.to_string() }.message() == error).then(|| (entry.rounds.len(), key.to_string()))
 }
 
 /// Whether `entry`'s kind keeps no answer: a WebSocket's close block, and every kind but a
@@ -3086,6 +3119,11 @@ struct Logged {
     marks: Marks,
     /// Whether a node, run again, made a read its line doesn't record.
     unrecorded: bool,
+    /// Where its line says a key it claimed was held by another run past its wait ([`busy_at`]):
+    /// the claim, counted from the run's first, and the key.
+    busy: Option<(usize, String)>,
+    /// How many claims the run made so far, run again.
+    claims: usize,
 }
 
 impl Logged {
@@ -3120,6 +3158,14 @@ impl Waits for Logged {
     }
     fn token(&mut self, name: &str) -> String {
         self.marks.of("token", name)
+    }
+    fn claim(&mut self) -> Claim {
+        let at = self.claims;
+        self.claims += 1;
+        match &self.busy {
+            Some((claim, key)) if *claim == at => Claim::Busy { key: key.clone() },
+            _ => Claim::Held,
+        }
     }
     fn all_made(&self) -> bool {
         !self.unasked() && self.events.keys().all(|name| self.reached.contains_key(name))

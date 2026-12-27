@@ -254,11 +254,15 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    every read its line kept and reached every event, taking
    steps one at a time meanwhile so a map's batch doesn't carry it past; memory by
    `holon_core::memory::stop`), then holds the run to all its line says: its steps exactly, where
-   its limits ran out, its error's words and its answer (`answered_stopped`). What a round holds
+   its limits ran out, its error's words and its answer (`answered_failed`). What a round holds
    isn't counted alike on every build (`holon_core::memory`), and the steps a build takes may
    change; neither changes the check. That it ran out there is the server's word, held by the
    chain, not counted again. A line without `stopped` (one from before, or a run the server
-   dropped past a limit of its own) is still read as saying less. A request no route
+   dropped past a limit of its own) is still read as saying less. A run that failed at a claim
+   another run held past its wait (`RunError::Busy`, its error in those words) is run again to
+   that claim: `Logged::claim` finds the key held at the claim its line's rounds come to
+   (`busy_at`), and the run is held to all its line says, its answer the server's to such a run
+   (`answered_failed`: 503 for a route's caller, a block told it failed). A request no route
    took and a run turned away (`firing::TURNED_AWAY`) ran nothing: their entries must say so
    (`Rerun::NothingRan`), and the state checks pass over them.
 4. **The states** (`check_states`): each run began from the state the run before it left, and left
@@ -422,7 +426,10 @@ field verify doesn't hold, or where it takes the place out, `STOPPED_PLACE_OUT`;
 as a line from before, every value changed and each two steps swapped reads as stopped only where it says less, or is a step
 past the stop, a field `NOT_HELD`, or one of two kinds listed for a decision: four fields, the
 answer's body, the state after, a `parked` put in and the error, and a step past the stop named as
-another that the run again takes later); `a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;
+another that the run again takes later); `a_busy_runs_line_reads_as_checked_and_changed_as_forged`
+(a run that waited past `claim_wait`: matched, and every value of its line changed fails but in a
+field verify doesn't hold); `a_line_without_a_read_its_run_makes_reads_as_forged`;
+`a_flow_log_is_a_chain_and_a_changed_run_shows_as_a_break`;
 `exported_runs_verify_and_a_rewritten_log_doesnt` (every run re-runs to its entry; a copy
 re-chained after a change links but that run no longer re-runs; a witnessed head is found only in
 its own copy); `verify_checks_that_each_runs_state_follows_from_the_one_before`;

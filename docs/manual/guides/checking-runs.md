@@ -485,13 +485,18 @@ run whose such node the log keeps no outputs for (it computed from a secret some
 stands for, or the node's outputs are larger than 16 KiB or deeper than the log's timeline
 records), a run that panicked (its record says what it did by then
 isn't in it, and must say it did nothing), a run that failed and, run again, gets further than its
-entry says (a claim waited too long, the server dropped what it did past a limit of its own, or
-a budget ran out in a log from before entries said where), a run
+entry says (the server dropped what it did past a limit of its own, or a budget ran out in a
+log from before entries said where), a run
 that read a file whose text the export doesn't hold, and a run that wrote a secret's value, or
 one computed from it (which the server refused). A failed run's entry may say less than the run does again, never other: the
 same run id, each output it keeps as computed, what it did and sent the start of what it does
 again, and the status it answered either that or a failure's (a 5xx, or 409 for an unmet
 `expect:`). One that says other differs, as a run that didn't fail would.
+
+A run that waited too long for a key another run held, before it called out, is checked as one
+that finished is: verify runs it again to that claim, where the key is held again, and the run
+must stop there and say all its entry says, its error naming the key and its answer the server's
+(a route's caller is answered 503).
 
 A run one of its limits stopped (its steps, fuel, memory, time or outbound requests) is checked
 as one that finished is. Its entry says where each limit ran out (`stopped`: the limit, its
