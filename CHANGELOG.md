@@ -44,8 +44,11 @@
   DIFFERS: the answer the run gives when run again is not the answer in its record`, where it said
   `what it answered`, and several reasons for one run are joined by semicolons. So is why it
   couldn't check a run, why a record isn't one the server writes and why a run's state doesn't
-  follow, saying `each of runs 3 and 5` where it speaks of several. On the canvas, `?.` is the read
-  step with its setting "missing: nothing", and the check before a method is a step of its own,
+  follow, saying `each of runs 3 and 5` where it speaks of several. The rest of the report reads
+  in plain words too, from its first line to its last: one run or line is said in the singular
+  (`notes-api: 1 run, run 5`, `line 3 ISN'T A RUN`), and runs are listed as `runs 3, 5 and 9`. A
+  script that reads the report's lines must change; its exit codes don't. On the canvas, `?.` is
+  the read step with its setting "missing: nothing", and the check before a method is a step of its own,
   `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.

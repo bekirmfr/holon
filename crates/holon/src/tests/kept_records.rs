@@ -91,7 +91,7 @@ fn a_kept_record_checks_while_its_format_is_this_holons() {
     }
     let (code, said) = verified(&fresh);
     assert_eq!(code, 0, "written now:\n{said}");
-    assert!(said.contains("which Holon wrote it"), "the report says the Holon that wrote a line is held by the chain alone:\n{said}");
+    assert!(said.contains("which Holon wrote its record"), "the report says the Holon that wrote a line is held by the chain alone:\n{said}");
 
     let kept_of = |n: u32| dir.join(format!("format-{n}.json"));
     if !kept_of(this).exists() {

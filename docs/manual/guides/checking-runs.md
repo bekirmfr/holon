@@ -122,36 +122,36 @@ holon verify notes-api-runs.json
 ```
 notes-api: 42 runs, runs 1 to 42
   chain: unbroken
-  head: 3f9c2a7be01d is the newest run's
-  events: 3, chain unbroken from the first
-  held by the chain alone, not by running each run again (a witnessed head holds it too): which Holon wrote it, when it began, how long it took, when each step began, when each step ended, its run session, which load of the state it committed to, its commit's number, how many times it ran again before its commit landed (its tries), which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it, who called it (the server's account of its caller), the grant it ran under (by its hash), when each call began, when each call ended, the rest of each hash of a value computed from a secret, past what its mark shows (only the secret makes the value again), the commitments to its secrets (only a secret and its salt make one again)
-  re-ran 42 runs: each produced what its log entry says, 3 of them given what the log kept for a step (named below)
-  3 runs: 4, 17, 30 checked given what the log kept for 3 nodes fed a secret, a token or a tainted value (not computed again):
-    hmac_sha256 fed the secret stripe_key v3 #a1b2c3d4: 3 nodes in 3 runs: 4, 17, 30, as recorded
-  40 runs: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, … called out: what each call was answered is as recorded, held by the chain alone (and a witnessed head)
-  2 runs: 9, 31 checked given the run id the log kept (it hashed a value the run found only as it went, as it was: a resume token, a guarded value a call answered or a row held, or a text computed from a secret, a piece of one a far side sent back among them; not computed again)
-  secrets: 38 outbound requests carried one, each to a host its approval shows it going to
-  tokens: 12 outbound requests carried what a call answered to a secret, each to a host its approval shows that going to
-  state: run 1 began from nothing, as a log's first does; 41 runs began from the state the run before them left, 42 left what their writes make of the one they began with
+  head: 3f9c2a7be01d is the fingerprint of the newest run's record, as the export says
+  events: 3, chain unbroken from the first event
+  held by the chain alone, not by running each run again (a witnessed head holds them too: give one with --head): of each run, which Holon wrote its record, when it began, how long it took, when each step began, when each step ended, which run session it ran in (a deployment begins one each time it is started or restored), which load of the state it committed to, its commit's number, how many times the server tried it again before its commit landed (its tries), which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it, who called it (the server's account of its caller), the grant it ran under (by its fingerprint), when each call began, when each call ended, the rest of each fingerprint of a value computed from a secret, past what its stand-in shows (only the secret makes the value again), the commitments to its secrets (only a secret and its salt make one again)
+  42 runs, run again, did what their records say, 3 of them using what the record kept for a step, not computed again (named below)
+  runs 4, 17 and 30 were checked using what the record kept for 3 steps fed a secret, a token or another value the record does not hold (not computed again):
+    hmac_sha256 fed version 3 of the secret "stripe_key" (fingerprint #a1b2c3d4): 3 steps in runs 4, 17 and 30, taken as recorded
+  40 runs (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, …) called out: the answer each call got is taken as recorded, held by the chain alone (and a witnessed head)
+  runs 9 and 31 were checked using each run's id in its record, not made again from what started the run: that held a value found only as the run went, which the record does not hold (a resume token, a guarded value a call answered or a row held, or a text computed from a secret, a piece of one a host sent back among them)
+  secrets: 38 outbound requests carried a secret, each to a host the version's approval shows that secret going to
+  tokens: 12 outbound requests carried what a call answered to a secret, each to a host the version's approval shows what is answered to that secret going to
+  state: run 1 began from nothing, as a deployment's first run does; 41 runs began from the state the run before them left, and 42 left what their writes make of the state they began with
 ok
-  (40 runs: 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, … called out: what their calls were answered is the log's say-so, held by the chain)
+  (40 runs (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, …) called out: the answers the calls got are the record's say-so, held by the chain)
 ```
 
 `verify` checks that:
 
 1. the chain is unbroken, the head is the newest run's, and no run is missing. A run whose line
    the server couldn't write (a full disk) isn't a break: the line after it says so, and the
-   report lists it, `run 17 isn't in the file: the server couldn't write its line, and the line
-   after says so`. The server numbers runs one after another, so runs missing that no line says
-   were lost were removed, and the lines after them chained again: `runs 5 to 7 MISSING`. Runs an
-   admin gave up removing the deployment, because part of its log couldn't be read
+   report lists it, `run 17 is not in the export: the server could not write its record, and the
+   record after it says so`. The server numbers runs one after another, so runs missing that no
+   line says were lost were removed, and the lines after them chained again: `runs 5 to 7 MISSING`.
+   Runs an admin gave up removing the deployment, because part of its log couldn't be read
    ([`holon remove --give-up`](../reference/cli.md#holon-run-pause-stop-remove)), aren't missing:
    the records the server sealed name them, and `verify` says them `GIVEN UP`, by whom and when,
    where the chain breaks for them and nowhere else, and doesn't check them (exit 3). Only the
    sealed records are taken at their word: a plain copy naming runs given up is checked as if it
    named none. The
    deployment's events are checked the same way: an event the server couldn't write is said
-   lost by the next (`event 3 isn't in the file`), and one missing that none says was lost was
+   lost by the next (`event 3 is not in the export`), and one missing that none says was lost was
    removed. A run whose line couldn't be written sends nothing: no pack, queue message or mail
    of it goes out, so what its subscribers and queues got is what the log holds;
 2. every line is one the server writes: a kind of run there is, with that kind's fields (a
@@ -191,10 +191,10 @@ when anything doesn't
 check, with what failed:
 
 ```
-  chain: BROKEN at run 17: changed, removed or inserted outside holon
+  chain: BROKEN at run 17: its record does not name the fingerprint of the one before it, so records were changed, removed or inserted outside Holon
   run 23 DIFFERS: …
-  run 26 SENT the secret "stripe_key" to hooks.example.com, where its approval doesn't show it going
-  run 27 SENT a token (answer access_token) to hooks.example.com, where its approval doesn't show what is answered to its secret going
+  run 26 SENT the secret "stripe_key" to hooks.example.com, where the version's approval does not show it going
+  run 27 SENT a token (answer access_token) to hooks.example.com, where the version's approval does not show what is answered to its secret going
   run 30's state DOESN'T FOLLOW: the state its record says it began with is not the one the run before it (run 29) left, nor one a run beside it left
 FAILED
 ```
@@ -250,14 +250,14 @@ chain the lines after them again: without a witnessed head that passes, and with
 | the timeline's `start_us`, `end_us` | when each step began and ended | the same: a step's time is the server's | the chain, and so a witness |
 | each call's `start_us`, `end_us` | when each outbound call began and ended | the same | the chain, and so a witness |
 | what each call was answered | the status, headers and body a host gave a call, as the log keeps them | run again, a call is answered from the log and nothing is sent: what the host said is the log's account of it | the chain, and so a witness; the report names the runs that called out |
-| `derived`, past each mark | the rest of each hash of a value computed from a secret | only the secret makes the value again; `verify` holds each mark to the start of a hash the entry lists | the chain, and so a witness |
+| `derived`, past each mark | the rest of each fingerprint of a value computed from a secret | only the secret makes the value again; `verify` holds each mark to the start of a hash the entry lists | the chain, and so a witness |
 | `committed` | the commitments to the secrets the run was given | only a secret and its salt make one again; `verify` holds one value to one commitment across the export | the chain, and so a witness |
 | `session` | the run session it ran in | the deployment's own count of each time it was started or restored, which no run sees | the chain, and so a witness |
 | `commit`'s `cell` and `n` | which load of the state it committed to, and its commit's number | they number commits as they landed beside other runs; they say which run's state it began after, so changed, `verify` may check less of its state, and says which runs it didn't | the chain, and so a witness |
-| `retries` | how many times it ran again before its commit landed | a try that was overtaken leaves nothing but the answers it got, which the last try is given | the chain, and so a witness |
+| `retries` | how many times the server tried it again before its commit landed | a try that was overtaken leaves nothing but the answers it got, which the last try is given | the chain, and so a witness |
 | `claims` | which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it | they are what other runs did beside it, which no run again has | the chain, and so a witness |
 | `by` | who called it | the caller is the server's account: nothing in a run makes it | the chain, and so a witness; an approval's decisions are held to it (below) |
-| `grant` | the grant it ran under, by its hash | the export holds the units the runs ran, not the grants | the chain, and so a witness |
+| `grant` | the grant it ran under, by its fingerprint | the export holds the units the runs ran, not the grants | the chain, and so a witness |
 
 `by` is only the server's account of its caller: nothing in the run makes it, and nothing in an
 export can check who sent a request. An approval's decisions are held to it, as their run's
@@ -276,7 +276,8 @@ changed between runs, or a run's writes dropped, without the report saying where
 chained again after the change.
 
 The log's first run began from nothing: an empty state, after no commit. In an export from the
-log's first line, that is checked: it says `run 1 began from nothing, as a log's first does`.
+log's first line, that is checked: it says `run 1 began from nothing, as a deployment's first run
+does`.
 
 What it doesn't check, it says, by why, and the export is then INCOMPLETE (exit 3), as one with a
 run not run again is:
@@ -338,7 +339,8 @@ node stands in, as in the editor's replay, and the rest of the run is checked ag
 answer built from a signature, the effects, the status. The report says which runs were checked
 that way, and names each such step: its leaf, the secret or token it was fed (a secret by its
 name, version and fingerprint, as the run's entry has them), how many nodes and in which runs,
-`hmac_sha256 fed the secret stripe_key v3 #a1b2c3d4: 3 nodes in 3 runs: 4, 17, 30, as recorded`.
+`hmac_sha256 fed version 3 of the secret "stripe_key" (fingerprint #a1b2c3d4): 3 steps in runs 4,
+17 and 30, taken as recorded`.
 What is taken from the log is still held to itself: a leaf gives the same for the same inputs,
 so two runs that record other for one leaf fed the same message under the same secret can't both
 be the leaf's, and the later one differs (`its record and run 4's record give different values for
@@ -393,9 +395,10 @@ run's entry lists each such value by a whole hash (`derived`), of which the mark
 eight digits: an HMAC keyed by the salts of the secrets the run was given and bound to the run's
 id. One value has one mark throughout a run and another in the next run; without the secrets'
 salts the hash says nothing of the value. `verify` takes the step that made the value as
-recorded and names it (`base64 fed the secret api_password v1 #…`), computes every later step
-that only moves the value on its mark, and compares what the run sent and answered, marks and
-all. It also checks that every such mark in a line is the start of a hash the entry lists.
+recorded and names it (`base64 fed version 1 of the secret "api_password" (fingerprint #…)`),
+computes every later step that only moves the value on its mark, and compares what the run sent
+and answered, marks and all. It also checks that every such mark in a line is the start of a hash
+the entry lists.
 
 A mark stands for a text of 6 characters or more. A true or false computed from a secret
 (`key.startsWith(p)`, `key === v`), a number (`key.length`), bytes, a list, a field of a JSON
@@ -586,8 +589,8 @@ holon verify notes-api-runs.json --head 3f9c2a7be01d…
 The head is the hash of one run's line, which chains back through every run before it, but only
 the runs in the export can be checked against it: the line names them, from the oldest the export
 holds. An export of a log trimmed to its newest runs (the newest 500 by default, `--keep-runs`)
-says `from 500 to 742`, and adds that older runs were trimmed: it says nothing of them. To check
-them too, export before they are trimmed, or keep more.
+says `from 500 to 742`, and adds that older runs were trimmed, and the witnessed head says nothing
+of them. To check them too, export before they are trimmed, or keep more.
 
 An event's head is checked the same way: `witnessed head …: event 7, so no event up to it was
 changed or removed`.

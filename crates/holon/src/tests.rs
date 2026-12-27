@@ -3354,7 +3354,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{echo}/export"), vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let said = verify::describe(&report, None);
-    if report.ids_given != vec![entry["seq"].as_u64().unwrap()] || !report.ok() || said.contains("the run's id in its record is not the one made from what started it") || !said.contains("a piece of one a far side sent back") {
+    if report.ids_given != vec![entry["seq"].as_u64().unwrap()] || !report.ok() || said.contains("the run's id in its record is not the one made from what started it") || !said.contains("a piece of one a host sent back") {
         wrong.push(format!("holon verify, a piece sent back that the caller sent too (ids given {:?}): {said}", report.ids_given));
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -8876,14 +8876,14 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     let s = report.states.as_ref().unwrap();
     assert_eq!((&s.began, &s.breaks), (&vec![1, 2], &vec![]));
 
-    // A second apart, each is checked whole: the first began from nothing, as a log's first does.
+    // A second apart, each is checked whole: the first began from nothing, as a deployment's first run does.
     let apart = rechained(&|_, _| {});
     let report = verify::check(&apart, None, &BTreeMap::new());
     assert!(report.ok(), "{}", verify::describe(&report, None));
     assert_eq!(states(&apart), (vec![1, 2], vec![], vec![0, 1, 2], vec![]));
     let text = verify::describe(&report, None);
     assert!(
-        text.contains("state: run 0 began from nothing, as a log's first does; 2 runs began from the state the run before them left, 3 left what their writes make of the one they began with"),
+        text.contains("state: run 0 began from nothing, as a deployment's first run does; 2 runs began from the state the run before them left, and 3 left what their writes make of the state they began with"),
         "{text}"
     );
     assert!(report.complete() && !text.contains(verify::FAILED_TO_CHECK) && text.ends_with("ok\n"), "{text}");
@@ -8947,7 +8947,7 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     assert!(report.ok(), "{}", verify::describe(&report, None));
     let s = report.states.as_ref().unwrap();
     assert_eq!((&s.began, &s.restored), (&vec![1, 2, 3], &vec![3]));
-    assert!(verify::describe(&report, None).contains("(1 of them after a restore, from the state it put back)"));
+    assert!(verify::describe(&report, None).contains("(1 of them began after a restore, from the state the restore put back)"));
     // Its event rewritten to say run 1's was put back: run 3 didn't begin from that.
     let mut changed = verify::Export { ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let restored = changed.events.iter().position(|l| l.contains("\"restore\"")).unwrap();
@@ -9031,7 +9031,7 @@ fn one_run_exported_alone_verifies_and_a_changed_one_doesnt() {
     assert!(report.ok(), "{}", verify::describe(&report, None));
     assert_eq!((report.runs, report.reruns[0].1 == verify::Rerun::Matched), (1, true));
     let said = verify::describe(&report, Some(&one.head));
-    assert!(said.contains(&format!("run 1 alone: the line before it hashes to {}", &recorder::line_hash(&whole.lines[0])[..12])), "{said}");
+    assert!(said.contains(&format!("run 1 alone: its record follows a record with the fingerprint {}", &recorder::line_hash(&whole.lines[0])[..12])), "{said}");
 
     // What it performed changed, and its line hashed again: it no longer runs to its entry.
     let mut changed: verify::Export = serde_json::from_value(serde_json::to_value(&one).unwrap()).unwrap();
@@ -9347,11 +9347,11 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     assert_eq!(stood.iter().map(|s| s.leaf.as_str()).collect::<Vec<_>>(), ["hmac_sha256"], "one node stood in for: the signing");
     assert!(stood[0].secrets[0].starts_with("signing_key v1 #") && stood[0].tokens.is_empty(), "named by its secret, as the entry shows it: {stood:?}");
     let said = verify::describe(&report, None);
-    assert!(said.contains("1 run: 0 checked given what the log kept for 1 node fed a secret"), "{said}");
+    assert!(said.contains("run 0 was checked using what the record kept for 1 step fed a secret"), "{said}");
     // The report names the step it took on trust, and the line that says the run matched says it
     // matched given that step: a matching run never reads as more than it is.
-    assert!(said.contains("re-ran 1 runs: each produced what its log entry says, 1 of them given what the log kept for a step (named below)"), "{said}");
-    assert!(said.contains("    hmac_sha256 fed the secret signing_key v1 #") && said.contains(": 1 node in 1 run: 0, as recorded"), "{said}");
+    assert!(said.contains("1 run, run again, did what its record says, using what the record kept for a step, not computed again (named below)"), "{said}");
+    assert!(said.contains("    hmac_sha256 fed version 1 of the secret \"signing_key\" (fingerprint #") && said.contains(": 1 step in run 0, taken as recorded"), "{said}");
     assert!(!said.contains(value), "nothing of the value: {said}");
     assert!(report.ok(), "{}", verify::describe(&report, None));
 
@@ -9379,7 +9379,7 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     assert_eq!(report.reruns, vec![(0, verify::Rerun::Matched)], "{}", verify::describe(&report, None));
     assert_eq!(report.given[&0].len(), 1);
     // Which is why the report names it: the forged signature rests on this line alone.
-    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed the secret signing_key v1 #"), "{}", verify::describe(&report, None));
+    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed version 1 of the secret \"signing_key\" (fingerprint #"), "{}", verify::describe(&report, None));
 }
 
 /// A condition reads a value that isn't a Boolean as JavaScript does (`!""` is true, `[]` is
@@ -9471,7 +9471,7 @@ fn a_run_that_received_a_secret_or_a_token_keeps_its_logged_run_id() {
     let (request, resume) = (entry("POST /me"), entry("GET /paid/:token"));
     assert!(!report.ids_given.contains(&request["seq"].as_u64().unwrap()), "the request carried the secret, hashed as its mark: {}", verify::describe(&report, None));
     assert!(report.ids_given.contains(&resume["seq"].as_u64().unwrap()), "the resume carried the token: {}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("checked given the run id the log kept"), "{}", verify::describe(&report, None));
+    assert!(verify::describe(&report, None).contains("id in its record, not made again"), "{}", verify::describe(&report, None));
 }
 
 /// **Guards:** a secret is the secret in every spelling JSON gives it. A flow sends its secret as
@@ -11219,7 +11219,7 @@ route.post("/go", async (req) => {{
     let report = verify::check(&export, None, &BTreeMap::new());
     assert!(report.ok(), "{}", verify::describe(&report, None));
     assert_eq!((report.secret_requests, report.secrets_outside.len()), (2, 0), "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("secrets: 2 outbound requests carried one, each to a host its approval shows it going to"));
+    assert!(verify::describe(&report, None).contains("secrets: 2 outbound requests carried a secret, each to a host the version's approval shows that secret going to"));
 
     // Changed to say the first went to the other host, it is caught (and the chain breaks).
     let mut changed: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
@@ -11227,7 +11227,7 @@ route.post("/go", async (req) => {{
     let report = verify::check(&changed, None, &BTreeMap::new());
     assert!(!report.ok());
     assert_eq!(report.secrets_outside, vec![(0, "token".to_string(), other.clone())], "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains(&format!("run 0 SENT the secret \"token\" to {other}, where its approval doesn't show it going")));
+    assert!(verify::describe(&report, None).contains(&format!("run 0 SENT the secret \"token\" to {other}, where the version's approval does not show it going")));
 }
 
 /// **Guards:** what `holon verify` makes of runs that read a secret. A step fed the secret can't be
@@ -11276,11 +11276,11 @@ route.get("/basic", (req) => {
     // of that run is taken from the log; and every leaf the report names is one a run's record
     // stood in for, no more and no fewer.
     assert!(report.given.is_empty(), "nothing taken as recorded: {text}");
-    assert!(text.contains("re-ran 1 runs: each produced what its log entry says\n"), "{text}");
-    let named: BTreeSet<&str> = text.lines().filter(|l| l.starts_with("    ") && l.ends_with(", as recorded")).filter_map(|l| l.trim_start().split(' ').next()).collect();
+    assert!(text.contains("1 run, run again, did what its record says\n"), "{text}");
+    let named: BTreeSet<&str> = text.lines().filter(|l| l.starts_with("    ") && l.ends_with(", taken as recorded")).filter_map(|l| l.trim_start().split(' ').next()).collect();
     let stood: BTreeSet<&str> = report.given.values().flatten().map(|s| s.leaf.as_str()).collect();
     assert_eq!(named, stood, "{text}");
-    assert!(!text.contains("fed a placeholder"), "each says what it was fed: {text}");
+    assert!(!text.contains("fed a stand-in"), "each says what it was fed: {text}");
     assert!(!text.contains("a-dummy-token-for-tests"), "nothing of the value: {text}");
     // The Basic header alone a mark would stand for; whether the token is long is a true or
     // false, which none does: the reason names a leaf, the secret and why.
@@ -11334,7 +11334,7 @@ route.get("/me", (req) => {
     // which reads as any other, so that one check is taken as recorded, and named.
     assert_eq!(report.given.keys().copied().collect::<Vec<_>>(), [1], "{said}");
     assert_eq!(report.given[&1].iter().map(|s| (s.leaf.as_str(), s.tainted.join(","))).collect::<Vec<_>>(), [("secure_equals", "authorization".to_string())], "{said}");
-    assert!(said.contains("re-ran 3 runs: each produced what its log entry says, 1 of them given what the log kept for a step (named below)"), "{said}");
+    assert!(said.contains("3 runs, run again, did what their records say, 1 of them using what the record kept for a step, not computed again (named below)"), "{said}");
 
     // Someone with the data folder turns the right token's check, in the node's own record, and
     // chains the line again: computed on the marks it is true, and the record says false.
@@ -11500,7 +11500,7 @@ fn what_is_taken_from_the_log_agrees_with_itself_across_an_export() {
     let alone = verify::Export { lines, head: head.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&alone, Some(&head), &BTreeMap::new());
     assert_eq!(report.reruns[1].1, verify::Rerun::Matched, "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed the secret signing_key v1 #"), "and it is named: {}", verify::describe(&report, None));
+    assert!(verify::describe(&report, None).contains("    hmac_sha256 fed version 1 of the secret \"signing_key\" (fingerprint #"), "and it is named: {}", verify::describe(&report, None));
 }
 
 /// The server's own secret, bound once for every deployment that reads it, with where it may go:
@@ -11674,15 +11674,15 @@ route.post("/open", async (req) => {{
     assert_eq!(report.reruns[0], (0, verify::Rerun::Matched), "{}", verify::describe(&report, None));
     assert!(matches!(&report.reruns[1], (1, verify::Rerun::Skipped(why)) if why == verify::SECRET_STORED), "{}", verify::describe(&report, None));
     assert!(report.ok(), "{}", verify::describe(&report, None));
-    // Where the token went: to the host its approval shows what is answered to the secret going.
+    // Where the token went: to the host the version's approval shows what is answered to the secret going.
     assert_eq!((report.token_requests, report.tokens_outside.len()), (1, 0), "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("tokens: 1 outbound request carried what a call answered to a secret, each to a host its approval shows that going to"));
+    assert!(verify::describe(&report, None).contains("tokens: 1 outbound request carried what a call answered to a secret, and went to a host the version's approval shows what is answered to that secret going to"));
     // Changed to say it went elsewhere, it is caught.
     let mut changed = export;
     changed.lines[0] = changed.lines[0].replace(&format!("{host}/name"), "elsewhere.test/name");
     let report = verify::check(&changed, None, &BTreeMap::new());
     assert_eq!(report.tokens_outside, vec![(0, "answer access_token".to_string(), "elsewhere.test".to_string())], "{}", verify::describe(&report, None));
-    assert!(verify::describe(&report, None).contains("run 0 SENT a token (answer access_token) to elsewhere.test, where its approval doesn't show what is answered to its secret going"));
+    assert!(verify::describe(&report, None).contains("run 0 SENT a token (answer access_token) to elsewhere.test, where the version's approval does not show what is answered to its secret going"));
 }
 
 /// A route that answers with a secret, or with what is computed from it, asks for it at deploy
@@ -12945,7 +12945,7 @@ route.post(
     assert_eq!(report.lost, vec![(1, 2)], "the runs whose lines failed: {said}");
     let (first, second) = (events_before as u64, events_before as u64 + 2);
     assert_eq!((&report.event_breaks, &report.event_gaps, &report.events_lost), (&vec![], &vec![], &vec![(first, first), (second, second)]), "{said}");
-    assert!(said.contains(&format!("event {first} isn't in the file: the server couldn't write it, and the event after says so")), "{said}");
+    assert!(said.contains(&format!("event {first} is not in the export: the server could not write it, and the event after says so")), "{said}");
     // Opened again as a server starting opens it: unbroken.
     let reopened = crate::events::Events::for_deployment(&state.deployments_path, &slug);
     assert!(reopened.breaks().is_empty() && reopened.refused().is_none(), "{:?}", reopened.breaks());
@@ -12988,7 +12988,7 @@ fn verify_tells_a_run_the_server_lost_from_one_removed() {
     let text = verify::describe(&report, None);
     assert!(report.ok(), "{text}");
     assert_eq!((report.runs, &report.breaks, &report.lost), (3, &vec![], &vec![(1, 1)]), "{text}");
-    assert!(text.contains("run 1 isn't in the file: the server couldn't write its line, and the line after says so"), "{text}");
+    assert!(text.contains("run 1 is not in the export: the server could not write its record, and the record after it says so"), "{text}");
     let s = report.states.unwrap();
     let why = "where it began: a run since the run before it, whose record the server could not write, may have left the state it began with";
     assert_eq!((&s.breaks, s.unchecked.get(why)), (&vec![], Some(&vec![2])), "{text}");
@@ -13030,7 +13030,7 @@ fn verify_tells_a_run_the_server_lost_from_one_removed() {
         let text = verify::describe(&report, None);
         assert_eq!((&report.breaks, &report.gaps, &report.lost, report.ok()), (&breaks, &gaps, &lost, passes), "{what}:\n{text}");
         if !gaps.is_empty() {
-            assert!(text.contains("MISSING: not in the file, and no line says the server couldn't write"), "{what}:\n{text}");
+            assert!(text.contains("MISSING: no record says the server could not write"), "{what}:\n{text}");
         }
         let report = verify::check(&copy, Some(&witness), &BTreeMap::new());
         assert_eq!(report.ok(), witnessed, "{what}, with the witness's head:\n{}", verify::describe(&report, Some(&witness)));
@@ -13560,7 +13560,7 @@ export const pay = action(async (order) => {
         if slug == reads {
             assert!(export.lines.iter().any(|l| l.contains("\"reads\":") && l.contains("\"claims\":")), "{slug}: its lines hold reads and claims");
         }
-        assert_eq!(said.contains("called out: what their calls were answered is the log's say-so"), called, "{slug}:\n{said}");
+        assert_eq!(said.contains("called out: the answers the calls got are the record's say-so"), called, "{slug}:\n{said}");
         if slug == sized {
             assert!(export.lines.iter().all(|l| !l.contains("\"withheld\":true")), "{slug}: a line withholds");
         }
@@ -17401,7 +17401,7 @@ fn a_resumed_run_whose_row_changed_runs_again_from_its_last_wait() {
         let report = verify::check(&export, None, &BTreeMap::new());
         assert!(report.ok(), "{engine}: {}", verify::describe(&report, None));
         // Every part re-runs: the request and the first part of the run it started; the token it
-        // was handed back, and the request that carried it, checked given what the log kept; and
+        // was handed back, and the request that carried it, checked using what the record kept; and
         // the resumed part that ran again too.
         let matched = report.reruns.iter().filter(|(_, r)| *r == verify::Rerun::Matched).count();
         assert_eq!(matched, 4, "{engine}: the resumed part that ran again re-runs offline: {}", verify::describe(&report, None));

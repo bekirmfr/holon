@@ -1281,7 +1281,7 @@ test("inbox-report reads a file from a bound folder and writes its report to ano
   expect(wrote).not.toContain("| amount |");
   // The run that failed too: run again, it computes what it did, and writes nothing.
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("re-ran 5 runs: each produced what its log entry says");
+  expect(verified).toContain("5 runs, run again, did what their records say");
   expect(verified).not.toContain("Failed to check");
   expectVerified(verified, { calledOut: false });
 });
@@ -1324,7 +1324,7 @@ test("log-archive reads the last lines of a log too big to read whole and archiv
   expect(exported).toContain("line 59999 ");
   expect(exported).not.toContain("line 30000 ");
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("re-ran 4 runs: each produced what its log entry says");
+  expect(verified).toContain("4 runs, run again, did what their records say");
   expectVerified(verified, { calledOut: false });
 });
 
@@ -1359,7 +1359,7 @@ test("journal appends to a page in a capped folder, a write past its cap answers
   const out = join(mkdtempSync(join(tmpdir(), "holon-runs-")), "journal.json");
   execFileSync(holon, ["export", "journal", "--server", SERVER, "-o", out], { encoding: "utf8", env });
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("each produced what its log entry says");
+  expect(verified).toMatch(/^  \d+ runs?, run again, did what (?:its record says|their records say)/m);
   expectVerified(verified, { calledOut: false });
 });
 
@@ -1446,7 +1446,7 @@ test("drop-box runs once for a file dropped in its folder, sends it by handle, w
   const out = join(mkdtempSync(join(tmpdir(), "holon-runs-")), "drop-box.json");
   execFileSync(holon, ["export", "drop-box", "--server", SERVER, "-o", out], { encoding: "utf8", env });
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("each produced what its log entry says");
+  expect(verified).toMatch(/^  \d+ runs?, run again, did what (?:its record says|their records say)/m);
   expectVerified(verified, { calledOut: true });
 });
 
@@ -1577,7 +1577,7 @@ test("remittance-mail settles an invoice from an authenticated mail, refuses one
   const out = join(mkdtempSync(join(tmpdir(), "holon-runs-")), "remittance-mail.json");
   execFileSync(holon, ["export", "remittance-mail", "--server", SERVER, "-o", out], { encoding: "utf8", env: { ...process.env, HOLON_TOKEN: adminToken } });
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
-  expect(verified).toContain("each produced what its log entry says");
+  expect(verified).toMatch(/^  \d+ runs?, run again, did what (?:its record says|their records say)/m);
   expectVerified(verified, { calledOut: false });
 
   // The admin's resources show the mailbox, its server without a login, and whose verdict counts.
@@ -1901,9 +1901,9 @@ test("a deployment's runs export from view mode and from holon export, and holon
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
   const holon = join(target, "debug", process.platform === "win32" ? "holon.exe" : "holon");
   const verified = execFileSync(holon, ["verify", file, "--head", head], { encoding: "utf8" });
-  expect(verified).toContain("re-ran 4 runs: each produced what its log entry says");
+  expect(verified).toContain("4 runs, run again, did what their records say");
   // And each began from the balances the one before left (the first, from what no run here left).
-  expect(verified).toContain("state: run 0 began from nothing, as a log's first does; 3 runs began from the state the run before them left");
+  expect(verified).toContain("state: run 0 began from nothing, as a deployment's first run does; 3 runs began from the state the run before them left");
   expect(verified).not.toContain("DOESN'T FOLLOW");
   expect(verified).toMatch(/so no run from \d+ to \d+ was changed or removed$/m);
   expect(verified).not.toContain("older runs were trimmed");
@@ -1913,7 +1913,7 @@ test("a deployment's runs export from view mode and from holon export, and holon
   const out = join(dir, "from-cli.json");
   const exported = execFileSync(holon, ["export", "ledger", "--server", SERVER, "-o", out], { encoding: "utf8", env: { ...process.env, HOLON_TOKEN: adminToken } });
   expect(exported).toContain(`head ${head.slice(0, 12)}`);
-  expect(execFileSync(holon, ["verify", out], { encoding: "utf8" })).toContain("re-ran 4 runs");
+  expect(execFileSync(holon, ["verify", out], { encoding: "utf8" })).toContain("4 runs, run again");
 
   // And as the user running the servers, with no token: from their run files (local.rs). Both
   // test servers run, so it asks which; a port alone picks one.
@@ -1929,7 +1929,7 @@ test("a deployment's runs export from view mode and from holon export, and holon
   expect(asMe).toMatch(new RegExp(` and its \\d+ events?, head ${head.slice(0, 12)}`));
   expect(asMe).toContain(`holon verify ${mine}`);
   const checked = execFileSync(holon, ["verify", mine], { encoding: "utf8" });
-  expect(checked).toContain("re-ran 4 runs");
+  expect(checked).toContain("4 runs, run again");
   expect(checked).toMatch(/events: \d+, chain unbroken from the first/);
 
   // The balances the first posting left put back, and one more: it began from what was put back.
@@ -1945,7 +1945,7 @@ test("a deployment's runs export from view mode and from holon export, and holon
   // reading the exit code doesn't take it as checked.
   const restored = spawnSync(holon, ["verify", again], { encoding: "utf8" });
   expect(restored.status).toBe(3);
-  expect(restored.stdout).toContain("(1 of them after a restore, from the state it put back)");
+  expect(restored.stdout).toContain("(1 of them began after a restore, from the state the restore put back)");
   expect(restored.stdout).toMatch(/^  Failed to check what run \d+ left: it wrote a collection, and no run in the export began from the state it left$/m);
   expect(restored.stdout.trim().split("\n").pop()).toBe("INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)");
 });
