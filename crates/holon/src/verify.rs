@@ -776,11 +776,11 @@ pub(crate) fn read_export(path: &Path, keys: impl FnOnce() -> Result<std::sync::
     let mut opened = std::io::BufReader::with_capacity(64 << 10, opened);
     let mut text = String::new();
     if opened.fill_buf().map_err(|e| said(e, &|e| e.to_string()))?.starts_with(&[0x1f, 0x8b]) {
-        flate2::bufread::GzDecoder::new(opened).read_to_string(&mut text).map_err(|e| said(e, &|e| format!("it is gzipped, but: {e}")))?;
+        flate2::bufread::GzDecoder::new(opened).read_to_string(&mut text).map_err(|e| said(e, &|e| format!("it is gzipped, but what it holds cannot be read ({e})")))?;
     } else {
         opened.read_to_string(&mut text).map_err(|e| said(e, &|e| e.to_string()))?;
     }
-    let mut export: Export = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut export: Export = serde_json::from_str(&text).map_err(|e| format!("it is not a run export ({e})"))?;
     export.sealed = sealed;
     Ok(export)
 }
@@ -4147,7 +4147,8 @@ pub(crate) fn keys_to_change(data: Option<&str>, root_key: Option<&str>) -> Resu
 fn keys_json(data: Option<&str>) -> Result<PathBuf, String> {
     let data = match data {
         Some(d) => PathBuf::from(d),
-        None => crate::migrate::data_folder(&crate::local::holon_home().ok_or("no home folder (USERPROFILE or HOME), and no HOLON_HOME")?),
+        // Only verify comes here: every other caller names the folder.
+        None => crate::migrate::data_folder(&crate::local::holon_home().ok_or("it is sealed under a server's keys, and with no home folder (USERPROFILE or HOME) and no HOLON_HOME there is no data folder to look in: pass --data with the data folder it came from (and --root-key where its root key is)")?),
     };
     let keys = data.join("keys.json");
     if !keys.exists() {
@@ -4158,8 +4159,9 @@ fn keys_json(data: Option<&str>) -> Result<PathBuf, String> {
 
 /// `holon verify <export.json> [--head <hex>] [--files DIR] [--data DIR] [--root-key SOURCE]`:
 /// check an export, say what was found, and exit 0 only if it checks, every run in it run again
-/// and every run's state checked; 3 if nothing in it fails, but some runs couldn't be run again or
-/// some states couldn't be checked; 1 if anything doesn't check.
+/// and every run's state checked; 3 if nothing in it fails, but some runs couldn't be run again,
+/// some states couldn't be checked, or some runs were given up when the deployment was removed; 1
+/// if anything doesn't check.
 pub(crate) fn run(args: &[String]) -> i32 {
     let mut file = None;
     let mut head = None;
@@ -4200,14 +4202,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
     };
     if export.export != FORMAT {
-        eprintln!("holon verify: {file} isn't a run export this holon reads ({:?}, not {FORMAT:?})", export.export);
+        eprintln!("holon verify: {file} is not a run export this Holon reads: it says it is {:?}, and this Holon reads {FORMAT:?}; check it with the Holon that exported it", export.export);
         return 2;
     }
     let files = match dir.as_deref().map(|d| folders::files_in(Path::new(d))) {
         None => BTreeMap::new(),
         Some(Ok(files)) => files,
         Some(Err(e)) => {
-            eprintln!("holon verify: can't read the files: {e}");
+            eprintln!("holon verify: can't read the files given with --files: {e}");
             return 2;
         }
     };
@@ -4222,17 +4224,20 @@ pub(crate) fn run(args: &[String]) -> i32 {
 
 const USAGE: &str = "usage: holon verify <export.json> [--head HEX] [--files DIR] [--data DIR] [--root-key SOURCE]
 
-  Checks a deployment's exported runs (holon export), offline: that its run log's hash chain is
-  unbroken, that every unit is what its hash says, and that every run, run again from its log
-  entry, produces what the log says it did. Exits 0 when it all checks, 1 when anything doesn't,
-  3 when nothing fails but not everything was checked: some runs couldn't be run again, or some
-  runs' states couldn't be checked (it says which, and why), 2 when it can't read the export.
+  Checks a deployment's exported runs (holon export), offline: that the chain of its runs'
+  records is unbroken, that every version of the flow that ran (and each part of one) is what
+  its fingerprint says, and that every run, run again from its record, does what its record
+  says. Exits 0 when it all checks, 1 when anything doesn't, 3 when nothing fails but not
+  everything was checked: some runs couldn't be run again, some runs' states couldn't be
+  checked, or some runs were given up when the deployment was removed (it says which, and why),
+  2 when it can't read the export.
 
   --head HEX               a head a witness holds: check it is in the export, so no run in the
-                           export, from its oldest up to that head, was changed or removed
-                           (of runs a trimmed log no longer holds, it says nothing)
-  --files DIR              where the files the runs read are, for those whose log keeps only
-                           their hashes: each is found by its hash, wherever it is under DIR
+                           export, from its oldest up to that head, was changed or removed (it
+                           says nothing of older runs that were trimmed)
+  --files DIR              where the files the runs read are, for those whose records keep only
+                           their fingerprints: each is found by its fingerprint, wherever it is
+                           under DIR
   --data DIR               for an export the server keeps sealed (a backup's archive, a removed
                            deployment's records): the data folder whose keys.json sealed it. If
                            not given: the copy of keys.json a backup folder keeps beside its
