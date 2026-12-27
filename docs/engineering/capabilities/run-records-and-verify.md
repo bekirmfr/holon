@@ -232,7 +232,9 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    (`durable::StoredWaiting::decided_as`: `take`, `Excluded`, the run's starter from its first
    part's `by`); a part that failed before the point it was delivered at (its last try held back
    at a call before it) is held to the point its earlier part settled waiting at, run again
-   (`Given::waited`), the waiting the server kept. A node that computed with a secret or a resume token
+   (`Given::waited`), the waiting the server kept; and what its earlier parts were delivered,
+   each event its last earlier part's line holds the same in its own, but at a point that part
+   waits at (the server only adds to them, `durable::ParkedRun::resume`). A node that computed with a secret or a resume token
    can't be computed again; what the log kept for it stands in (`Asserting`), and the report names
    each such node by its leaf and the secrets and tokens it was fed (`given`, `Stood`), by run.
    Not every leaf fed one: those core lists as exact on a mark (`taint::on_a_mark`: the ones that
@@ -443,6 +445,13 @@ format; its place taken out, it fails, said so);
 100 mails and 100 queue messages read as matched, past a deployment's pack and file-write limits
 as failed to check, naming the limit; every value of each line changed but deep in a step or an
 output fails but in a field verify doesn't hold or its format, `dropped` taken out included);
+`dropped_runs::a_run_dropped_however_it_read_reads_as_its_limit_says` (past how many files a run
+may touch, however it read them, a failed read, one too many, a resumed part's and a try after
+one overtaken: failed to check, its count in its error; a pack with no JSON form, and a queue
+message the queue won't take after one it would: failed to check; that message alone: matched;
+a waiting part's packs past its deployment's limit: failed to check);
+`tried_again::a_part_held_back_before_its_waits_checks_and_keeps_what_its_earlier_parts_took` (a
+part held back before both its waits: matched; its earlier part's event changed: fails);
 `a_busy_runs_line_reads_as_checked_and_changed_as_forged`
 (a run that waited past `claim_wait`: matched, and every value of its line changed fails but in a
 field verify doesn't hold); `a_line_without_a_read_its_run_makes_reads_as_forged`;

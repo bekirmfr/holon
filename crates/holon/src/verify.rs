@@ -2676,6 +2676,17 @@ fn rerun(
     if delivered.is_some() {
         differs.push("what was delivered to it");
     }
+    // A later part is delivered what its run was delivered so far, and the event that resumed
+    // it: the server adds that one to the others (`durable::ParkedRun::resume`), so each event the
+    // last earlier part that ran holds is in its line, the same, but at a point that part waits at
+    // (delivered there now). Run again or not, what an earlier part took stays as it took it.
+    let before = earlier.iter().rev().find(|e| !e.error.as_deref().is_some_and(|e| e.ends_with(firing::TURNED_AWAY)));
+    let as_before = before.is_none_or(|b| {
+        b.events.iter().all(|(name, was)| b.parked.contains(name) || entry.events.get(name).is_some_and(|is| marks.read(is, entry.escaped) == marks.read(was, b.escaped)))
+    });
+    if !as_before {
+        differs.push("what its run was delivered before it (its earlier part's line says other)");
+    }
     // A run that finished and changed its state kept the state it left (`firing::keep_state`), or
     // failed saying why: a line that keeps none is no such run's.
     let changed = host.performed.iter().any(|(c, p)| match c {

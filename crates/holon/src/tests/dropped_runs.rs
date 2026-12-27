@@ -141,3 +141,237 @@ fn a_dropped_runs_line_reads_as_checked_and_changed_as_forged() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** a run the server dropped past how many files a run may touch reads as one Holon
+/// failed to check, however it read them: a read of a file that isn't there, one refused as one
+/// too many, a part that went on after a wait (its reads before the wait read again), a try after
+/// one overtaken (that read fewer). Its count is said in its error, so a line Holon counts other
+/// than the server reads FAILED. And the other limits the first test leaves: a pack with no JSON
+/// form, a queue message the queue won't take after one it would (both failed to check: an
+/// earlier limit could have come first), the same message alone (checked), and a part that waits
+/// whose packs went past its deployment's limit (failed to check).
+///
+/// **Why:** the server counts the files a run reads as it reads them (`folders::Readable`), and
+/// verify counts them again from its line (`files_read`); a count of its own that drifts from
+/// the server's would make an honest line read as forged.
+///
+/// **If it fails:** a case named "honest" reads other than its row says: its words say how.
+#[test]
+fn a_run_dropped_however_it_read_reads_as_its_limit_says() {
+    let sqs = sqs::stand_in::StandIn::start();
+    sqs.make("outbox");
+    let (host, _hits, gate) = gated_counting_server();
+    let dir = std::env::temp_dir().join(format!("holon-dropped-count-{}-{}", std::process::id(), rand::random::<u32>()));
+    let (logs, archive) = (dir.join("logs"), dir.join("archive"));
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::create_dir_all(&archive).unwrap();
+    for i in 0..4 {
+        std::fs::write(logs.join(format!("f{i}.log")), "a line\n").unwrap();
+    }
+    let env = dir.join(".env");
+    std::fs::write(&env, format!("HOLON_SECRET_OUTBOX_URL={}\n", sqs.url("outbox"))).unwrap();
+    let sources = || secret_sources::Sources::new(Some(env.clone())).unwrap();
+    let mut state = claims_state("[limits]\nmax_packs_per_run = 2\nmax_files_per_run = 2");
+    state.folders = Arc::new(folders::Folders::memory().with_queues(queues::Queues::memory().with_sources(sources())));
+    state.folders.queues.serve(Arc::clone(&state.deployments));
+    let schema = "create table prices (id integer primary key, price integer not null); insert into prices values (1, 5)";
+    for (path, body) in [
+        ("/admin/queues", serde_json::json!({ "name": "outbox", "url": "env:HOLON_SECRET_OUTBOX_URL" })),
+        ("/admin/folders", serde_json::json!({ "name": "logs", "path": logs.display().to_string(), "access": "read" })),
+        ("/admin/folders", serde_json::json!({ "name": "archive", "path": archive.display().to_string(), "access": "read-write" })),
+        ("/admin/databases", serde_json::json!({ "name": "shop", "path": dir.join("shop.db").display().to_string(), "access": "read-write", "schema": schema })),
+    ] {
+        let bound = route(&state, &req("POST", path, serde_json::to_vec(&body).unwrap()));
+        let status = bound.status_code;
+        assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&body_bytes(bound)));
+    }
+    let counted = deploy_text(&state, &COUNTED.replace("PORT", &free_port().to_string()), "");
+    let retried = deploy_text(&state, &RETRIED.replace("PORT", &free_port().to_string()).replace("HOST", &host), &host);
+    let writer = deploy_text(
+        &state,
+        &format!("import {{ flow, route }} from \"holon\"\nimport shop from \"database:shop\"\n\nflow(\"writer\", {{ deployment: {{ port: {} }} }})\n\nroute.post(\"/change\", () => {{\n  shop.exec(\"update prices set price = $1 where id = $2\", 7, 1, {{ expect: 1 }})\n  return \"set\"\n}})\n", free_port()),
+        "",
+    );
+    let dropped = |slug: &str| log_entries(&state, slug).into_iter().filter(|e| !e["dropped"].is_null()).collect::<Vec<_>>();
+    let parked = |slug: &str| state.deployments.lock().unwrap()[slug].parked.keys().cloned().collect::<Vec<_>>();
+    // A run within its limits first, so none dropped is its export's first.
+    let (code, said, _) = data_call(&state, &counted, "POST", "/plain", r#"{"n":1}"#);
+    assert_eq!(code, 200, "{said}");
+
+    // Each: why, what is sent, the status its caller gets, the limit its line names and the words
+    // its error holds, and how Holon reads it: checked (None), or failed to check, with words.
+    type Row = (&'static str, Vec<(&'static str, String)>, u16, &'static str, &'static str, Option<(&'static str, &'static str)>);
+    let rows: Vec<Row> = vec![
+        ("two reads and a write", vec![("/plain", r#"{"n":2}"#.into())], 500, "max_files_per_run", "touches 3 files", Some((verify::DROPPED, verify::PAST_UNHELD))),
+        ("a read of a file that isn't there, caught", vec![("/missing", r#"{"there":"f0.log","not_there":"none.log"}"#.into())], 500, "max_files_per_run", "touches 3 files", Some((verify::DROPPED, verify::PAST_UNHELD))),
+        ("a read refused as one too many, caught", vec![("/too-many", r#"{"n":2,"more":"f2.log"}"#.into())], 500, "max_files_per_run", "touches 3 files", Some((verify::DROPPED, verify::PAST_UNHELD))),
+        ("a part that went on after its wait, its read before it read again", vec![("/waits", String::new()), ("go", String::new())], 200, "max_files_per_run", "touches 3 files", Some((verify::DROPPED, verify::PAST_UNHELD))),
+        ("a pack with no JSON form", vec![("/bytes", r#"{"text":"x"}"#.into())], 500, "pack_json", "", Some((verify::DROPPED, verify::PAST_OWN))),
+        ("an empty queue message alone", vec![("/empty", r#"{"text":""}"#.into())], 200, "queue_message", "", None),
+        ("an empty queue message after one the queue takes", vec![("/after", r#"{"text":""}"#.into())], 200, "queue_message", "", Some((verify::DROPPED, verify::PAST_OWN))),
+        ("a part that waits, its packs past its deployment's limit", vec![("/parks", String::new())], 200, "max_packs_per_run", "", Some((verify::PARKED_DROPPED, verify::PAST_UNHELD))),
+    ];
+    let mut seqs = Vec::new();
+    for (why, sends, status, limit, words, _) in &rows {
+        let before = dropped(&counted).len();
+        let mut last = 0;
+        for (path, body) in sends {
+            if *path == "go" {
+                let run = parked(&counted).pop().expect("it waits");
+                let (code, said, _) = data_call(&state, &counted, "GET", &format!("/go/{}", durable::token_for(&run, "go")), "");
+                assert_eq!(code, 200, "{why}: {said}");
+                continue;
+            }
+            let (code, said, _) = data_call(&state, &counted, "POST", path, body);
+            last = code;
+            assert!(soon(|| !path.ends_with("waits") || parked(&counted).len() == 1), "{why}: it waits");
+            assert!(code < 500 || *status >= 500, "{why}: {code} {said}");
+        }
+        assert_eq!(last, *status, "{why}");
+        assert!(soon(|| dropped(&counted).len() == before + 1), "{why}: one more run dropped");
+        let line = dropped(&counted).pop().unwrap();
+        assert_eq!(line["dropped"]["limit"].as_str(), Some(*limit), "{why}: {line}");
+        assert!(line["performed"].as_array().is_none_or(Vec::is_empty), "{why}: nothing it did was done: {line}");
+        let error = line["error"].as_str().unwrap_or("");
+        assert!(error.contains(words), "{why}: its error says what the server counted: {line}");
+        seqs.push((line["seq"].as_u64().unwrap(), error.to_string()));
+    }
+    // A run overtaken while its call was out, whose try before read one file and whose try after
+    // reads three, the third refused as one too many (so it writes none): its count is its last
+    // try's.
+    let ((code, said, _), set) = second_while_first_is_out(&gate, || data_call(&state, &retried, "POST", "/sell", ""), || data_call(&state, &writer, "POST", "/change", ""));
+    assert_eq!((code, set.0), (500, 200), "{said} {set:?}");
+    let line = dropped(&retried).pop().expect("the retried run dropped");
+    assert_eq!((line["retries"].as_u64(), line["dropped"]["limit"].as_str()), (Some(1), Some("max_files_per_run")), "{line}");
+    assert!(line["error"].as_str().is_some_and(|e| e.contains("touches 3 files")), "{line}");
+
+    let read = |slug: &str| verify::check(&serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap(), None, &BTreeMap::new());
+    let report = read(&counted);
+    let said = verify::describe(&report, None);
+    assert!(report.ok(), "honest: {said}");
+    // Its words name the limit, or say its error (a limit of the server's own says why in its own).
+    for ((why, _, _, limit, _, reads), (seq, error)) in rows.iter().zip(&seqs) {
+        let rerun = report.reruns.iter().find(|(s, _)| s == seq).map(|(_, r)| r);
+        let as_said = match (rerun, reads) {
+            (Some(verify::Rerun::Matched), None) => true,
+            (Some(verify::Rerun::Skipped(words)), Some((first, then))) => words.starts_with(first) && words.contains(then) && (words.contains(limit) || words.contains(error.as_str())),
+            _ => false,
+        };
+        assert!(as_said, "{why}, honest: run {seq} reads {rerun:?}");
+    }
+    let report = read(&retried);
+    let skipped = report.reruns.iter().any(|(_, r)| matches!(r, verify::Rerun::Skipped(w) if w.starts_with(verify::DROPPED) && w.contains("max_files_per_run")));
+    assert!(report.ok() && skipped, "the retried run, honest: {}", verify::describe(&report, None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The flow `a_run_dropped_however_it_read_reads_as_its_limit_says` sends to.
+const COUNTED: &str = r#"import { action, event, flow, range, route, text_to_bytes } from "holon"
+import archive from "folder:archive"
+import logs from "folder:logs"
+import news from "channel:news"
+import outbox from "queue:outbox"
+
+flow("counted", { deployment: { port: PORT } })
+
+function line(i) {
+  return logs.lines(`f${i}.log`, { from: 0, limit: 1 })
+}
+
+route.post("/plain", (req) => {
+  const read = range(req.json.n).map(line)
+  archive["out.txt"] = "x"
+  return `read ${read.length}`
+})
+
+route.post("/missing", (req) => {
+  const a = logs.lines(req.json.there, { from: 0, limit: 1 })
+  try {
+    const b = logs.lines(req.json.not_there, { from: 0, limit: 1 })
+    archive["out.txt"] = "x"
+    return "read"
+  } catch (e) {
+    archive["out.txt"] = "x"
+    return "missing"
+  }
+})
+
+route.post("/too-many", (req) => {
+  const read = range(req.json.n).map(line)
+  try {
+    const c = logs.lines(req.json.more, { from: 0, limit: 1 })
+    return "read"
+  } catch (e) {
+    return `refused after ${read.length}`
+  }
+})
+
+route.post("/waits", () => {
+  waits()
+  return "started"
+})
+
+export const waits = action(async () => {
+  const a = logs.lines("f0.log", { from: 0, limit: 1 })
+  const go = await event("go", { expires: "1h" })
+  const b = logs.lines("f1.log", { from: 0, limit: 1 })
+  archive["out.txt"] = "x"
+  return "went"
+})
+
+route.get("/go/:token", () => "ok", { resumes: "go" })
+
+route.post("/bytes", (req) => {
+  news.send({ b: text_to_bytes(req.json.text, { encoding: "utf8" }) })
+  return "sent"
+})
+
+route.post("/empty", (req) => {
+  outbox.send({ data: req.json.text })
+  return "queued"
+})
+
+route.post("/after", (req) => {
+  outbox.send({ data: "x" })
+  outbox.send({ data: req.json.text })
+  return "queued"
+})
+
+route.post("/parks", () => {
+  parks()
+  return "started"
+})
+
+export const parks = action(async () => {
+  news.send({ n: 1 })
+  news.send({ n: 2 })
+  news.send({ n: 3 })
+  const go = await event("went", { expires: "1h" })
+  return "went"
+})
+
+route.get("/went/:token", () => "ok", { resumes: "went" })
+"#;
+
+/// A flow that reads a price, calls out, then reads a file for each its price is past 4, and
+/// writes one: at 5, two files; at 7, three reads, the third one too many.
+const RETRIED: &str = r#"import { flow, range, route } from "holon"
+import archive from "folder:archive"
+import logs from "folder:logs"
+import shop from "database:shop"
+import host from "host:HOST"
+
+flow("retried", { deployment: { port: PORT } })
+
+function line(i) {
+  return logs.lines(`f${i}.log`, { from: 0, limit: 1 })
+}
+
+route.post("/sell", async () => {
+  const row = shop.one("select price from prices where id = $1", 1)
+  const sent = (await host.get("/slow", { headers: { "x-price": "fixed" } })).body
+  const read = range(row.price - 4).map(line)
+  archive["out.txt"] = "x"
+  return `read ${read.length}`
+})
+"#;

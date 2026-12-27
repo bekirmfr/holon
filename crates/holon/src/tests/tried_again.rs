@@ -343,3 +343,104 @@ fn a_run_that_waits_and_runs_again_sends_from_no_place_twice() {
         }
     }
 }
+
+/// **Guards:** a run that went on after two waits, whose last part runs again and is held back
+/// before its first wait point, reads as checked, and its line holds what its earlier parts were
+/// delivered as they took it. Its line holds both events, and its last try reaches neither: each
+/// is held to the point a part before it settled waiting at, run again (verify's `waited`), and
+/// the event its earlier part took, changed in its line or taken out, reads as forged.
+///
+/// **Why:** verify held a part's events to the points its own last try reached, so a part held
+/// back before them read FAILED once a failed run that names no place does (owner 2026-12-27,
+/// "Yes, in stage 3"); and the events an earlier part took weren't held to that part's line, so a
+/// later line could say its run was delivered other there.
+///
+/// **If it fails:** "honest" means a part held back before its points isn't held to its earlier
+/// parts' waiting (`Given::waited`); "passes" that a later part's events aren't held to its
+/// earlier part's line.
+#[test]
+fn a_part_held_back_before_its_waits_checks_and_keeps_what_its_earlier_parts_took() {
+    let (host, hits, gate) = gated_counting_server();
+    let state = test_state();
+    *state.policy.write().unwrap() = Arc::new(Policy::parse("[grants]\nallow_plain_http = true\nallow_private_addresses = true\n").unwrap());
+    let dir = std::env::temp_dir().join(format!("holon-twice-held-{}-{}", std::process::id(), rand::random::<u32>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("shop.db");
+    let bound = serde_json::json!({ "name": "shop", "path": file.display().to_string(), "access": "read-write", "schema": SCHEMA });
+    assert_eq!(route(&state, &req("POST", "/admin/databases", serde_json::to_vec(&bound).unwrap())).status_code, 200);
+    let text = format!(
+        r#"import {{ action, event, flow, route }} from "holon"
+import shop from "database:shop"
+import host from "host:{host}"
+
+flow("twice", {{ deployment: {{ port: {} }} }})
+
+route.post("/sell", () => {{
+  sell()
+  return "started"
+}})
+
+export const sell = action(async () => {{
+  const row = shop.one("select price from prices where id = $1", 1)
+  const before = (await host.get("/before", {{ headers: {{ "x-price": `${{row.price}}` }} }})).status
+  const paid = await event("paid", {{ expires: "1h" }})
+  const shipped = await event("shipped", {{ expires: "1h" }})
+  const after = (await host.get("/slow", {{ headers: {{ "x-price": `${{row.price}}`, "x-paid": JSON.stringify(paid.body), "x-shipped": JSON.stringify(shipped.body) }} }})).body
+  shop.exec("insert into sales (price) values ($1)", row.price)
+  return [before, after]
+}})
+
+route.get("/paid/:token", () => "ok", {{ resumes: "paid" }})
+route.get("/shipped/:token", () => "ok", {{ resumes: "shipped" }})
+"#,
+        free_port()
+    );
+    let reader = deploy_text(&state, &text, &host);
+    let writer = deploy_text(&state, &writer("shop.exec(\"update prices set price = $1 where id = $2\", 7, 1, { expect: 1 })"), &host);
+    let (status, said, _) = data_call(&state, &reader, "POST", "/sell", "");
+    assert_eq!(status, 200, "{said}");
+    let run = state.deployments.lock().unwrap()[&reader].parked.keys().next().cloned().expect("it waits");
+    let resumes = || log_entries(&state, &reader).iter().filter(|e| e["kind"] == "resume").count();
+    let (code, said, _) = data_call(&state, &reader, "GET", &format!("/paid/{}", durable::token_for(&run, "paid")), "");
+    assert_eq!(code, 200, "{said}");
+    assert!(soon(|| resumes() == 1), "it went on to its second wait");
+    // Its second event while its call after it is out, the price changed meanwhile: it runs again,
+    // and its call before the first wait, made with the new price, is held back.
+    let go_on = || {
+        let (code, said, _) = data_call(&state, &reader, "GET", &format!("/shipped/{}", durable::token_for(&run, "shipped")), "");
+        assert_eq!(code, 200, "{said}");
+    };
+    let ((), set) = second_while_first_is_out(&gate, go_on, || data_call(&state, &writer, "POST", "/change", ""));
+    assert_eq!(set.0, 200, "{set:?}");
+    assert!(soon(|| resumes() == 2), "it went on again");
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{reader}/export"), vec![])))).unwrap();
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let at = values.iter().rposition(|v| v["kind"] == "resume").unwrap();
+    let last = &values[at];
+    assert!(last["error"].as_str().is_some_and(|e| e.starts_with(holon_host::HELD_BACK)), "{last}");
+    assert_eq!((last["retries"].as_u64(), hits_of(&hits, "/before"), hits_of(&hits, "/slow")), (Some(1), 1, 1), "{last}");
+    assert!(last["events"].get("paid").is_some() && last["events"].get("shipped").is_some(), "both events in its line: {last}");
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    let said = verify::describe(&honest, None);
+    assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {said}");
+
+    // What its earlier part took, changed in its line: forged, whatever its own try reached.
+    let mut tried = 0;
+    for (where_, changed) in changes_of(last).into_iter().filter(|(w, _)| w.starts_with("events/paid")) {
+        tried += 1;
+        let mut lines: Vec<String> = Vec::new();
+        for (j, v) in values.iter().enumerate() {
+            let mut v = if j == at { changed.clone() } else { v.clone() };
+            if let Some(before) = lines.last() {
+                v["prev"] = recorder::line_hash(before).into();
+            }
+            lines.push(serde_json::to_string(&v).unwrap());
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+        let report = verify::check(&copy, None, &BTreeMap::new());
+        assert!(!report.ok(), "{where_}: passes: {}", verify::describe(&report, None));
+    }
+    assert!(tried > 2, "too few changes of its first event: {tried}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
