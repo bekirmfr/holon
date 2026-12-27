@@ -343,7 +343,7 @@ What is taken from the log is still held to itself: a leaf gives the same for th
 so two runs that record other for one leaf fed the same message under the same secret can't both
 be the leaf's, and the later one differs (`what the log recorded for hmac_sha256, taken from it:
 run 4 recorded other for the same inputs`); and a recorded signature that isn't 32 bytes is no
-HMAC's, whatever the secret (`the shape of what the log recorded for a step taken from it`).
+HMAC's, whatever the secret (`its record says a step gave a kind of value that step can never give`).
 The line that counts the runs that matched says how many matched given such a step. What such a
 node produced is taken from the log, not checked: a run whose signature check the log says passed
 is checked as if it had, and the named line is where the report says so.
@@ -364,14 +364,14 @@ guess at it can be checked against the id and the nonce beside it. The record ma
 `?q=` once the run's call answers it under `email`; the id was made before the run knew that.
 A value under its own key (a tainted field, a credential header, a key never kept) and a secret
 are always hashed as their marks. A secret added while a run goes is the other case the start
-can't know: the run's record marks it, but its id hashed it as it was, so that run reads "its run
-id differs".
+can't know: the run's record marks it, but its id hashed it as it was, so that run reads "the
+run's id in its record is not the one made from what started it".
 
 A record made before run ids hashed what the record keeps, of a run whose request carried a
-credential header or a guarded key's value under its key, now reads "its run id differs": its id
-hashed that value as it was. `verify` can't tell such a record from one whose id was forged and
-the chain made again, so it doesn't take that id as given. A run with no mark in what started it
-hashed the same either way, and still checks.
+credential header or a guarded key's value under its key, now reads "the run's id in its record
+is not the one made from what started it": its id hashed that value as it was. `verify` can't
+tell such a record from one whose id was forged and the chain made again, so it doesn't take that
+id as given. A run with no mark in what started it hashed the same either way, and still checks.
 
 Only placeholders the server wrote are taken that way. A caller who sends text that looks like
 one (`‹token:paid›` in a body) gets it logged escaped (`‹‹token:paid›`, with `"escaped": true` on

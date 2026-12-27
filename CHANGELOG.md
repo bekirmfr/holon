@@ -40,7 +40,9 @@
   used a secret it says in plain words, the cause first (``Failed to check: run 4 made a number
   from the secret api_key in the step `hash`, and without the secret Holon can check only a text
   of 6 characters or more made from one``), and so does a replay that can't tell such a run
-  (`holon replay`, the editor's). On the canvas, `?.` is the read step with its setting "missing: nothing", and the
+  (`holon replay`, the editor's). What differs in a run it says as a plain sentence too: `run 9
+  DIFFERS: the answer the run gives when run again is not the answer in its record`, where it said
+  `what it answered`. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
   check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.

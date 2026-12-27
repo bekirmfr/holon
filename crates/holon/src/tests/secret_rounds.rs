@@ -112,8 +112,8 @@ fn a_resumed_run_asking_with_a_new_value_of_its_key_sends_nothing_again() {
 /// either, so the record still checks offline. (A replay can't tell such a run at all: it
 /// computes with the key's value.)
 /// If it fails: a count of 1 means a computed value is now named too. The record must then mark it
-/// so `holon verify` keys it by name, or the check fails (a call its line records that no node
-/// makes run again); and the docs that state the limit change with it (durable-runs.md,
+/// so `holon verify` keys it by name, or the check fails (its record lists a call that the run
+/// does not make when run again); and the docs that state the limit change with it (durable-runs.md,
 /// LANGUAGE.md, the manual's secrets page).
 #[test]
 fn a_value_computed_from_a_key_set_anew_is_another_request() {

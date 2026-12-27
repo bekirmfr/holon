@@ -3140,7 +3140,7 @@ fn a_run_id_is_recomputable_from_its_log_entry() {
 /// record writes the request's value as its mark; the id hashed it as it was (a limit, said in
 /// checking-runs.md), so verify takes the log's id as given, says why, and never that it differs.
 /// And a row of stated behaviour: a record made before this change (its id over a Basic credential
-/// as it was, its record marking it under its key) reads "its run id differs", never given, as a
+/// as it was, its record marking it under its key) reads "the run's id in its record is not the one made from what started it", never given, as a
 /// forged id on such a run would; one with no mark checks.
 ///
 /// **Why:** the id was a hash of the inputs as the run had them, and the record keeps it beside
@@ -3231,7 +3231,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     }
 
     // STATED BEHAVIOUR, not a bug to loosen: a record made before a run's id hashed what its record
-    // keeps (as servers made them until this change) reads "its run id differs". Its request
+    // keeps (as servers made them until this change) reads "the run's id in its record is not the one made from what started it". Its request
     // carried a guarded value under its key (here a Basic credential), and its id hashed that value
     // as it was. The record marks it where the start would have, so verify can't tell that old
     // record from one whose id or nonce was forged and the chain made again: taking such an id as
@@ -3283,7 +3283,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     let older = verify::Export { lines, head, ..export };
     let report = verify::check(&older, None, &BTreeMap::new());
     let said = verify::describe(&report, None);
-    if !said.contains(&format!("run {marked} DIFFERS: its run id")) || report.ids_given.contains(&marked) {
+    if !said.contains(&format!("run {marked} DIFFERS: {}", "the run's id in its record is not the one made from what started it")) || report.ids_given.contains(&marked) {
         wrong.push(format!("a record made before, with a credential: its run id doesn't read as differing: {said}"));
     }
     if !report.reruns.iter().any(|(s, r)| *s == plain && *r == verify::Rerun::Matched) {
@@ -3326,14 +3326,14 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     if report.ids_given != vec![1, 2] || !report.ok() || report.reruns.iter().any(|(_, r)| *r != verify::Rerun::Matched) {
         wrong.push(format!("holon verify, the guarded values met as a run went (ids given {:?}): {said}", report.ids_given));
     }
-    if said.contains("its run id") || !said.contains("a guarded value a call answered or a row held") {
+    if said.contains("the run's id in its record is not the one made from what started it") || !said.contains("a guarded value a call answered or a row held") {
         wrong.push(format!("holon verify doesn't name why the lookups' ids are taken as given: {said}"));
     }
 
     // And a piece of a secret a far side sent back (R70), which the caller sent too: the record
     // marks the piece wherever it stands, the request included, as a text computed from the
     // secret; the start can't know it before the reply. So the same as a guarded value met as the
-    // run went: the log's id taken as given, said, never "its run id differs". (Where R70 meets
+    // run went: the log's id taken as given, said, never "the run's id in its record is not the one made from what started it". (Where R70 meets
     // the run id: the start writes no mark a run makes as it goes.)
     let far = echoing_server(false);
     let text = format!(
@@ -3354,7 +3354,7 @@ fn a_runs_id_hashes_what_its_record_keeps() {
     let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{echo}/export"), vec![])))).unwrap();
     let report = verify::check(&export, None, &BTreeMap::new());
     let said = verify::describe(&report, None);
-    if report.ids_given != vec![entry["seq"].as_u64().unwrap()] || !report.ok() || said.contains("its run id") || !said.contains("a piece of one a far side sent back") {
+    if report.ids_given != vec![entry["seq"].as_u64().unwrap()] || !report.ok() || said.contains("the run's id in its record is not the one made from what started it") || !said.contains("a piece of one a far side sent back") {
         wrong.push(format!("holon verify, a piece sent back that the caller sent too (ids given {:?}): {said}", report.ids_given));
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -8997,7 +8997,7 @@ fn exported_runs_verify_and_a_rewritten_log_doesnt() {
     forged.head = prev;
     let report = verify::check(&forged, Some(&export.head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
-    assert_eq!(report.reruns[1], (1, verify::Rerun::Differs("the effects it performed".into())));
+    assert_eq!(report.reruns[1], (1, verify::Rerun::Differs("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists".into())));
     assert_eq!(report.witnessed, Some(None), "the witnessed head isn't in the rewritten log");
     assert!(!report.ok());
 
@@ -9042,7 +9042,7 @@ fn one_run_exported_alone_verifies_and_a_changed_one_doesnt() {
     changed.lines = vec![serde_json::to_string(&v).unwrap()];
     changed.head = recorder::line_hash(&changed.lines[0]);
     let report = verify::check(&changed, None, &BTreeMap::new());
-    assert_eq!(report.reruns[0], (1, verify::Rerun::Differs("the effects it performed".into())));
+    assert_eq!(report.reruns[0], (1, verify::Rerun::Differs("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists".into())));
     assert!(!report.ok());
     // Changed, its head left as it was: the head doesn't match.
     changed.head = one.head.clone();
@@ -9370,7 +9370,7 @@ fn a_run_that_computes_with_a_secret_is_checked_given_what_that_node_produced() 
     let (forged, head) = rechained(serde_json::to_string(&v).unwrap());
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
-    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("its outputs".into()))], "{}", verify::describe(&report, None));
+    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("what the run produces when run again is not what its record says it produced".into()))], "{}", verify::describe(&report, None));
     assert!(!report.ok(), "the forged export fails: {}", verify::describe(&report, None));
     // Rewritten everywhere, the signing node's own recorded output too, it passes: what a node
     // fed a secret produced is taken from the log, not checked. That is the trust that remains.
@@ -9436,7 +9436,7 @@ fn a_look_alike_of_a_placeholder_is_computed_with_not_taken_as_given() {
     let head = recorder::line_hash(&line);
     let forged = verify::Export { lines: vec![line], head: head.clone(), ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
-    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("its outputs, the steps it took (its timeline), what it answered".into()))], "{}", verify::describe(&report, None));
+    assert_eq!(report.reruns, vec![(0, verify::Rerun::Differs("what the run produces when run again is not what its record says it produced, the steps the run takes when run again, or what each step gives, are not the ones in its record, the answer the run gives when run again is not the answer in its record".into()))], "{}", verify::describe(&report, None));
 }
 
 /// A run that received a real token was given its id from the value, which the log never holds
@@ -11349,7 +11349,7 @@ route.get("/me", (req) => {
     let report = verify::check(&forged, Some(&head), &BTreeMap::new());
     assert!(report.breaks.is_empty(), "re-chained, it links");
     let came_to = &report.reruns[2].1;
-    assert_eq!(*came_to, verify::Rerun::Differs("what a step computed on its marks gives, from what the log recorded for it, the steps it took (its timeline)".into()), "{}", verify::describe(&report, None));
+    assert_eq!(*came_to, verify::Rerun::Differs("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says, the steps the run takes when run again, or what each step gives, are not the ones in its record".into()), "{}", verify::describe(&report, None));
     assert!(!report.ok());
 }
 
@@ -11482,11 +11482,11 @@ fn what_is_taken_from_the_log_agrees_with_itself_across_an_export() {
     assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("run 0 recorded other")), "{said}");
     // Cut short: no HMAC-SHA-256 is 30 bytes, whatever the secret.
     let (came_to, ok, said) = rewritten(&again[..60]);
-    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("the shape of what the log recorded for a step taken from it")), "{said}");
+    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("its record says a step gave a kind of value that step can never give")), "{said}");
     assert!(!ok, "{said}");
     // And not hex at all.
     let (came_to, _, said) = rewritten(&"z".repeat(64));
-    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("the shape of")), "{said}");
+    assert!(matches!(&came_to, verify::Rerun::Differs(why) if why.contains("a kind of value that step can never give")), "{said}");
 
     // The other body's line rewritten the same way has no second run to be held to, and passes:
     // what one record of a node fed a secret says is taken from the log.
@@ -13754,7 +13754,7 @@ export const pay = action(async (order) => {
                 let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
                 let report = verify::check(&copy, None, &BTreeMap::new());
                 let said = verify::describe(&report, None);
-                assert!(report.ok() || said.contains("what was delivered to it"), "{what} fails, and not for its decisions:\n{said}");
+                assert!(report.ok() || said.contains("its record says the run received something at a wait that it could not have received there"), "{what} fails, and not for its decisions:\n{said}");
                 if report.ok() {
                     passed += 1;
                     leaks.push(format!("{slug}: {what}"));
