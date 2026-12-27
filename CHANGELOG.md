@@ -47,7 +47,9 @@
   follow, saying `each of runs 3 and 5` where it speaks of several. The rest of the report reads
   in plain words too, from its first line to its last: one run or line is said in the singular
   (`notes-api: 1 run, run 5`, `line 3 ISN'T A RUN`), and runs are listed as `runs 3, 5 and 9`. A
-  script that reads the report's lines must change; its exit codes don't. On the canvas, `?.` is
+  script that reads the report's lines must change; its exit codes don't. Where a run could not
+  have received something at a wait, the report says which wait, and why, right beside that reason,
+  and keeps it when the run's record says it failed. On the canvas, `?.` is
   the read step with its setting "missing: nothing", and the check before a method is a step of its own,
   `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed

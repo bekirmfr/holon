@@ -2238,7 +2238,7 @@ fn rerun(
         .chain(extra.iter().filter(|(_, v)| holon_host::is_storable(v)).chain(&placeholders).map(|(cap, value)| (cap.clone(), value)))
         .collect();
 
-    let mut differs = Vec::new();
+    let mut differs: Vec<String> = Vec::new();
     let nonce = bytes_of(&entry.nonce).and_then(|b| <[u8; 16]>::try_from(b).ok());
     // A run's id hashes what started it as its record writes it (`firing::run_id_of`, R80), so
     // it is made again from the record's own values as they are, marks and all. A run whose
@@ -2280,7 +2280,7 @@ fn rerun(
     given.id = !made && everywhere.iter().any(|(p, places)| !at_start(p, *places));
     let id_matches = made || given.id;
     if !id_matches {
-        differs.push("the run's id in its record is not the one made from what started it");
+        differs.push("the run's id in its record is not the one made from what started it".into());
     }
 
     // Its outbound requests are answered from the record, never sent again: the earlier parts' as
@@ -2357,22 +2357,22 @@ fn rerun(
     // A node computed on its placeholders gives what the run gave, written with them; the log
     // recording other for it is a record that isn't the run's.
     if observer.belied {
-        differs.push("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says");
+        differs.push("a step that only passes on or compares a hidden secret gives, when run again, something other than its record says".into());
     }
     // What is taken from the log can't be computed, but it can be what its leaf never gives.
     if observer.misshapen {
-        differs.push("its record says a step gave a kind of value that step can never give");
+        differs.push("its record says a step gave a kind of value that step can never give".into());
     }
     // Each call its line records was made: by the node at its path, with that very request.
     if network.unasked() {
-        differs.push("its record lists a call that the run does not make when run again");
+        differs.push("its record lists a call that the run does not make when run again".into());
     }
     // And each read: the server records one once, however often the run asks it (`RunWaits`).
     if waits.unasked() {
-        differs.push("its record lists a read that the run does not make when run again");
+        differs.push("its record lists a read that the run does not make when run again".into());
     }
     if waits.unrecorded {
-        differs.push("the run makes a read when run again that its record does not list");
+        differs.push("the run makes a read when run again that its record does not list".into());
     }
     given.taken = observer.taken.values().cloned().collect();
     // Each node stood in for, its secrets as the run's entry shows them (their version and
@@ -2538,7 +2538,7 @@ fn rerun(
     let outputs: Vec<Option<SValue>> =
         outcome.outputs.iter().map(|o| o.as_ref().map(|v| marks.write(SValue::from_core(&folders::loggable_output(v))))).collect();
     if json(&outputs) != json(&entry.outputs) {
-        differs.push("what the run produces when run again is not what its record says it produced");
+        differs.push("what the run produces when run again is not what its record says it produced".into());
     }
     let performed: Vec<PerformedEntry> = host
         .performed
@@ -2546,7 +2546,7 @@ fn rerun(
         .map(|(c, p)| PerformedEntry { capability: format!("{c:?}"), payload: marks.write(SValue::from_core(&folders::loggable(c, p))) })
         .collect();
     if json(&performed) != json(&entry.performed) {
-        differs.push("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists");
+        differs.push("what the run does when run again (its writes, deletes, sends and log lines) is not what its record lists".into());
     }
     // The effects it held and didn't make, with why, and those refused (skipped.rs): worked out
     // again by the server's walk, on the steps run again and the reads the line keeps, for a run
@@ -2561,7 +2561,7 @@ fn rerun(
         Vec::new()
     };
     if json(&notes) != json(&entry.skipped) {
-        differs.push("the things the run left undone or was refused, and why, are not what its record lists");
+        differs.push("the things the run left undone or was refused, and why, are not what its record lists".into());
     }
     // A line that says its record withholds keeps nothing that may be computed from a secret,
     // and is one that computed with one: else it says other than the server writes. Nor is it
@@ -2604,7 +2604,7 @@ fn rerun(
         entry.escaped,
     );
     if !steps.whole {
-        differs.push("the steps the run takes when run again, or what each step gives, are not the ones in its record");
+        differs.push("the steps the run takes when run again, or what each step gives, are not the ones in its record".into());
     }
     // A part that settled waiting: the packs it sent as it parked are what it settled, unless they
     // were past its channel limits, held as above: then none, and its line says so (`dropped`).
@@ -2616,10 +2616,10 @@ fn rerun(
         .map(|(c, p)| PerformedEntry { capability: format!("{c:?}"), payload: marks.write(SValue::from_core(p)) })
         .collect();
     if json(&progress) != json(&entry.progress) {
-        differs.push("the packs the run sends as it begins to wait, when run again, are not what its record lists");
+        differs.push("the packs the run sends as it begins to wait, when run again, are not what its record lists".into());
     }
     if json(&past.as_ref().or(parked_past.as_ref()).map(firing::Past::logged)) != json(&entry.dropped) {
-        differs.push("when run again, the run goes past another limit than its record says, or only one of the two goes past a limit");
+        differs.push("when run again, the run goes past another limit than its record says, or only one of the two goes past a limit".into());
     }
     // A file's status is the host's checks' too: a 304 for the request's cached copy, or what its
     // entry's error says they found.
@@ -2678,10 +2678,10 @@ fn rerun(
                 let told = recorder::body_text(&data::DataResponse::json_error(500, &listeners::told_refused(name)).body);
                 let body_as_told = entry.response_body.as_ref().is_some_and(|b| *b == told || (fed.derives_output(0) && b == taint::WITHHELD));
                 if entry.kind == "request" && (entry.status != Some(500) || !body_as_told) {
-                    differs.push("the server refused the run's answer, but the answer in its record is not the one the server gives then");
+                    differs.push("the server refused the run's answer, but the answer in its record is not the one the server gives then".into());
                 }
             }
-            None => differs.push("its record and the run, when run again, disagree on whether the server refused its answer for holding a secret, or for which secret"),
+            None => differs.push("its record and the run, when run again, disagree on whether the server refused its answer for holding a secret, or for which secret".into()),
         }
     }
     if entry.kind == "request"
@@ -2689,19 +2689,19 @@ fn rerun(
         && let Some(status) = entry.status
         && answered() != status
     {
-        differs.push("the status code the run answers with when run again is not the one in its record");
+        differs.push("the status code the run answers with when run again is not the one in its record".into());
     }
     // What it answered, as its line keeps it, made again where its status is: a run that
     // finished. A kind that answers nothing keeps none.
     if entry.error.is_none() && !answered_as_said(entry, outcome.outputs.first().and_then(Option::as_ref), fed.derives_output(0), marks) {
-        differs.push("the answer the run gives when run again is not the answer in its record");
+        differs.push("the answer the run gives when run again is not the answer in its record".into());
     }
     // Where it waits: the points it settled waiting at, as it parked (`durable::park_if_waiting`),
     // or none, where parking it failed (its error says so).
     let waits_at: Vec<&str> = outcome.waiting.iter().map(|w| w.name.as_str()).collect();
     let parked: Vec<&str> = entry.parked.iter().map(String::as_str).collect();
     if parked != waits_at && (entry.error.is_none() || !parked.is_empty()) {
-        differs.push("the points where the run waits when run again are not the ones in its record");
+        differs.push("the points where the run waits when run again are not the ones in its record".into());
     }
     // What was delivered to it: each at a point it reached waiting, and an approval's what its
     // decisions deliver, taken as the server takes them, by the steps it asks for there and
@@ -2716,8 +2716,10 @@ fn rerun(
         Some(Some(steps)) => durable::StoredWaiting::decided_as(name, steps, event, starter).err(),
         Some(None) => None,
     });
-    if delivered.is_some() {
-        differs.push("its record says the run received something at a wait that it could not have received there");
+    // Its why stands beside it, wherever it is in the line, and stays when a bracket about the
+    // whole run follows (owner 2026-12-27, answer 5: "Yes, beside it").
+    if let Some(why) = &delivered {
+        differs.push(format!("its record says the run received something at a wait that it could not have received there ({why})"));
     }
     // A later part is delivered what its run was delivered so far, and the event that resumed
     // it: the server adds that one to the others (`durable::ParkedRun::resume`), so each event the
@@ -2728,7 +2730,7 @@ fn rerun(
         b.events.iter().all(|(name, was)| b.parked.contains(name) || entry.events.get(name).is_some_and(|is| marks.read(is, entry.escaped) == marks.read(was, b.escaped)))
     });
     if !as_before {
-        differs.push("a later part of this run says it received something other than its earlier part recorded");
+        differs.push("a later part of this run says it received something other than its earlier part recorded".into());
     }
     // A run that finished and changed its state kept the state it left (`firing::keep_state`), or
     // failed saying why: a line that keeps none is no such run's.
@@ -2738,12 +2740,12 @@ fn rerun(
         _ => false,
     });
     if entry.error.is_none() && outcome.error.is_none() && changed && entry.state_after.is_none() {
-        differs.push("the run changed its state, but its record keeps no copy of the state it left");
+        differs.push("the run changed its state, but its record keeps no copy of the state it left".into());
     }
     // One that failed may have failed here too, or after it finished: at its commit, or past a
     // limit of the server's.
     if outcome.error.is_some() && entry.error.is_none() {
-        differs.push("its record says the run did not fail, but run again it fails");
+        differs.push("its record says the run did not fail, but run again it fails".into());
     }
     // One the server dropped past a limit (`dropped`), run again to its end and dropped again, is
     // held to the limit's words as its error and to the server's answer to such a run. A refused
@@ -2752,10 +2754,10 @@ fn rerun(
         && !refusal_held
     {
         if entry.error.as_deref() != Some(past.error().as_str()) {
-            differs.push("the run goes past a limit when run again, but the error in its record is not that limit's message");
+            differs.push("the run goes past a limit when run again, but the error in its record is not that limit's message".into());
         }
         if !answered_dropped(entry, past, outcome.outputs.first().and_then(Option::as_ref), answered(), fed.derives_output(0), marks) {
-            differs.push("the run goes past a limit when run again, but the answer in its record is not what the server answers then");
+            differs.push("the run goes past a limit when run again, but the answer in its record is not what the server answers then".into());
         }
     }
     // One a limit stopped where its line says, run again to that place, is held to all its line
@@ -2770,26 +2772,26 @@ fn rerun(
     if !stops.is_empty() {
         let again: Vec<recorder::LoggedStop> = outcome.stops.iter().map(recorder::LoggedStop::from_host).collect();
         if json(&again) != json(&entry.stopped) {
-            differs.push("when run again, a limit stops the run at another place than its record says, or not at all");
+            differs.push("when run again, a limit stops the run at another place than its record says, or not at all".into());
         }
         let said = outcome.error.as_ref().map(holon_host::RunError::message);
         if !refusal_held && said != entry.error {
-            differs.push("a limit stopped the run, but the error in its record is not that limit's message");
+            differs.push("a limit stopped the run, but the error in its record is not that limit's message".into());
         }
         if !refusal_held
             && let Some(said) = &said
             && !answered_failed(entry, said, false, fed.derives_output(0))
         {
-            differs.push("a limit stopped the run, but the answer in its record is not that limit's message");
+            differs.push("a limit stopped the run, but the answer in its record is not that limit's message".into());
         }
     }
     if let Some((_, key)) = &busy
         && !refusal_held
     {
         if outcome.error != Some(holon_host::RunError::Busy { key: key.clone() }) {
-            differs.push("its record says the run waited too long for a key another run held, but when run again it claims no such key there");
+            differs.push("its record says the run waited too long for a key another run held, but when run again it claims no such key there".into());
         } else if !answered_failed(entry, entry.error.as_deref().unwrap_or_default(), true, fed.derives_output(0)) {
-            differs.push("the run waited too long for a key another run held, but the answer in its record is not what the server answers then");
+            differs.push("the run waited too long for a key another run held, but the answer in its record is not what the server answers then".into());
         }
     }
 
@@ -2853,10 +2855,7 @@ fn rerun(
                 && (entry.kind != "request" || entry.status.is_none_or(|status| failure(status) || answered() == status));
             Rerun::Differs(format!("{} ({})", differs.join("; "), if less { SAYS_NO_PLACE } else { SAYS_OTHER }))
         }
-        false => Rerun::Differs(match delivered {
-            Some(why) => format!("{} ({why})", differs.join("; ")),
-            None => differs.join("; "),
-        }),
+        false => Rerun::Differs(differs.join("; ")),
     }
 }
 

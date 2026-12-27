@@ -444,3 +444,105 @@ route.get("/shipped/:token", () => "ok", {{ resumes: "shipped" }})
     assert!(tried > 2, "too few changes of its first event: {tried}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Guards:** what a run received at a wait that it could not have received there is said with
+/// its why in brackets right after that reason, wherever the reason stands in the line, and the
+/// why stays when the record says the run failed: a reason after it follows the bracket, and the
+/// bracket about the whole run (`verify::SAYS_NO_PLACE`, `verify::SAYS_OTHER`) stays last. The
+/// run waits at "paid", then "shipped"; its last part's record, chained again, is given an event
+/// at "bogus" (where the run never waits), with "paid" other than its earlier part took (a reason
+/// that follows), with the error "boom", or both.
+///
+/// **Why:** the owner's answer 5 (2026-12-27, "Yes, beside it"): the why was put after the whole
+/// list of reasons, so it read as explaining the last one, and a record that said the run failed
+/// lost it, its own bracket about the whole run put there instead.
+///
+/// **If it fails:** "beside" means the why no longer stands right after its reason (verify.rs
+/// `rerun`, where `delivered` is pushed); "kept" that a record that says the run failed drops it
+/// or puts it after the bracket about the whole run.
+#[test]
+fn a_waits_why_stands_beside_its_reason_and_stays_when_the_record_says_the_run_failed() {
+    let state = test_state();
+    let text = format!(
+        r#"import {{ action, event, flow, route }} from "holon"
+
+flow("beside", {{ deployment: {{ port: {} }} }})
+
+route.post("/go", () => {{
+  job()
+  return "started"
+}})
+
+export const job = action(async () => {{
+  const paid = await event("paid", {{ expires: "1h" }})
+  const shipped = await event("shipped", {{ expires: "1h" }})
+  return `${{paid.method}} ${{shipped.method}}`
+}})
+
+route.get("/paid/:token", () => "ok", {{ resumes: "paid" }})
+route.get("/shipped/:token", () => "ok", {{ resumes: "shipped" }})
+"#,
+        free_port()
+    );
+    let slug = deploy_plain_text(&state, &text);
+    let (status, said, _) = data_call(&state, &slug, "POST", "/go", "");
+    assert_eq!(status, 200, "{said}");
+    let run = state.deployments.lock().unwrap()[&slug].parked.keys().next().cloned().expect("it waits");
+    let resumes = || log_entries(&state, &slug).iter().filter(|e| e["kind"] == "resume").count();
+    for (n, name) in [(1, "paid"), (2, "shipped")] {
+        let (code, said, _) = data_call(&state, &slug, "GET", &format!("/{name}/{}", durable::token_for(&run, name)), "");
+        assert_eq!(code, 200, "{name}: {said}");
+        assert!(soon(|| resumes() == n), "it went on past {name}");
+    }
+    let export: verify::Export = serde_json::from_value(body_json(route(&state, &req("GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
+    let values: Vec<serde_json::Value> = export.lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let at = values.iter().rposition(|v| v["kind"] == "resume").unwrap();
+    let seq = values[at]["seq"].as_u64().unwrap();
+    assert!(values[at]["events"].get("paid").is_some() && values[at]["events"].get("shipped").is_some(), "both events in its record: {}", values[at]);
+    let honest = verify::check(&export, None, &BTreeMap::new());
+    assert!(honest.ok() && honest.reruns.iter().all(|(_, r)| matches!(r, verify::Rerun::Matched)), "honest: {}", verify::describe(&honest, None));
+
+    // The last part's record changed by each of `changes`, the lines chained again: why it differs,
+    // as its line in the report says it.
+    let differs = |changes: &[&dyn Fn(&mut serde_json::Value)]| -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for (j, v) in values.iter().enumerate() {
+            let mut v = v.clone();
+            if j == at {
+                changes.iter().for_each(|change| change(&mut v));
+            }
+            if let Some(before) = lines.last() {
+                v["prev"] = recorder::line_hash(before).into();
+            }
+            lines.push(serde_json::to_string(&v).unwrap());
+        }
+        let head = recorder::line_hash(lines.last().unwrap());
+        let copy = verify::Export { lines, head, ..serde_json::from_value(serde_json::to_value(&export).unwrap()).unwrap() };
+        let report = verify::check(&copy, None, &BTreeMap::new());
+        let said = verify::describe(&report, None);
+        match report.reruns.iter().find(|(s, _)| *s == seq) {
+            Some((_, verify::Rerun::Differs(why))) => {
+                assert!(said.contains(&format!("  run {seq} DIFFERS: {why}\n")), "its line: {said}");
+                why.clone()
+            }
+            other => panic!("run {seq} differs: {other:?}\n{said}"),
+        }
+    };
+    let bogus = |v: &mut serde_json::Value| v["events"]["bogus"] = v["events"]["shipped"].clone();
+    let paid_other = |v: &mut serde_json::Value| v["events"]["paid"] = v["events"]["shipped"].clone();
+    let failed = |v: &mut serde_json::Value| v["error"] = "boom".into();
+    let wait = "its record says the run received something at a wait that it could not have received there (when run again, the run does not wait at \"bogus\")";
+    let later = "a later part of this run says it received something other than its earlier part recorded";
+    // The bracket about the whole run a line ends with, if it ends with one.
+    let whole = |why: &str| [verify::SAYS_NO_PLACE, verify::SAYS_OTHER].into_iter().find(|end| why.ends_with(&format!(" ({end})")));
+
+    // Beside: a reason after it follows its bracket.
+    let why = differs(&[&bogus, &paid_other]);
+    assert!(why.contains(&format!("{wait}; ")) && why.ends_with(later), "beside, a reason after it: {why}");
+    // Kept, the record saying the run failed: the bracket about the whole run stays last.
+    let why = differs(&[&bogus, &paid_other, &failed]);
+    assert!(why.contains(&format!("{wait}; ")) && whole(&why).is_some_and(|end| why.ends_with(&format!("{later} ({end})"))), "kept, a reason after it: {why}");
+    // Kept as the last reason too, the bracket about the whole run right after it.
+    let why = differs(&[&bogus, &failed]);
+    assert!(whole(&why).is_some_and(|end| why.ends_with(&format!("{wait} ({end})"))), "kept, the last reason: {why}");
+}
