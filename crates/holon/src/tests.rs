@@ -108,6 +108,9 @@ mod lazy_saving;
 /// A unit already in the storage folder is neither written nor read again by a deploy, and a
 /// damaged one never ends in a deploy that says it worked for a flow that can't run.
 mod stored_units;
+/// A record kept of each format a run's line has been written in checks while it is this
+/// Holon's, and says which Holon checks it once it isn't.
+mod kept_records;
 /// The tests marked heavy are the ones the heavy workflow runs; the file rules name what is
 /// there, and count what Rust reads from docs/ and editor/ as code.
 mod heavy;
@@ -13260,7 +13263,8 @@ fn changes_of(line: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
 /// **Guards:** no line of an honest export passes `holon verify` once one value of it is changed
 /// and the lines are chained again (each way `changes_of` knows: a leaf, an item, a field out, a
 /// field the server writes only sometimes put in), but in a field verify says it doesn't hold
-/// ([`verify::NOT_HELD`], said in checking-runs.md): verify ends FAILED. Nor does it pass saying
+/// ([`verify::NOT_HELD`], said in checking-runs.md), or its format ([`ANOTHER_FORMAT`]: another
+/// Holon's to check, said so, exit 3): verify ends FAILED. Nor does it pass saying
 /// it checked less of a run than it does of the honest line; and a change that makes it check
 /// less of a state (a commit's cell or number, which are `NOT_HELD`) ends 3, never 0, as the
 /// honest export, checking every state, ends 0. With the head a witness holds,
@@ -13522,6 +13526,7 @@ export const pay = action(async (order) => {
     // run not re-run, a call's answer changed, a piece's step left out (R70's stated limit).
     let mut per_flow: BTreeMap<String, [usize; 8]> = BTreeMap::new();
     let (mut unrun, mut answered, mut flips) = (0, 0, Vec::new());
+    let mut formats = 0;
     let mut pieces: Vec<String> = Vec::new();
     for slug in ["c", "seen", calls.as_str(), signed.as_str(), counted.as_str(), large.as_str(), sized.as_str(), cards.as_str(), reads.as_str(), echoed.as_str(), "payouts"] {
         let export: verify::Export = serde_json::from_value(body_json(route(&state, &req_as(&ada, "GET", &format!("/deployments/{slug}/export"), vec![])))).unwrap();
@@ -13623,6 +13628,12 @@ export const pay = action(async (order) => {
                     }
                 }
                 if not_held(&at) {
+                    continue;
+                }
+                // A line said to be in another format is another Holon's to check: said so, with
+                // which (exit 3), and held by the chain alone.
+                if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
+                    formats += 1;
                     continue;
                 }
                 // A run the honest line isn't run again for says so (`not re-run`, exit 3): a
@@ -13760,7 +13771,8 @@ export const pay = action(async (order) => {
     for (slug, [tried, passed, witnessed, checked, less, unrun, answered, piece]) in &per_flow {
         eprintln!("  {slug}: {tried} tried, {passed} pass without the head, {witnessed} with it; {checked} as checked, {less} saying less, {unrun} on a run not re-run, {answered} a call's answer, {piece} a piece's step left out");
     }
-    eprintln!("{unrun} pass on a run not re-run, {answered} change what a call was answered, {} a piece's step left out:\n{}", pieces.len(), pieces.join("\n"));
+    eprintln!("{unrun} pass on a run not re-run, {answered} change what a call was answered, {formats} its format, {} a piece's step left out:\n{}", pieces.len(), pieces.join("\n"));
+    assert!(formats > 0, "no line said to be in another format passed as another Holon's to check");
     // The stated limit stays where it is: no flow but the echoing one has a change of its kind.
     let spread: Vec<&String> = per_flow.iter().filter(|(slug, c)| **slug != echoed && c[7] > 0).map(|(slug, _)| slug).collect();
     assert!(spread.is_empty(), "a piece's step left out passes on a flow other than the echoing one: {spread:?}");
@@ -13781,9 +13793,10 @@ export const pay = action(async (order) => {
 /// **Guards:** a run a limit stopped reads as one, never as forged. Its line says where it stopped
 /// (`stopped`), and `holon verify`, made to stop it there, reads it as matched; that line, one value
 /// of it changed (each way `changes_of` knows) or two neighbouring steps swapped, the lines chained
-/// again, passes only where the change is in a field verify doesn't hold (`verify::NOT_HELD`), or
-/// takes the place out ([`STOPPED_PLACE_OUT`], listed for a decision): then it reads as a line from
-/// before that kept no place, as below. Every other change reads as forged.
+/// again, passes only where the change is in a field verify doesn't hold (`verify::NOT_HELD`),
+/// names another format ([`ANOTHER_FORMAT`]: another Holon's to check, said so), or takes the
+/// place out ([`STOPPED_PLACE_OUT`], listed for a decision): then it reads as a line from before
+/// that kept no place, as below. Every other change reads as forged.
 ///
 /// A line from before (its `stopped` taken out) reads as saying less than the run again does (not
 /// run again to its end, exit 3). And it, one value changed or two steps swapped, still reads so
@@ -13916,6 +13929,8 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
         let taken_out = |p: &[&str]| matches!(p.last(), Some(&"out" | &"-"));
         let kind = if not_held(&at) {
             "a field verify doesn't hold"
+        } else if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
+            "its format, another Holon's to check"
         } else if !stopped(&report) {
             // Passing, it is still a run that stopped: never one checked, nor gone from the report.
             wrong.push(format!("{at}: passes, its run no longer read as stopped: {:?}", report.reruns));
@@ -13974,6 +13989,8 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
         }
         let kind = if not_held(&at) {
             "a field verify doesn't hold"
+        } else if ANOTHER_FORMAT.contains(&at.as_str()) && another_holons(&report, seq) {
+            "its format, another Holon's to check"
         } else if STOPPED_PLACE_OUT.contains(&at.as_str()) && stopped(&report) {
             out.insert(at.clone());
             "the place taken out, read as a line from before, listed for a decision"
@@ -13985,6 +14002,7 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
     }
     eprintln!("{tried} changes of a stopped run's line that says where it stopped tried; passing: {passing:?}");
     assert!(wrong.is_empty(), "{} changes of a stopped run's line pass, saying where it stopped:\n{}", wrong.len(), wrong.join("\n"));
+    assert!(passing.contains_key("its format, another Holon's to check"), "its format changed doesn't read as another Holon's to check: {passing:?}");
     let held: Vec<&&str> = STOPPED_PLACE_OUT.iter().filter(|f| !out.contains(**f)).collect();
     assert!(held.is_empty(), "the place taken out no longer passes, strike it from STOPPED_PLACE_OUT: {held:?}");
 }
@@ -13994,6 +14012,17 @@ fn a_stopped_runs_line_changed_reads_as_stopped_only_saying_less() {
 /// place, checked as saying less (exit 3), not as forged. Listed for a decision (the owner's): a
 /// line from before is one this Holon no longer writes. The list only shrinks.
 const STOPPED_PLACE_OUT: &[&str] = &["stopped/out", "stopped/-"];
+
+/// The changes of a line's format (`recorder::RECORD_FORMAT`, as `tests::changes_of` names them):
+/// its line then reads as another Holon's to check, said so with which (exit 3), never as checked.
+/// Held by the chain alone, and so by a witness's head, as [`verify::NOT_HELD`]'s fields are: the
+/// shape a line is written in is its say-so (`tests::kept_records`).
+const ANOTHER_FORMAT: &[&str] = &["format", "format/out"];
+
+/// Whether `report` says of run `seq` that its line is another Holon's to check.
+fn another_holons(report: &verify::Report, seq: u64) -> bool {
+    report.reruns.iter().any(|(s, r)| *s == seq && matches!(r, verify::Rerun::Skipped(why) if why.contains(verify::THIS_HOLON_CHECKS)))
+}
 
 /// What a stopped run's line says that reads as stopped whatever it is changed to (as
 /// `tests::changes_of` names the change), listed for a decision (the owner's): the body it
@@ -22215,7 +22244,9 @@ fn profile_one_route() {
 fn the_server_records_what_its_golden_record_holds() {
     fn normalized(mut v: serde_json::Value) -> serde_json::Value {
         if let Some(o) = v.as_object_mut() {
-            for k in ["at_ms", "duration_ms", "prev", "grant"] {
+            // The line's format and writer are the same on every line this Holon writes, the
+            // writer's version other at each release: `tests::kept_records` holds them.
+            for k in ["at_ms", "duration_ms", "prev", "grant", "format", "holon"] {
                 o.remove(k);
             }
             // The state's id is random; where the run stands among its commits stays.

@@ -124,7 +124,7 @@ notes-api: 42 runs, runs 1 to 42
   chain: unbroken
   head: 3f9c2a7be01d is the newest run's
   events: 3, chain unbroken from the first
-  held by the chain alone, not by running each run again (a witnessed head holds it too): when it began, how long it took, when each step began, when each step ended, its run session, which load of the state it committed to, its commit's number, how many times it ran again before its commit landed (its tries), which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it, who called it (the server's account of its caller), the grant it ran under (by its hash), when each call began, when each call ended, the rest of each hash of a value computed from a secret, past what its mark shows (only the secret makes the value again), the commitments to its secrets (only a secret and its salt make one again)
+  held by the chain alone, not by running each run again (a witnessed head holds it too): which Holon wrote it, when it began, how long it took, when each step began, when each step ended, its run session, which load of the state it committed to, its commit's number, how many times it ran again before its commit landed (its tries), which keys it claimed before calling out, how long each waited and was held, and whether another run overtook it, who called it (the server's account of its caller), the grant it ran under (by its hash), when each call began, when each call ended, the rest of each hash of a value computed from a secret, past what its mark shows (only the secret makes the value again), the commitments to its secrets (only a secret and its salt make one again)
   re-ran 42 runs: each produced what its log entry says, 3 of them given what the log kept for a step (named below)
   3 runs: 4, 17, 30 checked given what the log kept for 3 nodes fed a secret, a token or a tainted value (not computed again):
     hmac_sha256 fed the secret stripe_key v3 #a1b2c3d4: 3 nodes in 3 runs: 4, 17, 30, as recorded
@@ -208,6 +208,25 @@ as checked. The report says which runs, and why:
 INCOMPLETE: nothing here fails, but not every run was run again (said above)
 ```
 
+### Records from another Holon
+
+Each line names the shape it is written in and the Holon that wrote it (`"format": 1, "holon":
+"0.1.0-rc.42"`). `holon verify` runs again only the runs whose lines are in the shape it writes.
+Of any other it checks the chain around it, says which Holon wrote it, and leaves the run to that
+one:
+
+```
+  not re-run (2 runs: 41, 42): it was written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0
+INCOMPLETE: nothing here fails, but not every run was run again (said above)
+```
+
+A line written before lines named their shape says so: `it was written before records named
+their format; this Holon checks format 1; check it with the Holon that wrote it`. The run after
+such lines isn't checked where it began: the state it began from is theirs to say. Either way it
+exits 3, never 1: nothing was found changed, and not all of it was checked. A line's format is its
+own say-so, as the fields below are: changed, and the lines after it chained again, the run reads
+as another Holon's; with a witnessed head it fails.
+
 ### What only the chain holds
 
 What `holon verify` checks without a witness is everything a run makes: run again, it computes
@@ -219,6 +238,7 @@ chain the lines after them again: without a witnessed head that passes, and with
 
 | Field | What it is | Why running the run again can't make it | What holds it |
 |---|---|---|---|
+| `holon` | which Holon wrote the line, by its version | the server writes its own: nothing in a run makes it | the chain, and so a witness |
 | `at_ms`, `duration_ms` | when the run began, and how long it took | the clock is the server's, read as it ran | the chain, and so a witness |
 | the timeline's `start_us`, `end_us` | when each step began and ended | the same: a step's time is the server's | the chain, and so a witness |
 | each call's `start_us`, `end_us` | when each outbound call began and ended | the same | the chain, and so a witness |

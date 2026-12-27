@@ -3396,6 +3396,8 @@ mod tests {
             seq: 1,
             prev: t(),
             lost_since: Some(1),
+            format: crate::recorder::Format::default(),
+            holon: crate::recorder::Writer(t().into()),
             session: 1,
             at_ms: 1,
             duration_ms: 1.0,
@@ -3481,9 +3483,9 @@ mod tests {
         let named: BTreeSet<String> = [
             // The chain, the run's id and what it ran under: hashes and ids the host makes.
             ".prev", ".run_id", ".unit", ".nonce", ".grant", ".state_after", ".commit.cell",
-            // Words the host writes and names the flow's text gives: the kind of run, the route as
-            // the flow names it, each capability, waiting point and state.
-            ".kind", ".route", ".sourced[][]", ".performed[].capability", ".progress[].capability", ".parked[]", ".state_before.{}", ".events.{}",
+            // Words the host writes and names the flow's text gives: the Holon that wrote it, the
+            // kind of run, the route as the flow names it, each capability, waiting point and state.
+            ".holon", ".kind", ".route", ".sourced[][]", ".performed[].capability", ".progress[].capability", ".parked[]", ".state_before.{}", ".events.{}",
             // Who sent it (a principal's name), and the secrets it was given, by name, version and
             // fingerprint; and what each is held to, a word for where it is kept and a hash the
             // host makes of it under a salt.

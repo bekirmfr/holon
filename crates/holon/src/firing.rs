@@ -1902,6 +1902,8 @@ fn entry_with(
         seq: 0,
         prev: String::new(),
         lost_since: None,
+        format: recorder::Format::default(),
+        holon: recorder::Writer::default(),
         session: 0,
         at_ms: started.0,
         duration_ms: started.1.elapsed().as_secs_f64() * 1000.0,

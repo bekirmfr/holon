@@ -20,7 +20,10 @@
   `the run took more than 2000 steps in one round (max_steps)`, where it said "the handler produced
   no response". Its record says where it stopped, and `holon verify` stops it there again and
   checks it as one that finished, where it reported it as not run again to its end (exit 3), so
-  such a run checks the same whichever Holon reads it. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
+  such a run checks the same whichever Holon reads it. Each run's record names its format and the
+  Holon that wrote it, and `holon verify` checks only records in the format it writes: of another
+  it says which Holon wrote it and to check it with that one (exit 3), where a record an older
+  Holon wrote could read FAILED. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
   check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.

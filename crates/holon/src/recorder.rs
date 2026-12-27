@@ -29,6 +29,10 @@
 //! that no line has. Lines lost just before a restart are said by no line, as a crash's are; a
 //! crash that cut a run off after its commit, before its line, leaving the state ahead of the log,
 //! is said by an event as the server starts again (`persist::note_cut_off_runs`).
+//!
+//! Each line names the shape it is written in ([`RECORD_FORMAT`]) and the Holon that wrote it
+//! (`format`, `holon`): `holon verify` runs again only a line in the shape this Holon writes, and
+//! says of any other which Holon checks it (verify.rs, [`Format`]).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -46,6 +50,65 @@ use crate::{PerformedEntry, SValue};
 
 /// How many entries a deployment keeps when the host doesn't say; older ones drop off the front.
 pub const DEFAULT_KEEP: usize = 500;
+
+/// The shape of the line this Holon writes for a run: what each field says, and how a run's steps
+/// are made again from it. `holon verify` runs again only a line in this shape (verify.rs); of a
+/// line in another, it says which Holon wrote it and that that one checks it. Raised whenever a
+/// line this Holon wrote would no longer check as it did: `tests::kept_records` keeps a record of
+/// each shape and fails, saying so, when the one of this shape stops checking.
+pub(crate) const RECORD_FORMAT: u32 = 1;
+
+/// The shape a run's line is written in ([`RECORD_FORMAT`]): this Holon's for an entry it makes, 0
+/// for a line read back from before lines named it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Format(pub u32);
+
+impl Default for Format {
+    fn default() -> Format {
+        Format(RECORD_FORMAT)
+    }
+}
+
+impl Format {
+    /// A line from before lines named their shape.
+    pub fn none() -> Format {
+        Format(0)
+    }
+
+    fn is_none(&self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether it is the shape this Holon writes and checks.
+    pub fn is_this_holons(&self) -> bool {
+        self.0 == RECORD_FORMAT
+    }
+}
+
+/// The version of the Holon that wrote a run's line: this one's for an entry it makes, empty for a
+/// line read back from before lines named it. Said, not checked: no run again makes it, as none
+/// makes when a run ran.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Writer(pub Cow<'static, str>);
+
+impl Default for Writer {
+    fn default() -> Writer {
+        Writer(Cow::Borrowed(env!("CARGO_PKG_VERSION")))
+    }
+}
+
+impl Writer {
+    /// A line from before lines named their writer.
+    pub fn none() -> Writer {
+        Writer(Cow::Borrowed(""))
+    }
+
+    fn is_none(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 static KEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(DEFAULT_KEEP);
 
@@ -98,6 +161,12 @@ pub struct LogEntry {
     /// Absent when none was.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lost_since: Option<u64>,
+    /// The shape its line is written in, and the Holon that wrote it (module docs): absent from a
+    /// line written before lines named them, which reads back as none.
+    #[serde(default = "Format::none", skip_serializing_if = "Format::is_none")]
+    pub format: Format,
+    #[serde(default = "Writer::none", skip_serializing_if = "Writer::is_none")]
+    pub holon: Writer,
     /// The run session it happened in.
     pub session: u32,
     /// When it started, milliseconds since the epoch.
@@ -3907,6 +3976,8 @@ mod tests {
             seq: 0,
             prev: String::new(),
             lost_since: None,
+            format: Format::default(),
+            holon: Writer::default(),
             session: 1,
             at_ms: 0,
             duration_ms: 0.0,

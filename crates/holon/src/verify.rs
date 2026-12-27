@@ -65,6 +65,7 @@ pub(crate) const WITHHELD_NODE: &str = "it computed a value from a secret, which
 /// (whoever started the run decides only a step that takes them, `decided_as`). `grant` names the
 /// grant it ran under by its hash: the export holds the units the runs ran, not the grants.
 pub(crate) const NOT_HELD: &[(&str, &str)] = &[
+    ("holon", "which Holon wrote it"),
     ("at_ms", "when it began"),
     ("duration_ms", "how long it took"),
     ("timeline/*/start_us", "when each step began"),
@@ -85,6 +86,45 @@ pub(crate) const NOT_HELD: &[(&str, &str)] = &[
     ("derived/*", "the rest of each hash of a value computed from a secret, past what its mark shows (only the secret makes the value again)"),
     ("committed", "the commitments to its secrets (only a secret and its salt make one again)"),
 ];
+
+/// Why a run whose line is in a shape this Holon doesn't write (`recorder::RECORD_FORMAT`) isn't
+/// run again: which Holon wrote it, and what to do (the owner's words, relayed 2026-12-26, "With
+/// what to do"). Read by nothing but the person: the words may change here alone.
+fn in_another_shape(entry: &LogEntry) -> String {
+    let this = recorder::RECORD_FORMAT;
+    match (entry.format.0, entry.holon.0.as_ref()) {
+        (0, _) => format!("it was written before records named their format; {THIS_HOLON_CHECKS} {this}; check it with the Holon that wrote it"),
+        (n, "") => format!("it was written by a Holon its line doesn't name (record format {n}); {THIS_HOLON_CHECKS} {this}"),
+        (n, holon) => format!("it was written by Holon {holon} (record format {n}); {THIS_HOLON_CHECKS} {this}; check it with Holon {holon}"),
+    }
+}
+
+/// What every reason [`in_another_shape`] gives says, which tells it from the others.
+pub(crate) const THIS_HOLON_CHECKS: &str = "this Holon checks format";
+
+/// Why a run after one whose line is in another shape isn't checked where it began: that run may
+/// have left the state it began from, and only the Holon that wrote it reads what it left.
+pub(crate) const OTHER_SHAPE_BEFORE: &str = "where it began: a run before it here is in a record format this Holon doesn't check, and may have left it";
+
+/// A line in a shape this Holon doesn't write, which doesn't read as its entries do: its number,
+/// its chain and its shape, the rest left to the Holon that wrote it. None for a line in this
+/// Holon's shape (it is changed into something else) or that doesn't say these.
+fn in_another_shape_heading(line: &str) -> Option<LogEntry> {
+    #[derive(Deserialize)]
+    struct Heading {
+        seq: u64,
+        #[serde(default)]
+        prev: String,
+        #[serde(default)]
+        lost_since: Option<u64>,
+        #[serde(default = "recorder::Format::none")]
+        format: recorder::Format,
+        #[serde(default = "recorder::Writer::none")]
+        holon: recorder::Writer,
+    }
+    let h: Heading = crate::wire::read_json(line.as_bytes()).ok()?;
+    (!h.format.is_this_holons()).then(|| LogEntry { seq: h.seq, prev: h.prev, lost_since: h.lost_since, format: h.format, holon: h.holon, ..LogEntry::default() })
+}
 
 /// What a mark stands for, as a reason for a run not run again ends: said once, here.
 pub(crate) const MARK_STANDS_FOR: &str = "only a text of 6 characters or more, in a step the log keeps, is carried through a replay";
@@ -985,10 +1025,13 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     let mut last: Option<u64> = None;
     let mut numbered: BTreeMap<(String, u64), u64> = BTreeMap::new();
     for (i, line) in export.lines.iter().enumerate() {
-        let Ok(entry) = crate::wire::read_json::<LogEntry>(line.as_bytes()) else {
+        let Some(entry) = crate::wire::read_json::<LogEntry>(line.as_bytes()).ok().or_else(|| in_another_shape_heading(line)) else {
             report.bad_lines.push(i + 1);
             continue;
         };
+        // A line in another shape is chained and numbered as any is; what it says of its run is
+        // read by the Holon that wrote it.
+        let ours = entry.format.is_this_holons();
         if head.is_empty() {
             report.trimmed = !entry.prev.is_empty();
             report.after = entry.prev.clone();
@@ -1008,11 +1051,12 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
             }
             _ => {}
         }
-        if let Some(why) = ill_formed(&entry, &marks) {
+        if let Some(why) = ill_formed(&entry, &marks).filter(|_| ours) {
             report.malformed.push((entry.seq, why));
         }
         // A commit is counted once in its state's count.
-        if let Some(c) = &entry.commit
+        if ours
+            && let Some(c) = &entry.commit
             && let Some(n) = c.n
             && let Some(other) = numbered.insert((c.cell.clone(), n), entry.seq)
         {
@@ -1072,6 +1116,11 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     // and version and the value's fingerprint, the first run that recorded it, and what.
     let mut committed: BTreeMap<(bool, String, u32, String), (u64, String)> = BTreeMap::new();
     for (i, (entry, line)) in entries.iter().enumerate() {
+        if !entry.format.is_this_holons() {
+            lefts.push(None);
+            report.reruns.push((entry.seq, Rerun::Skipped(in_another_shape(entry))));
+            continue;
+        }
         let earlier: Vec<&LogEntry> =
             entries[..i].iter().map(|(e, _)| e).filter(|e| !entry.run_id.is_empty() && e.run_id == entry.run_id).collect();
         let mut given = Given::default();
@@ -1119,7 +1168,15 @@ pub(crate) fn check(export: &Export, witnessed: Option<&str>, files: &BTreeMap<S
     }
     let events: Vec<crate::events::Event> = export.events.iter().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let given: Vec<(u64, u64)> = report.given_up.iter().map(|g| (g.from, g.to)).collect();
-    report.states = check_states(&entries, &lefts, &events, &marks, &resolver, !report.trimmed, &given);
+    // Of lines in another shape, only where they are: what their runs began from and left is read
+    // by the Holon that wrote them.
+    let other: Vec<(u64, u64)> = entries.iter().filter(|(e, _)| !e.format.is_this_holons()).map(|(e, _)| (e.seq, e.seq)).collect();
+    let lefts: Vec<Option<Left>> = lefts.into_iter().zip(&entries).filter(|(_, (e, _))| e.format.is_this_holons()).map(|(l, _)| l).collect();
+    let entries: std::borrow::Cow<[(LogEntry, &str)]> = match other.is_empty() {
+        true => std::borrow::Cow::Borrowed(&entries),
+        false => std::borrow::Cow::Owned(entries.iter().filter(|(e, _)| e.format.is_this_holons()).cloned().collect()),
+    };
+    report.states = check_states(&entries, &lefts, &events, &marks, &resolver, !report.trimmed, &given, &other);
     check_sends(&entries, &resolver, &marks, &mut report);
     report
 }
@@ -1326,6 +1383,7 @@ fn check_states(
     resolver: &impl holon_core::Resolver,
     from_the_first: bool,
     given_up: &[(u64, u64)],
+    other_shape: &[(u64, u64)],
 ) -> Option<States> {
     if !entries.iter().any(|(e, _)| e.state_after.is_some()) {
         return None;
@@ -1385,13 +1443,14 @@ fn check_states(
                 if let Some(p) = began_after(entries, b)
                     && p.state_after.is_some()
                     && !events.iter().any(|ev| (moves_state(ev) || ev.loaded.is_some()) && p.seq < ev.run_seq && ev.run_seq <= b.seq)
-                    && !lost.iter().chain(given_up).any(|(from, to)| p.seq < *to && *from < b.seq) =>
+                    && !lost.iter().chain(given_up).chain(other_shape).any(|(from, to)| p.seq < *to && *from < b.seq) =>
             {
                 states.breaks.push((b.seq, format!("it began after run {}'s commit, from a state other than the one that run left", p.seq)));
             }
             Some(h) => {
                 // The run before it that committed: one that failed did only if it left a state.
                 match entries[..i].iter().rposition(|(e, _)| ran(e) && (e.error.is_none() || e.state_after.is_some())) {
+                    None if other_shape.iter().any(|(from, _)| *from < b.seq) => states.unchecked(OTHER_SHAPE_BEFORE, b.seq),
                     None if from_the_first && began_from_nothing(b) => states.fresh.push(b.seq),
                     None => states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq),
                     Some(pi) => match &entries[pi].0.state_after {
@@ -1427,6 +1486,8 @@ fn check_states(
                             if from_before || from_beside {
                                 states.began.push(b.seq);
                                 states.beside.push(b.seq);
+                            } else if other_shape.iter().any(|(from, to)| p.seq < *to && *from < b.seq) {
+                                states.unchecked(OTHER_SHAPE_BEFORE, b.seq);
                             } else if before_the_first(entries, b) {
                                 states.unchecked(if from_the_first { NOT_FROM_NOTHING } else { NONE_BEFORE }, b.seq);
                             } else if named_lost(p) && events.iter().any(|ev| ev.loaded.as_ref() == Some(h) && p.seq < ev.run_seq && ev.run_seq <= b.seq) {

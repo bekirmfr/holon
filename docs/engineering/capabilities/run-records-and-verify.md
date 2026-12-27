@@ -29,7 +29,8 @@ why.
 ### An entry
 
 A `LogEntry` holds a run's whole input and output: `seq` (one more per entry, across sessions),
-`prev`, `session`, `at_ms`, `kind` (`request`, `trigger`, `tick`, `file`, `resume`), `route` (the
+`prev`, `format` and `holon` (the shape its line is written in and the Holon that wrote it,
+[Formats](#formats)), `session`, `at_ms`, `kind` (`request`, `trigger`, `tick`, `file`, `resume`), `route` (the
 handler's label), the `request`, the `sourced` values (`Clock`, `Random`, `NetworkIngress`),
 `state_before`, `state_after` (a snapshot's hash in the content store), `commit` (the commit to
 the state it began after and its own, counted under the state's lock: `recorder::Commit`),
@@ -162,6 +163,24 @@ of the deployment's secrets), what was left out or no longer kept, and the deplo
 their head. `holon export <slug>` writes it (`--to`, `--as`, `-o`, `--max-files-bytes`,
 `--without-files`).
 
+### Formats
+
+Each line names the shape it is written in (`format`, `recorder::RECORD_FORMAT`, 1 today) and the
+Holon that wrote it (`holon`, its version): `recorder::Format` and `Writer`, this Holon's on an
+entry it makes, and absent from a line written before lines named them, which reads back as none.
+`holon verify` runs again only the runs whose lines are in the shape it writes. Of any other it
+checks the chain, as of every line, and says which Holon wrote it and that that one checks it
+(`in_another_shape`, a `Rerun::Skipped`: exit 3, never FAILED); a line that doesn't read as this
+Holon's entries is read for its number, its chain and its shape alone (`in_another_shape_heading`).
+The run after such lines isn't checked where it began (`OTHER_SHAPE_BEFORE`): the state it began
+from is theirs to say. A line's format is its say-so, held by the chain and so by a witness's
+head; its writer's version is one of the fields only the chain holds (`NOT_HELD`).
+`RECORD_FORMAT` is raised whenever a line this Holon wrote would no longer check as it did:
+`tests::kept_records` keeps a record of each format in `crates/holon/tests/records/` and fails,
+saying so, when the one of this Holon's format stops checking. The promise that a record stays
+checkable on every later Holon starts at the launch (the owner, 2026-12-26): lines from before
+lines named a format are said to be another Holon's to check.
+
 ### A removed deployment's records
 
 Removing a deployment writes its runs as an export to `<logs>/removed/<slug>-runs-<ms>.json.gz`
@@ -223,7 +242,8 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
    computed, and what its writes made of its state (none, where its error says the commit refused
    them: `firing::STATE_NOT_WRITTEN`). Runs that can't be run again at all (panicked, no outputs
    kept for such a node, failed and gets further run again, a file read whose text neither the
-   export nor `--files DIR` holds) are counted, not failed (`Rerun::Skipped`). A run one of its
+   export nor `--files DIR` holds, a line in another format, [Formats](#formats)) are counted,
+   not failed (`Rerun::Skipped`). A run one of its
    limits stopped (`RunError::limit`) is not one of these: its line says where each limit ran out
    (`LogEntry::stopped`, `LoggedStop`: the limit, the round, and the step last entered or left
    before it as `Asking` saw it, and the js and module calls it had asked fuel for, fuel's own
@@ -348,7 +368,7 @@ and in the deploy dialog (`ReplayRuns.tsx`); the sample `price-rules` is the flo
   archives are written as they are read; `holon verify` reads an export whole.
 - **The terminal console lists whole runs** (`…/log?limit=200`, and 50 for a deployment's row):
   past `PAGE_BYTES` it shows the newest that fit.
-- **What only the chain holds** (`NOT_HELD`, audit R26): when a run began and took, when each
+- **What only the chain holds** (`NOT_HELD`, audit R26): which Holon wrote its line, when a run began and took, when each
   step did, its session, its commit's cell and number, its tries, who called it and the grant it
   ran under (by hash) are the server's account; none is made by running the run again, so each is
   held by the chain alone, and so by a witness. A commit's cell and number changed may make
@@ -377,8 +397,13 @@ URL.
 In `tests.rs`, through the routes: `no_line_changed_and_chained_again_passes_as_checked`, the
 class test of forged records (every value of every line of an action's, a request's and an
 approval's exports changed one at a time and the lines chained again, and an approval's decisions
-forged whole: each fails unless it is `NOT_HELD`, and with the witnessed head every one fails;
-none passes saying it checked less); `a_stopped_runs_line_changed_reads_as_stopped_only_saying_less`,
+forged whole: each fails unless it is `NOT_HELD` or its format, `ANOTHER_FORMAT`, which reads
+as another Holon's to check; with the witnessed head every one fails; none passes saying it
+checked less); `kept_records::a_kept_record_checks_while_its_format_is_this_holons` (each line
+names its format and writer; the kept record of this format checks whole, and every other, a line
+from before lines named one, one in a later format that doesn't read as an entry, and an export
+of two formats, is said to be another Holon's to check, exit 3, the first run after one unchecked
+where it began); `a_stopped_runs_line_changed_reads_as_stopped_only_saying_less`,
 beside it (a run whose `js()` calls ran out of the round's fuel: its line, saying where, reads as
 matched, and every value of it changed, and each two neighbouring steps swapped, fails but in a
 field verify doesn't hold, or where it takes the place out, `STOPPED_PLACE_OUT`; without the place,
