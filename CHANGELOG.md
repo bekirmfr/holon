@@ -23,7 +23,10 @@
   such a run checks the same whichever Holon reads it. Each run's record names its format and the
   Holon that wrote it, and `holon verify` checks only records in the format it writes: of another
   it says which Holon wrote it and to check it with that one (exit 3), where a record an older
-  Holon wrote could read FAILED. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
+  Holon wrote could read FAILED. What it couldn't check it says as `Failed to check: run 4 read
+  notes.txt, …` (or `where run 12 began: …`), where it said `not re-run` and `state not checked`,
+  and it ends `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said
+  above)`, exit 3 as before. On the canvas, `?.` is the read step with its setting "missing: nothing", and the
   check before a method is a step of its own, `called_on`. The new sample **missing-values** shows
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.

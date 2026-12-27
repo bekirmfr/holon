@@ -1282,7 +1282,7 @@ test("inbox-report reads a file from a bound folder and writes its report to ano
   // The run that failed too: run again, it computes what it did, and writes nothing.
   const verified = execFileSync(holon, ["verify", out], { encoding: "utf8" });
   expect(verified).toContain("re-ran 5 runs: each produced what its log entry says");
-  expect(verified).not.toContain("not re-run");
+  expect(verified).not.toContain("Failed to check");
   expectVerified(verified, { calledOut: false });
 });
 
@@ -1946,8 +1946,8 @@ test("a deployment's runs export from view mode and from holon export, and holon
   const restored = spawnSync(holon, ["verify", again], { encoding: "utf8" });
   expect(restored.status).toBe(3);
   expect(restored.stdout).toContain("(1 of them after a restore, from the state it put back)");
-  expect(restored.stdout).toMatch(/^  state not checked \(1 run: \d+\), what it left: it wrote a collection, and no run here began from the state it left$/m);
-  expect(restored.stdout.trim().split("\n").pop()).toBe("INCOMPLETE: nothing here fails, but not every run's state was checked (said above)");
+  expect(restored.stdout).toMatch(/^  Failed to check what run \d+ left: it wrote a collection, and no run here began from the state it left$/m);
+  expect(restored.stdout.trim().split("\n").pop()).toBe("INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)");
 });
 
 test("site serves a built app from its folder: a deep link opens its page, its files as they are, a cached copy a 304, a missing asset a 404", async ({ page, request }) => {

@@ -203,8 +203,8 @@ fn withheld_why(root: &holon_core::Unit, resolver: &impl Resolver, fed: &taint::
         return WITHHELD_NODE.into();
     };
     let leaf = match &unit.body {
-        holon_core::UnitBody::Primitive { name } => format!("`{name}`"),
-        _ => "a step".into(),
+        holon_core::UnitBody::Primitive { name } => format!("its step `{name}`"),
+        _ => "one of its steps".into(),
     };
     let from: Vec<&str> = entry.secrets.keys().filter(|name| taint::SecretFed::of_secret(root, resolver, name).derives(path)).map(String::as_str).collect();
     let from = match from.as_slice() {
@@ -4019,7 +4019,7 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
         );
     }
     for (why, seqs) in &not {
-        out += &format!("  not re-run ({}): {why}\n", count_of(seqs));
+        out += &format!("  {}\n", failed_to_check(seqs, why));
     }
     for (why, seqs) in &nothing {
         out += &format!("  nothing to run again ({}): {why}\n", count_of(seqs));
@@ -4069,26 +4069,69 @@ pub(crate) fn describe(r: &Report, head: Option<&str>) -> String {
             s.left.len()
         );
         for (why, seqs) in &s.unchecked {
-            out += &format!("  state not checked ({}), {why}\n", count_of(seqs));
+            out += &format!("  {}\n", failed_to_check_state(seqs, why));
         }
         for (seq, how) in &s.breaks {
             out += &format!("  run {seq}'s state DOESN'T FOLLOW: {how}\n");
         }
     }
-    out += match (r.ok(), r.all_run_again(), r.complete()) {
-        (false, _, _) => "FAILED\n",
-        (true, false, false) if r.states.as_ref().is_some_and(|s| !s.unchecked.is_empty()) => {
-            "INCOMPLETE: nothing here fails, but not every run was run again, nor every run's state checked (said above)\n"
-        }
-        (true, false, _) => "INCOMPLETE: nothing here fails, but not every run was run again (said above)\n",
-        (true, true, false) => "INCOMPLETE: nothing here fails, but not every run's state was checked (said above)\n",
-        (true, true, true) => "ok\n",
+    out += match (r.ok(), r.complete()) {
+        (false, _) => "FAILED\n",
+        (true, false) => INCOMPLETE,
+        (true, true) => "ok\n",
     };
     // What ok may mean of a run that called out, said where it can't be missed.
     if r.ok() && !r.called_out.is_empty() {
         out += &format!("  ({} called out: what their calls were answered is the log's say-so, held by the chain)\n", count_of(&r.called_out));
     }
     out
+}
+
+// What the report says of what it couldn't check: the owner's words (relayed 2026-12-27: the
+// shape "Yes, that shape", the closing line "Yes, that line", the state "Yes, same wording").
+// Each reason says "it" or "its" of one run, wherever it is made; here the runs are put in.
+
+/// The last line of a report where nothing fails and not all of it was checked (exit 3).
+pub(crate) const INCOMPLETE: &str = "INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)\n";
+
+/// What starts a line saying what wasn't checked.
+pub(crate) const FAILED_TO_CHECK: &str = "Failed to check";
+
+/// The runs `seqs`, as the subject of a sentence: `run 4`, `runs 3, 5 and 9`, `14 runs (3, 5,
+/// 9, …)`; and whether there is more than one.
+fn runs_named(seqs: &[u64]) -> (String, bool) {
+    match seqs {
+        [one] => (format!("run {one}"), false),
+        [first @ .., last] if seqs.len() <= 10 => (format!("runs {} and {last}", list(first)), true),
+        _ => (format!("{} runs ({})", seqs.len(), list(seqs)), true),
+    }
+}
+
+/// `why` (of one run: "it read …", "its request's body …"), said of the runs `seqs`.
+fn said_of(seqs: &[u64], why: &str) -> String {
+    let (runs, more) = runs_named(seqs);
+    match () {
+        _ if more && why.starts_with("it was ") => format!("{runs} were {}", &why["it was ".len()..]),
+        _ if why.starts_with("it ") => format!("{runs} {}", &why["it ".len()..]),
+        _ if why.starts_with("its ") => format!("{runs}'s {}", &why["its ".len()..]),
+        _ => format!("{runs}: {why}"),
+    }
+}
+
+/// A run or runs not run again, and why: `Failed to check: run 4 read notes.txt, …`.
+fn failed_to_check(seqs: &[u64], why: &str) -> String {
+    format!("{FAILED_TO_CHECK}: {}", said_of(seqs, why))
+}
+
+/// A part of the state of a run or runs not checked, and why (`where it began: …`, `what it left:
+/// …`): `Failed to check where run 12 began: …`.
+fn failed_to_check_state(seqs: &[u64], why: &str) -> String {
+    let (runs, _) = runs_named(seqs);
+    match (why.strip_prefix("where it began: "), why.strip_prefix("what it left: ")) {
+        (Some(rest), _) => format!("{FAILED_TO_CHECK} where {runs} began: {rest}"),
+        (_, Some(rest)) => format!("{FAILED_TO_CHECK} what {runs} left: {rest}"),
+        _ => format!("{FAILED_TO_CHECK} the state of {runs}: {why}"),
+    }
 }
 
 fn count_of(seqs: &[u64]) -> String {
@@ -4302,6 +4345,28 @@ examples:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guards: what the report couldn't check is said in the owner's shape (relayed 2026-12-27):
+    /// `Failed to check: run 4 …` for one run, `runs 3, 5 and 9 …` for up to ten, `14 runs (3, 5,
+    /// …)` for more, each reason's "it", "its" and "it was" said of them; a state's as `Failed to
+    /// check where run 12 began: …` or `what run 12 left: …`.
+    /// Why: each reason is made where its check is, saying "it" of one run; only this puts the
+    /// runs in, so a reason made anywhere reads as the others do.
+    /// If it fails: `runs_named`, `said_of` or `failed_to_check_state` no longer give the shape.
+    #[test]
+    fn what_wasnt_checked_is_said_of_its_runs_in_one_shape() {
+        let read = "it read notes.txt, whose text the export doesn't hold";
+        assert_eq!(failed_to_check(&[4], read), "Failed to check: run 4 read notes.txt, whose text the export doesn't hold");
+        assert_eq!(failed_to_check(&[3, 5, 9], read), "Failed to check: runs 3, 5 and 9 read notes.txt, whose text the export doesn't hold");
+        let many: Vec<u64> = (1..=14).collect();
+        assert_eq!(failed_to_check(&many, read), "Failed to check: 14 runs (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, …) read notes.txt, whose text the export doesn't hold");
+        let written = "it was written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0";
+        assert_eq!(failed_to_check(&[7], written), "Failed to check: run 7 was written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0");
+        assert_eq!(failed_to_check(&[7, 8], written), "Failed to check: runs 7 and 8 were written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0");
+        assert_eq!(failed_to_check(&[4], "its request's body is kept by hash"), "Failed to check: run 4's request's body is kept by hash");
+        assert_eq!(failed_to_check_state(&[12], NONE_BEFORE), format!("Failed to check where run 12 began: {}", &NONE_BEFORE["where it began: ".len()..]));
+        assert_eq!(failed_to_check_state(&[3, 5], LOST_AT_START), format!("Failed to check what runs 3 and 5 left: {}", &LOST_AT_START["what it left: ".len()..]));
+    }
 
     /// Guards: the command line reference says what `holon verify --help` says a witnessed head
     /// proves, and what it doesn't.

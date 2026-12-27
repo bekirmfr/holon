@@ -204,8 +204,8 @@ found changed, and not all of it was checked, so a script reading the exit code 
 as checked. The report says which runs, and why:
 
 ```
-  not re-run (1 run: 12): it read inbox/sales.csv, whose text the export doesn't hold (its folder keeps hashes, the server no longer keeps it, or the export left it out): give it with --files
-INCOMPLETE: nothing here fails, but not every run was run again (said above)
+  Failed to check: run 12 read inbox/sales.csv, whose text the export doesn't hold (its folder keeps hashes, the server no longer keeps it, or the export left it out): give it with --files
+INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)
 ```
 
 ### Records from another Holon
@@ -216,13 +216,15 @@ Of any other it checks the chain around it, says which Holon wrote it, and leave
 one:
 
 ```
-  not re-run (2 runs: 41, 42): it was written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0
-INCOMPLETE: nothing here fails, but not every run was run again (said above)
+  Failed to check: runs 41 and 42 were written by Holon 0.2.0 (record format 2); this Holon checks format 1; check it with Holon 0.2.0
+INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)
 ```
 
-A line written before lines named their shape says so: `it was written before records named
-their format; this Holon checks format 1; check it with the Holon that wrote it`. The run after
-such lines isn't checked where it began: the state it began from is theirs to say. Either way it
+A line written before lines named their shape says so: `Failed to check: run 7 was written
+before records named their format; this Holon checks format 1; check it with the Holon that wrote
+it`. The run after such lines isn't checked where it began (`Failed to check where run 8 began: a
+run before it here is in a record format this Holon doesn't check, and may have left it`): the
+state it began from is theirs to say. Either way it
 exits 3, never 1: nothing was found changed, and not all of it was checked. A line's format is its
 own say-so, as the fields below are: changed, and the lines after it chained again, the run reads
 as another Holon's; with a witnessed head it fails.

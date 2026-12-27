@@ -8884,7 +8884,7 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
         text.contains("state: run 0 began from nothing, as a log's first does; 2 runs began from the state the run before them left, 3 left what their writes make of the one they began with"),
         "{text}"
     );
-    assert!(report.complete() && !text.contains("state not checked") && text.ends_with("ok\n"), "{text}");
+    assert!(report.complete() && !text.contains(verify::FAILED_TO_CHECK) && text.ends_with("ok\n"), "{text}");
     // From its second run on, an export begins after the log's first: what the first left, which
     // the second began from, isn't in it. Nothing fails, and not everything was checked: exit 3.
     let later = verify::Export { lines: apart.lines[1..].to_vec(), ..serde_json::from_value(serde_json::to_value(&apart).unwrap()).unwrap() };
@@ -8892,7 +8892,7 @@ fn verify_checks_that_each_runs_state_follows_from_the_one_before() {
     let text = verify::describe(&report, None);
     assert!(report.ok() && !report.complete(), "{text}");
     assert_eq!(report.states.as_ref().unwrap().unchecked[verify::NONE_BEFORE], vec![1], "{text}");
-    assert!(text.ends_with("INCOMPLETE: nothing here fails, but not every run's state was checked (said above)\n"), "{text}");
+    assert!(text.contains("  Failed to check where run 1 began: no run before it here, as the export begins after the log's first run") && text.ends_with(verify::INCOMPLETE), "{text}");
     // The log's first line, saying it began from a state: not from nothing, so not checked.
     let said_more = rechained(&|i, v| {
         if i == 0 {
@@ -11284,7 +11284,7 @@ route.get("/basic", (req) => {
     // false, which none does: the reason names a leaf, the secret and why.
     match &report.reruns[1].1 {
         verify::Rerun::Skipped(why) => {
-            assert!(why.starts_with('`') && (why.contains("computed a number from the secret api_token: ") || why.contains("computed a true or false from the secret api_token: ")), "{why}");
+            assert!(why.starts_with("its step `") && (why.contains("computed a number from the secret api_token: ") || why.contains("computed a true or false from the secret api_token: ")), "{why}");
             assert!(why.ends_with(verify::MARK_STANDS_FOR), "{why}");
         }
         other => panic!("a run that computed a true or false from the secret is not run again: {other:?}\n{text}"),
@@ -13636,7 +13636,7 @@ export const pay = action(async (order) => {
                     formats += 1;
                     continue;
                 }
-                // A run the honest line isn't run again for says so (`not re-run`, exit 3): a
+                // A run the honest line isn't run again for says so (`Failed to check`, exit 3): a
                 // change in it passes as that, not as checked.
                 if skipped(seq) {
                     unrun += 1;
@@ -20934,7 +20934,7 @@ fn what_an_unrecorded_writer_leaves_out_is_unchecked_not_a_break() {
     let states = report.states.as_ref().unwrap();
     let why = "where it began: an unrecorded handler that writes the state may have run before it, which the log doesn't hold";
     assert_eq!(states.unchecked.get(why), Some(&vec![1]), "{said}");
-    assert!(said.contains(why), "{said}");
+    assert!(said.contains(&format!("  Failed to check where run 1 began: {}\n", &why["where it began: ".len()..])), "{said}");
 
     // Only what it may write: a cell it doesn't write that moved is a break, and so is what moved
     // where its units aren't all here, as it may then write any.

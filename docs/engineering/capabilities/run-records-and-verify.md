@@ -276,7 +276,12 @@ times the log's bytes: a board of 486 kept runs, in a 735 MB log, took the serve
 It exits 0 when it all checks (`Report::ok`) and everything was checked (`Report::complete`: every
 run run again, every run's state checked), 1 when it doesn't check, 3 when it checks but some runs
 weren't run again or some states weren't checked (`States::unchecked`), 2 when it can't read the
-export. A run with no run before it here is checked where it began only in an export from the
+export. What it couldn't check, `describe` says in the owner's words (relayed 2026-12-27), all
+made in one place beside it: each reason, which says "it" of one run wherever it is made, with
+the runs put in (`Failed to check: run 4 read …`, `runs 3, 5 and 9 …`, `14 runs (3, 5, 9, …)
+…`), a state's as `Failed to check where run 12 began: …` or `what run 12 left: …`, and the one
+last line `INCOMPLETE: nothing here fails, but some of it Holon failed to check (said above)`.
+A run with no run before it here is checked where it began only in an export from the
 log's first line, and only if its line says it began from nothing (`began_from_nothing`: an
 empty state, after no commit); else it is `NONE_BEFORE` (the export begins later) or
 `NOT_FROM_NOTHING`.
