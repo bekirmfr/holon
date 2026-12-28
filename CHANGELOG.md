@@ -66,6 +66,22 @@
   What to do: before deploying it again, look at each read that may be missing, and write `?.`,
   `?? default`, a check with `=== undefined`, or a `try` where you mean one.
 
+- **holon runs on Android phones, in Termux, with no proot.** Each release now holds
+  `holon-aarch64-linux-android.tar.xz`, holon built for Android with the editor in it (the
+  README's Installing says how to set it up). A folder a flow uses is checked on Android as on
+  Linux: walked to with no link followed. Who notices: anyone running holon on a phone, who until
+  now needed a Linux inside proot. `holon update` can't update this copy; download the next one
+  by hand.
+
+- **Holon as an Android app: install one APK, and the phone runs holon and shows the editor.**
+  No Termux and no terminal. The app carries holon inside it, runs it in the background (a
+  notification says so, and stops it), and opens the editor on the phone's screen; the first time,
+  it shows the setup code the editor asks for. Flows deployed there run on the phone, their
+  clocks too while the screen is off. Who notices: anyone who wants holon on a phone. What it
+  can't do yet: save files the editor downloads. A release carries the app (`holon-android.apk`)
+  once the repository holds a signing key for it (android/README.md, "Signing"), so each new
+  version installs over the last.
+
 ## 0.1.0-rc.42
 
 - **A flow's code says its deployment in one `deployment` block; `port`, `limits`, `keep` and

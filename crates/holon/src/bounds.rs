@@ -66,13 +66,13 @@ fn physical_memory() -> Option<u64> {
 /// What the container the server runs in may hold, if it is held to anything: its cgroup's
 /// `memory.max` (cgroup v2), or `memory.limit_in_bytes` (v1, where no limit reads as a number near
 /// the largest there is).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn container_memory() -> Option<u64> {
     let read = |path: &str| std::fs::read_to_string(path).ok().and_then(|t| t.trim().parse::<u64>().ok());
     read("/sys/fs/cgroup/memory.max").or_else(|| read("/sys/fs/cgroup/memory/memory.limit_in_bytes")).filter(|&m| m > 0 && m < 1 << 60)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn container_memory() -> Option<u64> {
     None
 }

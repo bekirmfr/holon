@@ -1,0 +1,75 @@
+plugins {
+    id "com.android.application"
+}
+
+// The version is holon's own (crates/holon/Cargo.toml), so the app says which holon it carries.
+def holonVersion = (file("../../crates/holon/Cargo.toml").text =~ /(?m)^version = "([^"]+)"/)[0][1]
+// Android installs an update only if its number is the same or higher, so the number comes from
+// the version, the same for every build of it: MMmmpp then the release candidate (rc.42 -> 42),
+// 99 for the release itself, so 0.1.0-rc.42 is 10042 and 0.1.0 is 10099.
+def versionNumber = {
+    def m = (holonVersion =~ /^(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/)
+    if (!m.matches()) throw new GradleException("can't number version " + holonVersion)
+    def rc = m.group(4) ? (m.group(4) as int) : 99
+    if (m.group(4) && rc > 98) throw new GradleException("release candidate past 98: " + holonVersion)
+    return ((((m.group(1) as int) * 100 + (m.group(2) as int)) * 100 + (m.group(3) as int)) * 100) + rc
+}()
+
+android {
+    namespace "io.github.bekirmfr.holon"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.bekirmfr.holon"
+        // Android 7, as the holon inside it is built for (android.yml's API).
+        minSdk 24
+        targetSdk 35
+        versionCode versionNumber
+        versionName holonVersion
+        // holon is built for arm64 phones alone.
+        ndk { abiFilters "arm64-v8a" }
+    }
+
+    // Signed with the release key when the build is given one (README.md, "Signing"); otherwise
+    // with the build machine's debug key, which installs but can't update an app signed with
+    // another key.
+    def keystore = System.getenv("HOLON_ANDROID_KEYSTORE")
+    if (keystore) {
+        signingConfigs {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("HOLON_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("HOLON_ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("HOLON_ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    // holon is an executable, packed as lib/arm64-v8a/libholon.so: Android unpacks native
+    // libraries into the app's own read-only folder, the one place an app may start a program
+    // from (EngineService.java). Kept unpacked and as built (no stripping again).
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += "**/libholon.so"
+        }
+    }
+
+    // A call newer than minSdk fails the build (it would crash on the older phones), not only
+    // warns.
+    lint {
+        fatal "NewApi"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

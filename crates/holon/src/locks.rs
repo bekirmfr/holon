@@ -232,7 +232,7 @@ fn os_lock(path: &Path, mode: Mode, until: Instant, waiters: &Waiters) -> Result
     };
     let mut waiting = None;
     loop {
-        let tried = if mode.os_exclusive() { file.try_lock() } else { file.try_lock_shared() };
+        let tried = try_lock_file(&file, mode.os_exclusive());
         match tried {
             Ok(()) => return Ok(Some(file)),
             Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => {
@@ -243,6 +243,25 @@ fn os_lock(path: &Path, mode: Mode, until: Instant, waiters: &Waiters) -> Result
             Err(std::fs::TryLockError::Error(_)) => return Ok(None),
         }
     }
+}
+
+/// An OS lock on the whole of `file`, exclusive or shared, if it can be had now: `File::try_lock`
+/// and `try_lock_shared`. On Android, where std has no file locks (it says "not supported"),
+/// `flock` as std's own does on Linux: Android runs the Linux kernel.
+pub(crate) fn try_lock_file(file: &std::fs::File, exclusive: bool) -> Result<(), std::fs::TryLockError> {
+    #[cfg(target_os = "android")]
+    {
+        use std::os::fd::AsRawFd;
+        let how = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
+        // SAFETY: flock reads the open descriptor `file` holds.
+        if unsafe { libc::flock(file.as_raw_fd(), how | libc::LOCK_NB) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        Err(if e.kind() == std::io::ErrorKind::WouldBlock { std::fs::TryLockError::WouldBlock } else { std::fs::TryLockError::Error(e) })
+    }
+    #[cfg(not(target_os = "android"))]
+    if exclusive { file.try_lock() } else { file.try_lock_shared() }
 }
 
 #[cfg(test)]

@@ -559,12 +559,22 @@ pub(crate) fn footprint(value: &Value) -> u64 {
 /// The largest value it keeps: a file's text kept by hash can be big, and is read once.
 const VALUE_CACHE_LARGEST: u64 = 1 << 20;
 
-/// The values runs have read from the on-disk store, kept in memory up to a budget (by encoded
-/// size), the least recently used let go first (docs/L4s/request-path-plan.md, 12.4): a collection
-/// read walks its trie, a value a node, each a file named by its hash, opened, decoded and checked
-/// under the store's lock. A value is its hash's forever, so a kept one is never stale, and one a
-/// sweep has since removed from disk is one no live root reaches, so no run asks for it. Its lock
-/// is a leaf: the store is never read while it is held.
+/// The values runs have read from the on-disk store or put in it, kept in memory up to a budget
+/// (by encoded size), the least recently used let go first (docs/L4s/request-path-plan.md, 12.4):
+/// a collection read walks its trie, a value a node, each a file named by its hash, opened, decoded
+/// and checked under the store's lock, and a collection write walks it too, to the nodes the write
+/// before it put (measured 2026-12-19: a request putting 144 items read about 700 of them back
+/// from their files, half its saving time). A value is its hash's forever, so a kept one is never
+/// stale. One a sweep removes from disk is let go of here too (sweep.rs's `forget_in_memory`):
+/// nothing names it any more, and it must not open again (a forgotten deployment's states). Its
+/// lock is a leaf: the store is never read while it is held.
+///
+/// It answers reads only, never whether a value is kept on disk: every put still goes to the store,
+/// which alone says that (holon-host's `FileStore::value_file` and its journal). A value kept here
+/// as it was put may not be on disk yet (a run's batch is synced at its commit, journal.rs), or
+/// ever (a run refused, or a commit that failed: its records stay noted for the next commit). Read
+/// from here, it is what its file says, as the file not yet synced said it before; and nothing
+/// durable names it until a commit has synced it, whoever reads it meanwhile.
 pub(crate) struct ValueCache(Mutex<KeptValues>);
 
 struct KeptValues {
@@ -647,6 +657,22 @@ impl ValueCache {
                 kept.values.remove(&h);
                 kept.bytes -= n;
                 kept.evicted += 1;
+            }
+        }
+    }
+
+    /// The hashes of the values it keeps now.
+    pub(crate) fn hashes(&self) -> Vec<Hash> {
+        self.0.lock().unwrap().values.keys().copied().collect()
+    }
+
+    /// Let go of the values `gone` names that it keeps (a sweep removed them from disk:
+    /// sweep.rs's `forget_in_memory`).
+    pub(crate) fn forget(&self, gone: &[Hash]) {
+        let mut kept = self.0.lock().unwrap();
+        for h in gone {
+            if let Some((_, n, _)) = kept.values.remove(h) {
+                kept.bytes -= n;
             }
         }
     }

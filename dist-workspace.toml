@@ -35,13 +35,15 @@ github-build-setup = "../build-setup.yml"
 github-attestations = true
 # Releases up to 0.1.0-rc.3 installed `holon-server`, which updates itself by running the newest
 # release's `holon-server-installer`: every release carries holon's installers under that name
-# too (.github/workflows/legacy-installers.yml), pre-releases included.
-publish-jobs = ["./legacy-installers", "./vscode-extension"]
+# too (.github/workflows/legacy-installers.yml), pre-releases included. dist can't build for
+# Android, so holon for Termux (aarch64-linux-android) is built and uploaded by a publish job of
+# its own (.github/workflows/android.yml).
+publish-jobs = ["./legacy-installers", "./vscode-extension", "./android"]
 publish-prereleases = true
 # The VS Code extension (editors/vscode) rides along as holon-vscode.vsix
-# (.github/workflows/vscode-extension.yml). Both upload to the release, which needs write access
+# (.github/workflows/vscode-extension.yml). All three upload to the release, which needs write access
 # to the repository's contents.
-github-custom-job-permissions = { "legacy-installers" = { contents = "write" }, "vscode-extension" = { contents = "write" } }
+github-custom-job-permissions = { "legacy-installers" = { contents = "write" }, "vscode-extension" = { contents = "write" }, "android" = { contents = "write", id-token = "write", attestations = "write" } }
 
 # dist 0.32 builds Apple silicon on macos-14, which GitHub retires on 2026-11-02 (it already
 # fails in brownouts): macos-15 instead.

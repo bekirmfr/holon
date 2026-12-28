@@ -1,0 +1,5 @@
+.gradle/
+build/
+local.properties
+# holon itself, built for aarch64-linux-android and put here by .github/workflows/android.yml (README.md).
+app/src/main/jniLibs/
