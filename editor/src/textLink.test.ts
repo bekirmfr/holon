@@ -12,7 +12,7 @@ import { unitFor } from "./canvasUnits";
 import { compileHolon, type TextRange } from "./holonText";
 import type { PrimitiveNodeType } from "./PrimitiveNode";
 import { replay, type ReplayNode } from "./replay";
-import { dimmed, pickAt } from "./textLink";
+import { dimmed, outermostRan, pickAt, valueOutputs } from "./textLink";
 
 initSync({ module: readFileSync(join(process.cwd(), "wasm", "holon_wasm_bg.wasm")) });
 
@@ -26,7 +26,7 @@ const written = (text: string, rs: TextRange[]) => rs.map((r) => text.slice(r.fr
 function calcRun(op: string) {
   const text = readFileSync(join(process.cwd(), "..", "crates", "holon-author", "samples", "calc.holon.ts"), "utf8");
   const ev = new Evaluator();
-  const { doc, spans } = compileHolon(text, ev);
+  const { doc, spans, names } = compileHolon(text, ev);
   const evalNode = (node: ReplayNode, inputs: (WValue | null)[]) => {
     const hash = unitFor(node as PrimitiveNodeType, ev);
     return ev.eval(buildPreimage(ev.get_unit(hash) as WUnit), inputs) as (WValue | null)[];
@@ -48,7 +48,7 @@ function calcRun(op: string) {
   // reads, and held back, their tie not there (stage 3 step 6): the run didn't reach them.
   const ran = new Set(run.order);
   const unreached = (id: string) => run.held?.get(id) === "trigger";
-  return { text, doc, spans, run, ran, unreached };
+  return { text, doc, spans, names, run, ran, unreached };
 }
 
 describe("the text and the graph, linked", () => {
@@ -139,6 +139,38 @@ describe("the text and the graph, linked", () => {
         expect(lit(at, v.length), `${op}: ${v}`).toBe(o === op);
       }
     }
+  });
+
+  it("shows the outermost step that ran under the cursor, not what is placed for it there", () => {
+    // Under `a / b`: the division, the tie that holds it to its case (stage 3 step 6), and what
+    // the case places beside its answer (its 200, the guard passing its test on). Under
+    // `req.json.op`: the read and its tie. Under a pattern: its const and its `equals`, twice.
+    const { text, doc, spans, run } = calcRun("div");
+    const edges = doc.edges as Edge[];
+    const shown = (at: number) => named(doc, [outermostRan(pickAt(spans, at), edges, run.order)!]);
+    expect(pickAt(spans, text.indexOf("return a / b") + "return a / b".length).length).toBeGreaterThan(1);
+    expect(shown(text.indexOf("return a / b") + "return a / b".length)).toEqual(["divide"]);
+    expect(shown(text.indexOf("req.json.op") + "req.json.o".length)).toEqual(["field"]);
+    expect(shown(text.indexOf('case "add"') + 'case "a'.length)).toEqual(["strict_equals"]);
+    // None of them ran: nothing to show.
+    expect(outermostRan(["x", "y"], [], ["z"])).toBeUndefined();
+  });
+
+  it("notes a name's value beside it, a read's or a calculation's though it can fail, never its failure", () => {
+    // Since stage 3 a read and a calculation can fail: each has a `failed` output after its
+    // value's, and a name they give was noted with nothing (two outputs, not one value).
+    const { doc, names, run } = calcRun("div");
+    const nodes = doc.nodes as PrimitiveNodeType[];
+    const noted = (name: string) => {
+      const id = [...names].find(([, n]) => n === name)![0];
+      const node = nodes.find((n) => n.id === id)!;
+      return { failed: node.data.outputs.at(-1)?.name, values: valueOutputs(run.traces.get(id)!.outputs, node.data.outputs) };
+    };
+    expect(noted("a")).toEqual({ failed: "failed", values: [{ type: "Number", value: 1 }] });
+    expect(noted("b")).toEqual({ failed: "failed", values: [{ type: "Number", value: 4 }] });
+    // A step that can't fail is noted with all it gives; a failure output only when it is last.
+    expect(valueOutputs([1, 2], [{ name: "out" }, { name: "rest" }])).toEqual([1, 2]);
+    expect(valueOutputs([1, null], [{ name: "failed" }, { name: "out" }])).toEqual([1, null]);
   });
 
   it("keeps a range lit when any node written over it ran, and never dims what no node is written over", () => {

@@ -67,7 +67,9 @@ the build differs from the plan, the decision says so (*Built:*). Builds on the 
    several nodes one `match` arm or one `when` lowers to) are picked together. A node lowering
    made with no text of its own (a `const true` for a `when`) has its expression's span and is
    picked with it. *Built:* in view mode, where the side pane shows one node, it shows the
-   outermost of them that ran (lowering makes it last: a pattern's `equals` after its const).
+   outermost of them that ran: the one the most of the others lead into through their own wires
+   (a pattern's `equals` over its const, a read or a calculation over the tie that holds it to
+   its line), and of several alike the last that ran.
 4. **Dimmed by the innermost node.** A character is dimmed when the innermost node written over it
    didn't run. So in `if ok then fetch(url) else cached`, with `ok` false, `fetch(url)` dims and
    `if ok then … else cached` doesn't: the choice ran, its untaken arm didn't. Characters no node

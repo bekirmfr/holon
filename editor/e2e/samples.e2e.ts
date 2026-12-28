@@ -1201,44 +1201,57 @@ test("guarded-api's token rolls back in Settings once a dry run has said what it
   expect((await versions())[0]).toMatchObject({ version: now + 1, current: true });
 });
 
-test("calc's switch answers the chosen arm or 400 when it has no value, and view mode shows the other arms as not run", async ({ page, request }) => {
+test("calc's switch answers the chosen arm or 400 when what it is sent can't be worked out, and view mode shows the other arms as not run", async ({ page, request }) => {
   await openSample(page, "Calculator (a switch)");
   const port = await deploy(page);
-  // `a / b` has no value when b is 0; an arm not chosen doesn't matter.
+  // A b of 0 is fine for add; the route checks first what the op needs.
   const add = await request.post(`http://127.0.0.1:${port}/calc`, { data: { op: "add", a: 1, b: 0 } });
   expect(add.status()).toBe(200);
   expect(await add.text()).toBe("1");
-  // The chosen arm's absence is the match's: 400, not another arm's value.
+  // A division by zero can't be made: the check before the switch answers 400, no arm runs.
   expect((await request.post(`http://127.0.0.1:${port}/calc`, { data: { op: "div", a: 1, b: 0 } })).status()).toBe(400);
-  // The division ran; the other three arms didn't.
+  const div = await request.post(`http://127.0.0.1:${port}/calc`, { data: { op: "div", a: 1, b: 2 } });
+  expect(div.status()).toBe(200);
+  expect(await div.text()).toBe("0.5");
+  // The division ran; the other four arms didn't.
   await viewNewestRun(page);
   await nodesLevel(page);
-  const skipped = page.locator('.hl-node[data-run="skipped"]');
-  await expect(skipped).toHaveCount(3);
-  for (const leaf of ["add", "subtract", "multiply"]) {
-    await expect(skipped.filter({ has: page.locator(".hl-node__title", { hasText: new RegExp(`^${leaf}\\b`) }) })).toHaveCount(1);
+  // The route's checks come first, so its arms lie past the canvas's first screen, and a flow this
+  // size doesn't fit at the smallest zoom: the text's cursor on each arm brings it into view.
+  await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
+  const text = page.getByRole("region", { name: "Text" });
+  const arm = (leaf: string, run: string) =>
+    page.locator(`.hl-node[data-run="${run}"]`).filter({ has: page.locator(".hl-node__title", { hasText: new RegExp(`^${leaf}\\b`) }) });
+  for (const [leaf, line, run] of [["add", "return a + b", "skipped"], ["subtract", "return a - b", "skipped"], ["multiply", "return a * b", "skipped"], ["negate", "return -a", "skipped"], ["divide", "return a / b", "done"]]) {
+    await text.locator(".cm-line", { hasText: line }).click();
+    await page.keyboard.press("End");
+    await expect(arm(leaf, run)).toHaveCount(1);
   }
-  await skipped.filter({ hasText: "subtract" }).locator(".hl-node__title").click();
-  await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("not run: the guard after it didn't take this branch");
+  await text.locator(".cm-line", { hasText: "return a - b" }).click();
+  await page.keyboard.press("End");
+  // A calculation can fail, so each case's is held to its case, which the run didn't reach.
+  // Pressed as such: in this view a wire's port can lie over the node's title.
+  await arm("subtract", "skipped").locator(".hl-node__title").dispatchEvent("click");
+  await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("not run: the run didn't reach it");
 
   // The text shows the run too (docs/L4s/text-graph-link-L4.md): the node picked on the canvas
   // marked, the values of the arms not chosen dimmed (their patterns ran), the values sent
   // beside `a` and `b`, the step marked, and the cursor picks the node under it.
-  await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).click();
-  const text = page.getByRole("region", { name: "Text" });
   await expect.poll(() => marked(text, "mark")).toEqual(["a - b"]);
-  await expect.poll(() => marked(text, "dim")).toEqual(["a + b", "a - b", "a * b"]);
+  // Dimmed too: the check's 400 and the last one, which the run didn't reach, and the case after
+  // the one that matched, which the switch never tests, as JavaScript's doesn't: all of it but its
+  // label (a range across two lines, read as its two pieces).
+  await expect.poll(() => marked(text, "dim")).toEqual(["400", "a + b", "a - b", "a * b", ":", "      return -a", "status(400)"]);
   const values = text.locator(".hl-text__value");
   await expect(values.first()).toHaveText("1");
-  await expect(values.nth(1)).toHaveText("0");
+  await expect(values.nth(1)).toHaveText("2");
   await page.locator(".hl-view__bottom").getByRole("button", { name: "Timeline" }).click();
   await page.getByTitle("step forward one node").click();
   // The run's first node, the route, marked at the step (and picked: the two marks share its range).
   await expect.poll(() => marked(text, "step")).toEqual(['post("/calc"']);
-  // The cursor just after `a / b`, its case's answer before `?? status(400)`.
+  // The cursor just after `a / b`, its case's answer.
   await text.locator(".cm-line", { hasText: "return a / b" }).click();
   await page.keyboard.press("End");
-  for (const _ of " ?? status(400)") await page.keyboard.press("ArrowLeft");
   await expect.poll(() => marked(text, "mark")).toEqual(["a / b"]);
   await expect(page.getByRole("complementary", { name: "Inspector" })).toContainText("divide");
   await page.screenshot({ path: "test-results/text-run.png" });
