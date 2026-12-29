@@ -258,17 +258,19 @@ flow("stripe-to-slack", { deployment: { port: 8107 } })
 
 route.post("/stripe", async (req) => {
   const event = stripe.verify(req, stripe_webhook_secret, now).event
+  if (event === undefined) return status(400)
   const sent = await hooks.post(slack_webhook_path, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: `Stripe: ${event.type}` }),
   })
-  return sent.status ?? status(400)
+  return sent.status
 })
 ```
 
-When the signature doesn't verify, `event` has no value, nothing after it runs, nothing is posted,
-and the route answers 400. The [Stripe to Slack guide](../guides/stripe-to-slack.md) runs this
-against the real services.
+When the signature doesn't verify, `event` has no value: the route checks that first, answers
+400, and nothing is posted. Reading `event.type` without the check would fail, as it does in
+JavaScript, and the route would answer 500. The
+[Stripe to Slack guide](../guides/stripe-to-slack.md) runs this against the real services.
 
 ## Lists
 

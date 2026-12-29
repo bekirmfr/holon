@@ -63,11 +63,12 @@ every("10s", () => {
 ```ts
 route.post("/stripe", async (req) => {
   const verified = stripe.verify(req, stripe_webhook_secret, now)
+  if (verified.event === undefined) return status(400)
   const sent = await hooks.post(slack_webhook_path, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: `Stripe: ${verified.event.type}` }),
   })
-  return sent.status ?? status(400)
+  return sent.status
 })
 ```
 
@@ -310,11 +311,12 @@ flow("stripe-to-slack", { deployment: { port: 8103 } })
 
 route.post("/stripe", async (req) => {
   const verified = stripe.verify(req, stripe_webhook_secret, now)
+  if (verified.event === undefined) return status(400)
   const sent = await hooks.post(slack_webhook_path, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text: `Stripe: ${verified.event.type}` }),
   })
-  return sent.status ?? status(400)
+  return sent.status
 })
 ```
 
@@ -324,9 +326,9 @@ record says otherwise; it has two outputs, so `.event` selects one (§5.7). A se
 the top of the file says so. `now` is a `clock`. `hooks.post(path, { … })` is
 `http_request{method: POST, host: "hooks.slack.com"}` with the path positional and the optional
 inputs named; the host is the import's, because it is the permission. `JSON.stringify(x)` is
-`json_stringify`. When the signature fails, `verified.event` is absent, nothing downstream fires,
-`sent.status` is absent, and the route answers what `?? status(400)` says: 400, and nothing was
-posted.
+`json_stringify`. When the signature fails, `verified.event` is absent: the route checks that
+first and answers 400, and nothing is posted. Without the check, `verified.event.type` would be a
+read of nothing, which fails (§6.3), and the route would answer 500.
 
 The request is written with `await`, as TypeScript reads one, so the route is `async`. Today
 `await` changes nothing about it: a request is answered between rounds whether it is awaited or
@@ -1460,14 +1462,16 @@ route.post("/chat", async (req) => {
     }),
     stream: true,
   })
-  chats[as_text(now)] = { prompt, said: answer(sent.body) }
-  return respond(sent.body, { stream: true }) ?? status(400)
+  chats[as_text(now)] = { prompt, said: answer(sent?.body) }
+  // Without a prompt no call is made: nothing to forward, and the route answers 400. A streamed
+  // answer is a route's only one, so the 400 is its fallback, not a return of its own.
+  return respond(sent?.body, { stream: true }) ?? status(400)
 })
 ```
 
 A call with `stream: true` in its options (after its headers and body) is `http_stream`: a call
 like `http_request`, whose answer the server also forwards to the route's caller as it reads it.
-The route says so where it answers, `respond(sent.body, { stream: true })`: once the upstream
+The route says so where it answers, `respond(sent?.body, { stream: true })`: once the upstream
 answers 2xx, the caller gets a 200 with the upstream's content type and each piece as it arrives
 (a model's tokens, here), before the run is over. The flow still gets the whole answer when it
 ends, and goes on with it as with any call's: `answer`, a `js()` function, reads the text out of
@@ -1475,7 +1479,9 @@ the events, and the run stores it. Nothing the run computes can change what was 
 streamed reply takes no `status` or `headers`: its status is the call's (the respond's status
 input, wired from `sent.status`). A call that fails (not 2xx: a bad key, a limit) forwards
 nothing, and the reply is its answer, whole, with that status, so the caller sees the 401 and why.
-`?? status(400)` is the answer of a run whose call was never made (no prompt). A run that fails
+With no prompt the call is never made, so `sent` has no value: `sent?.body` reads it quietly,
+where `sent.body` would fail (§6.3), and the respond, given nothing, falls to `?? status(400)`. A
+run that fails
 after the first piece ends an event stream with `event: error`. The log keeps the whole answer,
 as for any call, so the run replays.
 
@@ -1500,9 +1506,11 @@ route.post("/room", (req) => {
       }),
     }),
   )
+  // Without a prompt no call is made, and the route answers 400.
+  if (sent === undefined) return status(400)
   const said = answer(sent.body)
   room.send({ prompt, said })
-  return { prompt, said } ?? status(400)
+  return { prompt, said }
 })
 ```
 
@@ -1590,8 +1598,10 @@ flow("shop", { deployment: { port: 8159 } })
 
 route.post("/orders", async (req) => {
   const paid = await charge({ id: req.json.id, amount: req.json.amount })
+  // Billing couldn't be reached: its answer says why, and has no answer of billing's.
+  if (paid.answer === undefined) return status(502)
   orders[req.json.id] = { amount: req.json.amount, total: paid.answer.total }
-  return status(201, paid.answer) ?? status(502)
+  return status(201, paid.answer)
 })
 
 route.delete("/orders/:id", async (req) => {
@@ -2319,9 +2329,10 @@ Rules the table implies:
   that only writes, `run` the number of the run in the other flow's log) or `{error, message}` when
   nothing ran: `refused`, `not_found`, `not_running`, `no_action`, `waiting` (the action parked at
   an `await`; `run` says which), `failed` and `too_deep`. A value that isn't there is absent as
-  anywhere (§6.3), so `return status(201, paid.answer) ?? status(502)` answers 502 whatever went
-  wrong. The call is tied to the handler's trigger as a write is, `if (found !== undefined) …` ties
-  it to a value (§5.11), and one nobody uses stands as a statement, made for what it does. It asks
+  anywhere (§6.3), and reading on into it fails, so `if (paid.answer === undefined) return
+  status(502)` before `paid.answer.total` answers 502 whatever went wrong. The call is tied to
+  the handler's trigger as a write is, `if (found !== undefined) …` ties it to a value (§5.11),
+  and one nobody uses stands as a statement, made for what it does. It asks
   `RunsAction("billing/charge")`, which an approval says as "run the action charge of the flow
   billing", and the call is in the flow's hash: pointing it at another flow or action is a new
   version. The other flow runs an ordinary action run, under its own grant and limits, logged there

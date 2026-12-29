@@ -21,8 +21,10 @@ flow("shop", { deployment: { port: 8159 } })
 // Charges through billing, keeps the order with its total, and answers what billing answered.
 route.post("/orders", async (req) => {
   const paid = await charge({ id: req.json.id, amount: req.json.amount })
+  // Billing couldn't be reached: its answer says why, and has no answer of billing's.
+  if (paid.answer === undefined) return status(502)
   orders[req.json.id] = { amount: req.json.amount, total: paid.answer.total }
-  return status(201, paid.answer) ?? status(502)
+  return status(201, paid.answer)
 })
 
 // Refunds the order through billing and removes it.

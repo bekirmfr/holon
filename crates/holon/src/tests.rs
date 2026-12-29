@@ -21970,6 +21970,41 @@ fn a_call_that_cant_be_made_says_why() {
     assert_eq!(error("g"), None, "granted back");
 }
 
+/// A sample answers what its own text says it answers when it can't do its work: each row a
+/// request that sends nothing outside the server (no prompt, so no call; an id that can't be a
+/// path segment; no signature; a billing that isn't there). Since stage 3 a read of a missing
+/// value fails, as JavaScript's throws, so a route that read on past what it lacked failed with
+/// a 500 before its `?? status(…)` could answer (chat-proxy, found by the end-to-end run): each
+/// checks first, as one writes it in JavaScript. The golden record holds the samples that need
+/// nothing outside the server; these call out, so this holds the answers that don't.
+#[test]
+fn a_samples_answer_when_it_cant_do_its_work_is_the_one_its_text_says() {
+    let rows: &[(&str, &str, &str, &str, u16)] = &[
+        (include_str!("../../holon-author/samples/chat-proxy.holon.ts"), "POST", "/chat", "{}", 400),
+        (include_str!("../../holon-author/samples/chat-proxy.holon.ts"), "POST", "/room", "{}", 400),
+        (include_str!("../../holon-author/samples/gemini-chat.holon.ts"), "POST", "/chat", "{}", 400),
+        (include_str!("../../holon-author/samples/dexpaprika.holon.ts"), "GET", "/networks/a%25b/dexes", "", 400),
+        (include_str!("../../holon-author/samples/dexpaprika.holon.ts"), "GET", "/networks/ethereum/pools/a%25b", "", 400),
+        (include_str!("../../holon-author/samples/stripe-to-slack.holon.ts"), "POST", "/stripe", "{}", 400),
+        (include_str!("../../holon-author/samples/shop.holon.ts"), "POST", "/orders", r#"{"id":"o1","amount":1}"#, 502),
+    ];
+    let mut wrong = Vec::new();
+    for (text, method, path, body, want) in rows {
+        let state = test_state();
+        let slug = deploy_plain_text(&state, text);
+        let (status, said, _) = data_call(&state, &slug, method, path, body);
+        if status != *want {
+            let error = log_entries(&state, &slug).last().map(|e| e["error"].to_string()).unwrap_or_default();
+            wrong.push(format!("{slug} {method} {path}: {status}, not {want} ({said}; {error})"));
+        }
+        // Shop's order is kept only once billing answered.
+        if slug == "shop" && data_call(&state, &slug, "GET", "/orders/o1", "").0 != 404 {
+            wrong.push("shop kept the order billing didn't answer".into());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What arrives is parsed as JSON only for a handler that reads its parsed form (`req.json`, a
 /// websocket message's `json`), as JavaScript's `await req.json()` throws only where it is
 /// called: one that never reads it, sent text that isn't JSON, has no parse in its run and no

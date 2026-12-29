@@ -64,7 +64,10 @@
   each of these. Who notices: everyone with a deployed flow. After the upgrade, a flow deployed
   before it pauses until it is deployed again from its code, and from then on answers as above.
   What to do: before deploying it again, look at each read that may be missing, and write `?.`,
-  `?? default`, a check with `=== undefined`, or a `try` where you mean one.
+  `?? default`, a check with `=== undefined`, or a `try` where you mean one. A flow started from
+  the samples shop, chat-proxy, gemini-chat, dexpaprika or stripe-to-slack reads on past a value
+  that may be missing, and answers 500 where it answered 400 or 502: their texts now check first
+  (`if (paid.answer === undefined) return status(502)` in shop), and yours can do the same.
 
 - **holon runs on Android phones, in Termux, with no proot.** Each release now holds
   `holon-aarch64-linux-android.tar.xz`, holon built for Android with the editor in it (the

@@ -33,6 +33,8 @@ flow("dexpaprika", { deployment: { port: 8172 } })
 // whole authorization value when one is set. Answers the API's status and JSON (its text when it
 // isn't JSON; 502 and why when the call got no answer).
 async function dexpaprika(path) {
+  // No call for an id that can't be a path segment, and 400.
+  if (path === undefined) return { status: 400, body: "" }
   // The call, or, where it got no answer (the fetch fails), 502 and why.
   let response
   try {
@@ -135,6 +137,8 @@ async function prices(network, given) {
 
 // The same on the pro host, which two token operations name as their own baseURL.
 async function dexpaprika_pro(path) {
+  // No call for an id that can't be a path segment, and 400.
+  if (path === undefined) return { status: 400, body: "" }
   // The call, or, where it got no answer (the fetch fails), 502 and why.
   let response
   try {
@@ -208,77 +212,77 @@ async function pool_indicator(network, poolAddress, given) {
 // be a path segment. The networks DexPaprika covers.
 route.get("/networks", async () => {
   const found = await networks()
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // The exchanges on one network.
 route.get("/networks/:network/dexes", async (req) => {
   const found = await dexes(req.params.network)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // Platform statistics.
 route.get("/stats", async () => {
   const found = await stats()
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // Tokens, pools and exchanges matching ?query=, across every network.
 route.get("/search", async (req) => {
   const found = await search(req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // The top tokens on a network by volume (?limit=, 50 by default).
 route.get("/networks/:network/tokens", async (req) => {
   const found = await top_tokens(req.params.network, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // One token's price and metadata.
 route.get("/networks/:network/tokens/:address", async (req) => {
   const found = await token(req.params.network, req.params.address)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // USD prices for ?tokens=a,b,c on one network.
 route.get("/networks/:network/prices", async (req) => {
   const found = await prices(req.params.network, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // A token's candles (?start= &end= &interval= &limit=); a pro plan's key.
 route.get("/networks/:network/tokens/:address/ohlcv", async (req) => {
   const found = await token_ohlcv(req.params.network, req.params.address, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // A token's indicator (?indicator= &interval= and the rest); a pro plan's key.
 route.get("/networks/:network/tokens/:address/indicators", async (req) => {
   const found = await token_indicator(req.params.network, req.params.address, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // The top pools on a network by volume (?limit=, 50 by default).
 route.get("/networks/:network/pools", async (req) => {
   const found = await top_pools(req.params.network, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // One pool.
 route.get("/networks/:network/pools/:address", async (req) => {
   const found = await pool(req.params.network, req.params.address)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // A pool's candles (?start= &interval= &limit=).
 route.get("/networks/:network/pools/:address/ohlcv", async (req) => {
   const found = await pool_ohlcv(req.params.network, req.params.address, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
 
 // A pool's indicator (?indicator= &interval= and the rest).
 route.get("/networks/:network/pools/:address/indicators", async (req) => {
   const found = await pool_indicator(req.params.network, req.params.address, req.query)
-  return status(found.status, found.body) ?? status(400)
+  return status(found.status, found.body)
 })
