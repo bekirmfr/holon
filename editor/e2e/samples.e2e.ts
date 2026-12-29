@@ -13,7 +13,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { SAVED_NOT_PLACED } from "../src/savedNotPlaced";
 import { dropWhole, expect, FOLDERS, OWN_PORTS, PORTS, RUN_DIR, SAMPLE_SHIFT, SAMPLES_RS, SERVER, test, WAITS } from "./fixtures";
-import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, marked, expectVerified, expectSaved, notices, replaceText, fitCanvas } from "./helpers";
+import { enter, flowRow, gotoPage, navLink, newFlow, nodesLevel, openSample, resourcesTab, still, openDeployPanel, deploySettings, deploy, settingsSayPort, dropFromPalette, viewNewestRun, marked, expectVerified, expectSaved, notices, replaceText, fitCanvas, bringIntoView } from "./helpers";
 
 const LEDGER_WATCH = "Ledger watch (a Postgres channel as a feed)";
 
@@ -41,7 +41,7 @@ test("shared-key reads the server's secret, which may go only where an admin sai
   await page.locator(".hl-canvas").getByRole("button", { name: "text off" }).dispatchEvent("click");
   const text = readFileSync(new URL("../../crates/holon-author/samples/shared-key.holon.ts", import.meta.url), "utf8");
   await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), text.replace('"host:httpbin.dev"', '"host:postman-echo.com"').replace('"/bearer"', '"/get"'));
-  await fitCanvas(page);
+  await bringIntoView(page, "await httpbin.get", page.locator(".hl-node__secret").filter({ hasText: "postman-echo.com" }));
   await expect(page.locator(".hl-node__secret").filter({ hasText: "postman-echo.com" })).toHaveCount(1);
   await page.locator(".hl-canvas").getByRole("button", { name: /^(deploy|update)/ }).dispatchEvent("click");
   await expect(page.getByText(`the server's secret "ops_api_key" may go only to https://httpbin.dev, and this flow sends it to https://postman-echo.com`)).toBeVisible();
@@ -198,6 +198,7 @@ test("slugs runs its holons, and view mode shows inside one", async ({ page, req
   expect(await answer.json()).toMatchObject({ title: "hello-holon-world", author: "ada-lovelace", receipt: "unsigned" });
   await viewNewestRun(page);
   await nodesLevel(page);
+  await bringIntoView(page, "= publish", page.locator(".react-flow__node", { hasText: "publish" }));
   await page.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   const side = page.getByRole("complementary", { name: "Inspector" });
   await side.getByRole("button", { name: "Node", exact: true }).click();
@@ -234,8 +235,8 @@ test("a run that answered but held a write says, in view mode, what it didn't ma
 test("a holon expands into a canvas of its own, and ungroups in place", async ({ page }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
-  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
+  await bringIntoView(page, "= publish", flow.locator(".react-flow__node", { hasText: "publish" }));
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
   const overlay = page.locator(".hl-overlay");
@@ -245,18 +246,22 @@ test("a holon expands into a canvas of its own, and ungroups in place", async ({
   await expect(overlay.locator(".react-flow__node", { hasText: "inputs" })).toContainText("← slugify");
   await page.keyboard.press("Escape");
   await expect(overlay).toHaveCount(0);
+  await expect(flow.locator('.react-flow__edge[aria-label*=" to collection_put"]')).toHaveCount(0);
   // Ungroup replaces it with its nodes, here.
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "ungroup" }).dispatchEvent("click");
   await expect(flow.locator(".react-flow__node", { hasText: "publish" })).toHaveCount(0);
-  await expect(flow.locator(".react-flow__node", { hasText: "collection_put" })).toHaveCount(1);
+  // Its put is now this flow's, wired to the steps placed beside it. The canvas draws only what is
+  // in view, and since stage 3 the holon's steps are wider (the ties that hold its reads), so the
+  // put itself is just past the view's edge: the wires into it, from the steps in view, say it.
+  await expect(flow.locator('.react-flow__edge[aria-label*=" to collection_put"]').first()).toBeAttached();
 });
 
 test("an edited holon applies as a new version of itself, and the flow runs it", async ({ page, request }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
-  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
+  await bringIntoView(page, "= publish", flow.locator(".react-flow__node", { hasText: "publish" }));
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
   const overlay = page.locator(".hl-overlay");
@@ -285,8 +290,8 @@ test("an edited holon applies as a new version of itself, and the flow runs it",
 test("a port added inside a holon takes its first wire's type, and the flow's node gains it", async ({ page }) => {
   await openSample(page, "A flow inside a flow (holon)");
   await nodesLevel(page);
-  await fitCanvas(page);
   const flow = page.locator(".hl-canvas__flow > .react-flow");
+  await bringIntoView(page, "= publish", flow.locator(".react-flow__node", { hasText: "publish" }));
   await flow.locator(".react-flow__node", { hasText: "publish" }).dispatchEvent("click");
   await page.locator(".react-flow__node-toolbar").getByRole("button", { name: "expand" }).dispatchEvent("click");
   const overlay = page.locator(".hl-overlay");
@@ -429,6 +434,8 @@ test("a flow as text: exported as .holon.ts, checked by the command line, import
   const canvas = page.locator(".hl-canvas");
   await canvas.getByRole("button", { name: "text off" }).click();
   await replaceText(page.getByRole("region", { name: "Text" }).locator(".cm-content"), `import { action, flow } from "holon"\n\nflow("${name}")\n\nexport const shout = action((input) => input.toUpperCase())\n`);
+  // The action's check of what it is called on (stage 3) comes before it: past the first screen.
+  await bringIntoView(page, "toUpperCase", page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" }));
   await expect(page.locator(".hl-canvas__flow > .react-flow .react-flow__node", { hasText: "uppercase" })).toHaveCount(1, { timeout: 15_000 });
   await canvas.getByRole("button", { name: "save", exact: true }).dispatchEvent("click");
   await page.locator('[aria-modal="true"] input').fill(name);
@@ -451,7 +458,8 @@ test("a flow as text: exported as .holon.ts, checked by the command line, import
   const target = process.env.CARGO_TARGET_DIR ?? join(process.cwd(), "..", "target");
   const holon = join(target, "debug", process.platform === "win32" ? "holon.exe" : "holon");
   const checked = execFileSync(holon, ["check", file], { encoding: "utf8" });
-  expect(checked).toContain(`${name}: 3 nodes, 3 wires`);
+  // The action, the method, and the check (stage 3) that what it is called on is there.
+  expect(checked).toContain(`${name}: 5 nodes, 6 wires`);
   expect(checked).toContain("  action shout");
 
   // Imported back: an unsaved tab of its own, with the same node.

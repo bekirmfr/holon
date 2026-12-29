@@ -34,6 +34,34 @@ export async function fitCanvas(page: Page) {
   await page.locator(".hl-canvas__flow > .react-flow").getByRole("button", { name: "Fit View" }).dispatchEvent("click");
 }
 
+/** The nodes written as `written` in the flow's text brought into the canvas's view, as a person
+ *  does: the text's cursor put just after the first `written` (the canvas brings what the cursor
+ *  picks into view, App.tsx's bringIntoView). The canvas draws only the nodes in view, and a flow
+ *  too large to fit at its smallest zoom is fitted from its start (`fitCanvas`), so a node past
+ *  the first screen is on the page only once it comes into view. The text pane is opened for it
+ *  when it is closed, and closed again; it too draws only the lines in view, so it is scrolled
+ *  from its top until the line is there. Polled: a text just typed is linked once it compiles. */
+export async function bringIntoView(page: Page, written: string, node: Locator) {
+  if ((await node.count()) > 0) return;
+  const canvas = page.locator(".hl-canvas");
+  const off = canvas.getByRole("button", { name: "text off" });
+  const closed = (await off.count()) > 0;
+  if (closed) await off.dispatchEvent("click");
+  const text = page.getByRole("region", { name: "Text" });
+  const scroller = text.locator(".cm-scroller");
+  const line = text.locator(".cm-line", { hasText: written }).first();
+  await expect(async () => {
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+    for (let k = 0; k < 80 && (await line.count()) === 0; k++) await scroller.evaluate((el) => el.scrollBy(0, el.clientHeight / 2));
+    await line.click();
+    const said = (await line.textContent()) ?? "";
+    await page.keyboard.press("End");
+    for (let k = said.length - said.indexOf(written) - written.length; k > 0; k--) await page.keyboard.press("ArrowLeft");
+    await expect(node).not.toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+  if (closed) await canvas.getByRole("button", { name: "text on" }).dispatchEvent("click");
+}
+
 /** The side nav's entry `label` ("Flows", "Getting started"…): the page shown is its
  *  `aria-current`. */
 export function navLink(page: Page, label: string): Locator {
