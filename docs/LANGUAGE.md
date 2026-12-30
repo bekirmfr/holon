@@ -1017,7 +1017,7 @@ resource's real address, so two deployments bound to one database exclude each o
 Two of the sample's routes:
 
 ```ts
-import { flow, route } from "holon"
+import { flow, route, status } from "holon"
 import notes from "database:notes"
 
 flow("atlas-notes", { deployment: { port: 8154 } })
@@ -1032,6 +1032,7 @@ route.get("/notes/:owner/tagged/:tag", (req) =>
 
 route.post("/notes/:owner/:id/done", (req) => {
   const note = notes.find_one("notes", { _id: req.params.id, owner: req.params.owner, done: false })
+  if (note === undefined) return status(404)
   notes.update("notes", { _id: note._id }, { "$set": { done: true } }, { expect: 1 })
   return { done: note._id, text: note.text }
 })

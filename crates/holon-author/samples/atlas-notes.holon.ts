@@ -60,9 +60,11 @@ route.put("/notes/:owner/:id", (req) => {
   return { edited: req.params.id }
 })
 
-// Marks an open note done and answers its text; a note already done finds none, and nothing lands.
+// Marks an open note done and answers its text; a note already done finds none: it answers 404,
+// and nothing lands.
 route.post("/notes/:owner/:id/done", (req) => {
   const note = notes.find_one("notes", { _id: req.params.id, owner: req.params.owner, done: false })
+  if (note === undefined) return status(404)
   notes.update("notes", { _id: note._id }, { "$set": { done: true } }, { expect: 1 })
   return { done: note._id, text: note.text }
 })

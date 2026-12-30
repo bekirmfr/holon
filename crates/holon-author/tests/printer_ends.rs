@@ -373,14 +373,11 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "atlas-notes, field-4 (onto request-0)",
     "atlas-notes, field-19 (onto request-0)",
     "atlas-notes, field-56 (onto request-46)",
-    "atlas-notes, field-75 (onto request-59)",
-    "atlas-notes, field-77 (onto request-59)",
     "atlas-notes, field-2 (onto request-0) and field-3 (onto request-0)",
     "atlas-notes, field-2 (onto request-0) and field-4 (onto request-0)",
     "atlas-notes, field-3 (onto request-0) and field-4 (onto request-0)",
     "atlas-notes, field-4 (onto request-0) and field-19 (onto request-0)",
     "atlas-notes, db_update-51 (onto request-46) and field-56 (onto request-46)",
-    "atlas-notes, field-75 (onto request-59) and field-77 (onto request-59)",
     "jwt-api, field-2 (onto action-0)",
     "approval-mail, field-4 (onto request-0)",
     "approval-mail, field-6 (onto request-0)",
@@ -536,8 +533,6 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     "approved-payout, flow_start-13 (onto request-0) and field-23 (onto request-0)",
     "approved-payout, db_exec-258 (onto request-245) and field-272 (onto request-245)",
     "approved-payout, db_exec-258 (onto request-245) and field-273 (onto request-245)",
-    "atlas-notes, db_update-70 (onto request-59) and field-75 (onto request-59)",
-    "atlas-notes, db_update-70 (onto request-59) and field-77 (onto request-59)",
     "placed 3 with JSON.parse, store_write-24 (onto request-0) and store_write-36 (onto request-0)",
     "placed 3 with a request, store_write-24 (onto request-0) and store_write-36 (onto request-0)",
     "approval-mail, field-6 (onto request-0) and flow_start-22 (onto request-0)",
@@ -642,4 +637,8 @@ const READ_BACK_AS_ANOTHER: &[&str] = &[
     // reading back as another flow. The check's own read moved onto the route's start is written;
     // moved with `req.json.amount`, the pair is refused as that read is alone above.
     "shop, field-4 (onto request-0) and field-16 (onto request-0)",
+    // (atlas-notes' five of `/done`, "field-75 (onto request-59)" and "field-77 (onto
+    // request-59)", each with "db_update-70 (onto request-59)" and the two together, struck: its
+    // route checks the note was found first, as shop's `/orders` does, so the update and the
+    // return's reads are past an early return, refused as pieces beside a step that can fail.)
 ];
